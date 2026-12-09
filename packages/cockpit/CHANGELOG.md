@@ -13,6 +13,15 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.46
+
+### Patch Changes
+
+- 6a48cf2: Agents work without handing steps to a person. Every checkout of the repository (the main checkout and each linked worktree, synced or not) is the session's own root, and the system temporary directories are write paths, so an agent creates worktrees and branches, works and runs the stack in them, and runs `cockpit use`, `sibling` and `setup` itself. A working directory outside the roots, including `git -C` and `make -C`, is left to the agent tool's own permissions. The guard still refuses secrets, declared production hosts, forced and protected-branch pushes, hook bypasses and changes to the guard or agent settings at any depth, and now also refuses losing unpushed work: deleting an unmerged branch, `reset --hard` or a forced checkout over local changes, `stash clear`, `worktree remove --force`, and expiring reflogs or unreachable objects early, `git repack -a -d` without `-A` or `--cruft` included. A Git command that prints a committed `.env` or `.secrets` file from a repository outside the roots is refused in either `external_reads` mode, piped or not. `wget -e` is refused like `wget -i`, and a recursive search outside the roots is left to the agent tool whichever `external_reads` mode is set.
+- 6a48cf2: The guard never prompts: every call is allowed, left to the agent tool's own permissions, or refused with the spelling that works. `[guards] unresolved`, the `ask` decision, `ask` expectations in `guard prove` cases are removed. Codex's hook command is unchanged, so Codex keeps trusting the hooks. The guard docs and shipped skills now describe that model.
+- 0f21f35: Rebuild the bundled rulesync generator against the latest development dependencies.
+- ccc39d0: Update the bundled rulesync to 43.20.1, which renames its Grok Build target to `grokbuild`; the `grokcli` setting in `cockpit.toml` and the generated files are unchanged.
+
 ## 0.1.45
 
 ### Patch Changes
