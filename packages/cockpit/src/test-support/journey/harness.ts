@@ -310,6 +310,10 @@ else command=$(for word in "$@"; do printf "'%s' " "$(printf %s "$word" | sed "s
 cat "$out"; status=$(cat "$done"); rm -f "$out" "$done"; exit "$status"
 `
 
+// Run as a script file, not `sh -c`, so no part of the command line is parsed as shell source.
+const ANSWER_SCRIPT = join(scratch, 'answer-at-prompt.sh')
+writeFileSync(ANSWER_SCRIPT, ANSWER_AT_PROMPT)
+
 function productAt(root: string, machine: Machine): Product {
     // Only what a developer's shell carries: no inherited DOCKER_HOST, CI flag or agent session.
     const env: NodeJS.ProcessEnv = {
@@ -323,7 +327,7 @@ function productAt(root: string, machine: Machine): Product {
             const argv = [...launcher, ...args, ...config ? ['--config', 'cockpit.toml'] : [], ...json ? ['--json'] : []]
             const result = answer === undefined
                 ? spawnSync(argv[0]!, argv.slice(1), { cwd: root, env, encoding: 'utf8', timeout: 120_000 })
-                : spawnSync('sh', ['-c', ANSWER_AT_PROMPT, 'answer', answer, ...argv], { cwd: root, env, encoding: 'utf8', timeout: 120_000 })
+                : spawnSync('sh', [ANSWER_SCRIPT, answer, ...argv], { cwd: root, env, encoding: 'utf8', timeout: 120_000 })
             if (result.error) throw result.error
             const parsed = json && result.stdout.trim() !== '' ? JSON.parse(result.stdout) as Run['json'] : undefined
             return {

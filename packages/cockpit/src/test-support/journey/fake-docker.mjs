@@ -176,11 +176,13 @@ function start(container) {
     writeFileSync(join(processDirectory(container), 'exe'), container.Config.Image)
     container.listeners = Object.values(container.NetworkSettings.Ports).flat().map(({ HostIp, HostPort }) => {
         const ready = join(stateDir, `listener-${HostPort}`)
-        const report = (text) => `require('fs').writeFileSync(${JSON.stringify(ready)}, ${text})`
-        const child = spawn(process.execPath, ['-e', `require('net').createServer((s) => s.end())
-            .on('error', (error) => { ${report('error.message')}; process.exit(1) })
-            .listen(${HostPort}, ${JSON.stringify(HostIp)}, () => ${report("'listening'")})
-            setInterval(() => require('fs').existsSync(${JSON.stringify(stateDir)}) || process.exit(0), 1000)`], { detached: true, stdio: 'ignore' })
+        // The listener's values arrive as argv, so none is built into its source.
+        const child = spawn(process.execPath, ['-e', `const [ready, port, host, stateDir] = process.argv.slice(1)
+            const report = (text) => require('fs').writeFileSync(ready, text)
+            require('net').createServer((s) => s.end())
+            .on('error', (error) => { report(error.message); process.exit(1) })
+            .listen(Number(port), host, () => report('listening'))
+            setInterval(() => require('fs').existsSync(stateDir) || process.exit(0), 1000)`, ready, String(HostPort), HostIp, stateDir], { detached: true, stdio: 'ignore' })
         child.unref()
         const deadline = Date.now() + 10_000
         while (!existsSync(ready)) {
