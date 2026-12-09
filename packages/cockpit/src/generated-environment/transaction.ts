@@ -330,6 +330,7 @@ function helperStep(
     inputs: readonly Readonly<{ path: string; sha256: string }>[],
     deadline: number,
     stdoutLimitBytes = MAX_HELPER_FRAME_BYTES,
+    otherRoots: readonly string[] = [],
 ): ExecutionStep | undefined {
     const remaining = deadline - Date.now()
     if (remaining <= 0) return undefined
@@ -349,7 +350,7 @@ function helperStep(
         spawnNotAfter: new Date(deadline).toISOString(),
         stdoutLimitBytes,
         stderrLimitBytes: 16_384,
-        paths: [cwd],
+        paths: [cwd, ...otherRoots],
         ports: [],
         labels: { action: (request as { action: string }).action, parent },
         expected: [],
@@ -358,7 +359,7 @@ function helperStep(
             { path: program.path, sha256: program.sha256, maxBytes: program.maxBytes, argvIndexes: [2], executable: false as const },
             ...inputs.map(({ path, sha256: digest }, index) => ({ path, sha256: digest, maxBytes: MAX_GENERATED_BYTES, argvIndexes: [4 + index], executable: false as const })),
         ],
-        filesystemChecks: [{ path: cwd, expected: 'directory' as const }],
+        filesystemChecks: [cwd, ...otherRoots].map(path => ({ path, expected: 'directory' as const })),
         compensation: [],
     }
 }
@@ -546,8 +547,13 @@ interface AnchoredBatchReadRequest {
     readonly action: 'read-file' | 'read-entry'
 }
 
+/** One anchored read under its own root; a batch may mix roots. */
+export interface AnchoredRootedReadRequest extends AnchoredBatchReadRequest {
+    readonly root: string
+}
+
 export type AnchoredBatchReadResult = AnchoredRead | AnchoredEntry
-type AnchoredBatchOutcome = Readonly<{ kind: 'complete'; results: readonly AnchoredBatchReadResult[] }>
+export type AnchoredBatchOutcome = Readonly<{ kind: 'complete'; results: readonly AnchoredBatchReadResult[] }>
     | Readonly<{ kind: 'invalid'; index: number }>
 type AnchoredBatchAttempt = AnchoredBatchOutcome | Readonly<{ kind: 'split' }>
 
@@ -583,8 +589,7 @@ async function readPrivateOutput(path: string, maxBytes: number): Promise<Buffer
 }
 
 async function readAnchoredBatch(
-    root: string,
-    requests: readonly AnchoredBatchReadRequest[],
+    requests: readonly AnchoredRootedReadRequest[],
     node: NodeAuthority,
     adapters: PublicationAdapters,
     deadline?: number,
@@ -592,9 +597,10 @@ async function readAnchoredBatch(
     if (requests.length < 1 || requests.length > MAX_AUTHENTICATED_READ_BATCH || constants.O_NOFOLLOW === undefined
         || requests.reduce((total, request) => total + request.maxBytes, 0) > MAX_AUTHENTICATED_READ_BATCH_BYTES) return undefined
     const resolved = requests.map((request) => {
-        const target = confined(root, request.path)
+        if (typeof request.root !== 'string' || !isAbsolute(request.root) || resolve(request.root) !== request.root) return undefined
+        const target = confined(request.root, request.path)
         if (!target || !Number.isSafeInteger(request.maxBytes) || request.maxBytes < 1 || request.maxBytes > MAX_GENERATED_BYTES) return undefined
-        const parts = relative(root, target).split(sep)
+        const parts = relative(request.root, target).split(sep)
         return parts.length > 0 && parts.every(part => part !== '' && part !== '.' && part !== '..')
             ? { ...request, target, parts } : undefined
     })
@@ -603,19 +609,25 @@ async function readAnchoredBatch(
     if (requests.length === 1) {
         const single = requests[0]!
         const result = single.action === 'read-entry'
-            ? await readAnchoredEntry(root, single.path, single.maxBytes, node, adapters)
-            : await readAnchoredFile(root, single.path, single.maxBytes, node, adapters, deadline)
+            ? await readAnchoredEntry(single.root, single.path, single.maxBytes, node, adapters)
+            : await readAnchoredFile(single.root, single.path, single.maxBytes, node, adapters, deadline)
         return result.kind === 'invalid' ? { kind: 'invalid', index: 0 }
             : { kind: 'complete', results: [result] }
     }
-    let rootStatus: Awaited<ReturnType<typeof lstat>>
+    // Roots in first-use order; the first is the helper's starting directory.
+    const rootPaths = [...new Set(requests.map(request => request.root))]
+    const roots: Array<Readonly<{ path: string; identity: DirectoryIdentity }>> = []
     try {
-        rootStatus = await lstat(root)
-        if (!rootStatus.isDirectory() || rootStatus.isSymbolicLink()) return undefined
+        for (const path of rootPaths) {
+            const status = await lstat(path)
+            if (!status.isDirectory() || status.isSymbolicLink()) return undefined
+            roots.push({ path, identity: { dev: status.dev, ino: status.ino } })
+        }
     } catch {
         // an unavailable authority is refused by the caller.
         return undefined
     }
+    const multiRoot = roots.length > 1
     let directory: string | undefined
     try {
         directory = await mkdtemp(join(tmpdir(), 'cockpit-generated-read-batch-'))
@@ -623,6 +635,7 @@ async function readAnchoredBatch(
         const entries = resolved.map((request, index) => ({
             nonce: randomBytes(16).toString('hex'),
             action: request!.action,
+            ...(multiRoot ? { root: rootPaths.indexOf(request!.root) } : {}),
             maxBytes: request!.maxBytes,
             segments: request!.parts.slice(0, -1),
             name: request!.parts.at(-1),
@@ -632,13 +645,15 @@ async function readAnchoredBatch(
         const receiptOutput = join(directory, 'receipt')
         const request = {
             version: 1, nonce, action: 'read-batch',
-            identity: { dev: rootStatus.dev, ino: rootStatus.ino },
+            identity: roots[0]!.identity,
+            ...(multiRoot ? { roots } : {}),
             entries,
             receiptOutput,
         }
         if (helperFrameBytes(request) > MAX_HELPER_FRAME_BYTES) return { kind: 'split' }
         const helperDeadline = Math.min(Date.now() + HELPER_TIMEOUT_MS, deadline ?? Number.MAX_SAFE_INTEGER)
-        const raw = await runHelper(adapters, helperStep(node, root, '.', request, [], helperDeadline))
+        const raw = await runHelper(adapters, helperStep(node, roots[0]!.path, '.', request, [], helperDeadline, MAX_HELPER_FRAME_BYTES,
+            roots.slice(1).map(root => root.path)))
         const refusal = helperRecord(raw, ['version', 'nonce', 'action', 'kind', 'failedNonce'])
         if (refusal?.version === 1 && refusal.nonce === nonce && refusal.action === 'read-batch' && refusal.kind === 'refusal'
             && typeof refusal.failedNonce === 'string') {
@@ -662,10 +677,11 @@ async function readAnchoredBatch(
         for (const [index, expected] of entries.entries()) {
             const row = ownRecord(receipt.entries[index])
             if (!row || row.nonce !== expected.nonce || row.action !== expected.action || row.name !== expected.name
-                || row.maxBytes !== expected.maxBytes || typeof row.kind !== 'string') return undefined
+                || row.maxBytes !== expected.maxBytes || typeof row.kind !== 'string'
+                || multiRoot && row.root !== (expected as { root?: number }).root) return undefined
             if (!Array.isArray(row.segments) || row.segments.length !== expected.segments.length
                 || row.segments.some((segment, segmentIndex) => segment !== expected.segments[segmentIndex])) return undefined
-            const boundKeys = ['nonce', 'action', 'segments', 'name', 'maxBytes', 'kind']
+            const boundKeys = ['nonce', 'action', ...(multiRoot ? ['root'] : []), 'segments', 'name', 'maxBytes', 'kind']
             if (row.kind === 'missing') {
                 if (!exactKeys(row, boundKeys)) return undefined
                 results.push({ kind: 'missing' })
@@ -693,7 +709,8 @@ async function readAnchoredBatch(
             const file = directoryIdentity(identityRow?.file)
             const chain = Array.isArray(identityRow?.chain) ? identityRow.chain.map(directoryIdentity) : undefined
             const parts = resolved[index]!.parts
-            if (!readRoot || readRoot.dev !== rootStatus.dev || readRoot.ino !== rootStatus.ino || !file || !chain
+            const root = roots[rootPaths.indexOf(resolved[index]!.root)]!.identity
+            if (!readRoot || readRoot.dev !== root.dev || readRoot.ino !== root.ino || !file || !chain
                 || chain.length !== parts.length - 1 || chain.some(entry => !entry)) return undefined
             const bytes = await readPrivateOutput(expected.output, expected.maxBytes)
             if (!bytes || sha256Hex(bytes) !== row.sha256) return { kind: 'invalid', index }
@@ -718,34 +735,87 @@ export async function readAnchoredBatches(
     adapters: PublicationAdapters,
     deadline?: number,
 ): Promise<AnchoredBatchOutcome | undefined> {
+    return readAnchoredRoots(requests.map(request => ({ ...request, root })), node, adapters, deadline)
+}
+
+// Reads in request order, one helper process per bounded chunk. On a failure it returns the rows of
+// the chunks that completed, and the failed row: the one the helper named, or, when the helper's
+// answer could not be placed on a row, the first row of the chunk that failed.
+async function readAnchoredChunks(
+    requests: readonly AnchoredRootedReadRequest[],
+    node: NodeAuthority,
+    adapters: PublicationAdapters,
+    deadline?: number,
+): Promise<Readonly<{ results: readonly AnchoredBatchReadResult[]; failed?: Readonly<{ index: number; placed: boolean }> }>> {
     const results: AnchoredBatchReadResult[] = []
     let offset = 0
     while (offset < requests.length) {
-        if (deadline !== undefined && Date.now() >= deadline) return undefined
+        if (deadline !== undefined && Date.now() >= deadline) return { results, failed: { index: offset, placed: false } }
         let end = offset
         let requestedBytes = 0
         const targets = new Set<string>()
         while (end < requests.length && end - offset < MAX_AUTHENTICATED_READ_BATCH) {
             const next = requests[end]!
-            const target = confined(root, next.path)
+            const target = typeof next.root === 'string' ? confined(next.root, next.path) : undefined
             if (target && targets.has(target)) break
             if (requestedBytes + next.maxBytes > MAX_AUTHENTICATED_READ_BATCH_BYTES) break
             if (target) targets.add(target)
             requestedBytes += next.maxBytes
             end += 1
         }
-        if (end === offset) return undefined
-        let batch = await readAnchoredBatch(root, requests.slice(offset, end), node, adapters, deadline)
+        if (end === offset) return { results, failed: { index: offset, placed: false } }
+        let batch = await readAnchoredBatch(requests.slice(offset, end), node, adapters, deadline)
         while (batch?.kind === 'split') {
             end = offset + Math.ceil((end - offset) / 2)
-            batch = await readAnchoredBatch(root, requests.slice(offset, end), node, adapters, deadline)
+            batch = await readAnchoredBatch(requests.slice(offset, end), node, adapters, deadline)
         }
-        if (!batch) return undefined
-        if (batch.kind === 'invalid') return { kind: 'invalid', index: offset + batch.index }
+        if (!batch) return { results, failed: { index: offset, placed: false } }
+        if (batch.kind === 'invalid') return { results, failed: { index: offset + batch.index, placed: true } }
         results.push(...batch.results)
         offset = end
     }
-    return { kind: 'complete', results }
+    return { results }
+}
+
+/**
+ * Reads under any number of roots in as few helper processes as the batch bounds allow, in request
+ * order. The first failed read ends the batch, as in a single-root batch.
+ */
+export async function readAnchoredRoots(
+    requests: readonly AnchoredRootedReadRequest[],
+    node: NodeAuthority,
+    adapters: PublicationAdapters,
+    deadline?: number,
+): Promise<AnchoredBatchOutcome | undefined> {
+    const { results, failed } = await readAnchoredChunks(requests, node, adapters, deadline)
+    return !failed ? { kind: 'complete', results } : failed.placed ? { kind: 'invalid', index: failed.index } : undefined
+}
+
+/**
+ * Reads like readAnchoredRoots, but keeps each row: a failed row is marked invalid and never retried,
+ * the rows before it that its failed helper call dropped are read again, and the rows after it are left
+ * unread (undefined). A failure the helper's answer does not place is charged to the first row it
+ * covered, which a separate read in request order would have met first. Each caller so judges its rows
+ * in its own order and reads an unread one where it needs it.
+ */
+export async function readAnchoredRows(
+    requests: readonly AnchoredRootedReadRequest[],
+    node: NodeAuthority,
+    adapters: PublicationAdapters,
+    deadline?: number,
+): Promise<readonly (AnchoredBatchReadResult | undefined)[]> {
+    const rows: Array<AnchoredBatchReadResult | undefined> = requests.map(() => undefined)
+    let start = 0
+    let end = requests.length
+    while (start < end) {
+        const { results, failed } = await readAnchoredChunks(requests.slice(start, end), node, adapters, deadline)
+        results.forEach((read, index) => { rows[start + index] = read })
+        if (!failed) break
+        rows[start + failed.index] = { kind: 'invalid' }
+        end = start + failed.index
+        start += results.length
+    }
+    return rows
 }
 
 export async function readAnchoredConfigSource(
@@ -759,6 +829,38 @@ export async function readAnchoredConfigSource(
     return read.kind === 'complete'
         ? { bytes: read.bytes, sha256: read.sha256, identity: read.identity }
         : undefined
+}
+
+/**
+ * Targets one read observed for classification, which admission then adopts instead of reading them
+ * again. Only this module issues one, keeps its own copy of every row, and binds it to the root it
+ * read under, so a caller cannot hand admission rows it did not read here. Admission still binds every
+ * adopted row to the plan, and each currentness checkpoint reads the targets again before any write.
+ */
+export interface PublicationObservation { readonly kind: 'publication-observation' }
+
+const issuedObservations = new WeakMap<PublicationObservation, Readonly<{ root: string; rows: ReadonlyMap<string, AnchoredEntry> }>>()
+
+function copiedEntry(read: AnchoredEntry): AnchoredEntry {
+    if (read.kind === 'file') return { ...read, bytes: Buffer.from(read.bytes),
+        identity: { root: { ...read.identity.root }, chain: read.identity.chain.map(row => ({ ...row })), file: { ...read.identity.file } } }
+    return read.kind === 'symlink' ? { ...read, identity: { ...read.identity } } : { ...read }
+}
+
+/** Entry reads under one root, observed together; a complete read also yields an observation admission can adopt. */
+export async function observePublicationTargets(
+    root: string,
+    requests: readonly Readonly<{ path: string; maxBytes: number }>[],
+    node: NodeAuthority,
+    adapters: PublicationAdapters,
+): Promise<Readonly<{ reads: AnchoredBatchOutcome | undefined; observation?: PublicationObservation }>> {
+    const reads = await readAnchoredBatches(root, requests.map(request => ({ ...request, action: 'read-entry' as const })), node, adapters)
+    if (reads?.kind !== 'complete' || reads.results.length !== requests.length
+        || reads.results.some(read => read.kind === 'complete')) return { reads }
+    const observation: PublicationObservation = Object.freeze({ kind: 'publication-observation' as const })
+    issuedObservations.set(observation, { root, rows: new Map(requests.map((request, index) =>
+        [request.path, copiedEntry(reads.results[index] as AnchoredEntry)])) })
+    return { reads, observation }
 }
 
 function safePublicationSegment(value: unknown): value is string {
@@ -1361,6 +1463,8 @@ export interface PublicationPlanInput {
     readonly nextLedgerBytes: string
     readonly mutations: readonly PublicationMutation[]
     readonly surfaceActions?: readonly SurfaceChange[]
+    /** Targets already read for classification; admission reads only the rest. */
+    readonly observation?: PublicationObservation
 }
 
 export interface BootstrapPublicationPlanInput {
@@ -1397,9 +1501,19 @@ interface PublicationRecord {
     readonly staleRemoval?: GeneratedStaleRemovalApprovalRequest
 }
 
+/**
+ * Reads a caller's anchored requests in the same helper process as the plan's own target checks,
+ * the caller's first. The plan judges its rows itself; the caller receives only its own results.
+ */
+export type PublicationCurrentnessRead = (requests: readonly AnchoredRootedReadRequest[]) => Promise<AnchoredBatchOutcome | undefined>
+
 export interface PublicationRunAdapters extends PublicationAdapters {
     readonly dryRun?: boolean
-    readonly revalidate: (deadline?: number, stage?: 'preview' | 'before-stage' | 'before-publish' | 'after-publish') => Promise<boolean | PublicationRefusal>
+    readonly revalidate: (
+        deadline?: number,
+        stage?: 'preview' | 'before-stage' | 'before-publish' | 'after-publish',
+        read?: PublicationCurrentnessRead,
+    ) => Promise<boolean | PublicationRefusal>
 }
 
 export type PublicationOutcome = PublicationRefusal | Readonly<{
@@ -1559,16 +1673,75 @@ async function admitBootstrapPlan(
     return { kind: 'complete', plan }
 }
 
-async function planCurrent(record: PublicationRecord, adapters: PublicationAdapters, deadline?: number, published = false): Promise<boolean> {
+// A row read once for two readers is read at the larger bound; each reader still refuses bytes beyond
+// its own bound, as its own read would have.
+function withinBound(read: AnchoredBatchReadResult, maxBytes: number): AnchoredBatchReadResult {
+    return (read.kind === 'file' || read.kind === 'complete') && read.bytes.byteLength > maxBytes ? { kind: 'invalid' } : read
+}
+
+async function readWithPlan(
+    record: PublicationRecord,
+    adapters: PublicationAdapters,
+    requests: readonly AnchoredRootedReadRequest[],
+    deadline: number | undefined,
+    published: boolean,
+): Promise<Readonly<{ caller: AnchoredBatchOutcome | undefined; planCurrent: boolean }>> {
     const checks = published ? record.checks.filter(row => !record.mutations.some(mutation => mutation.path === row.path)) : record.checks
-    const reads = await readAnchoredBatches(record.root, checks.map(row => ({ path: row.path, action: 'read-entry', maxBytes: row.maxBytes })), record.node, adapters, deadline)
-    return reads?.kind === 'complete' && reads.results.length === checks.length && reads.results.every((read, index) => {
-        if (read.kind === 'complete') return false
-        const expected = checks[index]!
-        const state = expectedState(read)
-        return state !== undefined && sameExpected(state, expected.expected)
-            && (!expected.identity || read.kind === 'file' && sameIdentity(read.identity, expected.identity))
+    const merged = [...requests]
+    const rows = checks.map(check => {
+        const shared = requests.findIndex(request => request.root === record.root && request.path === check.path && request.action === 'read-entry')
+        if (shared < 0) return merged.push({ root: record.root, path: check.path, action: 'read-entry', maxBytes: check.maxBytes }) - 1
+        merged[shared] = { ...merged[shared]!, maxBytes: Math.max(merged[shared]!.maxBytes, check.maxBytes) }
+        return shared
     })
+    const reads = await readAnchoredRoots(merged, record.node, adapters, deadline)
+    if (reads?.kind === 'complete' && reads.results.length === merged.length) {
+        const own = requests.map((request, index) => withinBound(reads.results[index]!, request.maxBytes))
+        const refused = own.findIndex(read => read.kind === 'invalid')
+        return {
+            caller: refused >= 0 ? { kind: 'invalid', index: refused } : { kind: 'complete', results: own },
+            planCurrent: checks.every((expected, index) => {
+                const read = withinBound(reads.results[rows[index]!]!, expected.maxBytes)
+                if (read.kind === 'complete') return false
+                const state = expectedState(read)
+                return state !== undefined && sameExpected(state, expected.expected)
+                    && (!expected.identity || read.kind === 'file' && sameIdentity(read.identity, expected.identity))
+            }),
+        }
+    }
+    // A failure the read cannot place is the caller's, whose rows came first; nothing is read again.
+    if (!reads || reads.kind === 'invalid' && reads.index < requests.length) return { caller: reads, planCurrent: false }
+    // A plan row failed after every caller row was read; the batch dropped those results, so they are
+    // read again on their own and the caller still judges its own rows.
+    return { caller: requests.length === 0 ? { kind: 'complete', results: [] } : await readAnchoredRoots(requests, record.node, adapters, deadline), planCurrent: false }
+}
+
+async function planCurrent(record: PublicationRecord, adapters: PublicationAdapters, deadline?: number, published = false): Promise<boolean> {
+    return (await readWithPlan(record, adapters, [], deadline, published)).planCurrent
+}
+
+/**
+ * One currentness checkpoint: the caller revalidates its inputs, then the plan's targets must still be
+ * the ones admitted. A caller that reads through the offered `read` shares one helper process with the
+ * plan's rows; one that does not gets the plan checked on its own afterwards, as before.
+ */
+async function checkpoint(
+    record: PublicationRecord,
+    adapters: PublicationRunAdapters,
+    stage: 'preview' | 'before-stage' | 'before-publish' | 'after-publish',
+    deadline: number | undefined,
+    published = false,
+): Promise<Readonly<{ revalidated: boolean | PublicationRefusal; planCurrent: boolean }>> {
+    let plan: Promise<boolean> | undefined
+    const read: PublicationCurrentnessRead = async requests => {
+        if (plan) return readAnchoredRoots(requests, record.node, adapters, deadline)
+        const combined = readWithPlan(record, adapters, requests, deadline, published)
+        plan = combined.then(outcome => outcome.planCurrent, () => false)
+        return (await combined).caller
+    }
+    const revalidated = await adapters.revalidate(deadline, stage, read)
+    if (revalidated !== true) return { revalidated, planCurrent: false }
+    return { revalidated, planCurrent: plan ? await plan : await planCurrent(record, adapters, deadline, published) }
 }
 
 /** Admit exact classified leaves against the observed durable ledger, never raw delete authority. */
@@ -1579,9 +1752,17 @@ export async function admitPublicationPlan(input: AdmittedPublicationPlanInput, 
 }
 
 async function admitPlan(input: AdmittedPublicationPlanInput, adapters: PublicationAdapters): Promise<PublicationRefusal | Readonly<{ kind: 'complete'; plan: PublicationPlan }>> {
-    const supplied = ownRecord(input)
-    if (supplied?.mode === 'bootstrap') return admitBootstrapPlan(input as BootstrapPublicationPlanInput, adapters)
-    const captured = snapshotGeneratedJson(supplied) as unknown as PublicationPlanInput | undefined
+    const record = ownRecord(input)
+    if (record?.mode === 'bootstrap') return admitBootstrapPlan(input as BootstrapPublicationPlanInput, adapters)
+    // The observation is held by identity, never copied, so it is taken before the input is captured.
+    const { observation: offered, ...supplied } = record ?? {}
+    const observed = offered === undefined ? undefined : issuedObservations.get(offered as PublicationObservation)
+    // An observation is adopted once, by the admission it was read for.
+    if (offered !== undefined) issuedObservations.delete(offered as PublicationObservation)
+    if (offered !== undefined && !observed) {
+        return refuse('GENERATED_PUBLICATION_FAILED', 'publication observation was not issued by this transaction', 'generated-environment')
+    }
+    const captured = record && snapshotGeneratedJson(supplied) as unknown as PublicationPlanInput | undefined
     const fields = ownRecord(captured)
     if (!captured || !fields || !exactKeys(fields, ['authority', 'generation', 'sourceSha256', 'rootIdentity', 'node', 'mode', 'ledgerExpected', 'nextLedgerBytes', 'mutations',
         ...(Object.hasOwn(fields, 'surfaceActions') ? ['surfaceActions'] : [])])
@@ -1594,7 +1775,10 @@ async function admitPlan(input: AdmittedPublicationPlanInput, adapters: Publicat
         return refuse('GENERATED_PUBLICATION_FAILED', 'publication input is not a bounded exact plan', 'generated-environment')
     }
     const { authority, node } = captured
-    const ledger = await readAnchoredEntry(authority.root, OWNERSHIP_PATH, MAX_OWNERSHIP_BYTES, node, adapters)
+    if (observed && observed.root !== authority.root) {
+        return refuse('GENERATED_PUBLICATION_FAILED', 'publication observation was read under another root', 'generated-environment')
+    }
+    const ledger = observed?.rows.get(OWNERSHIP_PATH) ?? await readAnchoredEntry(authority.root, OWNERSHIP_PATH, MAX_OWNERSHIP_BYTES, node, adapters)
     const ledgerState = expectedState(ledger)
     if (!ledgerState || !captured.ledgerExpected || !sameExpected(ledgerState, captured.ledgerExpected)) {
         return refuse('GENERATED_OWNERSHIP_INVALID', 'generated ownership metadata changed after observation', OWNERSHIP_PATH)
@@ -1648,7 +1832,10 @@ async function admitPlan(input: AdmittedPublicationPlanInput, adapters: Publicat
         }
     }))
     if (maxBytes.some(limit => limit === undefined)) return refuse('GENERATED_PUBLICATION_FAILED', 'publication targets could not be classified safely', 'generated-environment')
-    const reads = await readAnchoredBatches(authority.root, paths.map((path, index) => ({ path, action: 'read-entry', maxBytes: maxBytes[index]! })), node, adapters)
+    const unobserved = paths.flatMap((path, index) => observed?.rows.has(path) ? [] : [{ path, action: 'read-entry' as const, maxBytes: maxBytes[index]! }])
+    const fresh = await readAnchoredBatches(authority.root, unobserved, node, adapters)
+    const freshResults = fresh?.kind === 'complete' && fresh.results.length === unobserved.length ? [...fresh.results] : undefined
+    const reads = freshResults && { kind: 'complete' as const, results: paths.map(path => observed?.rows.get(path) ?? freshResults.shift()!) }
     if (!reads || reads.kind !== 'complete' || reads.results.length !== paths.length) return refuse('GENERATED_PUBLICATION_FAILED', 'publication targets could not be classified safely', 'generated-environment')
     const checks: PublicationCheck[] = []
     for (const [index, path] of paths.entries()) {
@@ -1754,9 +1941,9 @@ async function runPlan(plan: PublicationPlan, adapters: PublicationRunAdapters):
     const admitted = plan as AdmittedPublicationPlan
     const { record } = admitted
     if (adapters.dryRun) {
-        const current = await adapters.revalidate(undefined, 'preview')
+        const { revalidated: current, planCurrent: targetsCurrent } = await checkpoint(record, adapters, 'preview', undefined)
         if (current !== true) return typeof current === 'object' ? current : refuse('GENERATED_SOURCE_CHANGED', 'publication preview inputs changed', 'generated-environment')
-        if (!await planCurrent(record, adapters)) return refuse('GENERATED_SOURCE_CHANGED', 'publication preview identities changed', 'generated-environment')
+        if (!targetsCurrent) return refuse('GENERATED_SOURCE_CHANGED', 'publication preview identities changed', 'generated-environment')
         return { kind: 'complete', changes: record.changes, committedPaths: [], ...(record.staleRemoval ? { staleRemoval: record.staleRemoval } : {}) }
     }
     if (!await publicationApproved(admitted, adapters)) return approvalRefusal(record)
@@ -1790,9 +1977,9 @@ async function applyPrepared(
             return refuse('GENERATED_SOURCE_CHANGED', 'generated transaction root changed or its deadline expired', 'generated-environment')
         }
         // Without writes, final canonical validation and exact admitted identities suffice.
-        const current = await adapters.revalidate(forwardCutoff, 'after-publish')
+        const { revalidated: current, planCurrent: targetsCurrent } = await checkpoint(prepared, adapters, 'after-publish', forwardCutoff)
         if (current !== true) return typeof current === 'object' ? current : refuse('GENERATED_SOURCE_CHANGED', 'generated inputs changed during unchanged publication', 'generated-environment')
-        if (Date.now() >= forwardCutoff || !await planCurrent(prepared, adapters, forwardCutoff)
+        if (Date.now() >= forwardCutoff || !targetsCurrent
             || !await transactionRootCurrent() || Date.now() >= forwardCutoff) {
             return refuse('GENERATED_SOURCE_CHANGED', 'generated inputs or target identities changed during unchanged publication', 'generated-environment')
         }
@@ -1815,9 +2002,9 @@ async function applyPrepared(
                 && current.dev === transactionRootIdentity.dev && current.ino === transactionRootIdentity.ino
         }
         if (Date.now() >= forwardCutoff) throw new RefusalError('generated helper schedule exhausted')
-        const beforeStage = await adapters.revalidate(forwardCutoff, 'before-stage')
+        const { revalidated: beforeStage, planCurrent: stageCurrent } = await checkpoint(prepared, adapters, 'before-stage', forwardCutoff)
         if (beforeStage !== true) return typeof beforeStage === 'object' ? beforeStage : refuse('GENERATED_SOURCE_CHANGED', 'generated inputs changed before staging', 'generated-environment')
-        if (!await planCurrent(prepared, adapters, forwardCutoff)) {
+        if (!stageCurrent) {
             return refuse('GENERATED_SOURCE_CHANGED', 'generated inputs or target identities changed before staging', 'generated-environment')
         }
         for (const mutation of publicationMutations) if (!confined(prepared.root, mutation.path)) {
@@ -1842,8 +2029,8 @@ async function applyPrepared(
             next += batch.rows.length
         }
         if (Date.now() >= forwardCutoff) throw new RefusalError('generated helper schedule exhausted')
-        const inputsCurrent = await adapters.revalidate(forwardCutoff, 'before-publish')
-        if (inputsCurrent !== true || !await planCurrent(prepared, adapters, forwardCutoff) || !await transactionRootCurrent()) {
+        const { revalidated: inputsCurrent, planCurrent: publishCurrent } = await checkpoint(prepared, adapters, 'before-publish', forwardCutoff)
+        if (inputsCurrent !== true || !publishCurrent || !await transactionRootCurrent()) {
             if (!await compensate(applied, node, adapters, transactionDeadline)) {
                 retainInputs = true
                 return refuse(
@@ -1857,7 +2044,8 @@ async function applyPrepared(
         if (await runPublicationStage('publish', prepared.root, transactionRootIdentity, applied,
             node, adapters, nextForwardDeadline) !== 'complete') throw new RefusalError('generated filesystem helper did not confirm publication')
         if (Date.now() >= forwardCutoff) throw new RefusalError('generated helper schedule exhausted')
-        if (await adapters.revalidate(forwardCutoff, 'after-publish') !== true || !await planCurrent(prepared, adapters, forwardCutoff, true)) {
+        const published = await checkpoint(prepared, adapters, 'after-publish', forwardCutoff, true)
+        if (published.revalidated !== true || !published.planCurrent) {
             throw new RefusalError('generated input or unchanged target changed during publication')
         }
         // A postcheck failure before any backup was retired still rolls back. Retirement can be

@@ -1,4 +1,4 @@
-import { appendFile, readFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { appendFile, lstat, readFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -109,8 +109,10 @@ describe('generated application authenticated read batching', () => {
             },
         })
         expect(changed).toBe(true)
+        // Preparation reads the declared sources in batches, so the first tampered receipt is refused there,
+        // as the source it could not authenticate.
         expect(result).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({
-            code: 'GENERATED_SOURCE_CHANGED', target: 'generated-environment',
+            code: 'MCP_DECLARATION_INVALID', target: expect.toSatisfy((target: string) => sourcePaths.has(target)),
         })] })
     })
 
@@ -185,18 +187,9 @@ describe('generated application authenticated read batching', () => {
             'references/testing-tiers.md',
         ])
         const individualSurfaceAssets: string[] = []
-        const ownershipReadOffsets: number[] = []
-        const singleEntryReads: Array<{ offset: number; path: string }> = []
         const result = await syncGeneratedEnvironment({ configPath }, {
             execute: async (step) => {
                 if (step.labels.action === 'read-batch') batches.push(JSON.parse(step.argv[3]!))
-                if (step.labels.action === 'read-entry') {
-                    const request = JSON.parse(step.argv[3]!) as { segments: string[]; name: string }
-                    if ([...request.segments, request.name].join('/') === '.cockpit/generated-environment-ownership.json') {
-                        ownershipReadOffsets.push(batches.length)
-                    }
-                    singleEntryReads.push({ offset: batches.length, path: [...request.segments, request.name].join('/') })
-                }
                 if (step.labels.action === 'read-file') {
                     const request = JSON.parse(step.argv[3]!) as { segments: string[]; name: string }
                     const path = [...request.segments, request.name].join('/')
@@ -236,24 +229,27 @@ describe('generated application authenticated read batching', () => {
             'AGENTS.md', 'CLAUDE.md', 'opencode.jsonc',
         ].sort()
         expect([...surfacePaths].sort()).toEqual(expectedSurfacePaths)
-        // The application checks the ledger before surface observation; admission reads it again.
-        const admissionBatchOffset = ownershipReadOffsets[1]
-        expect(admissionBatchOffset).toBeDefined()
-        const surfaceObservationBatches = batches.slice(0, admissionBatchOffset).filter(batch => batch.entries.every(entry => entry.maxBytes === 1)
-            && batch.entries.some(entry => entry.action === 'read-entry' && surfacePaths.has([...entry.segments, entry.name].join('/'))))
-        const observedSurfaceEntries = surfaceObservationBatches.flatMap(batch => batch.entries)
-        // A batch holds at most 64 entries; a single remainder is read on its own.
-        expect(surfaceObservationBatches.map(batch => batch.entries.length)).toEqual([64])
-        const batched = observedSurfaceEntries.map(entry => [...entry.segments, entry.name].join('/'))
-        const remainder = new Set(singleEntryReads.filter(read => read.offset <= admissionBatchOffset! && surfacePaths.has(read.path)
-            && !batched.includes(read.path)).map(read => read.path))
-        expect([...batched, ...remainder].sort())
-            .toEqual([...expectedSurfacePaths, 'opencode.json'].sort())
-        expect(observedSurfaceEntries.every(entry => entry.action === 'read-entry')).toBe(true)
-        expect(surfaceObservationBatches.flatMap(batch => batch.entries).every(entry => entry.maxBytes === 1)).toBe(true)
-        const surfaceAssetBatches = batches.filter(batch => batch.entries.length === surfaceAssets.size
-            && batch.entries.every(entry => surfaceAssets.has([...entry.segments, entry.name].join('/'))))
+        // One observation reads the ledger, then every surface at its allocation hint, absent outputs at 1:
+        // a full batch of 64 entries, and the rest in the next.
+        const ledger = '.cockpit/generated-environment-ownership.json'
+        const observationStart = batches.findIndex(batch => batch.entries[0]
+            && [...batch.entries[0].segments, batch.entries[0].name].join('/') === ledger
+            && batch.entries.slice(1).every(entry => entry.action === 'read-entry' && entry.maxBytes === 1))
+        expect(observationStart).toBeGreaterThanOrEqual(0)
+        const observation = batches[observationStart]!
+        expect(observation.entries.length).toBe(64)
+        const observedSurfaceEntries = observation.entries.slice(1).filter(entry => surfacePaths.has([...entry.segments, entry.name].join('/'))
+            || [...entry.segments, entry.name].join('/') === 'opencode.json')
+        const remainder = batches[observationStart + 1]?.entries ?? []
+        const observed = [...observedSurfaceEntries, ...remainder]
+        expect(observed.map(entry => [...entry.segments, entry.name].join('/')).sort()).toEqual([...expectedSurfacePaths, 'opencode.json'].sort())
+        expect(observed.every(entry => entry.action === 'read-entry' && entry.maxBytes === 1)).toBe(true)
+        // The shipped assets are always read together, once while preparing and once at each of the
+        // three currentness checkpoints, and never one by one.
+        const surfaceAssetBatches = batches.filter(batch => [...surfaceAssets].every(path =>
+            batch.entries.some(entry => [...entry.segments, entry.name].join('/') === path)))
         expect(surfaceAssetBatches).toHaveLength(4)
+        expect(batches.filter(batch => batch.entries.some(entry => surfaceAssets.has([...entry.segments, entry.name].join('/'))))).toHaveLength(4)
         expect(individualSurfaceAssets).toEqual([])
         for (const batch of batches) {
             expect(batch.nonce).toMatch(/^[a-f0-9]{32}$/)
@@ -296,9 +292,13 @@ describe('generated application authenticated read batching', () => {
                     const request = JSON.parse(step.argv[3]!) as {
                         entries: Array<{ action: string; segments: string[]; name: string; maxBytes: number }>
                     }
-                    const row = request.entries.find(entry => entry.action === 'read-entry'
+                    // An allocation hint is the target's size when it was observed; a bounded input read of a
+                    // surface path, such as the existing Claude guide read before rendering, is not one.
+                    const sizes = await Promise.all(request.entries.map(entry => lstat(join(root, ...entry.segments, entry.name))
+                        .then(status => status.size, () => 0)))
+                    const row = request.entries.find((entry, index) => entry.action === 'read-entry'
                         && surfacePaths.has([...entry.segments, entry.name].join('/'))
-                        && entry.maxBytes < 16_777_216)
+                        && entry.maxBytes === Math.max(1, sizes[index]!))
                     if (row) {
                         targetAttempts += 1
                         if (!changed) {

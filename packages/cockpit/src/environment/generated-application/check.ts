@@ -6,7 +6,8 @@ import type { Diagnostic } from '../../diagnostics.js'
 import { classifyGeneratedPaths, encodeOwnershipManifest, type SurfacePriorOwnedEntry } from '../../surfaces/ownership.js'
 import { SIBLING_GUIDE_MARKER } from '../../surfaces/projection.js'
 import type { SurfaceObservedEntry } from '../../surfaces/sync.js'
-import { nodeAuthority, readAnchoredFile, readAnchoredBatches, type PublicationPlan } from '../../generated-environment/transaction.js'
+import { nodeAuthority, readAnchoredFile, readAnchoredBatches, readAnchoredRoots, type AnchoredBatchOutcome, type PublicationCurrentnessRead,
+    type PublicationPlan } from '../../generated-environment/transaction.js'
 import { errorCause, RefusalError } from '../contract.js'
 import { observationEnvironment, resolveDockerExecutable } from '../executable.js'
 import { assessComposeTopology, composeProjectDirectory, observeComposeTopology } from '../compose-topology.js'
@@ -19,6 +20,7 @@ import {
     type GeneratedEnvironmentCurrentness,
     type GeneratedEnvironmentRepairAuthority,
     MAX_GENERATED_BYTES,
+    MAX_OWNERSHIP_BYTES,
     OWNERSHIP_PATH,
     type PreparedEnvironment,
     compareCodeUnits,
@@ -30,15 +32,19 @@ import {
     sha256,
     sourceIdentity,
 } from './shared.js'
-import { prepare, readOwnership } from './prepare.js'
+import { type OwnershipState, ownershipFrom, prepare, readOwnership } from './prepare.js'
 import {
     classifyOwnedState,
+    inputSourceReads,
     inputSourcesCurrent,
     observeSurfaceState,
     ownedInputOverlap,
     planObservedSurfaces,
     preparePublication,
+    surfaceObservationReads,
     surfacePlanRefusal,
+    surfaceStateFrom,
+    type SurfaceState,
 } from './publication.js'
 import { prepareSurfaces } from './surfaces.js'
 
@@ -64,7 +70,9 @@ export async function prepareGeneratedEnvironmentCurrentness(
     const ownership = 'status' in base ? undefined : await readOwnership(base, adapters)
     const publication = 'status' in base ? base : await preparePublication(input, adapters, base, ownership)
     const prepared = 'prepared' in publication ? publication.prepared : undefined
-    const outcome = 'status' in publication ? publication : await checkCanonicalGeneratedEnvironment(input, prepared, adapters)
+    // Check judges the very outputs this preparation observed; its inputs are read again at the end.
+    const outcome = 'status' in publication ? publication : await checkCanonicalGeneratedEnvironment(input, prepared, adapters,
+        { observed: { ownership: publication.ownership, surfaceState: publication.surfaceState } })
     const authority = prepared && 'plan' in publication
         ? issueRepairAuthority({ prepared, plan: publication.plan, adapters }) : undefined
     return {
@@ -93,14 +101,51 @@ function staleSiblingGuides(prepared: PreparedEnvironment, observed: readonly Su
     return [...new Set([...want.keys(), ...have.keys()])].filter(key => want.get(key) !== have.get(key)).sort(compareCodeUnits)
 }
 
+/** Ownership and surface state already observed for this exact preparation. */
+interface CanonicalObservation {
+    readonly ownership: OwnershipState
+    readonly surfaceState: SurfaceState
+}
+
+/**
+ * Observes the ledger, every surface and every input in one request list, outputs before inputs, so
+ * no verdict rests on an input read before the output it is judged against. The surfaces are the
+ * ones this preparation declares; a ledger that still owns another path, or any failed read, leaves
+ * the observation to the step-by-step reads, which name the first failure.
+ */
+async function observeCanonical(
+    prepared: PreparedEnvironment,
+    adapters: GeneratedEnvironmentCommandAdapters,
+    read: PublicationCurrentnessRead | undefined,
+): Promise<(CanonicalObservation & { readonly inputs?: AnchoredBatchOutcome }) | undefined> {
+    const surfaces = await surfaceObservationReads(prepared, [])
+    if (!surfaces) return undefined
+    const inputs = inputSourceReads(prepared)
+    const requests = [{ root: prepared.root, path: OWNERSHIP_PATH, maxBytes: MAX_OWNERSHIP_BYTES, action: 'read-entry' as const },
+        ...surfaces.requests, ...inputs]
+    const reads = read ? await read(requests) : await readAnchoredRoots(requests, prepared.node, adapters)
+    if (reads?.kind !== 'complete' || reads.results.length !== requests.length) return undefined
+    const ownership = ownershipFrom(prepared, reads.results[0]!)
+    const prior = ownership.kind === 'complete' ? ownership.manifest.entries.filter((row): row is SurfacePriorOwnedEntry => 'harnesses' in row) : []
+    if (prior.some(row => !surfaces.paths.includes(row.path))) return undefined
+    const surfaceState = surfaceStateFrom(surfaces.paths, reads.results.slice(1, 1 + surfaces.paths.length))
+    return surfaceState && { ownership, surfaceState, inputs: { kind: 'complete', results: reads.results.slice(1 + surfaces.paths.length) } }
+}
+
 export async function checkCanonicalGeneratedEnvironment(
     input: GeneratedEnvironmentCommandInput,
     seed?: PreparedEnvironment,
     adapters: GeneratedEnvironmentCommandAdapters = defaultAdapters,
+    options: Readonly<{ observed?: CanonicalObservation; read?: PublicationCurrentnessRead }> = {},
 ): Promise<GeneratedEnvironmentCommandOutcome> {
     const base = seed ?? await prepare(input, adapters)
     if ('status' in base) return base
-    const ownership = await readOwnership(base, adapters)
+    const seeded = base.surfaceManifest ? base : undefined
+    // Owned outputs are read before inputs; see observeCanonical.
+    const canonicalReads = seeded && await readCanonical(seeded, adapters)
+    const observation: (CanonicalObservation & { readonly inputs?: AnchoredBatchOutcome }) | undefined
+        = options.observed ?? (seeded && await observeCanonical(seeded, adapters, options.read))
+    const ownership = observation?.ownership ?? await readOwnership(base, adapters)
     if (ownership.kind === 'unsupported') return refuse(
         'GENERATED_OWNERSHIP_FORMAT_UNSUPPORTED', `generated ownership format ${ownership.format} is not supported`, OWNERSHIP_PATH,
     )
@@ -110,7 +155,7 @@ export async function checkCanonicalGeneratedEnvironment(
         'restore trusted ownership metadata or run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>',
     )
     const priorSurfaces = ownership.manifest.entries.filter((row): row is SurfacePriorOwnedEntry => 'harnesses' in row)
-    const prepared = seed?.surfaceManifest ? seed : await prepareSurfaces(base, priorSurfaces, adapters)
+    const prepared = seeded ?? await prepareSurfaces(base, priorSurfaces, adapters)
     if ('status' in prepared) return prepared
     if (prepared.changedOverrideOriginals[0]) return overrideChangedRefusal(prepared.changedOverrideOriginals[0])
     const ownedInput = await ownedInputOverlap(prepared, ownership.manifest.entries)
@@ -122,7 +167,7 @@ export async function checkCanonicalGeneratedEnvironment(
         'GENERATED_OWNERSHIP_INVALID', 'generated ownership metadata overlaps an authenticated input', ownedInput.path,
         'restore trusted ownership metadata or run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>',
     )
-    const surfaceState = await observeSurfaceState(prepared, priorSurfaces, adapters)
+    const surfaceState = observation?.surfaceState ?? await observeSurfaceState(prepared, priorSurfaces, adapters)
     if (!surfaceState) return refuse('SURFACE_STATE_CONFLICT', 'surface state could not be observed safely', 'surfaces')
     const classified = await classifyOwnedState(prepared, ownership.manifest, surfaceState.raw)
     if (classified.kind !== 'complete') return refuse(classified.diagnostic.code, classified.diagnostic.message, classified.diagnostic.target)
@@ -136,15 +181,13 @@ export async function checkCanonicalGeneratedEnvironment(
         'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>, which removes it')
     const required = generatedPathFacts(prepared, 'required-after-sync')
     if (required.kind !== 'complete') return refuse(required.diagnostic.code, required.diagnostic.message, required.diagnostic.target)
-    const canonicalReads = await readAnchoredBatches(prepared.root, prepared.generated.map(file => ({
-        path: file.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const,
-    })), prepared.node, adapters)
+    const reads = canonicalReads ?? await readCanonical(prepared, adapters)
     // An indexed refusal omits the prefix receipts. Reobserve only that prefix to retain
     // first-failure ordering; the failed row remains fatal even if a later read could succeed.
     for (const [index, file] of prepared.generated.entries()) {
         try {
-            const read = canonicalReads?.kind === 'complete' ? canonicalReads.results[index]
-                : canonicalReads?.kind === 'invalid' && index < canonicalReads.index
+            const read = reads?.kind === 'complete' ? reads.results[index]
+                : reads?.kind === 'invalid' && index < reads.index
                     ? await readAnchoredFile(prepared.root, file.path, MAX_GENERATED_BYTES, prepared.node, adapters)
                     : undefined
             if (!read || read.kind !== 'complete') throw new RefusalError('generated artifact unavailable')
@@ -175,12 +218,19 @@ export async function checkCanonicalGeneratedEnvironment(
         'GENERATED_OWNERSHIP_DRIFT', 'generated ownership metadata differs from the current canonical manifest', OWNERSHIP_PATH,
         'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>',
     )
+    const observedInputs = observation?.inputs
     const source = await observeConfigSource(prepared.configPath)
     if (source.state !== 'available' || source.sha256 !== prepared.sourceSha256
-        || !await inputSourcesCurrent(prepared, adapters)) {
+        || !await inputSourcesCurrent(prepared, adapters, undefined, observedInputs ? async () => observedInputs : options.read)) {
         return refuse('GENERATED_SOURCE_CHANGED', 'a generated input changed during generated environment checking', 'generated-environment')
     }
     return complete('check', prepared)
+}
+
+function readCanonical(prepared: PreparedEnvironment, adapters: GeneratedEnvironmentCommandAdapters) {
+    return readAnchoredBatches(prepared.root, prepared.generated.map(file => ({
+        path: file.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const,
+    })), prepared.node, adapters)
 }
 
 // A cockpit running its own Compose files owns that topology, so check reads it as Compose resolves

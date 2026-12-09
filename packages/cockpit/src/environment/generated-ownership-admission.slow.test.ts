@@ -22,6 +22,33 @@ function digest(bytes: string): string {
     return createHash('sha256').update(bytes).digest('hex')
 }
 
+const LEDGER = 'generated-environment-ownership.json'
+
+interface LedgerRequest {
+    readonly action?: string
+    readonly name?: string
+    readonly nonce?: string
+    readonly receiptOutput?: string
+    readonly entries?: readonly { readonly action: string; readonly name: string; readonly nonce: string }[]
+}
+
+// The ledger's entry read, on its own or as one row of a batch.
+function ledgerEntryRead(request: LedgerRequest): { readonly nonce?: string } | undefined {
+    if (request.action === 'read-entry' && request.name === LEDGER) return {}
+    if (request.action !== 'read-batch') return undefined
+    const row = request.entries?.find(entry => entry.action === 'read-entry' && entry.name === LEDGER)
+    return row && { nonce: row.nonce }
+}
+
+// What that read observed: the single read's answer, or the batch receipt's row for the ledger.
+async function ledgerObservation(request: LedgerRequest, stdout: Buffer): Promise<Record<string, unknown> | undefined> {
+    const read = ledgerEntryRead(request)
+    if (!read) return undefined
+    if (read.nonce === undefined) return JSON.parse(stdout.toString('utf8'))
+    const receipt = JSON.parse(await readFile(request.receiptOutput!, 'utf8')) as { entries: Array<Record<string, unknown>> }
+    return receipt.entries.find(entry => entry.nonce === read.nonce)
+}
+
 async function plainConsumer(name: string): Promise<{ root: string; configPath: string }> {
     const root = await realpath(await mkdtemp(join(tmpdir(), `cockpit-ownership-${name}-`)))
     roots.push(root)
@@ -68,12 +95,10 @@ describe('generated ownership admission', () => {
         const result = await syncGeneratedEnvironment({ configPath, dryRun }, {
             execute: async step => {
                 const action = step.labels.action
-                const request = (action ? JSON.parse(step.argv[3]!) : {}) as {
-                    name?: string
+                const request = (action ? JSON.parse(step.argv[3]!) : {}) as LedgerRequest & {
                     groups?: Array<{ entries: Array<{ name: string; expected: unknown }> }>
                 }
-                if (step.cwd === root && action === 'read-entry'
-                    && request.name === 'generated-environment-ownership.json') admissionReads += 1
+                if (step.cwd === root && ledgerEntryRead(request)) admissionReads += 1
                 if (action === 'prepare-batch') {
                     prepared += 1
                     const ledger = request.groups?.flatMap(group => group.entries).find(entry => entry.name === 'generated-environment-ownership.json')
@@ -130,16 +155,15 @@ describe('generated ownership admission', () => {
         const result = await syncGeneratedEnvironment({ configPath }, {
             execute: async step => {
                 const action = step.labels.action
-                const request = (action ? JSON.parse(step.argv[3]!) : {}) as { name?: string }
+                const request = (action ? JSON.parse(step.argv[3]!) : {}) as LedgerRequest
                 if (action === 'prepare-batch') prepared += 1
                 if (action === 'publish-batch') publications += 1
                 if (action === 'rollback') rollbacks += 1
                 const outcome = await executeProbe(step)
-                if (step.cwd === root && action === 'read-entry'
-                    && request.name === 'generated-environment-ownership.json') {
+                if (step.cwd === root && ledgerEntryRead(request)) {
                     admissionReads += 1
                     expect(outcome.kind).toBe('complete')
-                    const observation = JSON.parse(outcome.stdout.toString('utf8'))
+                    const observation = await ledgerObservation(request, outcome.stdout)
                     if (admissionReads === 1) {
                         expect(observation).toMatchObject({ action: 'read-entry', kind: 'missing' })
                         expect(generation).not.toHaveBeenCalled()

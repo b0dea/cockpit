@@ -19,13 +19,14 @@ import { observeSiblingGuides } from '../../surfaces/projection.js'
 import type { SurfaceInputEvidence } from '../../surfaces/render.js'
 import { planSurfaceChanges, type SurfaceChange, type SurfaceObservedEntry, type SurfaceChangePlanResult } from '../../surfaces/sync.js'
 import {
-    readAnchoredFile,
-    readAnchoredEntry,
-    readAnchoredBatches,
+    readAnchoredRoots,
     expectedState,
     admitPublicationPlan,
+    observePublicationTargets,
     type AnchoredEntry,
     type AnchoredBatchReadResult,
+    type AnchoredBatchOutcome,
+    type AnchoredRootedReadRequest,
     type PublicationMutation,
     type PublicationPlan,
 } from '../../generated-environment/transaction.js'
@@ -55,12 +56,32 @@ import {
 } from './shared.js'
 import { type OwnershipState, expectedOutputExists, prepare, readOwnership, renamedStackRefusal, safePath, syncCommandInput } from './prepare.js'
 import { type UnfinishedInit, authenticatedBootstrapPriorSurfaces, unfinishedInitSurfaces } from './bootstrap-skill.js'
-import { prepareSurfaces } from './surfaces.js'
+import { prepareSurfaces, type SurfacePreflight } from './surfaces.js'
 
+/** The anchored reads that show a prepared environment's inputs are still the ones it was rendered from. */
+export function inputSourceReads(prepared: PreparedEnvironment): readonly AnchoredRootedReadRequest[] {
+    const handler = prepared.guardHandler
+    return [
+        ...handler ? [{ root: dirname(handler.module), path: basename(handler.module), maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const }] : [],
+        ...prepared.sourceEvidence.filter((row): row is Extract<SurfaceInputEvidence, { kind: 'mcp' }> => row.kind === 'mcp')
+            .map(row => ({ root: row.root, path: row.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const })),
+        { root: prepared.root, path: prepared.configSource.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const },
+        ...prepared.adoptedSources.map(source => ({ root: prepared.root, path: source.path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const })),
+        ...prepared.composeSources.map(source => ({ root: prepared.root, path: source.path, maxBytes: COMPOSE_SOURCE_BYTES, action: 'read-file' as const })),
+        ...prepared.surfaceAssets.map(asset => ({ root: SURFACE_ROOT, path: asset.path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const })),
+    ]
+}
+
+/**
+ * Whether every input is still the one the environment was prepared from. Its anchored reads, across
+ * the checkout, its siblings and cockpit's own package, go through `read` in one request list, so a
+ * currentness checkpoint can share their helper process with the plan's own rows.
+ */
 export async function inputSourcesCurrent(
     prepared: PreparedEnvironment,
     adapters: GeneratedEnvironmentCommandAdapters,
     deadline?: number,
+    read?: (requests: readonly AnchoredRootedReadRequest[]) => Promise<AnchoredBatchOutcome | undefined>,
 ): Promise<boolean> {
     try {
         if (deadline !== undefined && Date.now() >= deadline) return false
@@ -70,10 +91,7 @@ export async function inputSourcesCurrent(
             const handler = prepared.guardHandler
             const root = await lstat(prepared.root)
             const config = await lstat(prepared.configPath)
-            const module = await readAnchoredFile(dirname(handler.module), basename(handler.module), MAX_GENERATED_BYTES, prepared.node, adapters)
-            if (String(root.ino) !== handler.rootInode
-                || config.isSymbolicLink() || String(config.ino) !== handler.configInode
-                || module.kind !== 'complete' || module.sha256 !== handler.moduleSha256) return false
+            if (String(root.ino) !== handler.rootInode || config.isSymbolicLink() || String(config.ino) !== handler.configInode) return false
         }
         const target = await safePath(prepared.root, prepared.configSource.path, false)
         if (!target) return false
@@ -104,57 +122,30 @@ export async function inputSourcesCurrent(
                         || JSON.stringify(row.importTargets ?? []) !== JSON.stringify(expected.importTargets ?? [])
                 })) return false
         }
-        const mcpByRoot = new Map<string, Array<Extract<SurfaceInputEvidence, { kind: 'mcp' }>>>()
-        for (const evidence of prepared.sourceEvidence) if (evidence.kind === 'mcp') {
-            const group = mcpByRoot.get(evidence.root) ?? []
-            group.push(evidence)
-            mcpByRoot.set(evidence.root, group)
-        }
-        for (const [root, evidence] of mcpByRoot) {
-            const reads = await readAnchoredBatches(root, evidence.map(row => ({
-                path: row.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const,
-            })), prepared.node, adapters, deadline)
-            if (!reads || reads.kind !== 'complete' || reads.results.length !== evidence.length || reads.results.some((read, index) => read.kind !== 'complete'
-                || read.sha256 !== evidence[index]!.sha256 || sourceIdentity(read.identity) !== evidence[index]!.identity)) return false
-            if (deadline !== undefined && Date.now() >= deadline) return false
-        }
-        const reads = await readAnchoredBatches(prepared.root, [
-            { path: prepared.configSource.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const },
-            ...prepared.adoptedSources.map(source => ({ path: source.path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const })),
-            ...prepared.composeSources.map(source => ({ path: source.path, maxBytes: COMPOSE_SOURCE_BYTES, action: 'read-file' as const })),
-        ], prepared.node, adapters, deadline)
-        const adoptedOffset = 1
-        const composeOffset = adoptedOffset + prepared.adoptedSources.length
+        const requests = inputSourceReads(prepared)
+        const reads = read ? await read(requests) : await readAnchoredRoots(requests, prepared.node, adapters, deadline)
         if ((deadline !== undefined && Date.now() >= deadline) || !reads || reads.kind !== 'complete'
-            || reads.results.length !== composeOffset + prepared.composeSources.length) return false
-        const source = reads.results[0]!
+            || reads.results.length !== requests.length) return false
+        const results = [...reads.results]
+        const take = (count: number) => results.splice(0, count)
+        const sameSource = (read: AnchoredBatchReadResult | undefined, sha256: string, identity: string) =>
+            read?.kind === 'complete' && read.sha256 === sha256 && sourceIdentity(read.identity) === identity
+        if (prepared.guardHandler) {
+            const [module] = take(1)
+            if (module?.kind !== 'complete' || module.sha256 !== prepared.guardHandler.moduleSha256) return false
+        }
+        const mcp = prepared.sourceEvidence.filter((row): row is Extract<SurfaceInputEvidence, { kind: 'mcp' }> => row.kind === 'mcp')
+        if (!take(mcp.length).every((read, index) => sameSource(read, mcp[index]!.sha256, mcp[index]!.identity))) return false
+        const [source] = take(1)
         const expected = prepared.configSourceIdentity
-        const localCurrent = source.kind === 'complete' && source.sha256 === prepared.configSource.sha256
-            && source.identity.root.dev === expected.root.dev && source.identity.root.ino === expected.root.ino
-            && source.identity.file.dev === expected.file.dev && source.identity.file.ino === expected.file.ino
-            && source.identity.chain.length === expected.chain.length
-            && source.identity.chain.every((entry, index) => entry.dev === expected.chain[index]?.dev && entry.ino === expected.chain[index]?.ino)
-            && prepared.adoptedSources.every((adopted, index) => {
-                const read = reads.results[adoptedOffset + index]!
-                return read.kind === 'complete' && read.sha256 === adopted.sha256
-                    && sourceIdentity(read.identity) === sourceIdentity(adopted.identity)
-            })
-            && prepared.composeSources.every((compose, index) => {
-                const read = reads.results[composeOffset + index]!
-                return read.kind === 'complete' && read.sha256 === compose.sha256
-                    && sourceIdentity(read.identity) === sourceIdentity(compose.identity)
-            })
-        if (!localCurrent) return false
-        const assetReads = prepared.surfaceAssets.length === 0
-            ? { kind: 'complete' as const, results: [] }
-            : await readAnchoredBatches(SURFACE_ROOT, prepared.surfaceAssets.map(asset => ({
-            path: asset.path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const,
-        })), prepared.node, adapters, deadline)
-        if (!assetReads || assetReads.kind !== 'complete' || assetReads.results.length !== prepared.surfaceAssets.length || assetReads.results.some((read, index) => read.kind !== 'complete'
-            || read.sha256 !== prepared.surfaceAssets[index]!.sha256
-            || sourceIdentity(read.identity) !== sourceIdentity(prepared.surfaceAssets[index]!.identity))) return false
-        if (deadline !== undefined && Date.now() >= deadline) return false
-        return true
+        if (source?.kind !== 'complete' || source.sha256 !== prepared.configSource.sha256
+            || sourceIdentity(source.identity) !== sourceIdentity(expected)) return false
+        if (!take(prepared.adoptedSources.length).every((read, index) =>
+            sameSource(read, prepared.adoptedSources[index]!.sha256, sourceIdentity(prepared.adoptedSources[index]!.identity)))) return false
+        if (!take(prepared.composeSources.length).every((read, index) =>
+            sameSource(read, prepared.composeSources[index]!.sha256, sourceIdentity(prepared.composeSources[index]!.identity)))) return false
+        return take(prepared.surfaceAssets.length).every((read, index) =>
+            sameSource(read, prepared.surfaceAssets[index]!.sha256, sourceIdentity(prepared.surfaceAssets[index]!.identity)))
     } catch { /* a failed re-observation means the inputs changed; the caller refuses. */ return false }
 }
 
@@ -292,25 +283,30 @@ async function surfaceObservationMaxBytes(root: string, path: string): Promise<n
     }
 }
 
-export async function observeSurfaceState(
+export type SurfaceState = Readonly<{ observed: readonly SurfaceObservedEntry[]; raw: ReadonlyMap<string, AnchoredEntry>; opaque: ReadonlySet<string> }>
+
+/** The entry reads that observe every surface path this environment declares or its prior ledger owned, in path order. */
+export async function surfaceObservationReads(
     prepared: PreparedEnvironment,
-    prior: readonly SurfacePriorOwnedEntry[],
-    adapters: GeneratedEnvironmentCommandAdapters,
-): Promise<{ observed: readonly SurfaceObservedEntry[]; raw: ReadonlyMap<string, AnchoredEntry>; opaque: ReadonlySet<string> } | undefined> {
+    prior: readonly Readonly<{ path: string }>[],
+): Promise<Readonly<{ paths: readonly string[]; requests: readonly AnchoredRootedReadRequest[] }> | undefined> {
     const paths = new Set([...prepared.surfaces.map(row => row.path), ...prior.map(row => row.path)])
     if (prepared.surfaces.some(row => row.path === 'opencode.jsonc')) paths.add('opencode.json')
-    const raw = new Map<string, AnchoredEntry>()
-    const observed: SurfaceObservedEntry[] = []
-    const opaque = new Set<string>()
     const orderedPaths = [...paths].sort(compareCodeUnits)
     const maxBytes = await Promise.all(orderedPaths.map(path => surfaceObservationMaxBytes(prepared.root, path)))
     if (maxBytes.some(limit => limit === undefined)) return undefined
-    const entries = await readAnchoredBatches(prepared.root, orderedPaths.map((path, index) => ({
-        path, maxBytes: maxBytes[index]!, action: 'read-entry' as const,
-    })), prepared.node, adapters)
-    if (!entries || entries.kind !== 'complete' || entries.results.length !== orderedPaths.length) return undefined
-    for (const [index, path] of orderedPaths.entries()) {
-        const entry = entries.results[index]!
+    return { paths: orderedPaths, requests: orderedPaths.map((path, index) => ({
+        root: prepared.root, path, maxBytes: maxBytes[index]!, action: 'read-entry' as const,
+    })) }
+}
+
+export function surfaceStateFrom(paths: readonly string[], results: readonly AnchoredBatchReadResult[]): SurfaceState | undefined {
+    if (results.length !== paths.length) return undefined
+    const raw = new Map<string, AnchoredEntry>()
+    const observed: SurfaceObservedEntry[] = []
+    const opaque = new Set<string>()
+    for (const [index, path] of paths.entries()) {
+        const entry = results[index]!
         if (entry.kind === 'invalid') return undefined
         if (entry.kind === 'complete') return undefined
         raw.set(path, entry)
@@ -327,6 +323,18 @@ export async function observeSurfaceState(
         else observed.push({ path, kind: 'other', identity: 'other' })
     }
     return { observed, raw, opaque }
+}
+
+export async function observeSurfaceState(
+    prepared: PreparedEnvironment,
+    prior: readonly SurfacePriorOwnedEntry[],
+    adapters: GeneratedEnvironmentCommandAdapters,
+): Promise<SurfaceState | undefined> {
+    const reads = await surfaceObservationReads(prepared, prior)
+    if (!reads) return undefined
+    const entries = await readAnchoredRoots(reads.requests, prepared.node, adapters)
+    if (!entries || entries.kind !== 'complete') return undefined
+    return surfaceStateFrom(reads.paths, entries.results)
 }
 
 export async function classifyOwnedState(
@@ -356,7 +364,7 @@ export async function classifyOwnedState(
 export function planObservedSurfaces(
     prepared: PreparedEnvironment,
     priorOwned: readonly SurfacePriorOwnedEntry[],
-    state: NonNullable<Awaited<ReturnType<typeof observeSurfaceState>>>,
+    state: SurfaceState,
 ): SurfaceChangePlanResult {
     const plan = planSurfaceChanges({ configuredHarnesses: [...new Set([...prepared.configuredHarnesses, ...priorOwned.flatMap(row => row.harnesses)])].sort(),
         desired: prepared.surfaces.filter(row => !state.opaque.has(row.path)),
@@ -419,20 +427,24 @@ function surfaceMutations(
     return result
 }
 
+/** Every whole-file environment output this environment declares or its prior ledger owned, in path order. */
+function environmentTargets(prepared: PreparedEnvironment, manifest: OwnershipManifest | undefined): readonly string[] {
+    const surfacePaths = new Set(prepared.surfaces.map(row => row.path))
+    const prior = (manifest?.entries ?? []).filter(row => !('harnesses' in row) && !surfacePaths.has(row.path)).map(row => row.path)
+    return [...new Set([...prior, ...prepared.owned.map(row => row.path)])].sort(compareCodeUnits)
+}
+
 async function environmentMutations(
     prepared: PreparedEnvironment,
     manifest: OwnershipManifest | undefined,
-    adapters: GeneratedEnvironmentCommandAdapters,
+    paths: readonly string[],
+    entries: AnchoredBatchOutcome | undefined,
 ): Promise<Readonly<{ kind: 'complete'; mutations: readonly PublicationMutation[] }> | Readonly<{ kind: 'invalid'; path: string }>> {
     const prior = manifest?.entries ?? []
     const surfacePaths = new Set(prepared.surfaces.map(row => row.path))
     const priorEnvironment = new Map(prior.filter((row): row is EnvironmentOwnershipEntry => !('harnesses' in row) && !surfacePaths.has(row.path)).map(row => [row.path, row]))
     const desired = new Map(prepared.owned.map(row => [row.path, row]))
-    const paths = [...new Set([...priorEnvironment.keys(), ...desired.keys()])].sort(compareCodeUnits)
     const mutations: PublicationMutation[] = []
-    const entries = await readAnchoredBatches(prepared.root, paths.map(path => ({
-        path, maxBytes: MAX_GENERATED_BYTES, action: 'read-entry' as const,
-    })), prepared.node, adapters)
     if (!entries) return { kind: 'invalid', path: paths[0] ?? 'generated-environment' }
     if (entries.kind === 'invalid') return { kind: 'invalid', path: paths[entries.index] ?? paths[0] ?? 'generated-environment' }
     if (entries.results.length !== paths.length) return { kind: 'invalid', path: paths[0] ?? 'generated-environment' }
@@ -465,9 +477,9 @@ export async function preparePublication(
     seed?: PreparedEnvironment,
     knownOwnership?: OwnershipState,
 ): Promise<RefusalOutcome | Readonly<{
-    prepared: PreparedEnvironment; ownership: OwnershipState; plan: PublicationPlan
+    prepared: PreparedEnvironment; ownership: OwnershipState; surfaceState: SurfaceState; plan: PublicationPlan
 }> | Readonly<{
-    prepared: PreparedEnvironment; ownership: OwnershipState; refusal: RefusalOutcome
+    prepared: PreparedEnvironment; ownership: OwnershipState; surfaceState: SurfaceState; refusal: RefusalOutcome
 }>> {
     const request = syncCommandInput(input)
     if (!request) return refuse('GENERATED_INPUT_INVALID', 'generated environment command input is invalid', 'generated-environment')
@@ -502,16 +514,19 @@ export async function preparePublication(
         'GENERATED_OWNERSHIP_MISSING', 'generated outputs exist without durable ownership metadata', OWNERSHIP_PATH,
         'restore the last trusted ownership metadata before syncing',
     )
-    const current = await readAnchoredEntry(base.root, OWNERSHIP_PATH, MAX_OWNERSHIP_BYTES, base.node, adapters)
-    if (ownership.kind === 'missing' ? current.kind !== 'missing'
-        : current.kind !== 'file' || current.sha256 !== ownership.sha256
-            || sourceIdentity(current.identity) !== sourceIdentity(ownership.identity)) return refuse(
-        'GENERATED_OWNERSHIP_INVALID', 'generated ownership metadata changed after observation', OWNERSHIP_PATH,
-    )
+    // The ledger must still be the one observed before anything is rendered from it.
+    const ledgerUnchanged: SurfacePreflight = {
+        read: { root: base.root, path: OWNERSHIP_PATH, maxBytes: MAX_OWNERSHIP_BYTES, action: 'read-entry' },
+        refusal: current => (ownership.kind === 'missing' ? current.kind !== 'missing'
+            : current.kind !== 'file' || current.sha256 !== ownership.sha256
+                || sourceIdentity(current.identity) !== sourceIdentity(ownership.identity)) ? refuse(
+            'GENERATED_OWNERSHIP_INVALID', 'generated ownership metadata changed after observation', OWNERSHIP_PATH,
+        ) : undefined,
+    }
     const priorEntries = ownership.kind === 'complete' ? ownership.manifest.entries : []
     const priorSurfaces = [...priorEntries.filter((row): row is SurfacePriorOwnedEntry => 'harnesses' in row), ...(adoptedBootstrap ?? [])]
         .sort((left, right) => compareCodeUnits(left.path, right.path))
-    const prepared = await prepareSurfaces(base, priorSurfaces, adapters, request.approveDeclaredMcp === true, request.bindWorktree === true)
+    const prepared = await prepareSurfaces(base, priorSurfaces, adapters, request.approveDeclaredMcp === true, request.bindWorktree === true, ledgerUnchanged)
     if ('status' in prepared) return prepared
     const ownedInput = await ownedInputOverlap(prepared, priorEntries)
     if (ownedInput.kind === 'invalid') return refuse(
@@ -522,15 +537,37 @@ export async function preparePublication(
         'GENERATED_OWNERSHIP_INVALID', 'generated ownership metadata overlaps an authenticated input', ownedInput.path,
         'restore the last trusted ownership metadata before syncing',
     )
-    const surfaceState = await observeSurfaceState(prepared, priorSurfaces, adapters)
+    // One read observes the ledger, every surface and every environment output, for this
+    // classification and for admission, which adopts these rows instead of reading them again.
+    const manifest = ownership.kind === 'complete' ? ownership.manifest : undefined
+    const surfaceReads = await surfaceObservationReads(prepared, priorSurfaces)
+    if (!surfaceReads) return refuse('SURFACE_STATE_CONFLICT', 'surface state could not be observed safely', 'surfaces')
+    const environmentPaths = environmentTargets(prepared, manifest)
+    const observed = await observePublicationTargets(prepared.root, [
+        { path: OWNERSHIP_PATH, maxBytes: MAX_OWNERSHIP_BYTES },
+        ...surfaceReads.requests.map(({ path, maxBytes }) => ({ path, maxBytes })),
+        ...environmentPaths.map(path => ({ path, maxBytes: MAX_GENERATED_BYTES })),
+    ], prepared.node, adapters)
+    const surfaceEnd = 1 + surfaceReads.paths.length
+    const failed = observed.reads?.kind === 'invalid' ? observed.reads.index : undefined
+    // The ledger read cleanly twice before this; one that no longer reads is one that changed.
+    if (failed === 0) return refuse('GENERATED_OWNERSHIP_INVALID', 'generated ownership metadata changed after observation', OWNERSHIP_PATH)
+    // A surface whose read failed, for growing past its hint or anything else, is refused, never read again.
+    if (!observed.reads || failed !== undefined && failed < surfaceEnd) return refuse('SURFACE_STATE_CONFLICT', 'surface state could not be observed safely', 'surfaces')
+    // An environment output that failed dropped the surface rows read before it, so those alone are
+    // read again: the surfaces are judged first, and the failed output is refused without a retry.
+    const surfaceState = failed === undefined && observed.reads.kind === 'complete'
+        ? surfaceStateFrom(surfaceReads.paths, observed.reads.results.slice(1, surfaceEnd))
+        : await observeSurfaceState(prepared, priorSurfaces, adapters)
     if (!surfaceState) return refuse('SURFACE_STATE_CONFLICT', 'surface state could not be observed safely', 'surfaces')
-    const classified = await classifyOwnedState(prepared, ownership.kind === 'complete' ? ownership.manifest : undefined, surfaceState.raw)
+    const classified = await classifyOwnedState(prepared, manifest, surfaceState.raw)
     if (classified.kind !== 'complete') return refuse(classified.diagnostic.code, classified.diagnostic.message, classified.diagnostic.target)
     const unknown = classified.paths.find(row => row.state === 'unknown')
     if (unknown) return refuse('SURFACE_STATE_CONFLICT', 'owned surface identity or confinement is unknown', unknown.fact.path)
     const effectivePriorSurfaces = priorSurfaces
-    const environment = await environmentMutations(prepared, ownership.kind === 'complete' ? ownership.manifest : undefined, adapters)
-    if (environment.kind === 'invalid') return { prepared, ownership, refusal: refuse(
+    const environment = await environmentMutations(prepared, manifest, environmentPaths, observed.reads.kind === 'complete'
+        ? { kind: 'complete', results: observed.reads.results.slice(surfaceEnd) } : { kind: 'invalid', index: observed.reads.index - surfaceEnd })
+    if (environment.kind === 'invalid') return { prepared, ownership, surfaceState, refusal: refuse(
         'GENERATED_STALE_ARTIFACT_DRIFT', 'a generated whole-file path is unmanaged, changed, or unsafe', environment.path,
     ) }
     const plan = planObservedSurfaces(prepared, effectivePriorSurfaces, surfaceState)
@@ -551,7 +588,8 @@ export async function preparePublication(
         nextLedgerBytes: encodeOwnershipManifest(prepared).bytes,
         mutations: all,
         surfaceActions: plan.actions,
+        ...(observed.observation ? { observation: observed.observation } : {}),
     }, adapters)
-    if (publication.kind === 'refusal') return { prepared, ownership, refusal: publication }
-    return { prepared, ownership, plan: publication.plan }
+    if (publication.kind === 'refusal') return { prepared, ownership, surfaceState, refusal: publication }
+    return { prepared, ownership, surfaceState, plan: publication.plan }
 }

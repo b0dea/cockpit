@@ -39,7 +39,8 @@ import { mainCheckoutGuardIdentity, worktreeBindArgv } from '../../guards/linked
 import { formatShellCommand, installedSyncLine, oneCommandLine } from '../../fix-catalogue.js'
 import { fileFingerprint, verifiedDigest } from '../../environment-exec/verified-digest.js'
 import { SHIPPED_SETUP_SKILL, extendInspectedSkillStandingCosts, inspectRenderedSkillSet } from '../../surfaces/skill-contract.js'
-import { readAnchoredFile, readAnchoredEntry, readAnchoredBatches } from '../../generated-environment/transaction.js'
+import { readAnchoredFile, readAnchoredEntry, readAnchoredBatches, readAnchoredRows, type AnchoredBatchReadResult,
+    type AnchoredRootedReadRequest } from '../../generated-environment/transaction.js'
 import { ENVIRONMENT_CODES, errorCause, hasErrorCode, snapshotGeneratedJson, RefusalError } from '../contract.js'
 import { mounted, SIBLING_DEFAULT_GUIDES } from '../../schema.js'
 import { checkoutId, cockpitId, stackId } from '../identity.js'
@@ -95,6 +96,14 @@ import {
 // init syncs and then checks, and each renders the same estate to compare against.
 const estates = keptRenders<SurfaceEstateGenerationOutcome>()
 
+const SURFACE_ASSET_PATHS = [EVALUATOR_ASSET, ...SKILL_ASSETS, ...REFERENCE_ASSETS, ...RESTRICTION_ASSETS, ...WORK_ASSETS]
+
+/** A read the caller needs judged before anything is rendered, carried with the surface inputs' own reads. */
+export interface SurfacePreflight {
+    readonly read: AnchoredRootedReadRequest
+    readonly refusal: (read: AnchoredBatchReadResult) => RefusalOutcome | undefined
+}
+
 export async function prepareSurfaces(
     prepared: PreparedEnvironment,
     priorOwned: readonly SurfacePriorOwnedEntry[],
@@ -103,8 +112,31 @@ export async function prepareSurfaces(
     // A worktree's bind runs its main checkout's cockpit, whose identity it checks itself, so a cockpit installed in
     // the worktree is not the one it must run from.
     bindWorktree = false,
+    preflight?: SurfacePreflight,
 ): Promise<PreparedEnvironment | RefusalOutcome> {
     const config = prepared.registry.config
+    // The caller's preflight, the declared MCP sources, the shipped assets and the existing Claude guide
+    // depend on nothing rendered here, so one request list reads them all before rendering starts. A
+    // row left unread by a failure is read where it is used; a failed row is refused there, not retried.
+    const mcpSources = prepared.registry.mcpSources.flatMap(source => {
+        const root = prepared.siblingRoots.siblings.get(source.slug)?.root
+        return root ? [{ source, read: { root, path: source.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const } }] : []
+    })
+    // Only Claude Code renders the Claude guide, so only then is the existing one worth reading early.
+    const claudeRead = listedSurfaceTargets(config.surfaces.tools).includes('claudecode')
+        ? [{ root: prepared.root, path: 'CLAUDE.md', maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-entry' as const }] : []
+    const early = await readAnchoredRows([...preflight ? [preflight.read] : [], ...mcpSources.map(row => row.read),
+        ...SURFACE_ASSET_PATHS.map(path => ({ root: SURFACE_ROOT, path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const })),
+        ...claudeRead], prepared.node, adapters)
+    const earlyRows = [...early]
+    const preflightRow = preflight ? earlyRows.shift() : undefined
+    const mcpRows = new Map(mcpSources.map(row => [row.source, earlyRows.shift()]))
+    const earlyAssets = earlyRows.splice(0, SURFACE_ASSET_PATHS.length)
+    const [claudeRow] = earlyRows
+    if (preflight) {
+        const refused = preflight.refusal(preflightRow ?? (await readAnchoredRows([preflight.read], prepared.node, adapters))[0] ?? { kind: 'invalid' })
+        if (refused) return refused
+    }
     // Only the listed tools are rendered and drift-checked; an unlisted tool's files become stale.
     const tools = listedSurfaceTargets(config.surfaces.tools)
     const guardedTools = GUARD_SURFACE_TARGETS.filter(target => tools.includes(target))
@@ -173,7 +205,7 @@ export async function prepareSurfaces(
     for (const source of prepared.registry.mcpSources) {
         const root = siblingRoots.get(source.slug)
         if (!root) continue
-        const read = await readAnchoredFile(root, source.path, MAX_GENERATED_BYTES, prepared.node, adapters)
+        const read = mcpRows.get(source) ?? await readAnchoredFile(root, source.path, MAX_GENERATED_BYTES, prepared.node, adapters)
         if (read.kind !== 'complete') return refuse('MCP_DECLARATION_INVALID', 'an MCP declaration source is unavailable', source.path)
         let bytes: string
         try { bytes = new TextDecoder('utf-8', { fatal: true }).decode(read.bytes) } catch {
@@ -221,10 +253,12 @@ export async function prepareSurfaces(
         if (!('command' in server)) return refuse('MCP_DECLARATION_INVALID', `[mcp.starts_stack] ${name} names a remote server, which runs no command that could start the stack; delete that entry from cockpit.toml`, name)
     }
 
-    const assetPaths = [EVALUATOR_ASSET, ...SKILL_ASSETS, ...REFERENCE_ASSETS, ...RESTRICTION_ASSETS, ...WORK_ASSETS]
-    const assetReads = await readAnchoredBatches(SURFACE_ROOT, assetPaths.map(path => ({
-        path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const,
-    })), prepared.node, adapters)
+    const assetPaths = SURFACE_ASSET_PATHS
+    const assetReads = earlyAssets.some(row => row?.kind === 'invalid') ? undefined
+        : earlyAssets.every(row => row !== undefined) ? { kind: 'complete' as const, results: earlyAssets as AnchoredBatchReadResult[] }
+            : await readAnchoredBatches(SURFACE_ROOT, assetPaths.map(path => ({
+                path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const,
+            })), prepared.node, adapters)
     if (!assetReads || assetReads.kind !== 'complete' || assetReads.results.length !== assetPaths.length) {
         return refuse('SURFACE_INPUT_INVALID', 'a shipped surface asset could not be authenticated', 'surfaces')
     }
@@ -524,7 +558,8 @@ export async function prepareSurfaces(
     if ('status' in adopted) return adopted
     let adoptedEntries = adopted.entries
     if (adopted.entries.some(entry => entry.path === 'CLAUDE.md')) {
-        const existingClaude = await readAnchoredEntry(prepared.root, 'CLAUDE.md', MAX_SURFACE_FILE_BYTES, prepared.node, adapters)
+        const existingClaude = claudeRow && claudeRow.kind !== 'complete' ? claudeRow
+            : await readAnchoredEntry(prepared.root, 'CLAUDE.md', MAX_SURFACE_FILE_BYTES, prepared.node, adapters)
         if (existingClaude.kind === 'invalid') return refuse('SURFACE_STATE_CONFLICT', 'the existing Claude guide could not be observed safely', 'CLAUDE.md')
         if (existingClaude.kind === 'file') {
             let bytes: string
