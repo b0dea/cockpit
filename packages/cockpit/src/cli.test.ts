@@ -124,8 +124,7 @@ describe('invocation publication', () => {
 })
 
 describe('agent admission', () => {
-    const authority = { grants: ['browser-preapproval', 'seeded-reset'] as const, profiles: ['jobs'],
-        roots: ['/workspace/product', '/workspace/app'], cwd: '/workspace/product' }
+    const authority = { grants: ['browser-preapproval', 'seeded-reset'] as const, profiles: ['jobs'] }
 
     it('keeps the guard-only command out of the public table', () => {
         expect(internalCommands).toMatchObject([{ name: 'guard-evaluate', visibility: 'internal' }])
@@ -138,7 +137,8 @@ describe('agent admission', () => {
     it('holds exactly the commands that change what agents may do or wait for a person', () => {
         for (const args of [['check'], ['up', '--profile', 'jobs'], ['session', '--profile=jobs', '--', 'npm', 'test'], ['logs', '--service', 'undeclared'],
             ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', '--dry-run', 'add', 'opencode'],
-            ['use', 'app', '/workspace/app/.worktrees/feature'], ['use', 'app', 'app/feature'], ['use', 'app', '--clear'], ['exec', '--service', 'api', '--', 'psql'],
+            // use refuses a directory that is not a checkout of the sibling, so a worktree anywhere is the agent's.
+            ['use', 'app', '/workspace/app/.worktrees/feature'], ['use', 'app', 'app/feature'], ['use', 'app', '--clear'], ['use', 'app', '/private/tmp/app-feature'], ['use', 'app', '../app/feature'], ['exec', '--service', 'api', '--', 'psql'],
             ['init', '.', '--target', 'codexcli'], ['work', 'signoff', '--work-order', 'WO-1'], ['work'], ['unknown'], ['sync'], ['upgrade', '1.2.3'], ['reset', '--apply'],
             ['browser', 'drive'], ['setup', '--write-instruction-files']]) {
             expect(agentMayRun(args, authority), args.join(' ')).toBe(true)
@@ -151,9 +151,7 @@ describe('agent admission', () => {
             ['up', '--profile', 'ops'], ['session', '--profile', 'jobs', '--profile', 'ops', '--', 'npm', 'test'],
             // The CLI runs a wrapper's positionals before `--` too, which the evaluator would not judge.
             ['session', 'cockpit', 'tool', 'remove', 'codexcli', '--', '--config', 'cockpit.toml'], ['session', 'rm', '--', '-rf', '/elsewhere'],
-            ['exec', '--service', 'api', 'sh', '--', '-c', 'id'], ['session', 'npm', 'test'],
-            // A checkout outside every allowed root would widen what agents can reach, so a person names it.
-            ['use', 'app', '/elsewhere/app'], ['use', 'app', '../app/feature'], ['use', 'app', '../../elsewhere'], ['use', 'app', '/workspace/app/../../elsewhere']]) {
+            ['exec', '--service', 'api', 'sh', '--', '-c', 'id'], ['session', 'npm', 'test']]) {
             expect(agentMayRun(args, authority), args.join(' ')).toBe(false)
         }
         // Browser commands run unprompted only where cockpit.toml preapproves them, and an applied reset only

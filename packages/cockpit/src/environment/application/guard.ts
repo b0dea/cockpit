@@ -967,7 +967,7 @@ export async function runGuardEvaluationApplication(
         const unproven = widening ? parsed.invocations.find(invocation => cockpitShaped(invocation, packages)
             && [invocation.executable ?? '', ...invocation.argv].some(word => /(?:^|:)(?:sync|upgrade)$/.test(word))) : undefined
         if (unproven) return refused({ decision: 'deny', reason: `Refusing to run cockpit ${[unproven.executable ?? '', ...unproven.argv].find(word => /(?:^|:)upgrade$/.test(word)) ? 'upgrade' : 'sync'} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
-        const authority = { grants: ordinaryGrants(config), profiles: agentProfiles(config), roots: prepared.result.policy.allowedRoots }
+        const authority = { grants: ordinaryGrants(config), profiles: agentProfiles(config) }
         // A cockpit command acts on the configuration it loads, so an agent's runs only on this guard's own,
         // resolved as the CLI resolves it, links included. Another has no guard of this one's to judge an
         // edit against, and sync would publish guards and settings from a file the agent wrote.
@@ -981,7 +981,7 @@ export async function runGuardEvaluationApplication(
         }
         const foreign = launched.map(foreignConfiguration).find(target => target !== undefined)
         // A session inside a session would run a command the evaluator never sees.
-        const cockpitInvocations: GuardInvocationProfile[] = launched.filter(entry => agentMayRun(entry.argv.slice(entry.prefix), { ...authority, cwd: entry.cwd })
+        const cockpitInvocations: GuardInvocationProfile[] = launched.filter(entry => agentMayRun(entry.argv.slice(entry.prefix), authority)
             && foreignConfiguration(entry) === undefined && !(entry.nested && innerCommand(entry.argv.slice(entry.prefix))))
             .map(({ executable, cwd, argv }) => ({ executable, cwd, argv }))
         if (cockpitInvocations.length + prepared.result.policy.projectCommands.length > GUARD_INPUT_LIMITS.invocations) return unavailable('Guard candidates exceed the invocation bound.')

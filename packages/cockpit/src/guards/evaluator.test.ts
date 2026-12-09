@@ -617,7 +617,7 @@ describe('resolved guard evaluation', () => {
         expect(targets('git checkout evil --')).toEqual([{ revision: 'evil', from: 'worktree' }])
         expect(targets('git stash apply 1')).toEqual([{ revision: 'stash@{1}', from: 'stash@{1}^1' }, { revision: 'stash@{1}^3', from: ':empty', optional: true }])
         // A revision Git does not resolve asks, whatever the verb.
-        for (const command of ['git checkout -b feat nowhere', 'git merge nowhere', 'git switch nowhere', 'git worktree add pkg/wt nowhere']) {
+        for (const command of ['git checkout -b feat nowhere', 'git merge nowhere', 'git switch nowhere']) {
             expect(decide(command, { unresolved: true }), command).toBe('ask')
         }
         // A pull fetches what it merges: in a tree holding guard controls it asks, elsewhere it is judged as the ref last fetched.
@@ -627,12 +627,10 @@ describe('resolved guard evaluation', () => {
         // Forms the guard does not model ask: standard input, revision walks, unknown options and subcommands.
         for (const command of ['git bisect start', 'git bisect good HEAD~3', 'git bisect reset main', 'git cherry-pick --stdin', 'git revert --stdin', 'git cherry-pick --all',
             'git cherry-pick --branches=evil', 'git cherry-pick ^main evil', 'git stash branch b', 'git merge --frobnicate topic', 'git checkout --recurse-submodules main', 'git checkout -b',
-            'git worktree add --no-checkout pkg/wt', 'git worktree add --orphan x pkg/wt', 'git submodule update --init', 'git submodule init', 'git submodule absorbgitdirs',
+            'git submodule update --init', 'git submodule init', 'git submodule absorbgitdirs',
             'git update-index --index-info', 'git update-index --stdin', 'git update-index --frobnicate src/a.ts', 'git read-tree evil',
             // An option's separate value that starts with `-` is that value, not options: Git reads pathspecs from the file `-qb`.
-            'git checkout --pathspec-from-file -qb evil', 'git merge -m -qm evil', 'git restore -s evil --pathspec-from-file -S',
-            // A worktree directory named `@{-1}` checks out the branch before this one.
-            "git worktree add 'pkg/@{-1}'"]) {
+            'git checkout --pathspec-from-file -qb evil', 'git merge -m -qm evil', 'git restore -s evil --pathspec-from-file -S']) {
             expect(decide(command), command).toBe('ask')
         }
         // `-S` signs with a key only when one is attached, so the word after it is the revision.
@@ -1974,15 +1972,12 @@ git status -s | rg -v "^\?\?"`
             ['git checkout -f --no-guess feat', [{ revision: 'feat', ...disk, fallback: 'index' }]], ['git switch -f --no-guess feat', [{ revision: 'feat', ...disk }]],
             ['git merge --abort', [{ revision: 'HEAD', ...disk }]],
             ['git stash apply', [{ revision: 'stash@{0}', from: 'stash@{0}^1' }, { revision: 'stash@{0}^3', from: ':empty', optional: true }]],
-            ['git worktree add -b x pkg/wt', [{ revision: 'HEAD', ...disk }]], ['git worktree add -d pkg/wt', [{ revision: 'HEAD', ...disk }]],
-            ['git worktree add pkg/wt', [{ revision: 'refs/heads/wt', ...disk, fallback: 'head', remote: 'config' }]], ['git worktree add pkg/old HEAD~1', [{ revision: 'HEAD~1', ...disk }]],
-            ['git worktree add --guess-remote pkg/wt', [{ revision: 'refs/heads/wt', ...disk, fallback: 'head', remote: true }]],
-            ['git worktree add --no-guess-remote pkg/wt', [{ revision: 'refs/heads/wt', ...disk, fallback: 'head' }]],
+            ['git worktree add -b x pkg/wt', []],
             ['git merge --quit', []], ['git rebase --quit', []],
         ] as const) expect(targets(command), command).toEqual(expected)
         expect(run('git checkout -f', { changed: ['.claude/settings.local.json'] }).decision).toBe('deny')
-        // A new worktree holding a control that differs from this checkout's asks; HEAD moved off the files on disk asks.
-        expect(run('git worktree add -b x pkg/wt', { changed: ['api/.claude/settings.json'] }).decision).toBe('ask')
+        // A new worktree is its own checkout, so controls that differ from this checkout's run; HEAD moved off the files on disk asks.
+        expect(run('git worktree add -b x pkg/wt', { changed: ['api/.claude/settings.json'] }).decision).toBe('allow')
         expect(run('git merge main', { unsettled: ['.claude/settings.json'] }).decision).toBe('ask')
         // A sequence's own state records what it continues, skips or aborts to, which the guard does not read.
         for (const command of ['git rebase --continue', 'git rebase --abort', 'git rebase --skip', 'git cherry-pick --abort', 'git cherry-pick --continue', 'git revert --skip']) {
@@ -2079,8 +2074,8 @@ git status -s | rg -v "^\?\?"`
         // A name a shell or the command search path loads stays refused; so is resetting a protected branch, beside the checkout or inside it.
         expect(run('git worktree add ../project-bin', { ...open(), externalSearchDirectories: ['/workspace/project-bin/bin'] }, fresh)).toMatchObject({ decision: 'deny' })
         for (const command of ['git worktree add -B main ../project-copy origin/main', 'git worktree add -B release/stable pkg/wt']) expect(run(command, open(), fresh), command).toMatchObject({ decision: 'deny' })
-        // The new worktree still asks when it holds an agent setting that differs from this checkout's.
-        expect(run('git worktree add ../project-copy -b topic', open(), beside(['/workspace/project-copy'], {}, { treeChanges: ['.claude/settings.json'] })).decision).toBe('ask')
+        // A new worktree whose agent settings differ from this checkout's is its own checkout, and is deferred like any other.
+        expect(verdict(run('git worktree add ../project-copy -b topic', open(), beside(['/workspace/project-copy'], {}, { treeChanges: ['.claude/settings.json'] })))).toBe('deferred')
         // Git records the new worktree under .git itself; an agent writing there, or a worktree placed there, stays refused.
         for (const command of ['git worktree add .git/worktrees/x', 'echo x > .git/worktrees/copy/gitdir']) expect(run(command, open(), fresh), command).toMatchObject({ decision: 'deny' })
     })

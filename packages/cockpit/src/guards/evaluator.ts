@@ -732,21 +732,6 @@ export function gitTreeTargets(git: GitInvocation, stashed = false): GitContentW
         return index({ revision: source ?? (staged ? 'HEAD' : ':index'), ...named(gitOperands(git.args, ['-s', '--source', '--conflict', '--pathspec-from-file'])) })
     }
     if (git.verb === 'checkout-index') return index({ revision: ':index', ...git.args.includes('--stdin') ? {} : named(gitOperands(git.args, ['--stage', '--prefix'])) })
-    if (git.verb === 'worktree' && subcommand === 'add') {
-        const rest = git.args.slice(git.args.indexOf('add') + 1)
-        if (rest.some(arg => ['--no-checkout', '--orphan'].includes(arg))) return unmodelled('makes a worktree without checking out a revision, which a later command fills unseen')
-        // A new worktree checks out its revision; without one, a new branch at HEAD or the branch named like its
-        // directory, else HEAD. It is compared with this checkout's files, since a session there loads it.
-        const [path, revision] = gitOperands(rest, ['-b', '-B', '--reason'])
-        if (path === undefined) return undefined
-        if (revision !== undefined) return onDisk(revision)
-        if (rest.some(arg => ['-b', '-B', '-d', '--detach'].includes(arg))) return onDisk('HEAD')
-        // Git expands `@{-1}` in the directory's name to the branch checked out before this one.
-        if (/@\{|^[-@]/.test(posix.basename(path))) return unmodelled('names its branch by a directory name Git reads as another branch')
-        // Only a local branch of that name, never a tag or a hash; else, guessing, the one remote branch of it.
-        const guess = rest.includes('--guess-remote') ? { remote: true as const } : rest.includes('--no-guess-remote') ? {} : { remote: 'config' as const }
-        return onDisk(`refs/heads/${posix.basename(path)}`, { fallback: 'head', ...guess })
-    }
     if (git.verb === 'reset' && git.args.some(arg => /^--(?:hard|merge|keep)$/.test(arg))) {
         const end = git.args.indexOf('--')
         const revision = (end < 0 ? git.args : git.args.slice(0, end)).find(arg => !arg.startsWith('-')) ?? 'HEAD'
@@ -4049,10 +4034,8 @@ function judgeGuard(input: unknown, policy: unknown, inspect: PathInspection): G
             if (git.verb === 'stash') for (const path of new Set(answers.flatMap(answer => answer?.listed ?? []))) {
                 if (!agentInstructionFile(fold(path))) inspectPath({ path: posix.relative(git.cwd, path) || '.', cwd: git.cwd, operation: 'write' })
             }
-            // A new worktree is a checkout a session there loads, not this one's files: a control in it that differs asks.
             if (unsettled.length) holdBoundary(invocation, ask(`${named(invocation)} applies another revision's changes to HEAD, and HEAD differs from the files on disk at ${shownGuardWord(posix.relative(git.cwd, unsettled[0]!) || unsettled[0]!)}, a guard control or agent setting, so what it writes there cannot be judged. Restore the checkout first, or a person runs it.`))
-            if (changed.length && git.verb === 'worktree') holdBoundary(invocation, ask(`${named(invocation)} checks out ${shownGuardWord(posix.relative(git.cwd, changed[0]!) || changed[0]!)} different from this checkout's copy, an agent tool's settings, hooks or guard script a session started in the new worktree would load. A person runs it.`))
-            else if (changed.length) {
+            if (changed.length) {
                 // After a squash merge the local protected branch is behind its remote, so switching to it writes the old controls back.
                 const stale = ['checkout', 'switch'].includes(git.verb) ? positional.find(arg => protectedName(arg)) : undefined
                 hold(deny(`Refusing ${named(invocation)}: it would write ${shownGuardWord(posix.relative(git.cwd, changed[0]!) || changed[0]!)} into the working tree from the index or another revision, and that path is a guard control, an agent tool's settings, hooks or guard script at any depth, a secrets directory, an environment file, an .npmrc or a declared instance. `
