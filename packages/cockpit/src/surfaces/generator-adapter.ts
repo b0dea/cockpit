@@ -173,7 +173,7 @@ const EMPTY_WARNINGS = Object.freeze([]) as readonly SurfaceGenerationWarning[]
 // This digest binds the checked-in, self-contained generator asset. The build-time package
 // tree is deliberately absent from the runtime authority boundary. npm run bundle:rulesync
 // writes it with the bundle.
-const PINNED_GENERATOR_BUNDLE_SHA256 = '91fb2129ec5b9634a5310f3a59e5670ead1179718e3c97246442f35dced1146e'
+const PINNED_GENERATOR_BUNDLE_SHA256 = '0805cba925e90cdef1eeae2afbcf6e5ecfe753882475f32e5a8c17c53ef8d79b'
 // The worker programs enforce these bounds; they receive them in each request so the limits keep
 // one owner here.
 const WORKER_OUTPUT_LIMITS = Object.freeze({
