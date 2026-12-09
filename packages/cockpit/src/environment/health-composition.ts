@@ -323,6 +323,11 @@ async function unreadStack(
     }
 }
 
+function once<T>(start: () => Promise<T>): () => Promise<T> {
+    let started: Promise<T> | undefined
+    return () => started ??= start()
+}
+
 function producers(input: {
     readonly checkout: ConsumedSetupCheckoutObservation
     readonly config: Awaited<ReturnType<typeof loadCockpitConfig>> & { readonly kind: 'complete' }
@@ -371,15 +376,17 @@ function producers(input: {
     // What stood in the way when the generated publication could not be checked: check's own errors.
     // Their codes belong to check's owners (GENERATED_*, COMPOSE_*), which the environment registry does not list.
     let checkRefusal: readonly EnvironmentDiagnostic[] = []
-    const checkedApplication = (async () => {
+    // Started by the first producer that needs it: a command that returns before any producer runs
+    // otherwise left a check reading the checkout after its result was out.
+    const checkedApplication = once(async () => {
         const session = await runtimeSession
         if (runningStack && !session) return undefined
         const checked = await checkGeneratedEnvironment({ configPath: input.config.result.source.path },
             { execute, observationEnv: input.env })
         if (checked.kind !== 'complete') checkRefusal = checked.diagnostics.filter(({ severity }) => severity === 'error') as readonly EnvironmentDiagnostic[]
         return checked.kind === 'complete' ? generatedApplicationProjection(checked.result.application) : undefined
-    })()
-    const machineFloor = !runningStack && input.config.result.config.environment.machine ? (async () => {
+    })
+    const machineFloor = !runningStack && input.config.result.config.environment.machine ? once(async () => {
             const adapters = createLifecycleCommandAdapters({
                 configPath: input.config.result.source.path,
                 env: input.env,
@@ -390,7 +397,7 @@ function producers(input: {
             if (loaded.kind !== 'complete' || loaded.result.stackId !== input.stack) return undefined
             return adapters.withMachineFloorReadiness(loaded.result, async (value) => value,
                 (diagnostics) => { input.notice(diagnostics); return undefined })
-        })() : undefined
+        }) : undefined
     const inspectCurrentServices = async () => {
         const session = await stableSession()
         const completed = session?.lifecycle.value.completedServices
@@ -409,7 +416,7 @@ function producers(input: {
     const currentServices = runningStack ? inspectCurrentServices() : undefined
     const observations: HealthObservationProducers = {
         surfaces: async () => {
-            const application = await checkedApplication
+            const application = await checkedApplication()
             const observations = application && observeGeneratedApplicationSurfaces(application)
             if (!observations && checkRefusal.length > 0) throw new ObservationProducerRefusal('surface health needs a checked generated publication, and check refused it', checkRefusal)
             if (!observations) throw new RefusalError('surface health needs a current checked generated publication; run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>')
@@ -420,8 +427,8 @@ function producers(input: {
         })],
         git: async () => {
             // Git status may refresh its index while checked publication authenticates checkout authority.
-            await machineFloor
-            await checkedApplication
+            await machineFloor?.()
+            await checkedApplication()
             const step = createGitObservationStep({
                 executable: input.git,
                 checkoutRoot: input.checkout.currentCheckoutPath,
@@ -454,7 +461,7 @@ function producers(input: {
         host: async () => {
             if (input.config.result.config.environment.machine) {
                 if (machineFloor) {
-                    const current = await machineFloor
+                    const current = await machineFloor()
                     // A stopped stack's unusable runtime is already a notice that names why.
                     if (!current && input.stopped) return []
                     if (!current) throw new RefusalError('configured host capacity needs authenticated machine-floor execution evidence')

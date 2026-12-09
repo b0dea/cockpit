@@ -94,4 +94,25 @@ describe('generated check authenticated read batching', () => {
             code, target: 'compose.cockpit.yml',
         })] })
     })
+
+    // Preparation confirms the ledger before rendering, then observes it again beside every surface and
+    // output. Check must judge the ledger that observation saw, not the one it read first.
+    it('judges the ledger the observation read, not the one read before rendering', async () => {
+        const { root, configPath } = await composeConsumer()
+        const ledger = '.cockpit/generated-environment-ownership.json'
+        let changed = false
+        hooks.before = async step => {
+            if (changed || step.labels.action !== 'read-batch') return
+            const rows = reads(step)
+            if (target(rows[0]!) !== ledger || rows.some(row => row.action !== 'read-entry')) return
+            changed = true
+            await writeFile(join(root, ledger), '{}\n')
+        }
+
+        const checked = await checkGeneratedEnvironment({ configPath })
+        expect(changed).toBe(true)
+        expect(checked).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({
+            code: 'GENERATED_OWNERSHIP_INVALID', target: ledger,
+        })] })
+    })
 })

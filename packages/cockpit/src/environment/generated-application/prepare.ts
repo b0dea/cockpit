@@ -6,7 +6,8 @@ import { consumeWorkEnvironmentConfigProjection, loadCockpitConfig, projectWorkE
 import { deriveRegistry } from '../../registry-derivation.js'
 import { SURFACE_TARGETS } from '../../surfaces/contract.js'
 import { parseOwnershipManifest, type OwnershipManifest } from '../../surfaces/ownership.js'
-import { nodeAuthority, readAnchoredFile, readAnchoredConfigSource, type FileIdentity } from '../../generated-environment/transaction.js'
+import { nodeAuthority, readAnchoredFile, readAnchoredConfigSource, readAnchoredRows, type AnchoredBatchReadResult,
+    type FileIdentity } from '../../generated-environment/transaction.js'
 import { ENVIRONMENT_CODES, hasErrorCode } from '../contract.js'
 import { publicationCockpitId, stackId } from '../identity.js'
 import { composePublishedPorts, variableName } from '../compose-topology.js'
@@ -18,6 +19,7 @@ import { exactKeys } from '../../exact-keys.js'
 import { refusalOutcome as refuse } from '../../refusal.js'
 import {
     COMPOSE_SOURCE_BYTES,
+    MAX_GENERATED_BYTES,
     type GeneratedEnvironmentCommandAdapters,
     type GeneratedEnvironmentCommandInput,
     type GeneratedEnvironmentSyncInput,
@@ -32,6 +34,7 @@ import {
     confined,
     ownRecord,
     sha256,
+    unplacedReadRefusal,
 } from './shared.js'
 
 export function commandInput(input: unknown): GeneratedEnvironmentCommandInput | undefined {
@@ -112,9 +115,13 @@ export async function readOwnership(
     prepared: PreparedEnvironment,
     adapters: GeneratedEnvironmentCommandAdapters,
 ): Promise<OwnershipState> {
-    const read = await readAnchoredFile(prepared.root, OWNERSHIP_PATH, MAX_OWNERSHIP_BYTES, prepared.node, adapters)
+    return ownershipFrom(prepared, await readAnchoredFile(prepared.root, OWNERSHIP_PATH, MAX_OWNERSHIP_BYTES, prepared.node, adapters))
+}
+
+/** The ownership a ledger read shows; an entry read that finds a link or any other non-file is invalid, as a file read of it is. */
+export function ownershipFrom(prepared: PreparedEnvironment, read: AnchoredBatchReadResult): OwnershipState {
     if (read.kind === 'missing') return { kind: 'missing' }
-    if (read.kind !== 'complete') return { kind: 'invalid' }
+    if (read.kind !== 'complete' && read.kind !== 'file') return { kind: 'invalid' }
     try {
         const bytes = new TextDecoder('utf-8', { fatal: true }).decode(read.bytes)
         const parsed = parseOwnershipManifest(bytes, { root: prepared.root, cockpitId: prepared.cockpitId, configPath: prepared.configPath })
@@ -230,9 +237,17 @@ export async function prepare(input: unknown, adapters: GeneratedEnvironmentComm
     let composeOwnership: OwnedBytes | undefined
     const composeSources: PreparedEnvironment['composeSources'][number][] = []
     const sources: { reference: string; source: string }[] = []
+    const sourcePath = relative(root, loaded.result.source.path)
+    // The Compose files and the configuration file are read in one request list; each row is still
+    // judged where it was read before, and a row a failure left unread is read there.
+    const early = config.environment.compose_files.length === 0 ? [] : await readAnchoredRows([
+        ...config.environment.compose_files.map(path => ({ root, path, maxBytes: COMPOSE_SOURCE_BYTES, action: 'read-file' as const })),
+        { root, path: sourcePath, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const },
+    ], node, adapters)
+    if (!early) return unplacedReadRefusal()
     if (config.environment.compose_files.length > 0) {
-        for (const reference of config.environment.compose_files) {
-            const read = await readAnchoredFile(root, reference, COMPOSE_SOURCE_BYTES, node, adapters)
+        for (const [index, reference] of config.environment.compose_files.entries()) {
+            const read = early[index] ?? await readAnchoredFile(root, reference, COMPOSE_SOURCE_BYTES, node, adapters)
             if (read.kind !== 'complete') return refuse('GENERATED_PATH_UNSAFE',
                 'a declared Compose file is missing, unreadable, or crosses a symbolic-link boundary', reference)
             sources.push({ reference, source: read.bytes.toString('utf8') })
@@ -252,14 +267,15 @@ export async function prepare(input: unknown, adapters: GeneratedEnvironmentComm
         'publish the endpoint port from exactly one service in environment.compose_files as "127.0.0.1:${VAR}:<container port>" with VAR under [ports.bases] set to the endpoint port, or remove browser.endpoint to drive a local browser, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>')
     const generated = composeOwnership ? [composeOwnership] : []
     // The anchored read of the configuration file pins the publication root's identity for the whole sync.
-    const sourcePath = relative(root, loaded.result.source.path)
     const sourceTarget = await safePath(root, sourcePath, false)
     if (!sourceTarget) return refuse(
         'GENERATED_CONFIG_SOURCE_UNAVAILABLE',
         'the cockpit configuration file is missing or crosses a symbolic-link boundary',
         sourcePath,
     )
-    const source = await readAnchoredConfigSource(root, sourcePath, node, adapters)
+    const earlySource = early[config.environment.compose_files.length]
+    const source = earlySource === undefined ? await readAnchoredConfigSource(root, sourcePath, node, adapters)
+        : earlySource.kind === 'complete' ? earlySource : undefined
     if (!source) {
         return refuse('GENERATED_CONFIG_SOURCE_UNAVAILABLE', 'the cockpit configuration file is unreadable', sourcePath)
     }

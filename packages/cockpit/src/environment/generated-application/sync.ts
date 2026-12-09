@@ -359,14 +359,14 @@ export async function applyGeneratedEnvironmentRepair(
     const outcome = await runPublicationPlan(record.plan, {
         ...adapters,
         dryRun: settings.dryRun === true,
-        revalidate: async (deadline, stage) => {
+        revalidate: async (deadline, stage, read) => {
             const source = await adapters.observeSource(prepared.configPath)
             if (source.state !== 'available' || source.sha256 !== prepared.sourceSha256) return refuse('GENERATED_SOURCE_CHANGED', 'the configuration changed before generated files could be published', 'generated-environment')
             if (stage === 'after-publish') {
-                const checked = await checkCanonicalGeneratedEnvironment({ configPath: prepared.configPath }, prepared, adapters)
+                const checked = await checkCanonicalGeneratedEnvironment({ configPath: prepared.configPath }, prepared, adapters, { read })
                 return checked.kind === 'complete' ? true : checked
             }
-            if (!await inputSourcesCurrent(prepared, adapters, deadline)) return refuse('GENERATED_SOURCE_CHANGED', 'a generated input changed before publication', stage === 'before-stage' ? prepared.configSource.path : 'generated-environment')
+            if (!await inputSourcesCurrent(prepared, adapters, deadline, read)) return refuse('GENERATED_SOURCE_CHANGED', 'a generated input changed before publication', stage === 'before-stage' ? prepared.configSource.path : 'generated-environment')
             return true
         },
     })

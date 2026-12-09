@@ -18,6 +18,13 @@ import { transactState } from './state.js'
 import { observeProcessStart, processHost } from './claims.js'
 import { createLifecycleCommandAdapters } from './lifecycle-composition.js'
 import { createHealthCommandAdapters } from './health-composition.js'
+import { checkGeneratedEnvironment } from './generated-application/check.js'
+
+// A pass-through spy: health starts the generated check through this module and nothing else.
+vi.mock(import('./generated-application/check.js'), async (original) => {
+    const module = await original()
+    return { ...module, checkGeneratedEnvironment: vi.fn(module.checkGeneratedEnvironment) }
+})
 import { observeGeneratedApplicationSurfaces } from './generated-application/surface-observation.js'
 import { syncGeneratedEnvironment, syncTeamGeneratedEnvironment } from './generated-application/sync.js'
 import { createHealthCompositionFixture } from '../../test-support/health-composition-fixture.js'
@@ -1028,6 +1035,26 @@ describe('production health adapter composition', { timeout: 180_000 }, () => {
 
         expect(doctor.diagnostics).toContainEqual(expect.objectContaining({ code: 'LIFECYCLE_EVIDENCE_INVALID',
             message: expect.stringContaining('sibling api: cannot resolve declared local remote "plain-file/api.git" (ENOTDIR)') }))
+    })
+
+    // Doctor started the generated check before any producer asked for it, and answered without it when
+    // none did; the check went on reading the checkout after the answer, and threw once the checkout was gone.
+    it('starts the generated check only when a health row reads it', async () => {
+        const candidate = await fixture()
+        await writeFile(join(dirname(candidate.configPath), 'siblings', 'plain-file'), 'not a directory')
+        await writeFile(candidate.configPath, (await readFile(candidate.configPath, 'utf8'))
+            .replace('dir = "api"\n', 'dir = "api"\nremote = "plain-file/api.git"\n').replace('acquire = "none"', 'acquire = "manual"'))
+        const adapters = createHealthCommandAdapters({
+            configPath: candidate.configPath,
+            env: { PATH: process.env.PATH, HOME: candidate.home },
+            timeoutMs: 5_000,
+        }, executeProbe)
+        vi.mocked(checkGeneratedEnvironment).mockClear()
+
+        const doctor = await runDoctor({ configPath: candidate.configPath }, adapters)
+
+        expect(doctor.result.checks).not.toContainEqual(expect.objectContaining({ owner: 'surface-observation' }))
+        expect(checkGeneratedEnvironment).not.toHaveBeenCalled()
     })
 
     it('rejects hostile public input without invoking its accessor', async () => {

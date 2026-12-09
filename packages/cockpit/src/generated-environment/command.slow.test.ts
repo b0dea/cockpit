@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { observeConfigSource } from '../config/load.js'
 import { executeProbe } from '../environment-exec/execute.js'
+import type { ExecutionStep } from '../environment/contract.js'
 import { bootstrapHolderId, checkoutId } from '../environment/identity.js'
 import { selectBootstrapStateRoot, transactState, type BootstrapStateRecord } from '../environment/state.js'
 import { type GeneratedEnvironmentCommandAdapters } from '../environment/generated-application/shared.js'
@@ -162,6 +163,33 @@ it('records a changed producer identity as the actual installed producer', async
     expect(canonicalReads).toEqual([{ action: 'read-file', entries: outputPaths.map(path => ({ path, maxBytes: 16_777_216, action: 'read-file' })), afterPublication: true }])
 }, 120_000)
 
+
+// Every anchored read and publication step starts a Node process, the main cost of a sync. Reads that
+// share a moment share a process, so these counts stay small; a rise means some read went back to
+// running on its own.
+it('starts a bounded number of filesystem helpers for each sync and check', async () => {
+    const { configPath, services } = await composeConsumer('helper-count')
+    await stubComposeTopology(services)
+    let helpers = 0
+    const execute = async (step: ExecutionStep) => {
+        if (step.id.startsWith('generated-filesystem-')) helpers += 1
+        return executeProbe(step)
+    }
+    const counted = async (run: () => Promise<{ kind: string }>) => {
+        helpers = 0
+        expect(await run()).toMatchObject({ kind: 'complete' })
+        return helpers
+    }
+    const first = await counted(() => syncGeneratedEnvironment({ configPath }, { execute }))
+    const unchanged = await counted(() => syncGeneratedEnvironment({ configPath }, { execute }))
+    await guardAnotherHost(configPath)
+    const changed = await counted(() => syncGeneratedEnvironment({ configPath }, { execute }))
+    const check = await counted(async () => (await prepareGeneratedEnvironmentCurrentness({ configPath }, { execute })).outcome)
+    expect(first).toBeLessThanOrEqual(22)
+    expect(unchanged).toBeLessThanOrEqual(8)
+    expect(changed).toBeLessThanOrEqual(15)
+    expect(check).toBeLessThanOrEqual(7)
+}, 120_000)
 
 describe('selected bootstrap target', () => {
     it('refreshes exact surface-published bootstrap bytes through one fresh authority', async () => {

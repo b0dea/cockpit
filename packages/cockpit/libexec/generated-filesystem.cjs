@@ -306,7 +306,7 @@ const refuse = value => {
     process.exit(0)
 }
 
-const readSource = entry => {
+const readSource = (entry, start = request.identity) => {
     const chain = []
     let before
     const filename = anchoredName(entry.name)
@@ -315,7 +315,7 @@ const readSource = entry => {
         before = fs.lstatSync(filename)
     } catch (error) {
         if (error.code === 'ENOENT') {
-            verifySourceChain(chain)
+            verifySourceChain(chain, start)
             return { kind: 'missing' }
         }
         throw error
@@ -324,11 +324,11 @@ const readSource = entry => {
         const target = fs.readlinkSync(filename)
         const current = fs.lstatSync(filename)
         if (!current.isSymbolicLink() || current.dev !== before.dev || current.ino !== before.ino) throw new Error('source-changed')
-        verifySourceChain(chain)
+        verifySourceChain(chain, start)
         return { kind: 'symlink', target, identity: { dev: before.dev, ino: before.ino } }
     }
     if (entry.action === 'read-entry' && !before.isFile()) {
-        verifySourceChain(chain)
+        verifySourceChain(chain, start)
         return { kind: 'other' }
     }
     if (!before.isFile() || before.isSymbolicLink()) throw new Error('source')
@@ -336,28 +336,60 @@ const readSource = entry => {
     if (value.status.dev !== before.dev || value.status.ino !== before.ino) throw new Error('source-identity')
     const current = fs.lstatSync(filename)
     if (!current.isFile() || current.isSymbolicLink() || current.dev !== before.dev || current.ino !== before.ino) throw new Error('source-changed')
-    verifySourceChain(chain)
+    verifySourceChain(chain, start)
     writeExclusive(entry.output, value.bytes)
     return {
         kind: entry.action === 'read-entry' ? 'file' : 'complete',
-        identity: { root: request.identity, chain: chain.map(({ dev, ino }) => ({ dev, ino })), file: { dev: before.dev, ino: before.ino } },
+        identity: { root: { dev: start.dev, ino: start.ino }, chain: chain.map(({ dev, ino }) => ({ dev, ino })), file: { dev: before.dev, ino: before.ino } },
         ...(entry.action === 'read-entry' ? { mode: before.mode & 511 } : {}),
         sha256: digest(value.bytes),
     }
+}
+
+// A batch may read under several roots, so one process serves reads a command needs from its
+// checkout, its siblings and cockpit's own package at the same moment. Each root is entered by the
+// absolute path the parent observed and must be the directory it observed there, exactly as the
+// starting cwd must be; the first root is that starting cwd. Without `roots`, every entry reads
+// under the starting cwd.
+const batchRoots = () => {
+    if (request.roots === undefined) return undefined
+    const roots = request.roots
+    if (!Array.isArray(roots) || roots.length < 2 || roots.length > limits.readBatchEntries) throw new Error('roots')
+    for (const root of roots) {
+        if (!root || typeof root !== 'object' || Object.keys(root).length !== 2 || typeof root.path !== 'string'
+            || !path.isAbsolute(root.path) || path.normalize(root.path) !== root.path || root.path.includes('\0')
+            || !root.identity || typeof root.identity !== 'object' || Object.keys(root.identity).length !== 2
+            || !Number.isSafeInteger(root.identity.dev) || !Number.isSafeInteger(root.identity.ino)) throw new Error('root')
+    }
+    if (roots[0].identity.dev !== request.identity.dev || roots[0].identity.ino !== request.identity.ino) throw new Error('root')
+    return roots
+}
+const enterRoot = (roots, entry) => {
+    if (roots === undefined) {
+        if (entry.root !== undefined) throw new Error('batch-entry')
+        return request.identity
+    }
+    if (!Number.isSafeInteger(entry.root) || entry.root < 0 || entry.root >= roots.length) throw new Error('batch-entry')
+    const root = roots[entry.root]
+    process.chdir(root.path)
+    if (!same(fs.lstatSync('.'), root.identity)) throw new Error('root-identity')
+    return root.identity
 }
 
 const readBatch = () => {
     if (!Array.isArray(request.entries) || request.entries.length < 1 || request.entries.length > limits.readBatchEntries) throw new Error('batch')
     const requestedBytes = request.entries.reduce((total, entry) => total + readLimit(entry.maxBytes), 0)
     if (!Number.isSafeInteger(requestedBytes) || requestedBytes > limits.readBatchBytes) throw new Error('batch-limit')
+    const roots = batchRoots()
     const entries = []
     for (const entry of request.entries) {
         if (!entry || typeof entry !== 'object' || typeof entry.nonce !== 'string'
             || !['read-file', 'read-entry'].includes(entry.action)) throw new Error('batch-entry')
         try {
-            const result = readSource(entry)
+            const result = readSource(entry, enterRoot(roots, entry))
             if (Buffer.byteLength(JSON.stringify({ version: 1, nonce: entry.nonce, action: entry.action, ...result }) + '\n') > limits.frameBytes) throw new Error('entry-frame')
-            entries.push({ nonce: entry.nonce, action: entry.action, segments: entry.segments, name: entry.name, maxBytes: entry.maxBytes, ...result })
+            entries.push({ nonce: entry.nonce, action: entry.action, ...(roots ? { root: entry.root } : {}),
+                segments: entry.segments, name: entry.name, maxBytes: entry.maxBytes, ...result })
         } catch {
             // The parent accepts only this exact refusal frame, so the cause has no channel; it names the failed entry instead.
             refuse({ failedNonce: entry.nonce })
