@@ -27,7 +27,7 @@ describe('closed native guard representation', () => {
     it('refuses every unsafe reason character while preserving safe reasons', () => {
         const safe = 'Approval required: café, 日本語, 🙂.'
         for (const target of ['claudecode', 'codexcli', 'opencode'] as const) {
-            for (const verdict of ['ask', 'deny', 'unavailable'] as const) {
+            for (const verdict of ['deny', 'unavailable'] as const) {
                 for (const reason of unsafeReasonCharacters.map((character) => `Before${character}After`)) {
                     for (const result of [adaptGuardDecision(target, { decision: verdict, reason })]) {
                         expect(result.decision).toBe('unavailable')
@@ -79,9 +79,9 @@ describe('closed native guard representation', () => {
 
     // Claude Code prints the whole hook command before the reason of a refusal that exits 2, so a harness
     // that reads decision JSON gets every refusal there; only OpenCode's plugin and an unknown harness exit 2.
-    it('represents ask only on the measured prompt harness and refuses unavailable or malformed decisions', () => {
+    it('refuses unavailable or malformed decisions, and an ask no harness is told of', () => {
         for (const target of ['claudecode', 'codexcli', 'opencode'] as const) {
-            expect(adaptGuardDecision(target, { decision: 'ask', reason: 'Approval required.' }).decision).toBe(target === 'claudecode' ? 'ask' : 'deny')
+            expect(adaptGuardDecision(target, { decision: 'ask', reason: 'Approval required.' }).decision).toBe('unavailable')
             // Claude Code prompts for a call the hook leaves unanswered, and its own deny rules still win over an
             // allow answer (measured); Codex rejects an allow answer as unsupported, and OpenCode's plugin reads none.
             const allowed = adaptGuardDecision(target, { decision: 'allow', reason: 'Exact match.' })

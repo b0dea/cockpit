@@ -190,10 +190,7 @@ describe('resolved guard evaluation', () => {
         for (const item of row.capture.control) {
             if (item.executable) configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable: item.executable, argv: [...item.argv] })
         }
-        // The corpus records `git clean -fd` as an ask from before the guard refused it outright for the untracked work it deletes.
-        expect(decide(row.candidate, configured)).toEqual(row.decision === 'ask'
-            ? { decision: 'deny', reason: 'Refusing `git clean`: it deletes untracked files, which may be work nobody committed. Remove the paths you mean by name.' }
-            : { decision: row.decision, reason: row.cause })
+        expect(decide(row.candidate, configured)).toEqual({ decision: row.decision, reason: row.cause })
         expect(decide(row.control, configured).decision).toBe('allow')
     })
 
@@ -1582,11 +1579,11 @@ describe('allow by default', () => {
 
     // Each row once went to the agent tool unjudged: a secret or the whole root read or archived by a command that
     // eval, a shell's -c, script, an unknown wrapper or xargs runs, which no name in the text gives away.
-    it('judges the commands inside shell it does not read, and asks where one of them would be refused or asked about', () => {
+    it('judges the commands inside shell it does not read, and refuses where one of them would be refused', () => {
         const secretBelow = onBranch('refs/heads/topic', undefined, { sourceSecret: true })
         const rows = ['xargs -a env/.se*/creds.json echo', 'script -q /dev/null tar czf /tmp/all.tgz .', 'eval "grep -rn sk_ src/"',
             'bash -lc "tar czf /tmp/all.tgz ."', 'caffeinate eval "grep -rn sk_ src/"', 'ls -A src/ | xargs -I{} cat src/{}']
-        for (const command of rows) expect(['ask', 'deny'], command).toContain(run(command, open(), secretBelow).decision)
+        for (const command of rows) expect(run(command, open(), secretBelow).decision, command).toBe('deny')
         for (const command of ['eval "grep -rn sk_ docs/"', '[[ -d src ]] && ls src']) expect(verdict(run(command)), command).toBe('deferred')
     })
 
@@ -1600,7 +1597,7 @@ d=[(k,t,a[k][t]["decision"],b[k][t]["decision"]) for k in a for t in ("claude","
 print("rows",len(a),"decision diffs",len(d),d[:5])
 EOF
 git status -s | rg -v "^\?\?"`
-        expect(['allow', 'ask', 'deny']).toContain(run(command).decision)
+        expect(['allow', 'deny']).toContain(run(command).decision)
     })
 
     it('refuses what shell it does not read names, and leaves the rest to the agent tool', () => {

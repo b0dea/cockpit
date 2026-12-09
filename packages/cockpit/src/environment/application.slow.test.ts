@@ -1482,7 +1482,7 @@ describe('guard policy construction', () => {
             declaredAllows: [{ argv: ['make', 'verify'], reason: 'Repository verification is safe.', cwd: root }],
             declaredDenies: [{ match: 'contains', argv: ['--environment', 'shared'], reason: 'Shared environments are human-operated.', fix: 'Use a local environment.' }],
             ripgrepConfigActive: false, externalReads: 'grant', readPaths: [], homeDirectory: realpathSync(homedir()),
-            secretPaths: [], relatedCheckouts: [], relatedReserved: [], unresolved: 'ask',
+            secretPaths: [], relatedCheckouts: [], relatedReserved: [],
             // The system temporary directories are write paths with nothing declared, except one holding the home directory.
             writePaths: [realpathSync('/tmp')],
             // The running package lives outside this checkout, so no installed directory is in reach; the

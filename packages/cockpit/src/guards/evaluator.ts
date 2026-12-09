@@ -101,8 +101,6 @@ export interface GuardEvaluationPolicy {
     readonly secretPaths?: readonly string[]
     /** Canonical checkouts outside the roots that agents may read and inspect with read-only Git, never change. */
     readonly relatedCheckouts?: readonly string[]
-    /** `[guards] unresolved`, which the application reads for the asks it raises itself; the evaluator returns none. */
-    readonly unresolved?: 'ask' | 'deny'
     /** Canonical files and directories outside the roots below which agents may write. */
     readonly writePaths?: readonly string[]
     /**
@@ -190,7 +188,7 @@ interface PathInspectionRequest {
 /** The application supplies current, symlink-aware facts; the evaluator performs no I/O. */
 export type PathInspection = (request: PathInspectionRequest) => unknown
 export interface GuardDecision {
-    readonly decision: 'allow' | 'ask' | 'deny' | 'unavailable'
+    readonly decision: 'allow' | 'deny' | 'unavailable'
     readonly reason: string
 }
 
@@ -344,12 +342,11 @@ function agentAreas(p: JsonSnapshotObject): boolean {
 function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
     const p = snapshotJson(value)
     if (!record(p) || !keys(p, ['canonicalRoot', 'configPath', 'allowedRoots', 'instances', 'templates', 'protectedIdentities', 'protectedBranches', 'hostedDatabaseHosts', 'vendorHosts', 'declaredAllows', 'declaredDenies', 'ripgrepConfigActive', 'executionDirectories', 'searchDirectories', 'secretFileIdentities', 'protectedFilesLinked', 'cockpitInvocations', 'projectCommands', ...p.mcpAllowedTools === undefined ? [] : ['mcpAllowedTools'], ...p.externalReads === undefined ? [] : ['externalReads'], ...p.readPaths === undefined ? [] : ['readPaths'], ...p.homeDirectory === undefined ? [] : ['homeDirectory'], ...p.cockpitPackageDirectories === undefined ? [] : ['cockpitPackageDirectories'],
-        ...['secretPaths', 'relatedCheckouts', 'unresolved', 'writePaths', 'relatedReserved', 'externalSearchDirectories', 'guardRuntime',
+        ...['secretPaths', 'relatedCheckouts', 'writePaths', 'relatedReserved', 'externalSearchDirectories', 'guardRuntime',
             'agentHomes', 'agentMemoryKeys', 'agentType', 'agentWorkspaces', 'agentReadAreas', 'recordedGuardScript'].filter(key => p[key] !== undefined)])
         || p.recordedGuardScript !== undefined && p.recordedGuardScript !== true
         || p.readPaths !== undefined && (!strings(p.readPaths) || p.readPaths.length > 64 || !p.readPaths.every(canonical))
         || p.externalReads !== undefined && p.externalReads !== 'grant' && p.externalReads !== 'native'
-        || p.unresolved !== undefined && p.unresolved !== 'ask' && p.unresolved !== 'deny'
         || [p.writePaths, p.relatedReserved, p.guardRuntime].some(list => list !== undefined && (!strings(list) || list.length > 64 * 16 || !list.every(canonical)))
         // A write path that is the home directory or above it would admit every shell startup file below.
         || Array.isArray(p.writePaths) && typeof p.homeDirectory === 'string' && (p.writePaths as string[]).some(path => within(p.homeDirectory as string, path))

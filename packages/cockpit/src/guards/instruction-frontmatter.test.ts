@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { instructionFrontmatterAsk } from './instruction-frontmatter.js'
+import { instructionFrontmatterDenial } from './instruction-frontmatter.js'
 
 const root = '/synthetic/cockpit'
 const skill = `${root}/.claude/skills/probe/SKILL.md`
@@ -12,7 +12,7 @@ describe('instruction frontmatter', () => {
     it('refuses a Write, Edit or apply_patch that leaves a skill, command or agent registering hooks or MCP servers, and allows any other text', () => {
         const current = '---\nname: probe\ndescription: Probe the hooks of a repository.\n---\nBody.\n'
         const read = (path: string) => path === skill ? current : undefined
-        const decide = (input: Parameters<typeof instructionFrontmatterAsk>[0]) => instructionFrontmatterAsk(input, read)?.decision ?? 'allow'
+        const decide = (input: Parameters<typeof instructionFrontmatterDenial>[0]) => instructionFrontmatterDenial(input, read)?.decision ?? 'allow'
         for (const [input, decision] of [
             [write(skill, current), 'allow'],
             [write(skill, '---\nname: probe\nhooks:\n  PreToolUse: []\n---\n'), 'deny'],

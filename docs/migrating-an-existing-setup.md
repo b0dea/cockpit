@@ -30,7 +30,7 @@ the cockpit root. Convert shell-driven cases to it once.
 Each case goes to both hooks as the PreToolUse payload Claude Code sends for a Bash call, so each
 hook judges the command and runs none of it. The old hook is still a program: it runs once per case
 with only `PATH`, `HOME` and `CLAUDE_PROJECT_DIR` set and a 30-second timeout, so it is a person's
-command and the guard asks before an agent runs it.
+command and the guard refuses an agent running it.
 
 The report sorts the cases into refused by both, refused only by the old guard, and refused only by
 cockpit, each with the reason. For each old-only refusal of a single command it prints the narrowest

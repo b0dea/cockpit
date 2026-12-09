@@ -162,7 +162,7 @@ follow what it reports rather than redoing any of that by hand. Rerunning the sa
 the same root and `--target`, resumes where it stopped; a different target refuses with
 `INIT_TARGET_CHANGED`, and a repository or draft that changed underneath it refuses with a code
 such as `INIT_STATE_STALE` or `INIT_DRAFT_CHANGED` whose fix says what to restore or redo. Inside an
-installed cockpit the guard asks before any `init` that carries `--answers`.
+installed cockpit the guard refuses any `init` that carries `--answers`.
 If cockpit is not installed in the cockpit root yet, rerun `init` with the executable that started
 it until the `cockpit-installed` gap is cleared; use it only where existing permissions allow.
 
@@ -270,7 +270,7 @@ it until the `cockpit-installed` gap is cleared; use it only where existing perm
      uncommitted changes are only a `GIT_WORKING_TREE_DIRTY` warning. A cockpit
      that declares no runtime reaches `surfaces-verified` without it, and `doctor` reports it as the
      required `cockpit-committed` gap. A person approves or
-     runs the staging and the commit, not you: the guard asks on `git add <paths>`, denies a broad
+     runs the staging and the commit, not you: the guard refuses a broad
      `git add -A` that covers a secrets directory, and the first commit stages the guard's own
      files. Show them `git status --short` and hand them that fix to run in a terminal. To read
      Git state in another directory, use `git -C <dir> status` or `cd ./<dir> && <command>`; a bare

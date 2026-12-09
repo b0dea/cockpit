@@ -27,7 +27,7 @@ const declared: Declared = {
         hosted_db_hosts: ['db.example.test'], vendor_endpoint_hosts: ['api.vendor.example.test'],
         allow: [{ argv: ['make', 'verify'], reason: 'Verification is safe.' }],
         deny: [{ prefix: ['make', 'deploy'], reason: 'Deploys are a person\'s.' }],
-        secret_paths: ['var/sessions'], related_checkouts: ['../upstream'], unresolved: 'deny', external_reads: 'grant',
+        secret_paths: ['var/sessions'], related_checkouts: ['../upstream'], external_reads: 'grant',
     },
     mcp: { approved: { docs: 'a'.repeat(64) } },
     work: { attempt_cap: 1 },
@@ -61,7 +61,6 @@ describe('policyChange', () => {
         ['external reads handed to the agent tools', config => { config.guards.external_reads = 'native' }, ['guards.external_reads']],
         ['a removed secret path', config => { config.guards.secret_paths = [] }, ['guards.secret_paths']],
         ['a new related checkout', config => config.guards.related_checkouts.push('~/src/tool'), ['guards.related_checkouts']],
-        ['unresolved commands asking again', config => { config.guards.unresolved = 'ask' }, ['guards.unresolved']],
         ['a new write path', config => { config.guards.write_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }, ['guards.write_paths']],
         ['weaker grading', config => { config.work.grading = 'self' }, ['work.grading']],
         ['relayed grading', config => { config.work.grading = 'subagent' }, ['work.grading']],
@@ -147,11 +146,10 @@ describe('policyChange', () => {
         expect(changed(edit)).toEqual({ kind: 'non-widening' })
     })
 
-    it('narrows when external reads return to grants, unresolved commands are refused and a read path and a write path are removed', () => {
+    it('narrows when external reads return to grants and a read path and a write path are removed', () => {
         const wide = structuredClone(declared)
         wide.guards.external_reads = 'native'
         wide.guards.write_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }]
-        wide.guards.unresolved = 'ask'
         wide.guards.read_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }]
         expect(policyChange(CockpitConfig.parse(wide), before)).toEqual({ kind: 'non-widening' })
     })

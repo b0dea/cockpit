@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import type { CockpitConfig } from '../schema.js'
 
-export type ProveExpectation = 'allow' | 'refuse' | 'ask'
+export type ProveExpectation = 'allow' | 'refuse'
 
 export interface ProveProbe {
     readonly id: string

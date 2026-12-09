@@ -18,7 +18,7 @@ import {
 } from '../contract.js'
 import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutable } from '../executable.js'
 import { CockpitConfig } from '../../schema.js'
-import { instructionFrontmatterAsk } from '../../guards/instruction-frontmatter.js'
+import { instructionFrontmatterDenial } from '../../guards/instruction-frontmatter.js'
 import { readBoundedFile } from '../../bounded-read.js'
 import { policyChange } from '../../guards/policy-change.js'
 import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from '../../guards/related-checkouts.js'
@@ -101,7 +101,6 @@ export interface GuardEvaluationApplicationInput {
     readonly payload: unknown
     readonly harness: GuardSurfaceTarget
     readonly cwd: string
-    readonly askIsDeny?: boolean
     /** The call is made in a linked worktree nobody has synced, which this checkout's guard judges for it. */
     readonly unsyncedWorktree?: boolean
     /** Another checkout's guard handed this call over; it is judged here and never handed on. */
@@ -306,13 +305,12 @@ export async function runGuardEvaluationApplication(
         return { decision: { ...decision, reason }, diagnostics: [{ severity: 'error', code: 'GUARD_REFUSED', message: reason, target: 'guard' }] }
     }
     try {
-        const data = ownDataValues(snapshotJson(input), ['cwd', 'guardRoot', 'harness', 'identity', 'payload'], ['askIsDeny', 'unsyncedWorktree', 'delegated', 'ripgrepConfigActive', 'searchPath', 'home', 'cdpath', 'xdgConfigHome', 'agentSession', 'agentEnvironment'])
+        const data = ownDataValues(snapshotJson(input), ['cwd', 'guardRoot', 'harness', 'identity', 'payload'], ['unsyncedWorktree', 'delegated', 'ripgrepConfigActive', 'searchPath', 'home', 'cdpath', 'xdgConfigHome', 'agentSession', 'agentEnvironment'])
         const directory = (value: unknown) => value === undefined || typeof value === 'string' && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value)
             && Buffer.byteLength(value) <= GUARD_INPUT_LIMITS.pathBytes
         if (!data || !directory(data.home) || !directory(data.xdgConfigHome)
             || data.searchPath !== undefined && (typeof data.searchPath !== 'string' || /[\x00-\x1f\x7f]/.test(data.searchPath) || Buffer.byteLength(data.searchPath) > GUARD_INPUT_LIMITS.inputBytes)
             || data.cdpath !== undefined && typeof data.cdpath !== 'string'
-            || data.askIsDeny !== undefined && typeof data.askIsDeny !== 'boolean'
             || data.unsyncedWorktree !== undefined && typeof data.unsyncedWorktree !== 'boolean'
             || data.delegated !== undefined && typeof data.delegated !== 'boolean'
             || data.ripgrepConfigActive !== undefined && typeof data.ripgrepConfigActive !== 'boolean'
@@ -946,7 +944,7 @@ export async function runGuardEvaluationApplication(
             ripgrepConfigActive: data.ripgrepConfigActive === true }, inspect)
         // A Write or Edit of a skill, command or agent file is judged by the frontmatter it leaves; a file
         // too large to read leaves no text an edit can be proven against.
-        const instruction = decision.decision === 'allow' ? instructionFrontmatterAsk(parsed, path => {
+        const instruction = decision.decision === 'allow' ? instructionFrontmatterDenial(parsed, path => {
             try { const read = readBoundedFile(path, 1_048_576); return read.kind === 'complete' ? read.bytes.toString('utf8') : undefined }
             catch (error) { if (hasErrorCode(error, 'ENOENT')) return undefined; throw new CallPathUnreadable(path, error) }
         }) : undefined
@@ -1213,7 +1211,6 @@ export async function prepareGuardEvaluationPolicy(
                     ...(rule.fix === undefined ? {} : { fix: rule.fix }),
                 })),
                 ripgrepConfigActive: false, externalReads: config.guards.external_reads,
-                unresolved: config.guards.unresolved,
                 homeDirectory: realpathSync(homedir()),
                 // A related checkout is granted only where it already exists under exactly the spelling declared: a
                 // missing one, or one reached through a link, could be a link an agent made to anywhere it likes.

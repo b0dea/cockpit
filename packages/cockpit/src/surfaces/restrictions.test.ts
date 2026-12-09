@@ -31,7 +31,7 @@ const root = new URL('../../', import.meta.url)
 // The registered guard commands, byte for byte: changing one makes every Codex user trust the hook again.
 const STABLE_GUARD_COMMANDS = {
     claudecode: '/bin/bash "$HOME/.cockpit/guards/check.sh" "${CLAUDE_PROJECT_DIR:-$(pwd -P)}" --harness claudecode; s=$?; case $s in 0|2) exit $s;; esac; echo "cockpit guard failed ($s); a person runs cockpit sync in a terminal" >&2; exit 2',
-    codexcli: 'COCKPIT_ASK_IS_DENY=1 /bin/bash "$HOME/.cockpit/guards/check.sh" "$(pwd -P)" --harness codexcli; s=$?; case $s in 0|2) exit $s;; esac; echo "cockpit guard failed ($s); a person runs cockpit sync in a terminal" >&2; exit 2',
+    codexcli: '/bin/bash "$HOME/.cockpit/guards/check.sh" "$(pwd -P)" --harness codexcli; s=$?; case $s in 0|2) exit $s;; esac; echo "cockpit guard failed ($s); a person runs cockpit sync in a terminal" >&2; exit 2',
 }
 interface GuardContext { root: string; alias: string; api: string; source: string; configPath: string; handler: GuardHandlerIdentity }
 // Rendered bytes no longer name their checkout, so the next completed expansion is bound to the
@@ -166,11 +166,11 @@ function target(result: RestrictionExpansionComplete, name: RestrictionExpansion
     return result.targets.find((candidate) => candidate.target === name)!
 }
 
-function runGuard(published: RestrictionExpansionComplete, payload: unknown, env: Record<string, string> = {}) {
+function runGuard(published: RestrictionExpansionComplete, payload: unknown, env: Record<string, string> = {}, harness = 'claudecode') {
     const context = renderedContexts.get(published)
     if (!context) throw new Error('Guard fixture was not published')
     const input = JSON.parse(JSON.stringify(payload).replaceAll('/workspace/product', context.root).replaceAll('/workspace/api', context.api).replaceAll(context.alias, context.root))
-    const result = spawnSync('/bin/bash', [join(context.root, published.sharedGuard.path), '--harness', 'claudecode'], {
+    const result = spawnSync('/bin/bash', [join(context.root, published.sharedGuard.path), '--harness', harness], {
         cwd: context.root,
         input: JSON.stringify({ ...input, cwd: context.root }),
         encoding: 'utf8',
@@ -801,18 +801,17 @@ while (Date.now() < end) {
         }
     })
 
-    it('keeps destructive policy active when the instance set is empty and denies asks without a prompt tier', async () => {
+    it('keeps destructive policy active when the instance set is empty and denies on every harness, with no ask tier', async () => {
         const result = complete(expandRestrictions(await input({ instances: [] })))
         expect(runGuard(result, bash('git reset --hard "$REVISION"')).stdout).toContain('protected branch')
         const command = bash('git clean -fd')
 
-        expect(runGuard(result, command)).toMatchObject({ status: 0, stderr: '', stdout: expect.stringContaining('permissionDecision":"ask') })
-        expect(runGuard(result, command, { COCKPIT_ASK_IS_DENY: '1' }).stdout)
-            .toContain('permissionDecision":"deny')
-        expect(target(result, 'codexcli').files[0]!.bytes).toContain('COCKPIT_ASK_IS_DENY=1')
-        expect(target(result, 'opencode').files[0]!.bytes).toContain('COCKPIT_ASK_IS_DENY: "1"')
-        // Claude Code can show the prompt, so its registration leaves ask as ask.
-        expect(target(result, 'claudecode').files[0]!.bytes).not.toContain('COCKPIT_ASK_IS_DENY')
+        for (const harness of ['claudecode', 'codexcli']) {
+            expect(runGuard(result, command, {}, harness)).toMatchObject({ status: 0, stderr: '', stdout: expect.stringContaining('permissionDecision":"deny') })
+        }
+        expect(runGuard(result, command, {}, 'opencode')).toMatchObject({ status: 2, stdout: '', stderr: expect.stringContaining('Refusing `git clean`') })
+        // No harness is told to turn a prompt into a refusal, since the guard never prompts.
+        for (const name of ['claudecode', 'codexcli', 'opencode'] as const) expect(target(result, name).files[0]!.bytes).not.toContain('ASK_IS_DENY')
     })
 
     it('bounds rendered UTF-8 output and keeps quote-bearing checkout paths out of it', async () => {

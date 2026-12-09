@@ -112,7 +112,7 @@
             ]
           },
           "gate": {
-            "description": "Set to operator for a lane that touches live data or local hardware; it never runs by default and asks first.",
+            "description": "Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it.",
             "type": "string",
             "enum": [
               "operator"
@@ -435,7 +435,7 @@
         },
         "allow": {
           "default": [],
-          "description": "Exceptions that admit a command the guard would otherwise ask about, such as a program it does not know or inline interpreter code; an entry never admits a blocked command, such as a secret read, a write outside the cockpit, a protected-branch or force push, or a change to the guard.",
+          "description": "Exceptions that admit a command the guard would otherwise refuse for want of proof, such as a program it does not know or inline interpreter code; an entry never admits a blocked command, such as a secret read, a write outside the cockpit, a protected-branch or force push, or a change to the guard.",
           "maxItems": 64,
           "type": "array",
           "items": {
@@ -665,15 +665,6 @@
             "pattern": "^(?:\\/|~\\/|(?:\\.\\.\\/)*)[^\\x00-\\x1f\\x7f]+$"
           }
         },
-        "unresolved": {
-          "default": "ask",
-          "description": "What the guard does with a command it would ask a person about: ask prompts where the agent tool can (Claude Code) and refuses where it cannot; deny refuses everywhere, naming the reason and the route, so an autonomous session continues another way instead of waiting.",
-          "type": "string",
-          "enum": [
-            "ask",
-            "deny"
-          ]
-        },
         "write_paths": {
           "default": [],
           "description": "Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool's or the shell's configuration, or a secret name.",
@@ -722,7 +713,7 @@
           ]
         },
         "cases": {
-          "description": "A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow, refuse or ask and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do.",
+          "description": "A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow or refuse and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do.",
           "type": "string",
           "minLength": 1,
           "maxLength": 4096,

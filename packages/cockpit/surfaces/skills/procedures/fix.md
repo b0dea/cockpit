@@ -20,8 +20,8 @@ budget: uncapped
   `code` and `target`; `diagnostics[].fix` appears only for a command safe to run as printed, and
   `./node_modules/@b00dea/cockpit/docs/troubleshooting.md` covers the codes that need more; the
   other user-guide pages cited here sit beside it.
-- When the guard asks before a command, the person decides in Claude Code; Codex and OpenCode deny
-  instead, so hand the person the exact command to run in a terminal. A refusal that holds every
+- When the guard refuses a command, follow the spelling its reason names; a cockpit command it does
+  not admit to an agent is the person's, so hand them the exact command to run in a terminal. A refusal that holds every
   guarded tool call (a guard message saying so, `GUARD_AUTHORITY_UNAVAILABLE` or `GUARD_CONFIG_UNSYNCED`)
   follows a reinstall of cockpit or Node, or an edit to `cockpit.toml` the guard cannot build a policy
   from, and clears only when a person acts on its fix in a terminal. Any other edit to `cockpit.toml`
@@ -77,7 +77,7 @@ scope changes, not at hand-back.
    *Keep checkouts and stacks current* in the cockpit-setup skill's procedure first. A command inside
    a service, such as a migration or a query, runs through
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs exec --config cockpit.toml --service service-id -- <command>`; the
-   guard asks unless a `[guards] allow` rule or a declared build or test command admits it. When the
+   guard refuses it unless a `[guards] allow` rule or a declared build or test command admits it. When the
    stack will not start (no Docker, an old Compose, another holder), report the code `up`
    gives and its fix rather than proving the fix some other way. Done when a test goes red on
    exactly the observed behavior.

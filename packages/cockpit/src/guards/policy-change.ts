@@ -124,8 +124,6 @@ const CHANGE_RULES: Rules = {
     'guards.secret_paths': onlyAdds,
     // A related checkout is a location agents may read.
     'guards.related_checkouts': onlyRemoves,
-    // Refusing what would ask narrows; going back to asking lets a person approve, which widens.
-    'guards.unresolved': (before: string | undefined, after: string | undefined, at: string) => before === 'deny' && after !== 'deny' ? [at] : [],
     // A write path is a location outside the roots agents may write.
     'guards.write_paths': onlyRemoves,
     'guards.hosted_db_hosts': onlyAdds,

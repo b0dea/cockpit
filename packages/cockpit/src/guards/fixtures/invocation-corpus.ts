@@ -2,8 +2,8 @@ import type { ParsedInvocation, InvocationWord } from '../invocation-parser.js'
 
 const rows = [
     { name: 'separate push', candidate: 'git push origin feature; git push origin main', control: 'git push origin feature; printf main', decision: 'deny' },
-    { name: 'timeout values', candidate: 'timeout -s TERM -k 5 60 git clean -fd', control: 'printf "timeout -s TERM -k 5 60 git clean -fd"', decision: 'ask' },
-    { name: 'nice adjustment', candidate: 'nice -n 10 git clean -fd', control: 'printf "nice -n 10 git clean -fd"', decision: 'ask' },
+    { name: 'timeout values', candidate: 'timeout -s TERM -k 5 60 git clean -fd', control: 'printf "timeout -s TERM -k 5 60 git clean -fd"', decision: 'deny' },
+    { name: 'nice adjustment', candidate: 'nice -n 10 git clean -fd', control: 'printf "nice -n 10 git clean -fd"', decision: 'deny' },
     { name: 'session detacher', candidate: 'setsid --wait nohup git push origin main', control: 'printf "setsid --wait nohup git push origin main"', decision: 'deny' },
     { name: 'environment cwd', candidate: 'env -C config git push origin main', control: 'printf "env -C config git push origin main"', decision: 'deny' },
     { name: 'refspec destination', candidate: 'git push origin +feature:refs/heads/main', control: 'git push origin main:refs/heads/feature', decision: 'deny' },
@@ -58,7 +58,7 @@ const captures: Record<typeof rows[number]['name'], CapturePair> = {
 const protectedPush = 'Refusing push to a declared protected branch.'
 // Text the parser does not read is judged by what it spells, here a push naming the protected branch.
 const unreadPush = 'Refusing a forced push, a remote branch deletion or a push that names a protected branch.'
-const destructive = 'Destructive Git operation requires human approval.'
+const untrackedClean = 'Refusing `git clean`: it deletes untracked files, which may be work nobody committed. Remove the paths you mean by name.'
 const hosted = 'Refusing executable use of a declared hosted database host.'
 const pathspec = 'Unproven Git staging pathspec grammar.'
 
@@ -68,7 +68,7 @@ export const invocationCorpus = [
         const witness = typeof capture.candidate === 'string' ? git('push', 'origin', 'main') : capture.candidate.at(-1)
         if (!witness) throw new Error(`Missing executable corpus witness: ${row.name}`)
         return { ...row, capture, witness,
-            cause: typeof capture.candidate === 'string' ? unreadPush : row.decision === 'ask' ? destructive : ['redirect data', 'assignment host'].includes(row.name) ? hosted : protectedPush,
+            cause: typeof capture.candidate === 'string' ? unreadPush : row.candidate.includes('git clean') ? untrackedClean : ['redirect data', 'assignment host'].includes(row.name) ? hosted : protectedPush,
         }
     }),
     ...['config/*', 'config/active.*', 'config/active.?nstance', 'config/[a]ctive.instance', ':(glob)config/*'].map((path) => ({

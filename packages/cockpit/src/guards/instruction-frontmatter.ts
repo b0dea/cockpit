@@ -37,7 +37,7 @@ export function instructionRisk(text: string): string | undefined {
  * The refusal of a Write, Edit or apply_patch of an agent instruction file whose resulting text may register hooks or MCP
  * servers or run a shell command. An edit that does not apply leaves the file as it is, so it is not refused.
  */
-export function instructionFrontmatterAsk(input: Readonly<{ tool: string; cwd: string; paths: readonly string[]; content?: GuardFileContent }>,
+export function instructionFrontmatterDenial(input: Readonly<{ tool: string; cwd: string; paths: readonly string[]; content?: GuardFileContent }>,
     read: (path: string) => string | undefined): GuardDecision | undefined {
     if (!['Write', 'Edit', 'apply_patch'].includes(input.tool)) return undefined
     const targets = input.paths.map(path => posix.resolve(input.cwd, path)).filter(path => agentInstructionFile(foldGuardSpelling(path)))
