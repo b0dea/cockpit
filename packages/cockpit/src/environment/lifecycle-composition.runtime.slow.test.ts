@@ -1857,10 +1857,15 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
         expect(await runSleep({ configPath }, first.adapters)).toMatchObject({ kind: 'complete', result: { change: 'retained' } })
         let sleeping!: () => void
         const firstSleepStarted = new Promise<void>((settle) => { sleeping = settle })
-        // The first closing sleep holds the teardown lock past the two seconds a sleep used to wait.
+        // The first closing sleep holds the teardown lock past the two seconds a sleep used to wait: its
+        // first step already runs under the lock, so one delay there holds it as long as one on every step.
+        let held = false
         const slowSleep = createLifecycleCommandAdapters({ configPath, env, sessionId: sessionIds[0]!, timeoutMs: 5_000 }, async (step) => {
-            sleeping()
-            await new Promise((settle) => setTimeout(settle, 3_000))
+            if (!held) {
+                held = true
+                sleeping()
+                await new Promise((settle) => setTimeout(settle, 3_000))
+            }
             return executeProbe(step)
         })
         let slowed = false

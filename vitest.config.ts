@@ -1,6 +1,7 @@
 import { availableParallelism } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { configDefaults, defineConfig } from 'vitest/config'
+import ShardSequencer from './scripts/shard-sequencer.mjs'
 
 const SLOW = '**/*.slow.test.ts'
 
@@ -13,6 +14,8 @@ export default defineConfig({
         // Prior-duration ordering clusters subprocess-heavy files and increases I/O contention.
         // Keep scheduling independent of earlier runs; transformed modules remain cached.
         cache: false,
+        // CI's --shard deals files by recorded cost rather than by count.
+        sequence: { sequencer: ShardSequencer },
         allowOnly: false,
         // An absolute path: the discovery test runs this config against a scratch root.
         reporters: ['default', fileURLToPath(new URL('./scripts/skip-allowlist-reporter.mjs', import.meta.url))],

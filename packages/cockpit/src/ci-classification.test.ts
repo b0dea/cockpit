@@ -14,7 +14,7 @@ const from = workflow.indexOf('HEAD_REF: ${{ github.head_ref }}')
 const step = /\n {8}run: \|\n(?<body>(?: {10}.*\n|\n)+)/.exec(workflow.slice(from))?.groups?.body ?? ''
 const SLUG = 'synthetic/cockpit'
 const LINUX = ['1/4', '2/4', '3/4', '4/4'].map(shard => `ubuntu-latest, node 22.22.0, full ${shard}`)
-const PLATFORMS = [...['1/2', '2/2'].map(shard => `macos-latest, node 22.22.0, full ${shard}`), 'ubuntu-latest, node 24, compatibility', 'ubuntu-latest, node 26, compatibility']
+const PLATFORMS = [...['1/3', '2/3', '3/3'].map(shard => `macos-latest, node 22.22.0, full ${shard}`), 'ubuntu-latest, node 24, compatibility', 'ubuntu-latest, node 26, compatibility']
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
@@ -75,8 +75,8 @@ function scenario(options: Scenario) {
     if (options.before) write(options.before)
     write(options.changed)
     const startSha = git('rev-list', '--max-parents=0', 'HEAD')
-    const trees = { base: git('rev-parse', 'HEAD^^{tree}'), head: git('rev-parse', 'HEAD^{tree}'), start: git('rev-parse', `${startSha}^{tree}`),
-        baseSha: git('rev-parse', 'HEAD^'), headSha: git('rev-parse', 'HEAD'), startSha }
+    const [base, head, start, baseSha, headSha] = git('rev-parse', 'HEAD^^{tree}', 'HEAD^{tree}', `${startSha}^{tree}`, 'HEAD^', 'HEAD').split('\n')
+    const trees = { base: base!, head: head!, start: start!, baseSha: baseSha!, headSha: headSha!, startSha }
 
     const bin = scratch('bin')
     const fixtures = scratch('fixtures')
@@ -242,8 +242,12 @@ describe('a push to main', () => {
 // A cell renamed on one side only would never count as passed, or would let a run skip a cell it never ran.
 describe('the tested-tree lookup', () => {
     const declared = (variable: string) => (JSON.parse(`[${new RegExp(`\\n *${variable}='([^']*)'`).exec(step)?.[1] ?? ''}]`) as Cell[]).map(cellName)
+    // One repository serves every lookup: only the jobs its one run reports change between them.
+    let repository: ReturnType<typeof scenario> | undefined
     const missing = (passed: readonly string[]) => {
-        const { root, trees, env } = scenario({ changed: { 'src.ts': 'changed\n' }, runs: ({ head, headSha }) => [{ sha: headSha, jobs: cellJobs(passed, head) }] })
+        repository ??= scenario({ changed: { 'src.ts': 'changed\n' }, runs: ({ headSha }) => [{ sha: headSha, jobs: [] }] })
+        const { root, trees, env, fixture } = repository
+        fixture(`repos/${SLUG}/actions/runs/1/jobs?per_page=100`, { jobs: cellJobs(passed, trees.head).map(job => ({ conclusion: 'success', ...job })) })
         return execFileSync('node', [join(REPOSITORY, '.github/scripts/tested-tree.mjs'), trees.headSha, trees.head], { cwd: root, env, encoding: 'utf8' }).trim()
     }
 
