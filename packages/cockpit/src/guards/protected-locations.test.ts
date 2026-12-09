@@ -271,7 +271,7 @@ describe('guard protected locations', () => {
         const git = resolution.value
         const root = scratch()
         const run = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { encoding: 'utf8' })
-        const held = (branch: string) => guardBranchHeld(root, branch, git, executeProbe)
+        const held = (branch: string, defaultCandidates: readonly string[] = []) => guardBranchHeld(root, branch, defaultCandidates, git, executeProbe)
         writeFileSync(join(root, 'notes.md'), 'notes\n')
         run('init', '-q', '-b', 'main')
         run('add', '.')
@@ -298,12 +298,22 @@ describe('guard protected locations', () => {
         expect(await held('squashed')).toBe(true)
         expect(await held('unmerged')).toBe(false)
         expect(await held('pushed')).toBe(true)
-        expect(await held('missing')).toBeNull()
-        // From another branch, the default branch holds it: origin/HEAD, else main or master.
+        // A branch that does not exist holds no work to lose; a directory with no repository cannot say.
+        expect(await held('missing')).toBe(true)
+        expect(await guardBranchHeld(scratch(), 'unmerged', [], git, executeProbe)).toBeNull()
+        // HEAD on the branch itself holds nothing of it: switching away first, in the same call, loses the work.
+        run('switch', '-q', 'unmerged')
+        expect(await held('unmerged')).toBe(false)
+        run('switch', '-q', 'main')
+        // From another branch, the default branch holds it: origin/HEAD, else the protected branches, else main or master.
         run('switch', '-qc', 'work', 'main~1')
         expect(await held('squashed')).toBe(true)
         run('branch', '-qm', 'main', 'trunk')
         expect(await held('squashed')).toBe(false)
+        expect(await held('squashed', ['trunk'])).toBe(true)
+        expect(await held('squashed', ['release'])).toBe(false)
+        run('update-ref', 'refs/remotes/origin/release', 'trunk')
+        expect(await held('squashed', ['release'])).toBe(true)
         run('update-ref', 'refs/remotes/origin/trunk', 'trunk')
         run('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
         expect(await held('squashed')).toBe(true)

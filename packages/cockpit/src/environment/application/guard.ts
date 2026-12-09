@@ -46,7 +46,7 @@ import {
     type GuardProjectCommand,
     type GitTreeTarget,
     guardExtraction,
-    gitBranchDeletions,
+    gitBranchLosses,
     gitDiscards,
     guardRootHazard,
 } from '../../guards/evaluator.js'
@@ -715,11 +715,11 @@ export async function runGuardEvaluationApplication(
                 staged.set(key, undefined)
                 queries.push(async () => { staged.set(key, await guardStagedPaths(command.cwd, discards!.path, false, git.value, adapters.execute ?? executeProbe, tracked)) })
             }
-            for (const branch of gitBranchDeletions(command)) {
+            for (const branch of gitBranchLosses(command)) {
                 const key = heldKey(command.cwd, branch)
                 if (held.has(key)) continue
                 held.set(key, null)
-                queries.push(async () => { held.set(key, await guardBranchHeld(command.cwd, branch, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
+                queries.push(async () => { held.set(key, await guardBranchHeld(command.cwd, branch, policy.protectedBranches, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
             }
         }
         for (const invocation of parsed.invocations) {
@@ -1246,6 +1246,13 @@ export async function prepareGuardEvaluationPolicy(
                     throw new RefusalError('guard policy root or instance identity changed during construction')
                 }
             }
+            // Each repository's checkouts among the roots, as Git records them: a secret copied to the same place in another
+            // lands where the same denials keep it.
+            const checkoutGroups = [...new Map([...allowedRoots].flatMap(top => {
+                if (checkoutOf(top)?.top !== top) return []
+                const group = [top, ...otherCheckoutsOfRepository(top).filter(other => allowedRoots.has(other))].sort()
+                return group.length > 1 ? [[group.join('\0'), group] as const] : []
+            })).values()]
             const policy = { canonicalRoot, configPath,
                 allowedRoots: [...allowedRoots], instances, templates,
                 protectedIdentities: [...protectedIdentities.values()],
@@ -1290,6 +1297,7 @@ export async function prepareGuardEvaluationPolicy(
                 executionDirectories, cockpitPackageDirectories, searchDirectories: [],
                 secretFileIdentities: secretFiles.identities && [...secretFiles.identities], protectedFilesLinked,
                 cockpitInvocations: [], projectCommands: [],
+                ...checkoutGroups.length ? { checkoutGroups } : {},
             }
             return { kind: 'complete' as const, status: 0 as const, diagnostics: [],
                 result: { policy } }

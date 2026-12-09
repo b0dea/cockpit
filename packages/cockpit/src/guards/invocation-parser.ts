@@ -1072,7 +1072,10 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
             const [first, script, ...rest] = args.slice(cursor + 1)
             if (first?.value === '-c') {
                 if (!script || rest.length || script.dynamic || script.status) refuse(`${shown(executable)} -c is parsed only with one literal command string and nothing after it. Write the string in single quotes, or run the command itself.`)
-                nested = childShell(script.value, cwd)
+                // An assignment on the shell is in the environment of every command its string runs, as one on a launcher is in its program's.
+                const inherited = words.filter((item) => item.role === 'environment-assignment-value')
+                nested = childShell(script.value, cwd).map((item) => item.executable === null || !inherited.length ? item
+                    : { ...item, words: [...inherited, ...item.words], ...inherited.some((assignment) => assignment.dynamic) ? { dynamic: true as const } : {} })
             } else if (!first || /^[-+]/.test(first.value) || first.dynamic) {
                 refuse(`${shown(executable)} is parsed only as \`${name} SCRIPT [ARGUMENTS]\` or \`${name} -c '<command>'\` with a literal command string: with no script it runs whatever it reads. Run the command itself.`)
             }

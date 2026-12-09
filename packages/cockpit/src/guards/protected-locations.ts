@@ -455,20 +455,29 @@ export async function guardBranchFacts(repository: string, git: ResolvedExecutab
 }
 
 /**
- * Whether deleting the local branch `branch` loses no work: HEAD, the branch's upstream or the default branch (origin/HEAD,
- * else main or master) holds its tip, or already holds every path the branch changed since their merge base as the branch
- * has it, as after a squash or rebase merge whose remote branch was deleted. Null when the branch does not resolve.
+ * Whether deleting or overwriting the local branch `branch` loses no work: it does not exist, or a holder other than the
+ * branch itself has its tip, or already has every path the branch changed since their merge base as the branch has it, as
+ * after a squash or rebase merge whose remote branch was deleted. The holders are HEAD, unless HEAD is that branch, the
+ * branch's upstream, and the default branch: origin/HEAD, else each of `defaultCandidates`, the declared protected
+ * branches, that resolves locally or as origin/<name>, else main or master. Null when Git could not say.
  */
-export async function guardBranchHeld(cwd: string, branch: string, git: ResolvedExecutable, execute: GuardExecute, env: GuardGitEnvironment = {}): Promise<boolean | null> {
+export async function guardBranchHeld(cwd: string, branch: string, defaultCandidates: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
+    env: GuardGitEnvironment = {}): Promise<boolean | null> {
     const top = repositoryAbove(cwd)
     if (top === undefined || branch.startsWith('-')) return null
     const run = (args: readonly string[]) => gitPaths(git, top, ['--no-optional-locks', ...args], execute, env)
     // A ref that does not resolve, an absent upstream among them, holds nothing.
     const commit = async (revision: string) => (await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${revision}^{commit}`]))?.join('').trim() || undefined
-    const tip = await commit(`refs/heads/${branch}`)
-    if (tip === undefined) return null
-    const defaults = await commit('refs/remotes/origin/HEAD') ? ['refs/remotes/origin/HEAD'] : ['main', 'master']
-    for (const ref of ['HEAD', `${branch}@{upstream}`, ...defaults]) {
+    const resolvedTip = await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `refs/heads/${branch}^{commit}`])
+    if (resolvedTip === null) return null
+    const tip = resolvedTip.join('').trim()
+    if (!tip) return true
+    const head = await run(['symbolic-ref', '-q', 'HEAD'])
+    if (head === null) return null
+    const configured = (await Promise.all(defaultCandidates.flatMap(name => [`refs/heads/${name}`, `refs/remotes/origin/${name}`])
+        .map(async ref => await commit(ref) ? [ref] : []))).flat()
+    const defaults = await commit('refs/remotes/origin/HEAD') ? ['refs/remotes/origin/HEAD'] : configured.length ? configured : ['main', 'master']
+    for (const ref of [...head.join('').trim() === `refs/heads/${branch}` ? [] : ['HEAD'], `${branch}@{upstream}`, ...defaults]) {
         const holder = await commit(ref)
         if (holder === undefined) continue
         const base: string | undefined = (await run(['merge-base', holder, tip]))?.join('').trim()

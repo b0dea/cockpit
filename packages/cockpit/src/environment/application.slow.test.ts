@@ -1594,6 +1594,10 @@ describe('guard policy construction', () => {
         }
         expect(await decide('git branch -D topic')).toMatchObject({ decision: 'allow' })
         expect(await decide('git branch -D unmerged')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('unpushed work') })
+        // HEAD holds a branch only while the call leaves it there.
+        git('switch', '-q', 'unmerged')
+        expect(await decide('git switch -q trunk && git branch -D unmerged')).toMatchObject({ decision: 'deny' })
+        git('switch', '-q', 'trunk')
         writeFileSync(join(root, 'notes.md'), 'staged notes\n')
         git('add', 'notes.md')
         for (const command of ['git restore -SW .', 'git checkout HEAD -- .', 'git reset --hard']) {
@@ -1601,6 +1605,29 @@ describe('guard policy construction', () => {
         }
         git('reset', '-q', '--hard')
         for (const command of ['git restore -SW .', 'git reset --hard']) expect(await decide(command), command).toMatchObject({ decision: 'allow' })
+    }, 120_000)
+
+    it('copies an environment file only onto the same place in another checkout of the repository', async () => {
+        const { root, configPath } = await observedPolicy()
+        const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
+        expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        writeFileSync(join(root, 'notes.md'), 'notes\n')
+        git('add', 'notes.md')
+        git('commit', '-q', '-m', 'Synthetic history')
+        git('worktree', 'add', '-q', '-b', 'copy', join(root, 'worktrees/copy'))
+        const worktree = realpathSync(join(root, 'worktrees/copy'))
+        writeFileSync(join(root, '.env'), 'SYNTHETIC=1\n')
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+            resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
+        const decide = async (command: string) => {
+            const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
+            return (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
+                payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
+        }
+        expect(await decide(`cp .env ${worktree}/.env`)).toMatchObject({ decision: 'allow' })
+        for (const command of [`cp .env ${worktree}/.env.copy`, `cp .env ${worktree}/notes.md`, 'cp .env .env.copy', `cp .env ${tmpdir()}/.env`]) {
+            expect((await decide(command)).decision, command).not.toBe('allow')
+        }
     }, 120_000)
 
     it('keeps absent vendor declarations empty despite local sinks and environment values', async () => {
