@@ -181,7 +181,8 @@ export async function checkCanonicalGeneratedEnvironment(
         'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>, which removes it')
     const required = generatedPathFacts(prepared, 'required-after-sync')
     if (required.kind !== 'complete') return refuse(required.diagnostic.code, required.diagnostic.message, required.diagnostic.target)
-    const reads = canonicalReads ?? await readCanonical(prepared, adapters)
+    // A seeded check already read the outputs; a read that failed is judged, never repeated.
+    const reads = seeded ? canonicalReads : await readCanonical(prepared, adapters)
     // An indexed refusal omits the prefix receipts. Reobserve only that prefix to retain
     // first-failure ordering; the failed row remains fatal even if a later read could succeed.
     for (const [index, file] of prepared.generated.entries()) {

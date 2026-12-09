@@ -617,15 +617,14 @@ async function readAnchoredBatch(
     // Roots in first-use order; the first is the helper's starting directory.
     const rootPaths = [...new Set(requests.map(request => request.root))]
     const roots: Array<Readonly<{ path: string; identity: DirectoryIdentity }>> = []
-    try {
-        for (const path of rootPaths) {
-            const status = await lstat(path)
-            if (!status.isDirectory() || status.isSymbolicLink()) return undefined
-            roots.push({ path, identity: { dev: status.dev, ino: status.ino } })
+    for (const path of rootPaths) {
+        // A root that is gone or no longer a directory fails the first row read under it, so a caller
+        // names that row's cause rather than whichever row the batch happened to start with.
+        const status = await lstat(path).catch(() => undefined)
+        if (!status?.isDirectory() || status.isSymbolicLink()) {
+            return { kind: 'invalid', index: requests.findIndex(request => request.root === path) }
         }
-    } catch {
-        // an unavailable authority is refused by the caller.
-        return undefined
+        roots.push({ path, identity: { dev: status.dev, ino: status.ino } })
     }
     const multiRoot = roots.length > 1
     let directory: string | undefined
