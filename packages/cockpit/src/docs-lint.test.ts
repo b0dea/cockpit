@@ -42,11 +42,11 @@ describe('documentation checks', () => {
         ])
     })
 
-    it('flags a diagnostic code no tracked source defines, outside code blocks and comments', () => {
+    it('flags a diagnostic code no tracked source defines, outside code blocks, comments and the changelog', () => {
         expect(lint({ 'CONTRIBUTING.md': [
             '# Contributing', '', '`SYNTHETIC_DEFINED` is printed; `SYNTHETIC_UNDEFINED` never is.',
             '```sh', 'echo `FENCED_UNDEFINED`', '```', '<!-- `COMMENTED_UNDEFINED` -->', 'Prose CAPITAL_WORDS outside code are ignored.',
-        ].join('\n') })).toEqual(['CONTRIBUTING.md:3 DOC071_CODE_UNDEFINED SYNTHETIC_UNDEFINED'])
+        ].join('\n'), 'packages/cockpit/CHANGELOG.md': '# Changelog\n\n- An earlier release read `SYNTHETIC_REMOVED`.\n' })).toEqual(['CONTRIBUTING.md:3 DOC071_CODE_UNDEFINED SYNTHETIC_UNDEFINED'])
     })
 
     it('requires the first mention of a glossary term on a page to link its definition', () => {
