@@ -45,7 +45,7 @@ export function parseDiff(diff: string): DiffFile[] {
     let file: DiffFile | undefined
     for (const line of diff.split('\n')) {
         if (line.startsWith('diff --git ')) {
-            const names = /^diff --git ("(?:\\.|[^"])*"|a\/\S+) ("(?:\\.|[^"])*"|b\/\S+)$/.exec(line)
+            const names = /^diff --git ("(?:\\.|[^"\\])*"|a\/\S+) ("(?:\\.|[^"\\])*"|b\/\S+)$/.exec(line)
             file = { old: names ? gitPath(names[1]!).slice(2) : '', next: names ? gitPath(names[2]!).slice(2) : '', hunk: false, removed: false, removedLines: [], renamed: false, deleted: false, added: [] }
             files.push(file)
         } else if (file) {

@@ -143,7 +143,7 @@ describe('printed cockpit commands', () => {
     // asks before any wrapped command, such as `env -u NAME …`, and Codex and OpenCode treat an ask
     // as a denial.
     const unrunnablePrefix = (before: string): string | undefined => {
-        const assignments = /(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*) +)*$/.exec(before)!
+        const assignments = /(?:[A-Za-z_][A-Za-z0-9_]*=(?:(?:"[^"]*"|'[^']*'|[^\s"'])\S*)? +)*$/.exec(before)!
         if (/\$\(|`/.test(assignments[0])) return 'a substituted environment prefix'
         return /(?:^|[\s;&|(`'"])(?:env|timeout|nice|nohup|setsid|command|exec)(?: +(?:-\S+|[A-Z_][A-Z0-9_]*|[A-Za-z_]\w*=\S*|\d+[smhd]?))* +$/
             .test(before.slice(0, assignments.index)) ? 'a wrapper prefix' : undefined
@@ -273,8 +273,10 @@ describe('printed cockpit commands', () => {
         const bare: string[] = []
         const unrunnable: string[] = []
         for (const [path, raw] of sources) {
-            const text = raw.replace(/<!-- cockpit:diagnostic-index:begin -->[\s\S]*?<!-- cockpit:diagnostic-index:end -->/g, '')
-                .replace(/\{\{![\s\S]*?\}\}/g, '').replace(/<!--[\s\S]*?-->/g, '')
+            let text = raw.replace(/<!-- cockpit:diagnostic-index:begin -->[\s\S]*?<!-- cockpit:diagnostic-index:end -->/g, '')
+                .replace(/\{\{![\s\S]*?\}\}/g, '')
+            // Removing one comment can join the text around it into a new one, so strip until nothing changes.
+            for (let previous = ''; previous !== text;) { previous = text; text = text.replace(/<!--[\s\S]*?-->/g, '') }
             const fenced: string[] = [], prose: string[] = []
             let inFence = false
             for (const line of text.split('\n')) {

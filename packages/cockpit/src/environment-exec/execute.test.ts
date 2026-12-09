@@ -13,8 +13,9 @@ import { executeForegroundProcess, executePlan, executeProbe, authenticatedExecu
 // matches the steps' own 10 s bound.
 const PROCESS_START_POLL = { timeout: 10_000 }
 
-const nodeStep = (id: string, script: string, overrides: Partial<ExecutionStep> = {}): ExecutionStep => ({
-    id, argv: [process.execPath, '-e', script], argv0: process.execPath, cwd: process.cwd(), env: { PATH: process.env.PATH ?? '' },
+// Values reach a script through process.argv, never by building them into its source.
+const nodeStep = (id: string, script: string, overrides: Partial<ExecutionStep> = {}, scriptArgs: readonly string[] = []): ExecutionStep => ({
+    id, argv: [process.execPath, '-e', script, ...scriptArgs], argv0: process.execPath, cwd: process.cwd(), env: { PATH: process.env.PATH ?? '' },
     timeoutMs: 10_000, stdoutLimitBytes: 1_024, stderrLimitBytes: 1_024,
     paths: [], ports: [], labels: {}, expected: [], consumedFiles: [], filesystemChecks: [], compensation: [], ...overrides,
 })
@@ -78,9 +79,10 @@ describe('mechanical environment executor', () => {
             executable: resolved.value,
             argv: ['-e', [
                 "const { existsSync, writeFileSync } = require('node:fs')",
-                `writeFileSync(${JSON.stringify(ready)}, 'ready')`,
-                `const timer = setInterval(() => { if (existsSync(${JSON.stringify(release)})) { clearInterval(timer); process.exit(0) } }, 10)`,
-            ].join(';')],
+                "const [ready, release] = process.argv.slice(1)",
+                "writeFileSync(ready, 'ready')",
+                "const timer = setInterval(() => { if (existsSync(release)) { clearInterval(timer); process.exit(0) } }, 10)",
+            ].join(';'), ready, release],
             cwd: process.cwd(),
             env: { PATH: process.env.PATH ?? '' },
         }, { signal: controller.signal }).then(outcome => {
@@ -114,9 +116,9 @@ describe('mechanical environment executor', () => {
             argv: ['-e', [
                 "const { writeFileSync } = require('node:fs')",
                 "process.on('SIGTERM', () => {})",
-                `writeFileSync(${JSON.stringify(ready)}, 'ready')`,
+                "writeFileSync(process.argv[1], 'ready')",
                 KEEP_ALIVE,
-            ].join(';')],
+            ].join(';'), ready],
             cwd: process.cwd(),
             env: { PATH: process.env.PATH ?? '' },
         }, { signal: controller.signal })
@@ -140,7 +142,7 @@ describe('mechanical environment executor', () => {
         scratch.push(directory)
         const leftover = join(directory, 'leftover')
         // A dev server started in the background that takes its time over SIGTERM, left behind when the command exits.
-        const descendant = `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(${JSON.stringify(leftover)}, String(process.pid)); ${KEEP_ALIVE}`
+        const descendant = `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], String(process.pid)); ${KEEP_ALIVE}`
         const nativeKill = process.kill
         // A loaded machine can hold the event loop well past the grace period right after SIGTERM goes out.
         process.kill = ((pid: number, signal?: NodeJS.Signals | number) => {
@@ -154,9 +156,9 @@ describe('mechanical environment executor', () => {
                 executable: resolved.value,
                 argv: ['-e', [
                     "const { spawn } = require('node:child_process')",
-                    `spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}], { stdio: 'ignore' })`,
-                    `const timer = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(leftover)})) { clearInterval(timer); process.exit(0) } }, 10)`,
-                ].join(';')],
+                    "spawn(process.execPath, ['-e', process.argv[2], process.argv[1]], { stdio: 'ignore' })",
+                    "const timer = setInterval(() => { if (require('node:fs').existsSync(process.argv[1])) { clearInterval(timer); process.exit(0) } }, 10)",
+                ].join(';'), leftover, descendant],
                 cwd: process.cwd(),
                 env: { PATH: process.env.PATH ?? '' },
             })
@@ -670,12 +672,12 @@ done
         const firstMarker = join(directory, 'first')
         const safeMarker = join(directory, 'safe')
         const alteredMarker = join(directory, 'altered')
-        const later = nodeStep('later', `require('node:fs').writeFileSync(${JSON.stringify(safeMarker)}, 'safe')`)
+        const later = nodeStep('later', "require('node:fs').writeFileSync(process.argv[1], 'safe')", {}, [safeMarker])
         const execution = executePlan({ steps: [
-            nodeStep('first', `setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(firstMarker)}, 'first'), 50)`, { timeoutMs: 1_000 }),
+            nodeStep('first', "setTimeout(() => require('node:fs').writeFileSync(process.argv[1], 'first'), 50)", { timeoutMs: 1_000 }, [firstMarker]),
             later,
         ] })
-        later.argv = [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(alteredMarker)}, 'altered')`]
+        later.argv = [process.execPath, '-e', "require('node:fs').writeFileSync(process.argv[1], 'altered')", alteredMarker]
 
         const outcome = await execution
 
@@ -1230,17 +1232,17 @@ const ready = setInterval(() => {
         const marker = join(directory, 'survived')
         const childScript = [
             "process.on('SIGTERM', () => {})",
-            `setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'alive'), 400)`,
+            "setTimeout(() => require('node:fs').writeFileSync(process.argv[1], 'alive'), 400)",
             KEEP_ALIVE,
         ].join(';')
         const leaderScript = [
             "const { spawn } = require('node:child_process')",
-            `spawn(process.execPath, ['-e', ${JSON.stringify(childScript)}], { stdio: 'ignore' })`,
+            "spawn(process.execPath, ['-e', process.argv[2], process.argv[1]], { stdio: 'ignore' })",
             "process.on('SIGTERM', () => process.exit(0))",
             'setInterval(() => {}, 1000)',
         ].join(';')
 
-        const outcome = await executePlan({ steps: [nodeStep('leader-closes', leaderScript, { timeoutMs: 80 })] })
+        const outcome = await executePlan({ steps: [nodeStep('leader-closes', leaderScript, { timeoutMs: 80 }, [marker, childScript])] })
         await new Promise((resolve) => setTimeout(resolve, 550))
 
         expect(outcome).toEqual(expect.objectContaining({ kind: 'refusal', status: 2 }))

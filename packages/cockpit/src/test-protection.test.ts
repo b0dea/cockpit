@@ -185,6 +185,15 @@ describe('test protection diff classifier', () => {
         ]) expect(classifyTestProtection(diff).allowed).toBe(false)
     })
 
+    it('reads a header with an unterminated quoted path in linear time', () => {
+        // Backslashes that can pair up several ways once made the header match back off exponentially.
+        const started = performance.now()
+        for (const header of ['diff --git "' + '\\\\'.repeat(5000), 'diff --git "" "' + '\\\\'.repeat(5000)]) {
+            expect(parseDiff(`${header}\n`)).toHaveLength(1)
+        }
+        expect(performance.now() - started).toBeLessThan(1000)
+    })
+
     it('cannot hide removal by inserting diff metadata inside a changed line', () => {
         const diff = `diff --git a/${GUARD} b/${GUARD}\n--- a/${GUARD}\n+++ b/${GUARD}\n@@ -1,2 +1 @@\n--- a/product.ts\n+++ b/product.ts\n-expect(result).toBe(false)\n`
         expect(classifyTestProtection(diff).allowed).toBe(false)

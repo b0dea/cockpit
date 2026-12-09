@@ -399,7 +399,7 @@ function renderConfigurationTables(schema: SchemaNode): string {
             : [`- Accepts other keys whose values match ${inlineCode(JSON.stringify(node.additionalProperties))}.\n`]),
     ]
     // A description is one plain sentence; the pipe would end its table cell early.
-    const meaningCell = (text: string | undefined) => (text ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ')
+    const meaningCell = (text: string | undefined) => (text ?? '').replace(/[\\|]/g, '\\$&').replace(/\s+/g, ' ')
     const descriptionOf = (node: SchemaNode) => node.description === undefined ? undefined : String(node.description)
     const link = (title: string) => `[${title}](#${headingAnchor(title)})`
     // Renders one table's section, then the sections of the tables nested in it.
