@@ -138,12 +138,13 @@ describe('agent admission', () => {
         for (const args of [['check'], ['up', '--profile', 'jobs'], ['session', '--profile=jobs', '--', 'npm', 'test'], ['logs', '--service', 'undeclared'],
             ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', '--dry-run', 'add', 'opencode'],
             // use refuses a directory that is not a checkout of the sibling, so a worktree anywhere is the agent's.
-            ['use', 'app', '/workspace/app/.worktrees/feature'], ['use', 'app', 'app/feature'], ['use', 'app', '--clear'], ['use', 'app', '/private/tmp/app-feature'], ['use', 'app', '../app/feature'], ['exec', '--service', 'api', '--', 'psql'],
+            ['use', 'app', '/workspace/app/.worktrees/feature'], ['use', 'app', 'app/feature'], ['use', 'app', '--clear'], ['use', 'app', '/private/tmp/app-feature'], ['use', 'app', '../app/feature'],
+            ['sibling', 'add', 'api'], ['sibling', 'remove', 'api'], ['exec', '--service', 'api', '--', 'psql'],
             ['init', '.', '--target', 'codexcli'], ['work', 'signoff', '--work-order', 'WO-1'], ['work'], ['unknown'], ['sync'], ['upgrade', '1.2.3'], ['reset', '--apply'],
             ['browser', 'drive'], ['setup', '--write-instruction-files']]) {
             expect(agentMayRun(args, authority), args.join(' ')).toBe(true)
         }
-        for (const args of [['sibling', 'add', 'api'], ['sibling', 'remove', 'api'], ['tool', 'remove', 'codexcli'], ['guard-evaluate', '--harness', 'claudecode'],
+        for (const args of [['tool', 'remove', 'codexcli'], ['guard-evaluate', '--harness', 'claudecode'],
             ['approve'], ['approve', '--config', 'cockpit.toml'],
             ...['--interactive', '--answers=a.toml', '--scaffold-compose=app', '--command=x', '--port=1', '--with=redis']
                 .map(flag => ['init', '.', '--target', 'codexcli', flag]),

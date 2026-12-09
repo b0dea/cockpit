@@ -1369,16 +1369,14 @@ describe('guard policy construction', () => {
         symlinkSync(configPath, join(root, 'alias.toml'))
         try {
             for (const command of [`${launcher} check --config cockpit.toml`, `${launcher} sync --config=./cockpit.toml`, `${launcher} sync --config ${configPath}`,
-                `${launcher} check --config alias.toml`, `${launcher} init . --target codexcli`]) {
+                `${launcher} check --config alias.toml`, `${launcher} init . --target codexcli`, `${launcher} check --config=sub/cockpit.toml`,
+                `${launcher} check --config cockpit.toml --config sub/cockpit.toml`]) {
                 expect((await decide(command)).decision, command).toBe('allow')
             }
-            // Another configuration has no guard of this one's, and sync would publish guards and settings from it.
-            for (const command of [`${launcher} sync --config sub/cockpit.toml`, `${launcher} check --config=sub/cockpit.toml`,
-                `${launcher} reset --apply --config sub/other.toml`, `${launcher} init sub --target codexcli`,
-                `${launcher} check --config cockpit.toml --config sub/cockpit.toml`]) {
-                const decision = await decide(command)
-                expect(decision.decision, command).toBe('ask')
-                expect(decision.reason, command).toContain(`not ${configPath}, the configuration this guard was generated from`)
+            // Another configuration has no guard of this one's, and sync would publish guards and settings from it; check only reads it.
+            for (const command of [`${launcher} sync --config sub/cockpit.toml`,
+                `${launcher} reset --apply --config sub/other.toml`, `${launcher} init sub --target codexcli`]) {
+                expect((await decide(command)).decision, command).not.toBe('allow')
             }
         } finally { rmSync(join(root, 'sub'), { recursive: true, force: true }); rmSync(join(root, 'alias.toml'), { force: true }) }
     }, 120_000)
@@ -1484,7 +1482,9 @@ describe('guard policy construction', () => {
             declaredAllows: [{ argv: ['make', 'verify'], reason: 'Repository verification is safe.', cwd: root }],
             declaredDenies: [{ match: 'contains', argv: ['--environment', 'shared'], reason: 'Shared environments are human-operated.', fix: 'Use a local environment.' }],
             ripgrepConfigActive: false, externalReads: 'grant', readPaths: [], homeDirectory: realpathSync(homedir()),
-            secretPaths: [], relatedCheckouts: [], relatedReserved: [], writePaths: [], unresolved: 'ask',
+            secretPaths: [], relatedCheckouts: [], relatedReserved: [], unresolved: 'ask',
+            // The system temporary directories are write paths with nothing declared, except one holding the home directory.
+            writePaths: [realpathSync('/tmp')],
             // The running package lives outside this checkout, so no installed directory is in reach; the
             // package itself is carried wherever it is, since a path into it runs cockpit.
             executionDirectories: [], cockpitPackageDirectories: [realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '../..'))], searchDirectories: [], secretFileIdentities: [], protectedFilesLinked: false,

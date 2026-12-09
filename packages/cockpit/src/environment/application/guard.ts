@@ -3,7 +3,7 @@ import { lstatIfPresentSync } from '../presence.js'
 import { accessSync, constants, lstatSync, realpathSync, statSync, type Stats } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { executeProbe, type ExecuteProbeOutcome } from '../../environment-exec/execute.js'
 import {
@@ -53,7 +53,7 @@ import { readAnchoredFile, readAnchoredBatches, nodeAuthority } from '../../gene
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
 import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, handlerVersion, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { checkoutOf, mainCheckoutGuardIdentity, recordedWorktreeHolds, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { checkoutOf, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, recordedWorktreeHolds, worktreeBindArgv } from '../../guards/linked-worktree.js'
 import { inspectGuardRecord } from '../../guards/guard-record.js'
 import {
     guardInstalledDirectories,
@@ -215,28 +215,6 @@ type WorktreeBootstrap = Readonly<{
     /** Why the bind is not admitted, when it is not. */
     refused?: string
 }>
-
-/**
- * What an agent may run to bind the guard of the linked worktree holding `cwd`, when its main checkout is `identity`'s.
- * The check hands this checkout a worktree whose own guard cannot run: no identity, or one naming a runtime that is gone.
- */
-function worktreeBootstrap(cwd: string, identity: GuardHandlerIdentity): WorktreeBootstrap | undefined {
-    const checkout = checkoutOf(cwd)
-    return checkout && checkout.top !== checkout.main && checkout.main === identity.root ? worktreeBind(checkout.top, identity) : undefined
-}
-
-/**
- * The top of another checkout of the repository the cockpit at `root` is checked out from, when it holds `cwd` and `cwd`
- * lies outside every root this guard manages: a linked worktree of it, or its main checkout when `root` is a linked
- * worktree. Git's own files must name each linked worktree back, as the hook's check requires before it runs a guard.
- */
-function otherCheckoutOfRepository(cwd: string, root: string, allowedRoots: readonly string[]): string | undefined {
-    if (allowedRoots.some(allowed => confinedPath(allowed, cwd))) return undefined
-    const own = checkoutOf(root)
-    if (own?.top !== root) return undefined
-    const other = checkoutOf(cwd)
-    return other && other.top !== root && other.main === own.main ? other.top : undefined
-}
 
 /**
  * Whether the missing `cwd`, outside every root, was a linked worktree of the repository checked out at `root`: Git's
@@ -611,33 +589,6 @@ export async function runGuardEvaluationApplication(
                 ? `Guard policy authority could not be authenticated: ${prepared.diagnostics[0]?.message ?? 'no reason given'}`
                 : prepared.diagnostics[0]?.message ?? 'Guard checkout observation failed without a reason.')
         }
-        // A session that starts in one checkout and works in another checkout of the same repository, such as a worktree
-        // kept beside it, had every call there refused as outside this guard's roots. Such a call is handed whole to the
-        // hook's check, started from that checkout, which then picks and authenticates its guard exactly as for a session
-        // started there, and that answer stands unchanged. This grants no more than starting the session there: only a
-        // call this guard would refuse as outside its roots is handed over, only to a checkout whose Git files name this
-        // repository back, the bound the check itself applies, and the guard that judges it is the one that protects that
-        // checkout's own guard, records and settings. A handed-over call is never handed on, nor is one this checkout
-        // judges for a worktree nobody has synced, so no chain of checkouts can pass a call along to a looser guard.
-        const handedTo = data.unsyncedWorktree === true || data.delegated === true ? undefined
-            : otherCheckoutOfRepository(parsed.cwd, identity.root, prepared.result.policy.allowedRoots)
-        if (handedTo !== undefined) {
-            return { ...unavailable(`${parsed.cwd} is in ${handedTo}, another checkout of this repository, whose own guard judges this call.`), delegate: handedTo }
-        }
-        // A call that only changes or prints the working directory: enough to leave a worktree nobody has synced.
-        const leaves = parsed.tool === 'Bash' && !parsed.background && !parsed.unreadable
-            && parsed.invocations.every(({ executable, argv, words, redirects }) => redirects.length === 0
-                && (executable === null ? words.length === 1 && words[0]!.role === 'directory' : executable === 'pwd' && argv.length === 0))
-        // Judged before this checkout's policy, which does not reach a worktree kept beside it, and before its own
-        // pending widening or the ask for another cockpit's configuration: the bind applies only what this checkout's
-        // sync applied, and refuses anything else itself.
-        const found = data.unsyncedWorktree === true ? worktreeBootstrap(parsed.cwd, identity) : undefined
-        const other = found && found.refused === undefined ? pinsOtherCockpit(found.root, identity) : undefined
-        const bootstrap = found && other !== undefined ? { ...found, refused: other } : found
-        if (bootstrap && leaves) return refused({ decision: 'allow', reason: 'Changes or prints the working directory only.' })
-        if (bootstrap && bootstrapAdmits(parsed, bootstrap)) {
-            return refused({ decision: 'allow', reason: `Binds the guard of the linked worktree ${bootstrap.root} to the cockpit and configuration ${identity.root} synced.` })
-        }
         // The inspector answers synchronously, so what only Git can say is asked first: which protected
         // paths a default ripgrep search reads, and which a repository's index holds for a Git command
         // that prints committed content. A request not asked here gets the walk, or no answer.
@@ -822,11 +773,8 @@ export async function runGuardEvaluationApplication(
             }
             return false
         }
-        // Every path the evaluator asked about outside the roots, kept only to word a refusal.
-        const outside = new Set<string>()
         const inspect: import('../../guards/evaluator.js').PathInspection = request => {
             const path = resolve(request.cwd, request.path)
-            if (!allowed(path)) outside.add(path)
             if (request.operation === 'branch') {
                 const facts = branches.get(path)
                 return facts ? { status: 'resolved', path, ...facts } : { status: 'unavailable', path, symlink: false }
@@ -971,15 +919,16 @@ export async function runGuardEvaluationApplication(
         // A cockpit command acts on the configuration it loads, so an agent's runs only on this guard's own,
         // resolved as the CLI resolves it, links included. Another has no guard of this one's to judge an
         // edit against, and sync would publish guards and settings from a file the agent wrote.
+        // The same configuration in another checkout of this repository, such as the agent's own worktree, is this one's.
+        const ownConfigurations = otherCheckoutsOfRepository(identity.root).map(top => join(top, relative(identity.root, identity.configPath)))
         const foreignConfiguration = (entry: Launched): string | undefined => {
             const target = commandConfiguration(entry.argv.slice(entry.prefix), entry.cwd)
             if (target === undefined) return undefined
             if (target === 'unclear') return 'a configuration its words do not settle'
             let loads = target
             try { loads = realpathSync(target) } catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR')) return target }
-            return loads === identity.configPath ? undefined : target
+            return loads === identity.configPath || ownConfigurations.includes(loads) ? undefined : target
         }
-        const foreign = launched.map(foreignConfiguration).find(target => target !== undefined)
         // A session inside a session would run a command the evaluator never sees.
         const cockpitInvocations: GuardInvocationProfile[] = launched.filter(entry => agentMayRun(entry.argv.slice(entry.prefix), authority)
             && foreignConfiguration(entry) === undefined && !(entry.nested && innerCommand(entry.argv.slice(entry.prefix))))
@@ -1018,41 +967,7 @@ export async function runGuardEvaluationApplication(
             if (currentPublication.get(path)!.sha256 !== hash) return unavailable('Guard publication changed during evaluation.')
         }
         if (unwrap(await moduleAfter).sha256 !== identity.moduleSha256) return unavailable('Guard handler changed during evaluation.')
-        // A person may approve working in another cockpit, so the ask says that is what it is about. It holds
-        // for a command that only reads too: one rule, whatever the command.
-        const another = `Runs cockpit on ${foreign}, not ${identity.configPath}, the configuration this guard was generated from and judges by: an agent works in its own cockpit, so a person approves working in another.`
-        const asked: GuardDecision = foreign === undefined || decision.decision === 'deny' || decision.decision === 'unavailable' ? decision
-            : { decision: policy.unresolved === 'deny' ? 'deny' : 'ask', reason: decision.decision === 'ask' ? `${another} ${decision.reason}` : another }
-        const judged = instruction ?? asked
-        // This checkout's policy is anchored at its own root, so it does not cover an unsynced worktree's hook
-        // registrations, MCP wrappers, instances or secret paths, and even a read there can print what the worktree's
-        // own guard would hold. An allow stands only for `cd` and `pwd`: enough to leave. Any other call there is
-        // refused, whatever this checkout's verdict, naming the commands that bind the worktree's own guard.
-        if (data.unsyncedWorktree === true && !leaves && (judged.decision === 'allow' || bootstrap)) {
-            const binds = !bootstrap ? '' : `, and, alone in a call from the worktree root ${bootstrap.root}, the command that binds the worktree's own guard to this `
-                + `checkout's cockpit and configuration: \`${formatShellCommand(bootstrap.bind)}\`. Install the worktree's dependencies after that, under its own guard`
-                + (bootstrap.refused ? `. The bind is not admitted: ${bootstrap.refused}` : '')
-            return refused({ decision: 'deny', reason: `${parsed.cwd} is in a linked worktree where nobody has installed dependencies and synced cockpit, so it has no guard of its own. `
-                + `Until it does, the checkout at ${identity.root} judges calls made there and admits only \`cd\` and \`pwd\`${binds}. `
-                + `Otherwise change back to ${identity.root} with \`cd\`, or a person installs dependencies and syncs cockpit in the worktree.` })
-        }
-        // A path in another checkout of this repository is refused here even though a call made there is handed to that
-        // checkout's own guard, so the refusal says where to run it. The decision stays this guard's.
-        const elsewhere = judged.decision === 'allow' || !judged.reason.includes('escapes configured roots') ? undefined
-            : [...outside, ...parsed.invocations.flatMap(invocation => [invocation.cwd, gitInvocation(invocation)?.cwd ?? invocation.cwd])]
-                .map(path => otherCheckoutOfRepository(path, identity.root, policy.allowedRoots)).find(top => top !== undefined)
-        if (elsewhere !== undefined) {
-            const main = checkoutOf(elsewhere)?.main === elsewhere
-            // Claude Code resets the shell to the session's directory after a Bash cd outside the session's directories
-            // (measured 2026-11-25), so a cd never reaches the hand-over; its EnterWorktree tool moves the session into a
-            // worktree, and ExitWorktree returns it only to where it entered from.
-            const route = harness !== 'claudecode'
-                ? `${elsewhere} is ${main ? 'the main checkout' : 'a linked worktree'} of this repository. Start the session in ${elsewhere}, where its own guard judges the calls.`
-                : main
-                    ? `${elsewhere} is this repository's main checkout. Return the session there with the ExitWorktree tool if the session entered this worktree with EnterWorktree, or start a session there; a Bash cd outside the session's directories does not persist.`
-                    : `${elsewhere} is a linked worktree of this repository. Move the session there with the EnterWorktree tool (path ${elsewhere}); a Bash cd outside the session's directories does not persist. Calls made there are judged by its own guard.`
-            return refused({ ...judged, reason: `${judged.reason} ${route}` })
-        }
+        const judged = instruction ?? decision
         return refused(judged)
     } catch (error) {
         if (error instanceof CallPathUnreadable) return unavailable(error.message)
@@ -1232,7 +1147,10 @@ export async function prepareGuardEvaluationPolicy(
             }
             const canonicalRoot = directory(cockpitRoot)
             checkoutRoots = siblingRoots(config, directory(resolve(canonicalRoot, config.cockpit.siblings_root)), served)
-            const allowedRoots = new Set([canonicalRoot])
+            // The agent's own worktrees, and the main checkout from one, are its work as much as this checkout is: each is a
+            // root, its declared secret paths re-anchored there; guard controls and agent settings are refused by name at any depth.
+            const ownCheckouts = otherCheckoutsOfRepository(canonicalRoot).map(directory)
+            const allowedRoots = new Set([canonicalRoot, ...ownCheckouts])
             const instances: Array<{ readonly name: string; readonly path: string }> = []
             const templates: string[] = []
             for (const { sibling, root } of checkoutRoots) {
@@ -1255,7 +1173,7 @@ export async function prepareGuardEvaluationPolicy(
             const secretPaths: string[] = []
             for (const declared of config.guards.secret_paths) {
                 const { slug, path: spelled } = splitRepositoryPath(declared)
-                const roots = slug === undefined ? [canonicalRoot] : checkoutRoots.filter(row => row.sibling.slug === slug).map(row => row.root)
+                const roots = slug === undefined ? [canonicalRoot, ...ownCheckouts] : checkoutRoots.filter(row => row.sibling.slug === slug).map(row => row.root)
                 if (!roots.length) throw new RefusalError(`guard policy secret path ${declared} names an undeclared sibling`)
                 for (const root of roots) {
                     const path = resolve(root, spelled)
@@ -1318,7 +1236,9 @@ export async function prepareGuardEvaluationPolicy(
                     return reserved
                 }))],
                 // One holding the home directory would admit every shell startup file below it.
-                writePaths: canonicalOutsidePaths(config.guards.write_paths.map(({ path }) => path)).filter(path => !confinedPath(path, realpathSync(homedir()))),
+                // The system temporary directories are scratch space every agent tool's own sandbox already lets it write.
+                writePaths: [...new Set(canonicalOutsidePaths([...config.guards.write_paths.map(({ path }) => path), tmpdir(), '/tmp']))]
+                    .filter(path => !confinedPath(path, realpathSync(homedir()))),
                 readPaths: canonicalOutsidePaths(config.guards.read_paths.map(({ path }) => path)),
                 secretPaths,
                 executionDirectories, cockpitPackageDirectories, searchDirectories: [],

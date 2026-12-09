@@ -275,7 +275,7 @@ const sources = [
         usage: 'add|remove <slug> [options]',
         handler: 'sibling',
         visibility: 'public',
-        agent: { person: 'sibling add and remove rewrite cockpit.toml' },
+        // The agent's sync applies an edit that widens what agents may do only after a person approves it.
         flags: { config: str(), create: bool(), from: str(), remote: str(), dir: str(), var: str(), purpose: str(), mount: str(),
             'instruction-pointer': bool(), json: bool() },
     },
