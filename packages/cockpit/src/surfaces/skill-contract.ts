@@ -20,6 +20,7 @@ import {
     type SurfaceTarget,
 } from './contract.js'
 import { harnessFact } from './harness-registry.js'
+import { keptRenders } from './kept-renders.js'
 import { exactKeys } from '../exact-keys.js'
 
 /** The skill `cockpit init` installs first; init and the reference renderer both address it by this name. */
@@ -479,43 +480,25 @@ export function projectInspectedSkillOutputs(
     return projection
 }
 
-// init checks its published setup skill again on every answer, and an answers file runs the whole
-// interview in one process, so one process rendered the same packaged skill set twice per answer: an
-// installed init with an answers file outran a 90 s bound on a hosted macOS runner. The render is a
-// pure function of these bytes and the pinned generator, so a complete result is kept for the process,
-// frozen because callers prove a projection by the identity of the result it came from.
-const completedInspections = new Map<string, SkillContractResult>()
-const COMPLETED_INSPECTION_LIMIT = 8
-
-function deepFreeze<T>(value: T): T {
-    if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
-        for (const child of Object.values(value)) deepFreeze(child)
-        Object.freeze(value)
-    }
-    return value
-}
+// An installed init with an answers file rendered this skill set twice per answer, and outran a 90 s
+// bound on a hosted macOS runner.
+const inspections = keptRenders<SkillContractResult>()
 
 export async function inspectSkillSet(input: unknown): Promise<SkillContractResult> {
     const captured = captureInput(input)
     if (!captured) return refusal('SKILL_INPUT_INVALID', 'skill contract input is invalid')
-    const key = createHash('sha256').update(JSON.stringify(captured)).digest('hex')
-    const completed = completedInspections.get(key)
-    if (completed) return completed
-    const declarations = admitDeclarations(captured)
-    if (!Array.isArray(declarations)) return declarations
-    const generated = await generateSurfaceBatch({
-        targets: SURFACE_TARGETS,
-        features: ['skills'],
-        sources: captured.sources,
-        expectedOutputs: expectedOutputs(declarations, captured.sources),
+    return inspections(captured, async () => {
+        const declarations = admitDeclarations(captured)
+        if (!Array.isArray(declarations)) return declarations
+        const generated = await generateSurfaceBatch({
+            targets: SURFACE_TARGETS,
+            features: ['skills'],
+            sources: captured.sources,
+            expectedOutputs: expectedOutputs(declarations, captured.sources),
+        })
+        if (generated.kind !== 'complete') return generatedDiagnostic(generated.kind, generated.status, generated.diagnostics[0]!)
+        return inspectRendered(captured, declarations, generated.files, SURFACE_TARGETS)
     })
-    if (generated.kind !== 'complete') return generatedDiagnostic(generated.kind, generated.status, generated.diagnostics[0]!)
-    const result = inspectRendered(captured, declarations, generated.files, SURFACE_TARGETS)
-    if (result.kind === 'complete') {
-        if (completedInspections.size >= COMPLETED_INSPECTION_LIMIT) completedInspections.delete(completedInspections.keys().next().value!)
-        completedInspections.set(key, deepFreeze(result))
-    }
-    return result
 }
 
 export async function inspectRenderedSkillSet(input: unknown): Promise<SkillContractResult> {

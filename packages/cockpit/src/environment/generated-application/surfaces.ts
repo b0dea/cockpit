@@ -8,7 +8,8 @@ import { resolveObservationPostures } from '../posture-observation.js'
 import { ADOPTABLE_SURFACE_PATHS, SURFACE_FEATURES, SURFACE_TARGETS, type RenderedSurfaceFile, type SurfaceSourceFile, type SurfaceTarget } from '../../surfaces/contract.js'
 import { GUARD_SURFACE_TARGETS, harnessFact, isGuardSurfaceTarget, listedSurfaceTargets } from '../../surfaces/harness-registry.js'
 import { adoptedCopyPath, mergeAdoptedSurface } from '../../surfaces/adoption.js'
-import { generateSurfaceEstate } from '../../surfaces/generator-adapter.js'
+import { generateSurfaceEstate, type SurfaceEstateGenerationOutcome } from '../../surfaces/generator-adapter.js'
+import { keptRenders } from '../../surfaces/kept-renders.js'
 import { mergeSurfaceDeclarations } from '../../surfaces/merge.js'
 import {
     CORE_EVALUATOR_ASSET as EVALUATOR_ASSET,
@@ -90,6 +91,9 @@ import {
     nativeSources,
     openCodeReadDenials,
 } from './surface-outputs.js'
+
+// init syncs and then checks, and each renders the same estate to compare against.
+const estates = keptRenders<SurfaceEstateGenerationOutcome>()
 
 export async function prepareSurfaces(
     prepared: PreparedEnvironment,
@@ -356,9 +360,8 @@ export async function prepareSurfaces(
         || source.path.startsWith(`${feature}/`) || feature === 'rules' && source.path.startsWith('rules/')
         || feature === 'subagents' && source.path.startsWith('subagents/') || feature === 'skills' && source.path.startsWith('skills/')))
     const expected = expectedSurfaceOutputs(tools, features, generatedSources)
-    const estate = generatedSources.length === 0 ? undefined : await generateSurfaceEstate({
-        batch: { targets: tools, features, sources: generatedSources, expectedOutputs: expected },
-    })
+    const batch = { targets: tools, features, sources: generatedSources, expectedOutputs: expected }
+    const estate = generatedSources.length === 0 ? undefined : await estates(batch, () => generateSurfaceEstate({ batch }))
     if (estate && estate.kind !== 'complete') {
         // The generator prints its warnings before the error that stopped it, then a stack; lead with
         // that error and drop the stack, which names only the worker's scratch files.
