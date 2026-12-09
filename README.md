@@ -127,7 +127,7 @@ switches on when you declare Compose files (Docker), and agent-run grading when 
 | **[Every repository in reach](docs/harness-surfaces.md#sibling-projection-and-standing-cost)** | Declare each once; `setup` clones or finds it, its guides are copied into the root `AGENTS.md` (the one route that loaded in all three tools in dated runs), and every tool is granted its directory. A changed guide is drift until a person runs `sync`, so an agent cannot quietly change what later agents load. |
 | **[The product running, per checkout](docs/environment.md)** | `session` runs your own Compose files on the live checkouts and leases each checkout, worktrees included, a port family. `up`, `logs`, `down` and the rest drive the stack; it stops only when no checkout still holds it, and `reset` wipes only the volumes you declared resettable. |
 | **[Parallel work in worktrees](docs/environment.md#serve-a-sibling-from-a-worktree)** | `use` serves a repository from a worktree, so each agent runs the whole product on its own branch. `check` refuses a fixed `container_name` that would make two stacks collide, and `stacks prune` removes what a deleted worktree's stack left behind. |
-| **[One guard in every tool](docs/safety-and-autonomy.md)** | The same script lets agents run what it cannot prove unsafe, asks only where a person's judgment is the point, and refuses a blocked list: secrets and credentials, writes outside it, force pushes and protected branches, production hosts you declare, and changes to the guard itself. |
+| **[One guard in every tool](docs/safety-and-autonomy.md)** | The same script lets agents run what it does not refuse, never prompts, and refuses a blocked list, each refusal naming the spelling that works: secrets and credentials, writes outside it, force pushes and protected branches, production hosts you declare, and changes to the guard itself. |
 | **[Secrets kept out of the agent's context](docs/environment.md#secret-sources-and-environment-schemas)** | The guard refuses `.env` reads; `cockpit env keys` gives an agent the variable names instead, and [Varlock](https://varlock.dev) `.env.schema` files are validated without reading a value. |
 | **[Test gates that cannot fake a pass](docs/work-and-browser.md#choose-the-proving-test-tier)** | `test-run` runs your own gate (Vitest, Jest, pytest, Bazel and others) and reports PASS only for a complete, stable run whose checks all passed. A change that deletes, skips or loosens tests is flagged. |
 | **[Judged, not just gated](docs/work-and-browser.md#how-an-order-earns-done)** | Optional work orders hold a change to an objective, a scope and criteria. The grader is optional: another agent tool (the default), the same tool in a separate run, a subagent of the working agent, the checks alone, the agent's own report, or none ([how grading can run](docs/work-and-browser.md#how-grading-can-run)). The record always says which. |
@@ -223,11 +223,11 @@ modes.
   `.env.example`, to Read and to a recognized shell read such as `cat` (measured 2026-11-05), so an
   agent reaches them with `cockpit env keys` and `cockpit env schema`. In OpenCode the plugin
   restates its native read, grep and glob as the shell command that reads the same paths.
-- **Asks rarely.** A person is asked before merges, releases and other `gh` changes, `git clean -f`,
-  a push or Git write whose branch or files the guard cannot resolve, Git location variables, and
-  cockpit commands that change what agents may do: a prompt in Claude Code, a refusal in Codex and
-  OpenCode, which have no prompt tier. A person approves or runs the command, or admits it with a
-  `[guards] allow` rule, which never admits a blocked item. Malformed input is refused.
+- **Never prompts.** A call is allowed, left to the agent tool's own permissions, or refused with the
+  spelling that works. Merges, releases and other `gh` changes, `git clean -f`, a push whose branch the
+  guard cannot resolve and cockpit commands that change what agents may do are refused; a person runs
+  the cockpit command, or admits a refused form with a `[guards] allow` rule, which never admits a
+  blocked item. Malformed input is refused.
 - **Judges what it can see.** It reads command text only. A program an allowed tool runs, such as
   `node script.js` or a package script, can still read or write anything your account can, and can
   defeat the guard on purpose. It prevents mistakes, not determined circumvention, so the boundaries

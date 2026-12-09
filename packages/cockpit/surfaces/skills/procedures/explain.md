@@ -20,8 +20,8 @@ budget: uncapped
   `code` and `target`; `diagnostics[].fix` appears only for a command safe to run as printed, and
   `./node_modules/@b00dea/cockpit/docs/troubleshooting.md` covers the codes that need more; the
   other user-guide pages cited here sit beside it.
-- When the guard asks before a command, the person decides in Claude Code; Codex and OpenCode deny
-  instead, so hand the person the exact command to run in a terminal. A refusal that holds every
+- When the guard refuses a command, follow the spelling its reason names; a cockpit command it does
+  not admit to an agent is the person's, so hand them the exact command to run in a terminal. A refusal that holds every
   guarded tool call (a guard message saying so, `GUARD_AUTHORITY_UNAVAILABLE` or `GUARD_CONFIG_UNSYNCED`)
   follows a reinstall of cockpit or Node, or an edit to `cockpit.toml` the guard cannot build a policy
   from, and clears only when a person acts on its fix in a terminal. Any other edit to `cockpit.toml`
@@ -83,10 +83,10 @@ process, and the same-user read confinement that is unavailable.
 ## Guard refusals
 
 Match the start of the pasted reason to a row, and answer with its rule and the spelling that runs.
-A reason that starts `Refusing` is a hard denial: no spelling passes it, so the next step is a
-different action or the person's. Any other reason asks because the guard cannot read the form; the
-spelling in its row says the same thing in a form the guard reads. Codex and OpenCode refuse what
-asks. `<dir>`, `<VAR>` and `<path>` stand for the words the reason quotes.
+A reason that names a blocked item (a secret, a credential, a guard file, a protected branch) has no
+spelling that passes it, so the next step is a different action or the person's. Any other reason
+means the guard cannot read the form; the spelling in its row says the same thing in a form the
+guard reads. The guard never prompts. `<dir>`, `<VAR>` and `<path>` stand for the words the reason quotes.
 
 | The reason starts | Rule | What runs instead |
 | --- | --- | --- |
@@ -95,13 +95,12 @@ asks. `<dir>`, `<VAR>` and `<path>` stand for the words the reason quotes.
 | `Refusing mutation of the guard, its hook registration or its ownership manifest`, `Refusing to write an agent tool's settings, hooks or MCP configuration`, `Refusing to change the installed cockpit, a node_modules/.bin directory or a command search path directory`, `Refusing code the guard does not read, such as a command held in a variable or inline script, that names the installed cockpit` | The guard itself and the code it runs | A person changes guard files; refresh dependencies with the package manager's clean install; run cockpit as a plain `npx --no cockpit <command>` and read its files with `cat` |
 | `Refusing a force push`, `Refusing push to a declared protected branch`, `Refusing a forced push, a remote branch deletion or a push that names a protected branch` | Branches and history; inline code and heredocs are read as one list of words | Push new commits to a work branch, and a person or CI merges; write prose that mentions a push with the editor's write tool |
 | ``cd is judged only as `cd <dir> && <command>` `` | `cd` alone in its command, with one literal directory: absolute, starting `./` or `../`, or a name that starts with no dot in a call that leaves `CDPATH` alone (under Claude Code with an empty `CDPATH`, any relative name that exists below); not after `!`, in a loop, an `if`, a pipeline or the background, and no `..` after a name | `cd <dir> && <command>` for a directory that exists; `cd ./.<dir>` for a dot-leading one; `git -C <dir>` for Git |
-| `Refusing cd <dir>: a shell with CDPATH set can resolve the name from the home directory`, `Refusing <word> after cd <dir>: a shell with CDPATH set can resolve that name`, `cd <dir> names nothing below the directory it runs from` | A bare name may resolve through `CDPATH`, from home | `cd ./<dir>`, once the directory exists |
+| `Refusing cd <dir>: a shell with CDPATH set can resolve the name from the home directory`, `Refusing <word> after cd <dir>: a shell with CDPATH set can resolve that name` | A bare name may resolve through `CDPATH`, from home | `cd ./<dir>`, once the directory exists |
 | `After cd <dir>, a shell with CDPATH set may stand outside the cockpit` | After a bare-name `cd`: a `$` or backtick outside single quotes, a value holding `..`, a pattern that can expand to `..`, a program that reads paths from a file or standard input, or a name that is part of the home directory's own path | `cd ./<dir>`, or name the path from the cockpit |
 | `Dynamic heredoc expansion is unsupported` | An unquoted delimiter expands the body | `<<'EOF'`; for a commit message, `git commit -F - <<'EOF'` |
 | `Missing or dynamic redirect target` | Only a literal path, or a `NAME=path` the call assigns first | Write the path out, or `NAME=path` on its own before `> "$NAME"` |
 | `Arithmetic expansion $((…)) is read only over numbers and operators` | bash evaluates a name's value as code | Compute the number and write it out |
 | `<command> runs with <VAR> set to <value>, a program Git runs`, `<command> sets <VAR>, a variable naming a program Git runs or a file it writes`, ``Refusing `git -c <key>` `` | Git program variables (`GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `GIT_EDITOR` and the rest), set, exported or handed to a builtin, and program keys; a pager variable runs | Run it without that variable or key; a variable set elsewhere goes as a prefix of the git command itself, where it is judged |
 | `<command> sets <VAR>, which changes where Git looks for its repository and configuration` | `GIT_DIR`, `GIT_WORK_TREE`, `GIT_CONFIG*`, `HOME`, `BASH_ENV` and the like | Run it without that assignment; use `git -C <dir>` |
-| `<command> writes to <path>, a path holding a glob`, `<command> writes to <path>, a path holding an expansion the call sets` | Write targets the shell expands | Write the path out, or assign it as the call's first command: `NAME=path; <command> "$NAME"` |
 
 A reason no row matches: quote it and read the section of `safety-and-autonomy.md` it names.

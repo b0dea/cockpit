@@ -89,3 +89,26 @@ export function worktreeBindArgv(root: string, identity: GuardHandlerIdentity): 
     // The launcher of the package the guard's own handler belongs to; the handler path is canonical already.
     return [identity.node, join(dirname(dirname(identity.module)), 'bin/cockpit.mjs'), 'sync', '--config', join(root, relative(identity.root, identity.configPath)), '--bind-worktree']
 }
+
+/**
+ * Every other checkout of the repository checked out at the canonical `root`: its main checkout and each linked worktree
+ * whose Git record names it back, so a `.git` file written by hand cannot enrol a directory.
+ */
+export function otherCheckoutsOfRepository(root: string): readonly string[] {
+    const main = checkoutOf(root)?.main
+    if (main === undefined) return []
+    const records = join(main, '.git/worktrees')
+    let names: string[]
+    try { names = readdirSync(records) } catch (error) { if (hasErrorCode(error, 'ENOENT', 'ENOTDIR')) return []; throw error }
+    const tops = names.flatMap(name => {
+        let line: string | undefined
+        try { line = firstLine(join(records, name, 'gitdir')) }
+        catch (error) { if (hasErrorCode(error, 'ENOENT', 'ENOTDIR', 'ELOOP', 'EISDIR', 'EACCES')) return []; throw error }
+        if (!line || basename(line) !== '.git') return []
+        let top: string
+        try { top = realpathSync(dirname(resolve(records, name, line))) }
+        catch (error) { if (hasErrorCode(error, 'ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES')) return []; throw error }
+        return linkedWorktreeMainCheckout(top) === main ? [top] : []
+    })
+    return [main, ...tops].filter(top => top !== root)
+}

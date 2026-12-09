@@ -292,7 +292,7 @@ export const Sibling = z
         // leave every consumer reading an unset variable.
         var: SiblingVariable.describe('Name of the exported *_DIR environment variable that points at the checkout.'),
         toolchain: Toolchain.default('none').describe('Toolchain that installs and tests the sibling; none for a directory of data.'),
-        gate: Gate.optional().describe('Set to operator for a lane that touches live data or local hardware; it never runs by default and asks first.'),
+        gate: Gate.optional().describe('Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it.'),
         // Why this repository cannot join the stack. Required on a host lane, because that
         // is a constraint someone had to discover and it will otherwise be rediscovered as a
         // bug: a simulator that cannot be containerised, a renderer that lives in a vendor's
@@ -432,15 +432,14 @@ export const Guards = z
         hosted_db_hosts: GuardHosts.default([]).describe('Hosted database host names the guards keep agents away from.'),
         vendor_endpoint_hosts: GuardHosts.default([]).describe('Real vendor endpoint host names the guards keep agents away from.'),
         protected_branches: z.array(z.string()).default(['main', 'master']).describe('Branches the guards keep agents from pushing to or rewriting.'),
-        allow: z.array(GuardAllow).max(64).default([]).describe('Exceptions that admit a command the guard would otherwise ask about, such as a program it does not know or inline interpreter code; an entry never admits a blocked command, such as a secret read, a write outside the cockpit, a protected-branch or force push, or a change to the guard.'),
+        allow: z.array(GuardAllow).max(64).default([]).describe('Exceptions that admit a command the guard would otherwise refuse for want of proof, such as a program it does not know or inline interpreter code; an entry never admits a blocked command, such as a secret read, a write outside the cockpit, a protected-branch or force push, or a change to the guard.'),
         deny: z.array(GuardDeny).max(64).default([]).describe('Commands refused in addition to the built-in rules.'),
         read_paths: z.array(GuardReadPath).max(64).default([]).describe('Files and directories outside the cockpit whose named files agents may read, list and search; never written, searched recursively or used as a working directory.'),
         secret_paths: z.array(GuardSecretPath).max(64).default([]).describe('Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code\'s own file tools are denied them too.'),
         related_checkouts: z.array(GuardRelatedCheckout).max(16).default([]).describe('Other checkouts agents may read, search and inspect with read-only Git, such as the upstream of a tool this cockpit installs: an absolute path, a ~/ path or a path relative to the cockpit. Writes there, Git commands that change them, and secret names stay refused.'),
-        unresolved: z.enum(['ask', 'deny']).default('ask').describe('What the guard does with a command it would ask a person about: ask prompts where the agent tool can (Claude Code) and refuses where it cannot; deny refuses everywhere, naming the reason and the route, so an autonomous session continues another way instead of waiting.'),
         write_paths: z.array(GuardWritePath).max(64).default([]).describe('Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool\'s or the shell\'s configuration, or a secret name.'),
         external_reads: z.enum(['grant', 'native']).default('native').describe('Who admits a shell read outside the cockpit, of a named file or by a read-only Git command run alone in another repository: grant needs its complete command under allow; native leaves it to the agent tool\'s own permissions. Secret names, recursive searches and writes stay guarded either way.'),
-        cases: z.string().min(1).max(4096).regex(/^[^\x00-\x1f\x7f]+$/).optional().describe('A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow, refuse or ask and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do.'),
+        cases: z.string().min(1).max(4096).regex(/^[^\x00-\x1f\x7f]+$/).optional().describe('A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow or refuse and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do.'),
     })
     .strict()
 

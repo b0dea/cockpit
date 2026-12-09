@@ -454,6 +454,44 @@ export async function guardBranchFacts(repository: string, git: ResolvedExecutab
         pullRebase: rebase !== undefined && !/^(?:false|no|off|0)$/i.test(rebase) }
 }
 
+/**
+ * Whether deleting or overwriting the local branch `branch` loses no work: it does not exist, or a holder other than the
+ * branch itself has its tip, or already has every path the branch changed since their merge base as the branch has it, as
+ * after a squash or rebase merge whose remote branch was deleted. The holders are HEAD, unless HEAD is that branch, the
+ * branch's upstream, and the default branch: origin/HEAD, else each of `defaultCandidates`, the declared protected
+ * branches, that resolves locally or as origin/<name>, else main or master. Null when Git could not say.
+ */
+export async function guardBranchHeld(cwd: string, branch: string, defaultCandidates: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
+    env: GuardGitEnvironment = {}): Promise<boolean | null> {
+    const top = repositoryAbove(cwd)
+    if (top === undefined || branch.startsWith('-')) return null
+    const run = (args: readonly string[]) => gitPaths(git, top, ['--no-optional-locks', ...args], execute, env)
+    // A ref that does not resolve, an absent upstream among them, holds nothing.
+    const commit = async (revision: string) => (await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${revision}^{commit}`]))?.join('').trim() || undefined
+    const resolvedTip = await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `refs/heads/${branch}^{commit}`])
+    if (resolvedTip === null) return null
+    const tip = resolvedTip.join('').trim()
+    if (!tip) return true
+    const head = await run(['symbolic-ref', '-q', 'HEAD'])
+    if (head === null) return null
+    const configured = (await Promise.all(defaultCandidates.flatMap(name => [`refs/heads/${name}`, `refs/remotes/origin/${name}`])
+        .map(async ref => await commit(ref) ? [ref] : []))).flat()
+    const defaults = await commit('refs/remotes/origin/HEAD') ? ['refs/remotes/origin/HEAD'] : configured.length ? configured : ['main', 'master']
+    for (const ref of [...head.join('').trim() === `refs/heads/${branch}` ? [] : ['HEAD'], `${branch}@{upstream}`, ...defaults]) {
+        const holder = await commit(ref)
+        if (holder === undefined) continue
+        const base: string | undefined = (await run(['merge-base', holder, tip]))?.join('').trim()
+        if (base === tip) return true
+        if (!base) continue
+        const diff = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z']
+        const changed = await run([...diff, base, tip, '--'])
+        if (changed === null || changed.length > GUARD_STAGED_PATHS) continue
+        if (!changed.length) return true
+        if ((await run([...diff, tip, holder, '--', ...changed.map(path => `:(literal)${path}`)]))?.length === 0) return true
+    }
+    return false
+}
+
 /** Whether a URL's user information carries a password or a token rather than only a user name. */
 function credentialUrl(url: string): boolean {
     const userinfo = /^[a-z][a-z0-9+.-]*:\/\/([^/?#@]*)@/i.exec(url.trim())?.[1]
@@ -476,7 +514,7 @@ export async function guardRemoteCredentials(repository: string, git: ResolvedEx
 // Where agent tool settings, hooks, guard scripts and instruction files live at any depth, for Git to
 // list; which of them matter is decided by plantedAgentControl and agentInstructionFile.
 const AGENT_CONTROL_PATHSPECS = ['**/.claude/**', '**/.codex/**', '**/.opencode/**', '**/.cockpit/**', '**/.cockpit', '**/.mcp.json', '**/opencode.json', '**/opencode.jsonc', '**/SKILL.md',
-    '**/.env*', '**/.npmrc'].map(pattern => `:(glob,icase)${pattern}`)
+    '**/.env*', '**/.npmrc', '**/.cursor/mcp.json', '**/.cursor/cli.json', '**/.grok/config.toml'].map(pattern => `:(glob,icase)${pattern}`)
 // Files the guard refuses to write by name at any depth, as the evaluator's own rules do: an environment file other
 // than a documentation name, and an `.npmrc`, whose settings npm applies to the cockpit launcher. Folded names.
 const writeRefusedName = (folded: string) => {

@@ -24,12 +24,12 @@ function absolute(value: unknown): value is string {
 }
 function decision(value: unknown): GuardDecision | undefined {
     const captured = snapshotJson(value)
-    if (!record(captured) || !exactKeys(captured, ['decision', 'reason']) || !['allow', 'ask', 'deny', 'unavailable'].includes(String(captured.decision))
+    if (!record(captured) || !exactKeys(captured, ['decision', 'reason']) || !['allow', 'deny', 'unavailable'].includes(String(captured.decision))
         || !text(captured.reason, 4096) || !captured.reason.trim() || /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/.test(captured.reason)) return undefined
     return captured as unknown as GuardDecision
 }
 
-const answer = (permissionDecision: 'allow' | 'ask' | 'deny', permissionDecisionReason: string) =>
+const answer = (permissionDecision: 'allow' | 'deny', permissionDecisionReason: string) =>
     JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } }) + '\n'
 
 /** Native spelling cannot add grants or change the evaluator's hard boundaries. */
@@ -37,7 +37,7 @@ export function adaptGuardDecision(harness: unknown, input: unknown, call: Reado
     const resolved = decision(input)
     const native = target(harness) ? harness : null
     const selected = resolved && native ? resolved : { decision: 'unavailable' as const, reason: 'Guard adapter received an invalid harness or closed decision.' }
-    const verdict = selected.decision === 'ask' && native !== 'claudecode' ? 'deny' : selected.decision
+    const verdict = selected.decision
     let stdout = ''
     let stderr = ''
     let exitCode: 0 | 2 = 0
@@ -54,7 +54,7 @@ export function adaptGuardDecision(harness: unknown, input: unknown, call: Reado
         exitCode = 2
         stderr = `cockpit guard: ${selected.reason}\n`
     } else {
-        stdout = answer(verdict === 'ask' ? 'ask' : 'deny', selected.reason)
+        stdout = answer('deny', selected.reason)
     }
     return { target: native, capability: 'instructed', decision: verdict, exitCode, stdout, stderr }
 }

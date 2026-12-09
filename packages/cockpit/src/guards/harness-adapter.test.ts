@@ -27,7 +27,7 @@ describe('closed native guard representation', () => {
     it('refuses every unsafe reason character while preserving safe reasons', () => {
         const safe = 'Approval required: café, 日本語, 🙂.'
         for (const target of ['claudecode', 'codexcli', 'opencode'] as const) {
-            for (const verdict of ['ask', 'deny', 'unavailable'] as const) {
+            for (const verdict of ['deny', 'unavailable'] as const) {
                 for (const reason of unsafeReasonCharacters.map((character) => `Before${character}After`)) {
                     for (const result of [adaptGuardDecision(target, { decision: verdict, reason })]) {
                         expect(result.decision).toBe('unavailable')
@@ -61,7 +61,7 @@ describe('closed native guard representation', () => {
         }
     })
 
-    it.each(['HEAD', '@'])('adapts the real unresolved push %s to a prompt or no-prompt denial despite an exact grant', (source) => {
+    it.each(['HEAD', '@'])('refuses the real unresolved push %s on every harness despite an exact grant', (source) => {
         const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command: `git push origin ${source}` } }
         const decision = evaluateGuard(parseGuardInput(input), {
             canonicalRoot: cwd, configPath: `${cwd}/cockpit.toml`, allowedRoots: [cwd], instances: [], templates: [], protectedIdentities, protectedBranches: ['main'], hostedDatabaseHosts: [], vendorHosts: [],
@@ -69,27 +69,19 @@ describe('closed native guard representation', () => {
             executionDirectories: [], searchDirectories: [], secretFileIdentities: [], protectedFilesLinked: false,
             cockpitInvocations: [{ executable: 'git', cwd, argv: ['push', 'origin', source] }], projectCommands: [],
         }, ({ path }) => ({ status: 'resolved', path, symlink: false, identity: null, ancestors: [] }))
+        expect(decision).toEqual({ decision: 'deny', reason: 'Refusing a push whose remote branch the guard could not tell, which may be protected. Name it: `git push origin <branch>:<branch>`.' })
         for (const target of ['claudecode', 'codexcli', 'opencode'] as const) {
             const native = adaptGuardDecision(target, decision)
-            const expected = target === 'claudecode' ? 'ask' : 'deny'
-            expect(native.decision).toBe(expected)
-            expect(native.capability).toBe('instructed')
-            if (target === 'opencode') expect(native).toMatchObject({ exitCode: 2, stdout: '', stderr: `cockpit guard: ${decision.reason}\n` })
-            else {
-                expect(native.exitCode).toBe(0)
-                expect(JSON.parse(native.stdout)).toEqual({ hookSpecificOutput: {
-                    hookEventName: 'PreToolUse', permissionDecision: expected, permissionDecisionReason: decision.reason,
-                } })
-            }
+            expect(native.decision).toBe('deny')
+            expect(refusal(target, native)).toBe(decision.reason)
         }
-        expect(decision).toEqual({ decision: 'ask', reason: 'The guard could not tell which remote branch this push updates. Name it: `git push origin <branch>:<branch>`.' })
     })
 
     // Claude Code prints the whole hook command before the reason of a refusal that exits 2, so a harness
     // that reads decision JSON gets every refusal there; only OpenCode's plugin and an unknown harness exit 2.
-    it('represents ask only on the measured prompt harness and refuses unavailable or malformed decisions', () => {
+    it('refuses unavailable or malformed decisions, and an ask no harness is told of', () => {
         for (const target of ['claudecode', 'codexcli', 'opencode'] as const) {
-            expect(adaptGuardDecision(target, { decision: 'ask', reason: 'Approval required.' }).decision).toBe(target === 'claudecode' ? 'ask' : 'deny')
+            expect(adaptGuardDecision(target, { decision: 'ask', reason: 'Approval required.' }).decision).toBe('unavailable')
             // Claude Code prompts for a call the hook leaves unanswered, and its own deny rules still win over an
             // allow answer (measured); Codex rejects an allow answer as unsupported, and OpenCode's plugin reads none.
             const allowed = adaptGuardDecision(target, { decision: 'allow', reason: 'Exact match.' })

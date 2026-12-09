@@ -182,7 +182,7 @@ run and the [guard admits](safety-and-autonomy.md#cockpit-commands-an-agent-can-
 `./node_modules/@b00dea/cockpit/bin/cockpit.mjs <command>`, `npx --no cockpit <command>` or
 `./node_modules/.bin/cockpit <command>`. Commands that are
 always a person's, such as `init` and `sibling add`, have no rule. A command the policy decides,
-such as `sync`, has one: the guard hook still runs first, and its ask or deny wins. Claude Code
+such as `sync`, has one: the guard hook still runs first, and its deny wins. Claude Code
 ignores a project's allow rules until a person has trusted the workspace by starting Claude Code
 there once. Measured with Claude Code 2.1.316 on 2026-11-02 beside a command with no rule. The same
 file denies `Edit(...)` on the [guard files](safety-and-autonomy.md#guard-files-and-the-agent-tool);
@@ -214,9 +214,8 @@ talks to each harness, as tested on an older version.
 [Restriction expansion](../packages/cockpit/src/surfaces/restrictions.ts) checks the adapter's
 recorded details but still emits `instructed`; only a dated run recorded in
 [the harness registry](../packages/cockpit/src/surfaces/harness-registry.ts) changes a matrix state.
-A harness without an adapter gets no control and is recorded as `unavailable`. Codex and OpenCode
-have no prompt tier, so "ask" decisions
-[become denials](safety-and-autonomy.md#native-adapter-behavior). Read-only subagent support is
+A harness without an adapter gets no control and is recorded as `unavailable`. The guard never
+prompts: each call is [allowed or denied](safety-and-autonomy.md#native-adapter-behavior). Read-only subagent support is
 reported on its own, because an instruction-only restriction is weaker than a native tool
 restriction.
 

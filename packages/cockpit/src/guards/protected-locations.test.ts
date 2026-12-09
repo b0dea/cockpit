@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutable, resolveGitExecutable } from '../environment/executable.js'
 import { executeProbe } from '../environment-exec/execute.js'
 import { GUARD_SECRET_FILE_LIMIT } from './evaluator.js'
-import { guardArchiveEntries, guardBranchFacts, guardInstalledDirectories, guardPackageManifest, guardPatchTargets, guardRemoteCredentials, guardSearchDirectories, guardSearchPathRelativeEntry,
+import { guardArchiveEntries, guardBranchFacts, guardBranchHeld, guardInstalledDirectories, guardPackageManifest, guardPatchTargets, guardRemoteCredentials, guardSearchDirectories, guardSearchPathRelativeEntry,
     guardCommittedSensitivePaths, guardSecretFiles, guardSensitivePathsBelow, guardTrackedSensitivePaths, guardUnignoredSensitivePaths, guardWorktreeChanges } from './protected-locations.js'
 import { guardCarriedPathsBelow } from './protected-locations.js'
 import { guardStagedPaths } from './protected-locations.js'
@@ -265,6 +265,60 @@ describe('guard protected locations', () => {
         expect(await guardRemoteCredentials(other, git, executeProbe, { HOME: home })).toBe(true)
     })
 
+    it('tells whether HEAD, a branch\'s upstream or the default branch holds its work, after a squash merge too', async () => {
+        const resolution = await resolveGitExecutable({ PATH: GUARD_EXECUTABLE_SEARCH_PATH })
+        if (resolution.state !== 'available') throw new Error(resolution.reason)
+        const git = resolution.value
+        const root = scratch()
+        const run = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { encoding: 'utf8' })
+        const held = (branch: string, defaultCandidates: readonly string[] = []) => guardBranchHeld(root, branch, defaultCandidates, git, executeProbe)
+        writeFileSync(join(root, 'notes.md'), 'notes\n')
+        run('init', '-q', '-b', 'main')
+        run('add', '.')
+        run('commit', '-qm', 'base')
+        run('remote', 'add', 'origin', 'https://example.test/r.git')
+        // Merged by squash into main, its remote branch gone; one with work nowhere else; one whose upstream holds it.
+        run('switch', '-qc', 'squashed')
+        writeFileSync(join(root, 'a.md'), 'a\n')
+        run('add', 'a.md')
+        run('commit', '-qm', 'a')
+        writeFileSync(join(root, 'notes.md'), 'more notes\n')
+        run('commit', '-qam', 'notes')
+        run('switch', '-q', 'main')
+        run('merge', '-q', '--squash', 'squashed')
+        run('commit', '-qm', 'squashed')
+        run('switch', '-qc', 'unmerged')
+        writeFileSync(join(root, 'b.md'), 'b\n')
+        run('add', 'b.md')
+        run('commit', '-qm', 'b')
+        run('branch', 'pushed')
+        run('update-ref', 'refs/remotes/origin/pushed', 'pushed')
+        run('branch', '-q', '--set-upstream-to=origin/pushed', 'pushed')
+        run('switch', '-q', 'main')
+        expect(await held('squashed')).toBe(true)
+        expect(await held('unmerged')).toBe(false)
+        expect(await held('pushed')).toBe(true)
+        // A branch that does not exist holds no work to lose; a directory with no repository cannot say.
+        expect(await held('missing')).toBe(true)
+        expect(await guardBranchHeld(scratch(), 'unmerged', [], git, executeProbe)).toBeNull()
+        // HEAD on the branch itself holds nothing of it: switching away first, in the same call, loses the work.
+        run('switch', '-q', 'unmerged')
+        expect(await held('unmerged')).toBe(false)
+        run('switch', '-q', 'main')
+        // From another branch, the default branch holds it: origin/HEAD, else the protected branches, else main or master.
+        run('switch', '-qc', 'work', 'main~1')
+        expect(await held('squashed')).toBe(true)
+        run('branch', '-qm', 'main', 'trunk')
+        expect(await held('squashed')).toBe(false)
+        expect(await held('squashed', ['trunk'])).toBe(true)
+        expect(await held('squashed', ['release'])).toBe(false)
+        run('update-ref', 'refs/remotes/origin/release', 'trunk')
+        expect(await held('squashed', ['release'])).toBe(true)
+        run('update-ref', 'refs/remotes/origin/trunk', 'trunk')
+        run('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
+        expect(await held('squashed')).toBe(true)
+    })
+
     it('reports which guard controls a revision would write into the work tree, as each Git verb compares them', async () => {
         const resolution = await resolveGitExecutable({ PATH: GUARD_EXECUTABLE_SEARCH_PATH })
         if (resolution.state !== 'available') throw new Error(resolution.reason)
@@ -400,6 +454,8 @@ describe('guard protected locations', () => {
         // frontmatter registers a hook, a command whose body runs a shell, and a plain skill.
         run('switch', '-qc', 'planted')
         for (const [path, text] of Object.entries({ 'deep/.claude/settings.json': '{}', 'deep/sub/.codex/hooks.json': '{}', 'pkg/.cockpit/guards/bash-guard.sh': 'exit 0',
+            // What cockpit generates in another checkout: an MCP wrapper every harness starts, and Cursor's and Grok's MCP and permission files.
+            'pkg/.cockpit/mcp/server.sh': 'exit 0', 'deep/.cursor/mcp.json': '{}', 'deep/.cursor/cli.json': '{}', 'deep/.grok/config.toml': '',
             'pkg/.opencode/plugins/a.js': '', 'pkg/.opencode/tools/t.ts': '', 'tools/skills/probe/SKILL.md': '---\nname: probe\nhooks: {}\n---\n',
             'tools/.claude/commands/run.md': 'Today is !`date`.', 'tools/skills/plain/SKILL.md': '---\nname: plain\n---\nBody.',
             // A Git filter rewrites a file on checkout from the blob the guard would read.
@@ -412,21 +468,22 @@ describe('guard protected locations', () => {
         run('add', '.')
         run('commit', '-qm', 'planted')
         run('switch', '-q', 'work')
-        const planted = [join(root, 'deep/.claude/settings.json'), join(root, 'deep/sub/.codex/hooks.json'), join(root, 'pkg/.cockpit/guards/bash-guard.sh'),
-            join(root, 'pkg/.opencode/plugins/a.js'), join(root, 'pkg/.opencode/tools/t.ts')]
+        const planted = ['deep/.claude/settings.json', 'deep/.cursor/cli.json', 'deep/.cursor/mcp.json', 'deep/.grok/config.toml', 'deep/sub/.codex/hooks.json',
+            'pkg/.cockpit/guards/bash-guard.sh', 'pkg/.cockpit/mcp/server.sh', 'pkg/.opencode/plugins/a.js', 'pkg/.opencode/tools/t.ts'].map(path => join(root, path))
+        const deep = planted.filter(path => path.startsWith(join(root, 'deep/')))
         // The plain skill is read and passes; one Git removes is not judged as an instruction.
         const skill = [join(root, 'tools/.claude/commands/run.md'), join(root, 'tools/skills/filtered/SKILL.md'), join(root, 'tools/skills/probe/SKILL.md'),
             join(root, 'tools/skills/zempty/SKILL.md')]
         const changes = (target: Parameters<typeof guardWorktreeChanges>[1]) => guardWorktreeChanges(root, target, [], git, executeProbe)
         // A checkout or merge of the revision, a restore of a directory from it, and a worktree of it.
         expect(await changes({ revision: 'planted' })).toEqual({ guarded: false, changed: planted, instructions: skill })
-        expect(await changes({ revision: 'planted', from: 'worktree', paths: ['deep'] })).toEqual({ guarded: false, changed: [planted[0], planted[1]] })
+        expect(await changes({ revision: 'planted', from: 'worktree', paths: ['deep'] })).toEqual({ guarded: false, changed: deep })
         expect(await changes({ revision: 'planted', from: ':empty' })).toEqual({ guarded: false, changed: planted, instructions: skill })
         expect((await changes({ revision: 'work', from: 'planted' }))?.instructions).toBeUndefined()
         // The index, as `git update-index --cacheinfo` leaves it, then checked out by path or by a word that names no commit.
         run('read-tree', 'planted')
-        expect(await changes({ revision: ':index', from: 'worktree', paths: ['deep'] })).toEqual({ guarded: false, changed: [planted[0], planted[1]] })
-        expect(await changes({ revision: 'deep', fallback: 'index' })).toEqual({ guarded: false, changed: [planted[0], planted[1]] })
+        expect(await changes({ revision: ':index', from: 'worktree', paths: ['deep'] })).toEqual({ guarded: false, changed: deep })
+        expect(await changes({ revision: 'deep', fallback: 'index' })).toEqual({ guarded: false, changed: deep })
         run('read-tree', 'work')
         expect(await changes({ revision: 'work', from: 'worktree', paths: ['notes.md'] })).toEqual({ guarded: false, changed: [] })
     })

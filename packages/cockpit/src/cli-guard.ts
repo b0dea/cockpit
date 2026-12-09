@@ -163,7 +163,6 @@ export async function runGuardCommand(
                 .flatMap(([name, key]) => reported(key) === undefined ? [] : [[name, reported(key)]]))
             const agentEnvironment = Object.fromEntries(GUARD_AGENT_VARIABLES.flatMap(name => guardEnvironment[name] ? [[name, guardEnvironment[name]]] : []))
             const response = await runGuardEvaluationApplication({ identity: JSON.parse(identityBytes), guardRoot, payload, harness, cwd,
-                askIsDeny: guardEnvironment.COCKPIT_ASK_IS_DENY === '1',
                 unsyncedWorktree: guardEnvironment.COCKPIT_GUARD_CHECK_PROTOCOL === GUARD_CHECK_UNSYNCED_PROTOCOL,
                 delegated: guardEnvironment.COCKPIT_GUARD_DELEGATED === '1',
                 ripgrepConfigActive: Object.hasOwn(guardEnvironment, 'RIPGREP_CONFIG_PATH') || guardEnvironment.COCKPIT_RIPGREP_CONFIG_ACTIVE === '1',
@@ -200,9 +199,7 @@ export async function runGuardCommand(
     }
     // Project once at the publication boundary; adapters only spell the closed decision.
     const projected = JSON.parse(renderJsonResponse({ result: response.decision, diagnostics: response.diagnostics }, response.fixContext)) as { result: typeof response.decision }
-    const decision = projected.result.decision === 'ask' && env.COCKPIT_ASK_IS_DENY === '1'
-        ? { ...projected.result, decision: 'deny' as const } : projected.result
-    const output = adaptGuardDecision(harness, decision, { leavesSandbox })
+    const output = adaptGuardDecision(harness, projected.result, { leavesSandbox })
     io.stdout.write(output.stdout)
     io.stderr.write(output.stderr)
     const status: number = output.exitCode

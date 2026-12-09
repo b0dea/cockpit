@@ -20,8 +20,8 @@ budget: uncapped
   `code` and `target`; `diagnostics[].fix` appears only for a command safe to run as printed, and
   `./node_modules/@b00dea/cockpit/docs/troubleshooting.md` covers the codes that need more; the
   other user-guide pages cited here sit beside it.
-- When the guard asks before a command, the person decides in Claude Code; Codex and OpenCode deny
-  instead, so hand the person the exact command to run in a terminal. A refusal that holds every
+- When the guard refuses a command, follow the spelling its reason names; a cockpit command it does
+  not admit to an agent is the person's, so hand them the exact command to run in a terminal. A refusal that holds every
   guarded tool call (a guard message saying so, `GUARD_AUTHORITY_UNAVAILABLE` or `GUARD_CONFIG_UNSYNCED`)
   follows a reinstall of cockpit or Node, or an edit to `cockpit.toml` the guard cannot build a policy
   from, and clears only when a person acts on its fix in a terminal. Any other edit to `cockpit.toml`
@@ -79,7 +79,7 @@ follow what it reports rather than redoing any of that by hand. Rerunning the sa
 the same root and `--target`, resumes where it stopped; a different target refuses with
 `INIT_TARGET_CHANGED`, and a repository or draft that changed underneath it refuses with a code
 such as `INIT_STATE_STALE` or `INIT_DRAFT_CHANGED` whose fix says what to restore or redo. Inside an
-installed cockpit the guard asks before any `init` that carries `--answers`.
+installed cockpit the guard refuses any `init` that carries `--answers`.
 If cockpit is not installed in the cockpit root yet, rerun `init` with the executable that started
 it until the `cockpit-installed` gap is cleared; use it only where existing permissions allow.
 
@@ -187,7 +187,7 @@ it until the `cockpit-installed` gap is cleared; use it only where existing perm
      uncommitted changes are only a `GIT_WORKING_TREE_DIRTY` warning. A cockpit
      that declares no runtime reaches `surfaces-verified` without it, and `doctor` reports it as the
      required `cockpit-committed` gap. A person approves or
-     runs the staging and the commit, not you: the guard asks on `git add <paths>`, denies a broad
+     runs the staging and the commit, not you: the guard refuses a broad
      `git add -A` that covers a secrets directory, and the first commit stages the guard's own
      files. Show them `git status --short` and hand them that fix to run in a terminal. To read
      Git state in another directory, use `git -C <dir> status` or `cd ./<dir> && <command>`; a bare
@@ -377,8 +377,8 @@ report secure agent secret use as unavailable unless a sandbox that has been tes
 
 When the team starts or stops using an agent tool, the `tool` command edits only `[surfaces]
 tools` in `cockpit.toml`. Adding a tool does not widen what agents may do, so you may run `tool add`,
-and the guard judges calls under the edit; removing one deletes that tool's guard, so the guard asks
-before `tool remove`, and until a person syncs, calls are judged under the configuration last synced
+and the guard judges calls under the edit; removing one deletes that tool's guard, so the guard refuses
+`tool remove` for an agent, and until a person syncs, calls are judged under the configuration last synced
 and every refusal names `surfaces.tools`.
 
 1. Preview with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add <tool> --config cockpit.toml --dry-run` (or
@@ -395,7 +395,7 @@ and every refusal names `surfaces.tools`.
 
 Use this on an installed cockpit when a product gains or drops a repository. The `sibling`
 command edits `cockpit.toml` so the repository is declared once, with its purpose, instead of
-reached by path. The guard asks before every `sibling` command, and because the command writes
+reached by path. You may run `sibling` commands, and because the command writes
 `cockpit.toml` immediately, the guard then judges calls under the configuration last synced until a
 person syncs.
 

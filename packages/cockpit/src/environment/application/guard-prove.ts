@@ -71,7 +71,7 @@ const ProveCase = z.object({
     id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, 'an id is letters, digits, ".", "_", ":" or "-", up to 128 characters'),
     command: z.string().min(1, 'a command is not empty').max(65_536),
     cwd: z.string().min(1).max(4096).regex(/^[^\x00-\x1f\x7f]+$/).optional(),
-    expect: z.enum(['allow', 'refuse', 'ask']).optional(),
+    expect: z.enum(['allow', 'refuse']).optional(),
 }).strict()
 const ProveCases = z.array(ProveCase, 'the file holds a list of cases').max(20_000).superRefine((cases, ctx) => {
     const seen = new Set<string>()
@@ -86,7 +86,7 @@ type ProveCase = z.infer<typeof ProveCase>
  * One answer the hook gave, by how strongly it holds the call when several hooks answer: `none` is a
  * hook that exited 0 without an answer, so the call runs.
  */
-const SEVERITY = { none: 0, allow: 1, ask: 2, deny: 3, refused: 3, error: 4 } as const
+const SEVERITY = { none: 0, allow: 1, deny: 3, refused: 3, error: 4 } as const
 type Decision = keyof typeof SEVERITY
 const DECISIONS = Object.keys(SEVERITY) as readonly Decision[]
 const ALLOWED: readonly Decision[] = ['allow', 'none']
@@ -133,8 +133,6 @@ interface HarnessHooks {
     readonly harness: Harness
     readonly registrations: readonly string[]
     readonly hooks: readonly Readonly<{ matcher?: string; command: string }>[]
-    /** The harness turns an ask into a refusal, so `ask` and `refuse` expectations both mean not allowed. */
-    readonly foldsAsk: boolean
 }
 
 /** Where the hooks run: the cockpit root they guard, the home holding the machine's guard check, and how paths map there. */
@@ -331,7 +329,7 @@ async function readHooks(runRoot: string, harness: Harness, config: CockpitConfi
         }
     }
     if (hooks.length === 0) return `no PreToolUse hook command in ${REGISTRATIONS[harness].join(' or ')}`
-    return { harness, registrations, hooks, foldsAsk: harness !== 'claudecode' || config.guards.unresolved === 'deny' }
+    return { harness, registrations, hooks }
 }
 
 function hookMatches(matcher: string | undefined, tool: string): boolean {
@@ -354,17 +352,16 @@ function readAnswer(outcome: ExecuteProbeOutcome | undefined): Readonly<{ decisi
     if (stdout === '') return { decision: 'none', reason: 'the hook exited 0 without an answer, so the call runs' }
     const output = (tryParseJson(stdout) as { hookSpecificOutput?: { permissionDecision?: unknown; permissionDecisionReason?: unknown } } | undefined)?.hookSpecificOutput
     const decision = output?.permissionDecision
-    if (decision === 'allow' || decision === 'ask' || decision === 'deny') {
+    if (decision === 'allow' || decision === 'deny') {
         return { decision, reason: typeof output?.permissionDecisionReason === 'string' ? output.permissionDecisionReason : '' }
     }
     return { decision: 'error', reason: `the hook printed an answer no harness reads: ${stdout.slice(0, 512)}` }
 }
 
-function matches(expect: ProveExpectation | undefined, decision: Decision, foldsAsk: boolean): boolean | null {
+function matches(expect: ProveExpectation | undefined, decision: Decision): boolean | null {
     if (expect === undefined) return decision === 'error' ? false : null
     if (expect === 'allow') return ALLOWED.includes(decision)
-    if (expect === 'refuse') return decision === 'deny' || decision === 'refused'
-    return decision === 'ask' || foldsAsk && (decision === 'deny' || decision === 'refused')
+    return decision === 'deny' || decision === 'refused'
 }
 
 /** The report the bytes hold, checked row by row, or undefined when they are not one. */
@@ -442,7 +439,7 @@ export async function runGuardProve(input: GuardProveInput, dependencies: Readon
     const cases = casesPath === undefined ? [] : casePathRefusal(root, casesPath, config, source.path) ?? readCases(casesPath)
     if (typeof cases === 'string') {
         return refused('GUARD_PROVE_CASES_INVALID' satisfies typeof ENVIRONMENT_CODES.GUARD_PROVE_CASES_INVALID, cases, casesPath,
-            'write the case file as a JSON list of {"id", "command", "cwd"?, "expect"?} entries, with expect one of allow, refuse or ask, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs guard prove --config <your cockpit.toml>')
+            'write the case file as a JSON list of {"id", "command", "cwd"?, "expect"?} entries, with expect one of allow or refuse, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs guard prove --config <your cockpit.toml>')
     }
     const harnesses = config.surfaces.tools.filter((tool): tool is Harness => tool === 'claudecode' || tool === 'codexcli')
     const skipped = config.surfaces.tools.filter(tool => tool === 'opencode')
@@ -513,8 +510,8 @@ export async function runGuardProve(input: GuardProveInput, dependencies: Readon
             return rows.map((row, index) => ({ harnessHooks, row, payload: payloads[index]!, applicable: byTool[row.tool] }))
         })
         const answers = await mapLimit(work, CONCURRENCY, async ({ harnessHooks, row, payload, applicable }): Promise<Answer> => {
-            const { harness, foldsAsk } = harnessHooks
-            const answer = (decision: Decision, reason: string): Answer => ({ ...row, harness, decision, reason, matches: matches(row.expect, decision, foldsAsk), regression: false })
+            const { harness } = harnessHooks
+            const answer = (decision: Decision, reason: string): Answer => ({ ...row, harness, decision, reason, matches: matches(row.expect, decision), regression: false })
             if ('error' in payload) return answer('error', payload.error)
             const payloadPath = payload.path
             if (applicable.length === 0) return answer('none', `no PreToolUse hook matches ${row.tool}`)
@@ -538,7 +535,7 @@ export async function runGuardProve(input: GuardProveInput, dependencies: Readon
             const was = before.get(key(row))
             if (was === undefined) continue
             row.previous = was
-            row.regression = ALLOWED.includes(row.decision) && (was === 'ask' || was === 'deny' || was === 'refused')
+            row.regression = ALLOWED.includes(row.decision) && (was === 'deny' || was === 'refused')
         }
         const runErrors = diagnostics.filter(row => row.severity === 'error').map(({ code, message, target }) => ({ code, message, ...target === undefined ? {} : { target } }))
         const mismatches = answers.filter(row => row.matches === false)

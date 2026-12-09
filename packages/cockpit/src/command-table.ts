@@ -171,8 +171,6 @@ type AgentLimits = Readonly<{
     operations?: readonly string[]
     /** Flags only a person passes. */
     personFlags?: readonly string[]
-    /** The positional, by index, that names a directory an agent may name only inside the allowed roots. */
-    confined?: number
     // Admitted only where cockpit.toml grants it: browser preapproval, on by default for and allowed
     // only on isolated data that cannot reach production, or the fixed rule: reset only where a seed is
     // declared. A dry run writes nothing, so no grant gates it.
@@ -249,9 +247,7 @@ const sources = [
         usage: '<slug> <checkout> | <slug> --clear [options]',
         handler: 'use',
         visibility: 'public',
-        // The checkout must already lie inside a directory the guard lets the agent write, so an agent
-        // can point the stack at its own worktree but never widen its reach to a new directory.
-        agent: { confined: 1 },
+        // use itself refuses a directory that is not a checkout of the sibling's repository.
         flags: { config: configFlag, clear: bool(), json: jsonFlag },
     },
     {
@@ -279,7 +275,7 @@ const sources = [
         usage: 'add|remove <slug> [options]',
         handler: 'sibling',
         visibility: 'public',
-        agent: { person: 'sibling add and remove rewrite cockpit.toml' },
+        // The agent's sync applies an edit that widens what agents may do only after a person approves it.
         flags: { config: str(), create: bool(), from: str(), remote: str(), dir: str(), var: str(), purpose: str(), mount: str(),
             'instruction-pointer': bool(), json: bool() },
     },
@@ -562,11 +558,9 @@ export function commandConfiguration(args: readonly string[], cwd: string): stri
 /**
  * Whether an agent may run the cockpit command `args` spell (the words after the launcher) in `cwd`
  * without a person. `grants` is what cockpit.toml grants an agent; `profiles` the Compose profiles an
- * agent may name with --profile, since any other starts services no person declared for it; `roots`
- * the allowed roots. A spelling the table does not know is an ordinary program, which the CLI refuses itself.
+ * agent may name with --profile, since any other starts services no person declared for it. A spelling the table does not know is an ordinary program, which the CLI refuses itself.
  */
-export function agentMayRun(args: readonly string[], authority: Readonly<{ grants: readonly OrdinaryGrant[]; profiles: readonly string[];
-    roots: readonly string[]; cwd: string }>): boolean {
+export function agentMayRun(args: readonly string[], authority: Readonly<{ grants: readonly OrdinaryGrant[]; profiles: readonly string[] }>): boolean {
     const spelling = commandSpelling(args)
     const definition = [...commands, ...internalCommands].find(row => row.name === spelling.name)
     if (!definition) return true
@@ -577,7 +571,6 @@ export function agentMayRun(args: readonly string[], authority: Readonly<{ grant
     const { values, positionals } = parseArgs({ args: [...own], options: definition.options, strict: false, allowPositionals: true })
     const limits = definition.agent ?? {}
     const profiles = values.profile === undefined ? [] : [values.profile].flat()
-    const confined = limits.confined === undefined ? undefined : positionals[limits.confined]
     return limits.person === undefined
         && (!WRAPPING_COMMANDS.has(definition.name) || separator >= 0 && positionals.length === 0)
         && (limits.operations === undefined || limits.operations.includes(String(positionals[0])))
@@ -586,6 +579,4 @@ export function agentMayRun(args: readonly string[], authority: Readonly<{ grant
         && (limits.flagGrant === undefined || !limits.flagGrant.flags.some(name => values[name] !== undefined && values[name] !== false)
             || authority.grants.includes(limits.flagGrant.grant))
         && (!('profile' in definition.options) || profiles.every(profile => typeof profile === 'string' && authority.profiles.includes(profile)))
-        && (confined === undefined || !confined.split('/').includes('..')
-            && authority.roots.some(root => resolve(authority.cwd, confined) === root || resolve(authority.cwd, confined).startsWith(`${root}/`)))
 }

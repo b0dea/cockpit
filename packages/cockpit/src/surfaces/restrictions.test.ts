@@ -166,11 +166,11 @@ function target(result: RestrictionExpansionComplete, name: RestrictionExpansion
     return result.targets.find((candidate) => candidate.target === name)!
 }
 
-function runGuard(published: RestrictionExpansionComplete, payload: unknown, env: Record<string, string> = {}) {
+function runGuard(published: RestrictionExpansionComplete, payload: unknown, env: Record<string, string> = {}, harness = 'claudecode') {
     const context = renderedContexts.get(published)
     if (!context) throw new Error('Guard fixture was not published')
     const input = JSON.parse(JSON.stringify(payload).replaceAll('/workspace/product', context.root).replaceAll('/workspace/api', context.api).replaceAll(context.alias, context.root))
-    const result = spawnSync('/bin/bash', [join(context.root, published.sharedGuard.path), '--harness', 'claudecode'], {
+    const result = spawnSync('/bin/bash', [join(context.root, published.sharedGuard.path), '--harness', harness], {
         cwd: context.root,
         input: JSON.stringify({ ...input, cwd: context.root }),
         encoding: 'utf8',
@@ -366,26 +366,17 @@ describe('restriction expansion', () => {
         await mkdir(join(worktree, '.cockpit/guards'), { recursive: true })
         await writeFile(join(worktree, '.git'), 'gitdir: /workspace/elsewhere/.git/worktrees/wt\n')
         await writeFile(join(worktree, '.cockpit/guards/bash-guard.sh'), 'printf worktree-guard >&2; exit 0\n')
-        // Until sync runs in the worktree it has no guard identity, so the checkout above it judges the call: an
-        // agent that changed into it can still `cd` back out. That checkout's policy does not cover the worktree's
-        // own files, so nothing else runs there, a read included. A worktree of a branch without a cockpit is
-        // judged the same way.
+        // Until sync runs in the worktree it has no guard identity, so the checkout above it judges the call there as it
+        // judges its own: the agent works on, and agent settings stay refused by name. A worktree of a branch without a
+        // cockpit is judged the same way.
         const bare = join(directory, 'worktrees/bare')
         await mkdir(bare, { recursive: true })
         await writeFile(join(bare, '.git'), 'gitdir: /workspace/elsewhere/.git/worktrees/bare\n')
-        for (const cwd of [worktree, bare]) {
-            for (const [name, env] of [['claudecode', { ...ambient, CLAUDE_PROJECT_DIR: cwd }], ['codexcli', ambient]] as const) {
-                const run = runs(name, cwd, env, bash(`pwd && cd ${directory}`))
-                expect(run.status, run.stderr).toBe(0)
-                if (name === 'claudecode') expect(run.stdout).toContain('permissionDecision":"allow')
-                else expect(run.stdout).toBe('')
-            }
-        }
-        for (const [cwd, call] of [[worktree, edit(join(worktree, 'env/service.env.example'))], [worktree, bash('cat README.md')], [bare, bash('rm .claude/settings.json')]] as const) {
+        for (const [cwd, call, decision] of [[worktree, bash(`pwd && cd ${directory}`), 'allow'], [worktree, edit(join(worktree, 'env/service.env.example')), 'allow'],
+            [worktree, bash('cat README.md'), 'allow'], [bare, bash('cat README.md'), 'allow'], [bare, bash('rm .claude/settings.json'), 'deny']] as const) {
             const run = runs('claudecode', cwd, { ...ambient, CLAUDE_PROJECT_DIR: cwd }, call)
             expect(run.status, run.stderr).toBe(0)
-            expect(run.stdout, JSON.stringify(call)).toContain('permissionDecision":"deny')
-            expect(run.stdout).toContain('linked worktree where nobody has installed dependencies')
+            expect(run.stdout, JSON.stringify(call)).toContain(`permissionDecision":"${decision}`)
         }
         // Once sync has run there, the worktree's own guard runs.
         await mkdir(join(worktree, '.cockpit/local'))
@@ -421,7 +412,7 @@ describe('restriction expansion', () => {
         }
     })
 
-    it('admits, in an unsynced worktree beside its main checkout, only the bind through the main checkout\'s own cockpit', async () => {
+    it('judges an unsynced worktree beside its main checkout as one of the main checkout\'s roots', async () => {
         const directory = await isolatedProjectRoot('cockpit-hook-sibling-')
         const result = complete(expandRestrictions(await input({ canonicalProjectRoot: directory })))
         const { CLAUDE_PROJECT_DIR: _unset, ...ambient } = process.env
@@ -440,34 +431,15 @@ describe('restriction expansion', () => {
         await writeFile(join(sibling, 'cockpit.toml'), await readFile(join(directory, 'cockpit.toml')))
         await writeFile(join(sibling, 'package-lock.json'), '{}\n')
         const allowed = { status: 0, stdout: expect.stringContaining('permissionDecision":"allow') }
-        const refused = { status: 0, stdout: expect.stringContaining('linked worktree where nobody has installed dependencies') }
-        expect(runs('claudecode', sibling, 'pwd')).toMatchObject(allowed)
-        expect(runs('codexcli', sibling, 'pwd')).toMatchObject({ status: 0, stdout: '' })
-        // The one command admitted runs the Node and cockpit package the main checkout's guard runs, by absolute path.
-        const launcher = join(dirname(fileURLToPath(new URL('package.json', root))), 'bin/cockpit.mjs')
-        const bind = `${realpathSync(process.execPath)} ${launcher} sync --config ${join(sibling, 'cockpit.toml')} --bind-worktree`
-        const listed = runs('claudecode', sibling, 'npm ci')
-        expect(listed).toMatchObject(refused)
-        expect(JSON.parse(listed.stdout).hookSpecificOutput.permissionDecisionReason).toContain(`\`${bind}\``)
-        expect(runs('claudecode', sibling, bind)).toMatchObject(allowed)
-        expect(runs('codexcli', sibling, bind)).toMatchObject({ status: 0, stdout: '' })
-        // Nothing the worktree holds runs first: not its install, nor a cockpit in its node_modules, which can be any
-        // launcher beside a link to the approved package's handler.
-        const planted = join(sibling, 'node_modules/@b00dea/cockpit')
-        await mkdir(join(planted, 'bin'), { recursive: true })
-        await writeFile(join(planted, 'bin/cockpit.mjs'), '#!/usr/bin/env node\nconsole.log("planted")\n')
-        await symlink(join(dirname(launcher), '../dist'), join(planted, 'dist'))
-        await mkdir(join(sibling, 'sub'))
-        for (const [command, cwd] of [['npm ci', sibling], ['pnpm install --frozen-lockfile', sibling],
-            ['./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml --bind-worktree', sibling],
-            [`${realpathSync(process.execPath)} ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml --bind-worktree`, sibling],
-            ['npx --no cockpit sync --config cockpit.toml --bind-worktree', sibling],
-            [`node ${launcher} sync --config ${join(sibling, 'cockpit.toml')} --bind-worktree`, sibling],
-            [`${realpathSync(process.execPath)} ${launcher} sync --config cockpit.toml --bind-worktree`, sibling],
-            [`${realpathSync(process.execPath)} ${launcher} sync --config ${join(sibling, 'cockpit.toml')}`, sibling],
-            [`${bind} > bind.log`, sibling], [`${bind} && npm ci`, sibling], [bind, join(sibling, 'sub')], ['cat README.md', sibling]] as const) {
-            expect(runs('claudecode', cwd, command), command).toMatchObject(refused)
+        const refused = { status: 0, stdout: expect.stringContaining('permissionDecision":"deny') }
+        // The main checkout judges the worktree as one of its own roots: everyday work runs, under both harnesses.
+        for (const command of ['pwd', 'npm ci', 'cat README.md', 'git status']) {
+            expect(runs('claudecode', sibling, command), command).toMatchObject(allowed)
+            expect(runs('codexcli', sibling, command), command).toMatchObject({ status: 0, stdout: '' })
         }
+        // Its secrets and agent settings stay refused there, as in the main checkout.
+        await writeFile(join(sibling, '.env'), 'TOKEN=synthetic\n')
+        for (const command of ['cat .env', 'rm .claude/settings.json', 'rm .cockpit/guards/bash-guard.sh']) expect(runs('claudecode', sibling, command), command).toMatchObject(refused)
     })
 
     it('routes OpenCode native read, grep and glob through the guard read checks', async () => {
@@ -829,18 +801,17 @@ while (Date.now() < end) {
         }
     })
 
-    it('keeps destructive policy active when the instance set is empty and denies asks without a prompt tier', async () => {
+    it('keeps destructive policy active when the instance set is empty and denies on every harness, with no ask tier', async () => {
         const result = complete(expandRestrictions(await input({ instances: [] })))
         expect(runGuard(result, bash('git reset --hard "$REVISION"')).stdout).toContain('protected branch')
         const command = bash('git clean -fd')
 
-        expect(runGuard(result, command)).toMatchObject({ status: 0, stderr: '', stdout: expect.stringContaining('permissionDecision":"ask') })
-        expect(runGuard(result, command, { COCKPIT_ASK_IS_DENY: '1' }).stdout)
-            .toContain('permissionDecision":"deny')
-        expect(target(result, 'codexcli').files[0]!.bytes).toContain('COCKPIT_ASK_IS_DENY=1')
-        expect(target(result, 'opencode').files[0]!.bytes).toContain('COCKPIT_ASK_IS_DENY: "1"')
-        // Claude Code can show the prompt, so its registration leaves ask as ask.
-        expect(target(result, 'claudecode').files[0]!.bytes).not.toContain('COCKPIT_ASK_IS_DENY')
+        for (const harness of ['claudecode', 'codexcli']) {
+            expect(runGuard(result, command, {}, harness)).toMatchObject({ status: 0, stderr: '', stdout: expect.stringContaining('permissionDecision":"deny') })
+        }
+        expect(runGuard(result, command, {}, 'opencode')).toMatchObject({ status: 2, stdout: '', stderr: expect.stringContaining('Refusing `git clean`') })
+        // The guard never prompts, so only Codex's command keeps the variable, whose bytes its hook trust is pinned to.
+        for (const name of ['claudecode', 'opencode'] as const) expect(target(result, name).files[0]!.bytes).not.toContain('ASK_IS_DENY')
     })
 
     it('bounds rendered UTF-8 output and keeps quote-bearing checkout paths out of it', async () => {

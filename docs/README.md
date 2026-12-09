@@ -23,7 +23,7 @@ on cockpit itself, start with [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [Harness surfaces](harness-surfaces.md): what `sync` writes for each agent tool, and overlays.
 - [Extending cockpit](extending.md): supported extension points, what an upgrade replaces and the
   build-beside pattern.
-- [Safety and autonomy](safety-and-autonomy.md): what guards allow, ask about and deny.
+- [Safety and autonomy](safety-and-autonomy.md): what guards allow, deny and cannot evaluate.
 - [Work and browser workflows](work-and-browser.md): work orders, grading, test protection,
   decisions, browser checks and test tiers.
 - [Living documents and decision records](docs-check.md): find documents that cite removed paths or

@@ -195,8 +195,11 @@ describe('public surface publication transaction', () => {
             expect(write(join(claudeHome, 'settings.json'))).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('a control') })
             expect(write(join(claudeHome, 'projects', '-workspace-other', 'memory', 'MEMORY.md'))).toMatchObject({ permissionDecision: 'deny',
                 permissionDecisionReason: expect.stringContaining('another project') })
-            // Without the session's facts its scratchpad is no workspace.
-            expect(write(scratchpad, {}).permissionDecision).not.toBe('allow')
+            // Without the session's facts the scratchpad is still in the system temporary directory, which every agent may write.
+            // Unless the temporary directory holds the home directory, as a test runner's can, which no write path may hold.
+            const tmpHoldsHome = `${await realpath(home)}/`.startsWith(`${await realpath('/tmp')}/`)
+            const tmpWrite = (decision: string) => tmpHoldsHome ? decision !== 'allow' : decision === 'allow'
+            expect(tmpWrite(write(scratchpad, {}).permissionDecision)).toBe(true)
             // A spelling that leaves a link through `..` lands where the link leads, not in the scratchpad.
             const shared = dirname(scratchpad)
             roots.push(dirname(dirname(shared)))
@@ -205,10 +208,10 @@ describe('public surface publication transaction', () => {
             const shell = (command: string) => guard('claudecode', { ...session, tool_name: 'Bash', tool_input: { command } })
             expect(shell(`echo x > ${shared}/d/kept.txt`)).toMatchObject({ permissionDecision: 'allow' })
             expect(shell(`echo x > ${shared}/d/l/../escape.txt`).permissionDecision).not.toBe('allow')
-            // Temp holds other programs' state, what mktemp names included.
+            // The system temporary directory is a write path, what mktemp names included.
             const made = await realpath(await mkdtemp(join(await realpath('/tmp'), 'tmp.')))
             roots.push(made)
-            expect(shell(`echo x > ${made}/kept.txt`).permissionDecision).not.toBe('allow')
+            expect(tmpWrite(shell(`echo x > ${made}/kept.txt`).permissionDecision)).toBe(true)
             // The agent reads back a spilled tool output, never the login beside it.
             const spilled = join(claudeHome, 'projects', project, 'session-one', 'tool-results', 'out.txt')
             await mkdir(dirname(spilled), { recursive: true })
@@ -290,12 +293,13 @@ describe('public surface publication transaction', () => {
             expect(call({ command: `git update-index --add --cacheinfo 100644,${blob},planted/.claude/settings.json` }, 'Bash')).toBe('deny')
             expect(spawnSync('git', ['update-index', '--add', '--cacheinfo', `100644,${blob},docs/deep/planted/.claude/settings.json`], { cwd: root }).status).toBe(0)
             for (const command of ['git checkout -- planted', 'git restore planted', 'git checkout planted']) expect(call({ command }, 'Bash'), command).toBe('deny')
-            // A skill is judged by the frontmatter the call leaves, an edit against the file's current text.
+            // A skill is judged by the frontmatter the call leaves, an edit against the file's current text. ACK: hooks and MCP
+            // servers there are an agent tool's settings, which the guard refuses at any depth rather than asking about.
             const skill = join(subdirectory, '.claude/skills/probe/SKILL.md')
             await mkdir(dirname(skill), { recursive: true })
             await writeFile(skill, '---\nname: probe\n---\nBody.\n')
-            expect(call({ file_path: skill, content: '---\nname: probe\nhooks: {}\n---\n' })).toBe('ask')
-            expect(call({ file_path: skill, old_string: 'name: probe\n', new_string: 'name: probe\nmcpServers: {}\n' }, 'Edit')).toBe('ask')
+            expect(call({ file_path: skill, content: '---\nname: probe\nhooks: {}\n---\n' })).toBe('deny')
+            expect(call({ file_path: skill, old_string: 'name: probe\n', new_string: 'name: probe\nmcpServers: {}\n' }, 'Edit')).toBe('deny')
             expect(call({ file_path: skill, old_string: 'Body.', new_string: 'Another body.' }, 'Edit')).toBe('allow')
             // An extraction is judged by the members its archive lists.
             for (const [name, member] of [['clean', 'notes.md'], ['planted', '.claude/settings.json']]) {
@@ -367,7 +371,7 @@ describe('public surface publication transaction', () => {
             }
         })
 
-        it('binds an unsynced worktree beside its main checkout through that checkout\'s cockpit, and only to what it synced', async () => {
+        it('judges an unsynced worktree beside its main checkout as one of its roots, and binds it only to what it synced', async () => {
             const git = (cwd: string, ...args: string[]) => expect(spawnSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args],
                 { cwd, encoding: 'utf8' }).status).toBe(0)
             const hookOf = async (settings: string) => (JSON.parse(await readFile(settings, 'utf8')) as {
@@ -404,8 +408,10 @@ describe('public surface publication transaction', () => {
                 const run = spawnSync(node!, argv, { cwd: worktree, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME } })
                 return { status: run.status, output: `${run.stdout}${run.stderr}` }
             }
+            // Before the bind, the main checkout judges the worktree as one of its roots, so ordinary work goes on there.
             expect(call({ command: 'pwd' }, 'Bash')).toBe('allow')
-            expect(call({ file_path: join(beside, 'notes.md'), content: 'synthetic' })).toBe('deny')
+            expect(call({ file_path: join(beside, 'notes.md'), content: 'synthetic' })).toBe('allow')
+            expect(call({ file_path: join(beside, '.claude/settings.json'), content: '{}' })).toBe('deny')
             expect(call({ command: bind(beside).join(' ') }, 'Bash')).toBe('allow')
             // The bind checks for itself what it would grant, and refuses anything the main checkout's sync did not.
             await writeFile(join(beside, 'cockpit.toml'), `${await readFile(fixture.configPath, 'utf8')}\n# edited\n`)
@@ -531,7 +537,7 @@ describe('public surface publication transaction', () => {
             expect(JSON.parse(run.stdout).hookSpecificOutput.permissionDecision).toBe('allow')
         }, 120_000)
 
-        it('judges a call made in a linked worktree beside the session\'s checkout by that worktree\'s own check, and no other checkout', async () => {
+        it('judges every checkout of the repository from any other with the session\'s own guard', async () => {
             const git = (cwd: string, ...args: string[]) => expect(spawnSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args],
                 { cwd, encoding: 'utf8' }).status).toBe(0)
             const hookOf = async (settings: string) => (JSON.parse(await readFile(settings, 'utf8')) as {
@@ -559,40 +565,22 @@ describe('public surface publication transaction', () => {
                     env: { PATH: process.env.PATH, HOME: process.env.HOME, CLAUDE_PROJECT_DIR: from },
                     input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name, cwd, tool_input }) })
                 expect(run.status, run.stderr).toBe(0)
-                return JSON.parse(run.stdout).hookSpecificOutput as { permissionDecision: string; permissionDecisionReason?: string }
+                // No answer leaves the call to Claude Code's own permissions.
+                return run.stdout ? JSON.parse(run.stdout).hookSpecificOutput as { permissionDecision: string; permissionDecisionReason?: string } : 'deferred'
             }
-            // A synced worktree is judged by its own guard, as if the session had started there.
+            // Every checkout of this repository is one of the session's roots, judged by the session's own guard, synced or not.
             await writeFile(join(synced, 'notes.md'), 'synthetic\n')
-            expect(await call(main, synced, { command: 'pwd' })).toMatchObject({ permissionDecision: 'allow' })
-            expect(await call(main, synced, { command: 'git add notes.md' })).toMatchObject({ permissionDecision: 'allow' })
-            expect(await call(main, synced, { file_path: join(synced, 'notes.md'), content: 'synthetic' }, 'Write')).toMatchObject({ permissionDecision: 'allow' })
-            expect(await call(main, synced, { file_path: join(synced, '.cockpit/guards/bash-guard.sh'), content: 'exit 0' }, 'Write')).toMatchObject({ permissionDecision: 'deny' })
-            // And the main checkout is judged by its own guard for a session started in the worktree.
-            expect(await call(synced, main, { command: 'pwd' })).toMatchObject({ permissionDecision: 'allow' })
-            // A worktree nobody has synced is judged by the main checkout for it: only leaving it, or binding its own guard.
-            expect(await call(main, unsynced, { command: 'pwd' })).toMatchObject({ permissionDecision: 'allow' })
-            expect(await call(main, unsynced, { command: `cd ${main}` })).toMatchObject({ permissionDecision: 'allow' })
-            expect(await call(main, unsynced, { command: 'git add cockpit.toml' })).toMatchObject({ permissionDecision: 'deny',
-                permissionDecisionReason: expect.stringContaining(`sync --config ${join(unsynced, 'cockpit.toml')} --bind-worktree`) })
-            expect((await call(main, unsynced, { command: 'git add cockpit.toml' })).permissionDecisionReason).toContain(`Otherwise change back to ${main} with \`cd\``)
-            // A call too large for one step's own input is handed over whole, up to the bound the guard reads.
-            const large = { text: 'x'.repeat(100_000) }
-            const raw = async (from: string) => {
-                const run = spawnSync('/bin/sh', ['-c', await hookOf(join(from, '.claude/settings.json'))], { cwd: synced, encoding: 'utf8',
-                    env: { PATH: process.env.PATH, HOME: process.env.HOME, CLAUDE_PROJECT_DIR: from },
-                    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'mcp__synthetic__probe', cwd: synced, tool_input: large }) })
-                return { status: run.status, stdout: run.stdout, stderr: run.stderr }
+            for (const [from, cwd] of [[main, synced], [main, unsynced], [synced, main], [main, main]] as const) {
+                for (const target of [synced, unsynced]) {
+                    expect(await call(from, cwd, { command: `git -C ${target} status` }), `${from} ${cwd} ${target}`).toMatchObject({ permissionDecision: 'allow' })
+                    expect(await call(from, cwd, { file_path: join(target, 'notes.md'), content: 'synthetic' }, 'Write')).toMatchObject({ permissionDecision: 'allow' })
+                    expect(await call(from, cwd, { file_path: join(target, '.cockpit/guards/bash-guard.sh'), content: 'exit 0' }, 'Write')).toMatchObject({ permissionDecision: 'deny' })
+                }
             }
-            expect(await raw(main)).toEqual(await raw(synced))
-            // Made from the main checkout, a call naming the worktree stays refused there, and the refusal says where to run it.
-            const runThere = `${synced} is a linked worktree of this repository. Move the session there with the EnterWorktree tool (path ${synced}); a Bash cd outside the session's directories does not persist. Calls made there are judged by its own guard.`
-            for (const [tool_input, tool_name] of [[{ command: `git -C ${synced} add notes.md` }, 'Bash'], [{ file_path: join(synced, 'notes.md'), content: 'synthetic' }, 'Write']] as const) {
-                expect(await call(main, main, tool_input, tool_name), tool_name).toMatchObject({ permissionDecision: 'deny',
-                    permissionDecisionReason: expect.stringContaining(`escapes configured roots`) })
-                expect((await call(main, main, tool_input, tool_name)).permissionDecisionReason, tool_name).toContain(runThere)
-            }
+            expect(await call(main, unsynced, { command: 'git add cockpit.toml' })).toMatchObject({ permissionDecision: 'allow' })
             // A checkout of another repository, and one whose .git file borrows this repository's worktree record without
-            // Git's record naming it back, are not delegated to: the main checkout refuses them as outside its roots.
+            // Git's record naming it back, are no checkout of this repository. ACK: a call there runs from a working directory
+            // outside every root, which the guard leaves to the agent tool rather than refusing.
             const unrelated = join(estate, 'unrelated')
             await mkdir(unrelated)
             git(unrelated, 'init', '--quiet')
@@ -600,27 +588,8 @@ describe('public surface publication transaction', () => {
             await mkdir(forged)
             const record = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: synced, encoding: 'utf8' }).stdout.trim()
             await writeFile(join(forged, '.git'), `gitdir: ${record}\n`)
-            for (const elsewhere of [unrelated, forged]) {
-                expect(await call(main, elsewhere, { command: 'pwd' }), elsewhere).toMatchObject({ permissionDecision: 'deny',
-                    permissionDecisionReason: expect.stringContaining('Guard path escapes configured roots') })
-            }
-            // A cd into another checkout does not persist in Claude Code, so from the main checkout it stays refused, alone or joined.
-            const answer = async (command: string) => {
-                const run = spawnSync('/bin/sh', ['-c', await hookOf(join(main, '.claude/settings.json'))], { cwd: main, encoding: 'utf8',
-                    env: { PATH: process.env.PATH, HOME: process.env.HOME, CLAUDE_PROJECT_DIR: main },
-                    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: main, tool_input: { command } }) })
-                expect(run.status, run.stderr).toBe(0)
-                // No answer leaves the call to Claude Code's own permissions, which ask.
-                return run.stdout ? (JSON.parse(run.stdout).hookSpecificOutput as { permissionDecision: string }).permissionDecision : 'unanswered'
-            }
-            for (const command of [`cd ${synced}`, `cd ${unsynced} && pwd`, `cd ${synced} && ls`, `cd ${synced} || pwd`, `cd ${synced} && pwd > out.txt`, `cd ${unrelated}`, `cd ${forged}`]) {
-                expect(await answer(command), command).toBe('deny')
-            }
-            // A .. after a name is a cd the guard does not read, which it leaves to the tool's own permissions.
-            expect(await answer(`cd ${synced}/../x`)).toBe('unanswered')
-            expect((await call(main, main, { command: `cd ${synced} && ls` })).permissionDecisionReason).toContain(runThere)
-            expect((await call(synced, synced, { command: `git -C ${main} add notes.md` })).permissionDecisionReason).toContain(`${main} is this repository's main checkout. Return the session there with the ExitWorktree tool if the session entered this worktree with EnterWorktree, or start a session there; a Bash cd outside the session's directories does not persist.`)
-        // Each delegated call starts the hook's Node twice.
+            expect(await call(main, main, { command: 'pwd' })).toMatchObject({ permissionDecision: 'allow' })
+            for (const elsewhere of [unrelated, forged]) expect(await call(main, elsewhere, { command: 'pwd' }), elsewhere).toBe('deferred')
         }, 180_000)
 
         it('judges a call from a removed worktree outside every root from the session\'s checkout', async () => {
@@ -950,7 +919,7 @@ describe('public surface publication transaction', () => {
                 'Bash(npx --no cockpit test-run *)', 'Bash(./node_modules/.bin/cockpit check *)', 'Bash(npx --no cockpit sync *)',
                 'Bash(npx --no cockpit work accept *)', 'Bash(npx --no cockpit reset * --apply)', 'Bash(npx --no cockpit stacks *)', 'Bash(npx --no cockpit env keys *)', 'Bash(npx --no cockpit env schema *)', 'Bash(npx --no cockpit down *)',
             ]))
-            expect(settings.permissions.allow!.filter(rule => /cockpit (init|sibling|session)\b/.test(rule))).toEqual([])
+            expect(settings.permissions.allow!.filter(rule => /cockpit (init|approve|session)\b/.test(rule))).toEqual([])
             expect(Object.keys(codex.mcp_servers).sort()).toEqual(['approved-server', 'remote-headers', 'remote-helper', 'unapproved-server'])
             expect([codex.mcp_servers['approved-server']?.enabled !== false, codex.mcp_servers['unapproved-server']?.enabled]).toEqual([true, false])
             expect(codex).toMatchObject({

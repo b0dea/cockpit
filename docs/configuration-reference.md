@@ -40,7 +40,6 @@ The values cockpit uses for a key the configuration leaves out.
     "read_paths": [],
     "secret_paths": [],
     "related_checkouts": [],
-    "unresolved": "ask",
     "write_paths": [],
     "external_reads": "native"
   },
@@ -115,7 +114,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `acquire` | How the checkout reaches disk: cloned by setup, cloned by a person, or not a repository. | string |  | required; one of `"auto"`, `"manual"`, `"none"` |
 | `var` | Name of the exported *_DIR environment variable that points at the checkout. | string |  | required; pattern `^(?!(?:DOCKER_\|COMPOSE_\|LD_\|DYLD_\|LIBPATH$\|SHLIB_PATH$\|NODE_OPTIONS$\|NODE_PATH$\|BASH_ENV$\|ENV$\|PATH$\|IFS$))[A-Z][A-Z0-9_]*$` |
 | `toolchain` | Toolchain that installs and tests the sibling; none for a directory of data. | string | `"none"` | one of `"node"`, `"python"`, `"ruby"`, `"go"`, `"rust"`, `"dotnet"`, `"none"` |
-| `gate` | Set to operator for a lane that touches live data or local hardware; it never runs by default and asks first. | string |  | exactly `"operator"` |
+| `gate` | Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it. | string |  | exactly `"operator"` |
 | `host_reason` | Why the sibling cannot join the stack; required when mount is host. | string |  | at least 1 character |
 | `guides` | Guide files the sibling publishes, copied into the cockpit's root AGENTS.md by sync. | array of string | `["CLAUDE.md","AGENTS.md"]` | each item: pattern [P1](#patterns) |
 | `instruction_pointer` | Let setup add a pointer to the cockpit guide in this sibling, when the command line also approves it. | boolean | `false` |  |
@@ -172,15 +171,14 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `hosted_db_hosts` | Hosted database host names the guards keep agents away from. | array of string | `[]` | at most 128 items; each item: pattern [P2](#patterns) |
 | `vendor_endpoint_hosts` | Real vendor endpoint host names the guards keep agents away from. | array of string | `[]` | at most 128 items; each item: pattern [P2](#patterns) |
 | `protected_branches` | Branches the guards keep agents from pushing to or rewriting. | array of string | `["main","master"]` |  |
-| `allow` | Exceptions that admit a command the guard would otherwise ask about, such as a program it does not know or inline interpreter code; an entry never admits a blocked command, such as a secret read, a write outside the cockpit, a protected-branch or force push, or a change to the guard. | array of table: [`[[guards.allow]]`](#guardsallow) | `[]` | at most 64 items |
+| `allow` | Exceptions that admit a command the guard would otherwise refuse for want of proof, such as a program it does not know or inline interpreter code; an entry never admits a blocked command, such as a secret read, a write outside the cockpit, a protected-branch or force push, or a change to the guard. | array of table: [`[[guards.allow]]`](#guardsallow) | `[]` | at most 64 items |
 | `deny` | Commands refused in addition to the built-in rules. | array of table, one of: [`[[guards.deny]]` form 1](#guardsdeny-form-1), [`[[guards.deny]]` form 2](#guardsdeny-form-2) | `[]` | at most 64 items |
 | `read_paths` | Files and directories outside the cockpit whose named files agents may read, list and search; never written, searched recursively or used as a working directory. | array of table: [`[[guards.read_paths]]`](#guardsread_paths) | `[]` | at most 64 items |
 | `secret_paths` | Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code's own file tools are denied them too. | array of string | `[]` | at most 64 items; each item: pattern [P4](#patterns), at most 1024 characters |
 | `related_checkouts` | Other checkouts agents may read, search and inspect with read-only Git, such as the upstream of a tool this cockpit installs: an absolute path, a ~/ path or a path relative to the cockpit. Writes there, Git commands that change them, and secret names stay refused. | array of string | `[]` | at most 16 items; each item: pattern `^(?:\/\|~\/\|(?:\.\.\/)*)[^\x00-\x1f\x7f]+$`, at most 4096 characters |
-| `unresolved` | What the guard does with a command it would ask a person about: ask prompts where the agent tool can (Claude Code) and refuses where it cannot; deny refuses everywhere, naming the reason and the route, so an autonomous session continues another way instead of waiting. | string | `"ask"` | one of `"ask"`, `"deny"` |
 | `write_paths` | Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool's or the shell's configuration, or a secret name. | array of table: [`[[guards.write_paths]]`](#guardswrite_paths) | `[]` | at most 64 items |
 | `external_reads` | Who admits a shell read outside the cockpit, of a named file or by a read-only Git command run alone in another repository: grant needs its complete command under allow; native leaves it to the agent tool's own permissions. Secret names, recursive searches and writes stay guarded either way. | string | `"native"` | one of `"grant"`, `"native"` |
-| `cases` | A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow, refuse or ask and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do. | string |  | pattern `^[^\x00-\x1f\x7f]+$`; 1–4096 characters |
+| `cases` | A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow or refuse and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do. | string |  | pattern `^[^\x00-\x1f\x7f]+$`; 1–4096 characters |
 
 ### `[[guards.allow]]`
 
@@ -536,6 +534,6 @@ Agent tools load every skill's frontmatter into each session, so cockpit caps it
 | cursor | frontmatter_bytes | 8192 | each skill's procedure |
 | grokcli | frontmatter_bytes | 8192 | each skill's procedure |
 
-Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `c9ef18c59ca5a4fb08fe6d21c2dff769f228454a95b99022e68808288b4e0f05`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `f234e80e0da2ee6ef5fa26330527f392f5d884eb09eb87cce350613a073f4e21`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `f4cfad8a417c8ba017fcaf3b477abc8c32dced4755835fa9c3bb50b55f546bcb`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `2f8d0e098e858866d7766418ac1706ab2a035fe7a5bd5ddc843ad619ea011c25`).
+Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `bed1493a81e9ba3b3a2e84e44d265c72686345926efeb1bb82b6c8b0507f728f`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `fc8202f36cc22d8e3e90325051f87553baadfe1aeeda06215ac671d131b5b427`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `9b23899132fc705a9439c3f0d7973d9a38b1e31e2551b86e453dbd78bbd1a750`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `6f52ced0dbee988d6b2e789f6f7ec009d4bbafd16dc2d8b5aa90c313484b1f48`).
 
 <!-- cockpit:ref schema=cockpit.guide_cap --> `cockpit.guide_cap` limits always-loaded guidance to 200 lines by default. The measured cost depends on each configuration's sibling guides, so it is not listed here.

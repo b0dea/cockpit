@@ -20,8 +20,8 @@ budget: uncapped
   `code` and `target`; `diagnostics[].fix` appears only for a command safe to run as printed, and
   `./node_modules/@b00dea/cockpit/docs/troubleshooting.md` covers the codes that need more; the
   other user-guide pages cited here sit beside it.
-- When the guard asks before a command, the person decides in Claude Code; Codex and OpenCode deny
-  instead, so hand the person the exact command to run in a terminal. A refusal that holds every
+- When the guard refuses a command, follow the spelling its reason names; a cockpit command it does
+  not admit to an agent is the person's, so hand them the exact command to run in a terminal. A refusal that holds every
   guarded tool call (a guard message saying so, `GUARD_AUTHORITY_UNAVAILABLE` or `GUARD_CONFIG_UNSYNCED`)
   follows a reinstall of cockpit or Node, or an edit to `cockpit.toml` the guard cannot build a policy
   from, and clears only when a person acts on its fix in a terminal. Any other edit to `cockpit.toml`

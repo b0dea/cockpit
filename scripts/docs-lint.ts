@@ -85,8 +85,8 @@ export function lintDocumentation(documents: ReadonlyMap<string, string>, author
                 if (!known) report(path, row.line, 'DOCEV050_NAMED_REFERENCE_MISSING', kind === undefined ? `malformed structured reference: ${comment}` : `${kind}=${value}`)
             }
             // A code the docs name but nothing outside docs and tests defines sends the reader after
-            // a diagnostic cockpit can never print.
-            for (const span of row.prose.matchAll(/(`+)([^`]+)\1/g)) {
+            // a diagnostic cockpit can never print. A changelog records what earlier releases had, removed names included.
+            if (!path.endsWith('CHANGELOG.md')) for (const span of row.prose.matchAll(/(`+)([^`]+)\1/g)) {
                 const value = span[2]!.trim()
                 if (/^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/.test(value) && !authority.identifiers.has(value)) report(path, row.line, 'DOC071_CODE_UNDEFINED', value)
             }
