@@ -270,7 +270,7 @@ const named = (invocation: ParsedInvocation) => {
         if (!/^[\w./@+=:,%^~{}-]+$/.test(word) || [...shown, word].join(' ').length > 80) break
         shown.push(word)
     }
-    return shown.length ? `\`${shown.join(' ')}${shown.length < words.length ? ' …' : ''}\`` : 'This command'
+    return shown.length ? `\`${shown.join(' ')}${shown.length < words.length ? ' …' : ''}\`` : 'this command'
 }
 // A word whose value the guard cannot see, as a refusal names it.
 const unseen = (value: string) => value === XARGS_INPUT ? 'the arguments xargs reads from standard input' : shownGuardWord(value)
@@ -3651,7 +3651,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (git || !inRoots(posix.resolve(created!.cwd, path))) inspectPath({ path, cwd: created!.cwd, operation: 'write' }, true)
             // Inside the roots the operand is not judged as a write, but a link on its way would carry the write outside them.
             else if (!resolvedEvidence({ path, cwd: created!.cwd, operation: 'write' })) {
-                hold(unavailable(`${named(invocation)} names ${shownGuardWord(path)}, which leads through a link or could not be inspected, so the guard cannot tell where the write lands.`))
+                hold(unavailable(`The write in ${named(invocation)} names ${shownGuardWord(path)}, which leads through a link or could not be inspected, so the guard cannot tell where the write lands.`))
             }
         }
         // Inside the roots what the writer writes is a full write, judged with everything it may cover:
@@ -3914,7 +3914,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const spelled = ['exec', 'x', 'run', 'run-script'].includes(operands[0] ?? '') ? operands[1] : operands[0]
             if (launches && cockpitLaunch(invocation) === undefined && (spelled === 'cockpit' || spelled?.startsWith('cockpit:'))) {
                 hold(deny(`Refusing ${named(invocation)}: it runs cockpit through a launcher that takes options of its own, so the guard cannot tell which cockpit command runs. Spell it \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs <command>\` or \`npx --no cockpit <command>\`.`))
-            } else if (launches) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: \`sync\`, \`upgrade\` and the other cockpit commands that change what agents may do change the guard itself, so agents do not run them.`))
+            } else if (launches) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: only a person runs this cockpit command here. That is \`approve\`, \`adopt\`, \`tool remove\`, init's interview, an applied reset with no declared seed, a profile that mounts an operator-gated sibling, or a command on another cockpit's configuration.`))
         }
         // What a command reads or runs outside the roots is the agent tool's to permit.
         if (external) outside = true

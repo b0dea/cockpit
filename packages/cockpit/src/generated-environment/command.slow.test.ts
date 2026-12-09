@@ -465,7 +465,7 @@ it('consumes vendor and exact build/test authority through installed hook regist
     expect(invoke('curl https://other.vendor.example.test/messages')).toMatchObject(permitted)
     expect(invoke('npm run build; curl https://api.vendor.example.test/messages').stdout).toContain('permissionDecision":"deny')
     expect(invoke('git push origin main').stdout).toContain('permissionDecision":"deny')
-    expect(invoke('git clean -fd').stdout).toContain('permissionDecision":"ask')
+    expect(invoke('git clean -fd').stdout).toContain('permissionDecision":"deny')
     expect(invoke('git add .env').stdout).toContain('permissionDecision":"deny')
     // An undeclared environment file is a secret by default; the conventional schema name is documentation.
     expect(invoke({ tool_name: 'Edit', tool_input: { file_path: join(root, 'app/web/.env.local'), old_string: 'A=1', new_string: 'A=2' } }).stdout)
@@ -509,9 +509,9 @@ it('consumes vendor and exact build/test authority through installed hook regist
     }
     const launcher = fileURLToPath(new URL('../../bin/cockpit.mjs', import.meta.url))
     expect(invoke(`${JSON.stringify(launcher)} check --config ${JSON.stringify(configPath)}`, root)).toMatchObject(permitted)
-    // The reset preview deletes nothing; applying one waits for a person where no seed refills the data.
+    // The reset preview deletes nothing; applying one is refused where no seed refills the data.
     expect(invoke(`${JSON.stringify(launcher)} reset --config ${JSON.stringify(configPath)}`, root)).toMatchObject(permitted)
-    expect(invoke(`${JSON.stringify(launcher)} reset --config ${JSON.stringify(configPath)} --apply`, root).stdout).toContain('permissionDecision":"ask')
+    expect(invoke(`${JSON.stringify(launcher)} reset --config ${JSON.stringify(configPath)} --apply`, root).stdout).toContain('permissionDecision":"deny')
     // `git restore` and `sed -i` leave identical bytes in a new file. The guard authenticates the
     // configuration by its content, so that replacement must not hold every tool call.
     const identical = await readFile(configPath)
@@ -536,7 +536,7 @@ it('consumes vendor and exact build/test authority through installed hook regist
     expect(invoke('npm run build')).toMatchObject({ status: 0, stderr: '', stdout: expect.stringMatching(/"permissionDecision":"deny".*drifted/) })
 }, 120_000)
 
-it('admits every launcher spelling that names cockpit, and asks only for what changes what agents may do', async () => {
+it('admits every launcher spelling that names cockpit, and refuses only what a person runs', async () => {
     const { root, configPath } = await surfaceConsumer('launcher-spellings', { custom: `
 [testing]
 stages = [{ id = "quick", command = ["sh", "-c", "echo ok"], requires_stack = false }]
@@ -583,13 +583,13 @@ gates = [{ id = "quick", tier = "targeted", stages = ["quick"], changes = "Synth
     // The reset preview deletes nothing, so it runs unprompted too.
     for (const command of ['npx --no cockpit sync --config cockpit.toml', 'npx --no cockpit setup --config cockpit.toml --write-instruction-files',
         'npx --no cockpit setup --config cockpit.toml --write-instruction-pointers', 'npx --no cockpit reset --config cockpit.toml']) expect(decision(command), command).toBe('allow')
-    // A spelling whose launcher takes options of its own is refused with the spelling to use; one that names another package asks.
+    // A spelling whose launcher takes options of its own, or names another package, is refused with the spelling to use.
     const unnamed = ['npx cockpit doctor --config cockpit.toml', 'npx --no -p other cockpit doctor --config cockpit.toml',
         'npx --no cockpit --script-shell=/bin/sh doctor --config cockpit.toml'].map(command => `${command}: ${decision(command)}`)
-    expect(unnamed).toEqual(['npx cockpit doctor --config cockpit.toml: deny', 'npx --no -p other cockpit doctor --config cockpit.toml: ask', 'npx --no cockpit --script-shell=/bin/sh doctor --config cockpit.toml: deny'])
-    const asked = ['npx --no cockpit env schema --config cockpit.toml --path app:.env.local',
+    expect(unnamed).toEqual(['npx cockpit doctor --config cockpit.toml: deny', 'npx --no -p other cockpit doctor --config cockpit.toml: deny', 'npx --no cockpit --script-shell=/bin/sh doctor --config cockpit.toml: deny'])
+    const refused = ['npx --no cockpit env schema --config cockpit.toml --path app:.env.local',
         'npx --no cockpit env schema --config cockpit.toml --path app:.env.schema --replace-from .env',
-        // No seed is declared here to refill the data a reset deletes, so an applied reset waits for a person.
+        // No seed is declared here to refill the data a reset deletes, so an applied reset is refused.
         'npx --no cockpit reset --config cockpit.toml --apply',
         'npx --no cockpit approve', `node ${join(root, 'app/server.mjs')} doctor --config cockpit.toml`,
         // A session runs only what the agent could run directly.
@@ -598,7 +598,7 @@ gates = [{ id = "quick", tier = "targeted", stages = ["quick"], changes = "Synth
         './node_modules/.bin/cockpit session --config cockpit.toml -- ./node_modules/.bin/cockpit session --config cockpit.toml -- rm -rf fixtures',
         'npx --no cockpit session --config cockpit.toml -- npx --no cockpit session --config cockpit.toml -- true',
     ].map(command => `${command.replaceAll(root, '<root>')}: ${decision(command)}`)
-    expect(asked).toEqual(['npx --no cockpit env schema --config cockpit.toml --path app:.env.local: deny', 'npx --no cockpit env schema --config cockpit.toml --path app:.env.schema --replace-from .env: deny', 'npx --no cockpit reset --config cockpit.toml --apply: ask', 'npx --no cockpit approve: ask', 'node <root>/app/server.mjs doctor --config cockpit.toml: allow', 'npx --no cockpit session --config cockpit.toml -- rm -rf fixtures: allow', './node_modules/.bin/cockpit session --config cockpit.toml -- ./node_modules/.bin/cockpit session --config cockpit.toml -- rm -rf fixtures: ask', 'npx --no cockpit session --config cockpit.toml -- npx --no cockpit session --config cockpit.toml -- true: ask'])
+    expect(refused).toEqual(['npx --no cockpit env schema --config cockpit.toml --path app:.env.local: deny', 'npx --no cockpit env schema --config cockpit.toml --path app:.env.schema --replace-from .env: deny', 'npx --no cockpit reset --config cockpit.toml --apply: deny', 'npx --no cockpit approve: deny', 'node <root>/app/server.mjs doctor --config cockpit.toml: allow', 'npx --no cockpit session --config cockpit.toml -- rm -rf fixtures: allow', './node_modules/.bin/cockpit session --config cockpit.toml -- ./node_modules/.bin/cockpit session --config cockpit.toml -- rm -rf fixtures: deny', 'npx --no cockpit session --config cockpit.toml -- npx --no cockpit session --config cockpit.toml -- true: deny'])
     expect(decision('npx --no cockpit session --config cockpit.toml -- curl https://api.vendor.example.test/messages')).toBe('deny')
     // A command that writes the configuration runs: a widening edit is held until a person's sync applies it.
     expect(decision(`/usr/bin/sed -i 's/allow = \\[\\]/allow = ["*"]/' cockpit.toml`)).toBe('allow')
@@ -638,7 +638,7 @@ it('runs every printed spelling under a pnpm-style install, its shell shim inclu
     expect(settings.permissions.allow).toContain('Bash(./node_modules/@b00dea/cockpit/bin/cockpit.mjs check *)')
 }, 120_000)
 
-it('admits a writing sync and setup\'s sibling instruction writes unprompted, and asks for an applied reset where no seed refills the data', async () => {
+it('admits a writing sync and setup\'s sibling instruction writes unprompted, and refuses an applied reset where no seed refills the data', async () => {
     const { root, configPath } = await surfaceConsumer('agent-grants')
     expect(spawnSync('git', ['init', '--quiet', root]).status).toBe(0)
     await writeFile(join(root, 'app/package-lock.json'), '{}')
@@ -658,7 +658,7 @@ it('admits a writing sync and setup\'s sibling instruction writes unprompted, an
         'npx --no cockpit setup --config cockpit.toml --write-instruction-files', 'npx --no cockpit setup --config cockpit.toml --write-instruction-pointers']) {
         expect(decision(command), command).toBe('allow')
     }
-    expect(decision('npx --no cockpit reset --config cockpit.toml --apply')).toBe('ask')
+    expect(decision('npx --no cockpit reset --config cockpit.toml --apply')).toBe('deny')
 }, 120_000)
 
 it('rolls back the whole guard publication when a staged registration cannot be published', async () => {
