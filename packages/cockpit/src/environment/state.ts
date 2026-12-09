@@ -2276,15 +2276,16 @@ export async function transactState<T>(
     let acquired: Awaited<ReturnType<typeof acquireLock>>
     const deadline = Date.now() + (stableOptions.contentionTimeoutMs ?? DEFAULT_CONTENTION_TIMEOUT_MS)
     const judged: HolderJudgements = new Map()
+    const ownerPattern = bootstrapTransaction ? bootstrapHolderIdentity : holderIdentity
     let backoffMs = 5
     while (true) {
         try {
-            acquired = await acquireLock(stableNamespace, stableOptions,
-                bootstrapTransaction ? bootstrapHolderIdentity : holderIdentity, judged)
+            acquired = await acquireLock(stableNamespace, stableOptions, ownerPattern, judged)
         } catch (error) {
             return refusal(ENVIRONMENT_CODES.STATE_LOCKED, `state lock could not be acquired safely: ${errorCause(error)}`, stableNamespace.paths.stateLock)
         }
-        if (acquired.kind === 'acquired' || acquired.code !== ENVIRONMENT_CODES.STATE_LOCKED) break
+        // An owner that cannot hold the lock never will, so its refusal does not wait out the contention bound.
+        if (acquired.kind === 'acquired' || acquired.code !== ENVIRONMENT_CODES.STATE_LOCKED || !ownerPattern.test(stableOptions.ownerId)) break
         const remainingMs = deadline - Date.now()
         if (remainingMs <= 0) break
         await delay(Math.min(backoffMs, remainingMs))
