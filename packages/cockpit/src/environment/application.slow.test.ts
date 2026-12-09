@@ -1499,7 +1499,8 @@ describe('guard policy construction', () => {
             ripgrepConfigActive: false, externalReads: 'grant', readPaths: [], homeDirectory: realpathSync(homedir()),
             secretPaths: [], relatedCheckouts: [], relatedReserved: [],
             // The system temporary directories are write paths with nothing declared, except one holding the home directory.
-            writePaths: [realpathSync('/tmp')],
+            writePaths: [...new Set([realpathSync(tmpdir()), realpathSync('/tmp')])]
+                .filter(path => !`${realpathSync(homedir())}/`.startsWith(`${path}/`)),
             // The running package lives outside this checkout, so no installed directory is in reach; the
             // package itself is carried wherever it is, since a path into it runs cockpit.
             executionDirectories: [], cockpitPackageDirectories: [realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '../..'))], searchDirectories: [], secretFileIdentities: [], protectedFilesLinked: false,

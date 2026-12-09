@@ -196,7 +196,10 @@ describe('public surface publication transaction', () => {
             expect(write(join(claudeHome, 'projects', '-workspace-other', 'memory', 'MEMORY.md'))).toMatchObject({ permissionDecision: 'deny',
                 permissionDecisionReason: expect.stringContaining('another project') })
             // Without the session's facts the scratchpad is still in the system temporary directory, which every agent may write.
-            expect(write(scratchpad, {}).permissionDecision).toBe('allow')
+            // Unless the temporary directory holds the home directory, as a test runner's can, which no write path may hold.
+            const tmpHoldsHome = `${await realpath(home)}/`.startsWith(`${await realpath('/tmp')}/`)
+            const tmpWrite = (decision: string) => tmpHoldsHome ? decision !== 'allow' : decision === 'allow'
+            expect(tmpWrite(write(scratchpad, {}).permissionDecision)).toBe(true)
             // A spelling that leaves a link through `..` lands where the link leads, not in the scratchpad.
             const shared = dirname(scratchpad)
             roots.push(dirname(dirname(shared)))
@@ -208,7 +211,7 @@ describe('public surface publication transaction', () => {
             // The system temporary directory is a write path, what mktemp names included.
             const made = await realpath(await mkdtemp(join(await realpath('/tmp'), 'tmp.')))
             roots.push(made)
-            expect(shell(`echo x > ${made}/kept.txt`).permissionDecision).toBe('allow')
+            expect(tmpWrite(shell(`echo x > ${made}/kept.txt`).permissionDecision)).toBe(true)
             // The agent reads back a spilled tool output, never the login beside it.
             const spilled = join(claudeHome, 'projects', project, 'session-one', 'tool-results', 'out.txt')
             await mkdir(dirname(spilled), { recursive: true })
