@@ -22,6 +22,12 @@ the run output. When only some cases of a file are slow, move those cases into a
 `<name>.slow.test.ts` beside it and share their setup through `packages/cockpit/test-support/`, so
 the fast cases still run for every change to the module.
 
+CI runs the suite in shards. `scripts/shard-sequencer.mjs` deals test files to shards by the
+durations recorded in `scripts/shard-weights.json`, so the slowest shard stays close to the others.
+When a file's cost changes a lot, refresh them from a full run:
+`npx vitest run --reporter=json --outputFile=report.json`, then
+`node scripts/shard-weights.mjs report.json`.
+
 ## Harness surface modules
 
 Every module below is under `packages/cockpit/src/`. All process dispatch goes through
