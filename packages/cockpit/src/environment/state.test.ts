@@ -1804,8 +1804,9 @@ describe('transactState', () => {
         expect(takeStateLockReclaims(namespace)).toEqual([])
     })
 
-    it('refuses an arbitrary lock owner label even when cast to the branded boundary', async () => {
+    it('refuses an arbitrary lock owner label even when cast to the branded boundary, without waiting out contention', async () => {
         const { namespace, address } = await selectedNamespace()
+        const started = Date.now()
 
         const result = await transactState(
             namespace,
@@ -1819,6 +1820,8 @@ describe('transactState', () => {
             code: ENVIRONMENT_CODES.STATE_LOCKED,
             message: 'state lock owner is invalid',
         })
+        // No wait makes an invalid owner valid, so the refusal does not sit out the default contention bound.
+        expect(Date.now() - started).toBeLessThan(5_000)
     })
 
     it('never deletes a competing holder swapped in after release verification', async () => {

@@ -14,7 +14,7 @@ import { promisify } from 'node:util'
 
 const CELLS = {
     linux: ['1/4', '2/4', '3/4', '4/4'].map(shard => `ubuntu-latest, node 22.22.0, full ${shard}`),
-    platforms: ['macos-latest, node 22.22.0, full', 'ubuntu-latest, node 24, compatibility', 'ubuntu-latest, node 26, compatibility'],
+    platforms: [...['1/2', '2/2'].map(shard => `macos-latest, node 22.22.0, full ${shard}`), 'ubuntu-latest, node 24, compatibility', 'ubuntu-latest, node 26, compatibility'],
 }
 const CELL_JOB = /^test \((?<cell>.+)\) tree (?<tree>[0-9a-f]{40})$/
 

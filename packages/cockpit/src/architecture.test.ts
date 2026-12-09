@@ -242,8 +242,9 @@ describe('clean-checkout controls', () => {
         // The Linux full suite runs as four parallel shards; together they must cover it exactly once.
         expect(cells('linux_cells')).toEqual(['1/4', '2/4', '3/4', '4/4'].map((shard) => ({ os: 'ubuntu-latest', node: '22.22.0', gate: 'full', shard })))
         expect(cells('weekly_cells')).toEqual([{ os: 'ubuntu-latest', node: '26', gate: 'full' }])
+        // macOS runs the full suite in two shards, which together cover it exactly once.
         expect(cells('platform_cells')).toEqual([
-            { os: 'macos-latest', node: '22.22.0', gate: 'full' },
+            ...['1/2', '2/2'].map((shard) => ({ os: 'macos-latest', node: '22.22.0', gate: 'full', shard })),
             { os: 'ubuntu-latest', node: '24', gate: 'compatibility' },
             { os: 'ubuntu-latest', node: '26', gate: 'compatibility' },
         ])

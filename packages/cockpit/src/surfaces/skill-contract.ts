@@ -20,6 +20,7 @@ import {
     type SurfaceTarget,
 } from './contract.js'
 import { harnessFact } from './harness-registry.js'
+import { keptRenders } from './kept-renders.js'
 import { exactKeys } from '../exact-keys.js'
 
 /** The skill `cockpit init` installs first; init and the reference renderer both address it by this name. */
@@ -479,19 +480,25 @@ export function projectInspectedSkillOutputs(
     return projection
 }
 
+// An installed init with an answers file rendered this skill set twice per answer, and outran a 90 s
+// bound on a hosted macOS runner.
+const inspections = keptRenders<SkillContractResult>()
+
 export async function inspectSkillSet(input: unknown): Promise<SkillContractResult> {
     const captured = captureInput(input)
     if (!captured) return refusal('SKILL_INPUT_INVALID', 'skill contract input is invalid')
-    const declarations = admitDeclarations(captured)
-    if (!Array.isArray(declarations)) return declarations
-    const generated = await generateSurfaceBatch({
-        targets: SURFACE_TARGETS,
-        features: ['skills'],
-        sources: captured.sources,
-        expectedOutputs: expectedOutputs(declarations, captured.sources),
+    return inspections(captured, async () => {
+        const declarations = admitDeclarations(captured)
+        if (!Array.isArray(declarations)) return declarations
+        const generated = await generateSurfaceBatch({
+            targets: SURFACE_TARGETS,
+            features: ['skills'],
+            sources: captured.sources,
+            expectedOutputs: expectedOutputs(declarations, captured.sources),
+        })
+        if (generated.kind !== 'complete') return generatedDiagnostic(generated.kind, generated.status, generated.diagnostics[0]!)
+        return inspectRendered(captured, declarations, generated.files, SURFACE_TARGETS)
     })
-    if (generated.kind !== 'complete') return generatedDiagnostic(generated.kind, generated.status, generated.diagnostics[0]!)
-    return inspectRendered(captured, declarations, generated.files, SURFACE_TARGETS)
 }
 
 export async function inspectRenderedSkillSet(input: unknown): Promise<SkillContractResult> {

@@ -67,9 +67,10 @@ jobs:
         run: |
           set -euo pipefail
           # The Linux suite runs in four shards: on one runner it took about 32 minutes, and the
-          # shards together take about 20. One shard holds the platform-independent extras.
+          # shards together take about 20. One shard holds the platform-independent extras. macOS
+          # runs in two: on one runner it took 34 to 39 minutes and held up every release behind it.
           linux_cells='{"os":"ubuntu-latest","node":"22.22.0","gate":"full","shard":"1/4","extras":true},{"os":"ubuntu-latest","node":"22.22.0","gate":"full","shard":"2/4"},{"os":"ubuntu-latest","node":"22.22.0","gate":"full","shard":"3/4"},{"os":"ubuntu-latest","node":"22.22.0","gate":"full","shard":"4/4"}'
-          platform_cells='{"os":"macos-latest","node":"22.22.0","gate":"full"},{"os":"ubuntu-latest","node":"24","gate":"compatibility"},{"os":"ubuntu-latest","node":"26","gate":"compatibility"}'
+          platform_cells='{"os":"macos-latest","node":"22.22.0","gate":"full","shard":"1/2"},{"os":"macos-latest","node":"22.22.0","gate":"full","shard":"2/2"},{"os":"ubuntu-latest","node":"24","gate":"compatibility"},{"os":"ubuntu-latest","node":"26","gate":"compatibility"}'
           weekly_cells='{"os":"ubuntu-latest","node":"26","gate":"full"}'
           tree="$(git rev-parse 'HEAD^{tree}')"
           # The guards come from the base parent, not from the change they judge. Without a base
