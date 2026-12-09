@@ -13,6 +13,12 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.48
+
+### Patch Changes
+
+- adcb5e7: `cockpit upgrade` now leaves the install as it found it when the package manager fails: `package.json` and the lockfile are written back and the previous cockpit is reinstalled from them, so the next run still starts. A 404 for the new release now says npm has not served it yet and to retry in a few minutes.
+
 ## 0.1.47
 
 ### Patch Changes
