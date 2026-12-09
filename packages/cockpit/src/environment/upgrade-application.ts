@@ -8,16 +8,18 @@
  * `environment-exec/execute.ts`; sync's own refusals and exit code pass through unchanged.
  *
  * Installing a release is a person's step: an agent's run stops before the install and leaves it for
- * `cockpit approve`, unless the configuration last synced sets `[guards.rules] cockpit-install` to "allow".
+ * `cockpit approve`, unless the configuration last synced sets `[guards.rules] cockpit-install` to "allow". Then
+ * the agent's run installs only from the package manager configuration HEAD holds, and without the package
+ * manager's or Node's settings from its environment.
  * Comparing the Git tree before and after names the files the upgrade wrote, which the next steps list and
  * `--commit` stages by path.
  */
 import { lstat, readFile, readlink, realpath, stat } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { parse as parseToml, TomlError } from 'smol-toml'
 import { readBoundedInput } from '../config/load.js'
 import { Guards } from '../schema.js'
-import { guardRuleAction } from '../guards/rules.js'
+import { guardRuleAction, PACKAGE_MANAGER_ENVIRONMENT } from '../guards/rules.js'
 import { readSyncedGuardConfig } from '../guards/policy-change.js'
 import type { ExecuteProbeOutcome, ForegroundProcessInput, ForegroundProcessOutcome } from '../environment-exec/execute.js'
 import { authenticatedExecutionOutcome } from '../environment-exec/execute.js'
@@ -100,6 +102,38 @@ async function lockfilesAt(root: string): Promise<string[]> {
         catch (error) { if (!hasErrorCode(error, 'ENOENT')) throw error }
     }
     return found
+}
+
+// What a package manager reads from the cockpit root, and from the directories above it, as configuration or as the
+// code it runs during an install: a settings file can name a script shell, a pnpmfile is code, a lockfile names the
+// tarballs whose install scripts run.
+const PACKAGE_MANAGER_FILES = new Set(['.npmrc', '.pnpmfile.cjs', 'pnpm-workspace.yaml', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'package.json', ...LOCKFILES])
+
+/**
+ * The package manager files at or above `root` that differ from HEAD, as the tree names them. package.json counts
+ * only where a field other than the cockpit pin differs, the one change upgrade itself makes there.
+ */
+async function unreviewedPackageManagerFiles(tree: Tree, root: string, env: Readonly<Record<string, string>>,
+    execute: UpgradeDependencies['execute']): Promise<readonly string[]> {
+    const changed = [...tree.files.keys()].filter(path => PACKAGE_MANAGER_FILES.has(basename(path))
+        && dirname(path).split('/').every(part => part === '.' || part === '..'))
+    if (!changed.includes('package.json')) return changed
+    const unpinned = (text: string | undefined) => {
+        const parsed = text === undefined ? undefined : tryParseJson(text)
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+        const fields = parsed as Record<string, unknown>
+        for (const field of ['dependencies', 'devDependencies']) {
+            const pins = fields[field]
+            if (pins !== null && typeof pins === 'object' && !Array.isArray(pins)) delete (pins as Record<string, unknown>)[installedPackageMetadata.name]
+        }
+        return JSON.stringify(parsed)
+    }
+    const read = step(tree.git, root, env, 'upgrade:git-head-package', [...GIT_CHILD_CONFIG, 'cat-file', 'blob', 'HEAD:./package.json'], LOOKUP_TIMEOUT_MS, 'whole')
+    const outcome = authenticatedExecutionOutcome(await execute(read), read)
+    let working: string | undefined
+    try { working = await readFile(join(root, 'package.json'), 'utf8') } catch (error) { if (!hasErrorCode(error, 'ENOENT')) throw error }
+    const before = unpinned(outcome?.kind === 'complete' ? outcome.stdout.toString('utf8') : undefined)
+    return before !== undefined && before === unpinned(working) ? changed.filter(path => path !== 'package.json') : changed
 }
 
 /** The `Upgrade:` lines of every changelog entry after `from` up to and including `to`. */
@@ -325,14 +359,24 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
     const approve = branchCommand
         ? `in a terminal outside the agent, run \`${oneCommandLine([branchCommand, approveCommand], root)}\` to start a branch first and approve the upgrade`
         : `in a terminal outside the agent, run \`${oneCommandLine([approveCommand], root)}\` to approve the upgrade`
+    const personRequired = (why: string): UpgradeOutcome => ({ status: 2, result: { ...result, approve: approveCommand, next: approve },
+        diagnostics: [{ severity: 'error' as const, code: 'UPGRADE_PERSON_REQUIRED' as const satisfies typeof ENVIRONMENT_CODES.UPGRADE_PERSON_REQUIRED,
+            message: `upgrading cockpit from ${installed} to ${target} installs a new package version, which ${why}; nothing was installed${branch ? `; ${branch}` : ''}; `
+                + 'the approval installs it and syncs, which binds this checkout\'s guard to it, a linked worktree\'s included, so no other sync or --bind-worktree follows',
+            fix: 'in a terminal outside the agent, run `cd <the cockpit root> && npx --no cockpit approve`' }] })
     // A person who set cockpit-install to allow lets an agent install a release unprompted. The rule is read from the
     // configuration last synced, which a person approved: the file on disk may hold an edit made in the same call.
     const agentInstalls = input.agent === true && guardRuleAction('cockpit-install', (await readSyncedGuardConfig(root))?.guards.rules) === 'allow'
-    if (input.agent && !agentInstalls) return { status: 2, result: { ...result, approve: approveCommand, next: approve },
-        diagnostics: [{ severity: 'error' as const, code: 'UPGRADE_PERSON_REQUIRED' as const satisfies typeof ENVIRONMENT_CODES.UPGRADE_PERSON_REQUIRED,
-            message: `upgrading cockpit from ${installed} to ${target} installs a new package version, which a person approves; nothing was installed${branch ? `; ${branch}` : ''}; `
-                + 'the approval installs it and syncs, which binds this checkout\'s guard to it, a linked worktree\'s included, so no other sync or --bind-worktree follows',
-            fix: 'in a terminal outside the agent, run `cd <the cockpit root> && npx --no cockpit approve`' }] }
+    if (input.agent && !agentInstalls) return personRequired('a person approves')
+    // Unattended, the install runs only from what HEAD holds: an agent's edit to the package manager's configuration or
+    // the lockfile beside it would run as part of an install no person saw.
+    if (agentInstalls) {
+        if (typeof before === 'string') return personRequired(`a person approves here, since an agent's install reads only package manager files HEAD holds and ${before}`)
+        const unreviewed = await unreviewedPackageManagerFiles(before, root, input.env, dependencies.execute)
+        if (unreviewed.length) return personRequired(`a person approves here, since an agent's install reads only package manager files HEAD holds and ${unreviewed.join(', ')} ${unreviewed.length === 1 ? 'holds' : 'hold'} uncommitted changes`)
+    }
+    // Nor does it take the package manager's or Node's settings from the agent's environment.
+    const installEnv = agentInstalls ? Object.fromEntries(Object.entries(input.env).filter(([name]) => !PACKAGE_MANAGER_ENVIRONMENT.test(name))) : input.env
     // A person at approve installs past Safe Chain's minimum package age for cockpit alone, and only in
     // the install's own environment: the sync after it and every later command run without it.
     const exemption = { [AGE_EXEMPTION]: name }
@@ -343,7 +387,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
         return { status: EXIT_CODES.cancelled, diagnostics: [], result: null }
     }
 
-    const install = step(manager.value, root, input.confirm ? { ...input.env, ...exemption } : input.env, 'upgrade:install', installArgv.slice(1), INSTALL_TIMEOUT_MS)
+    const install = step(manager.value, root, input.confirm ? { ...input.env, ...exemption } : installEnv, 'upgrade:install', installArgv.slice(1), INSTALL_TIMEOUT_MS)
     const installOutcome = authenticatedExecutionOutcome(await dependencies.execute(install), install)
     const installOutput = installOutcome?.kind === 'complete' ? '' : installOutcome ? `${installOutcome.stdout.toString('utf8')}\n${installOutcome.stderr.toString('utf8')}` : ''
     const installLines = installOutput.split('\n').map(line => line.trim()).filter(line => line !== '' && !INSTALL_NOISE.test(line))
@@ -367,7 +411,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
     if (node.state !== 'available') return refused({ severity: 'error' as const, code: 'UPGRADE_SYNC_FAILED' as const satisfies typeof ENVIRONMENT_CODES.UPGRADE_SYNC_FAILED,
         message: `${spec} is installed but the running Node could not be resolved: ${node.reason}`, fix: 'act on what sync reported above, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>' })
     const synced = await dependencies.executeForeground({ executable: node.value,
-        argv: [join(root, 'node_modules', name, 'bin', 'cockpit.mjs'), ...syncArgv.slice(1)], cwd: root, env: input.env })
+        argv: [join(root, 'node_modules', name, 'bin', 'cockpit.mjs'), ...syncArgv.slice(1)], cwd: root, env: installEnv })
     if (synced.kind !== 'complete' || synced.exitCode !== 0) return refused({ severity: 'error' as const, code: 'UPGRADE_SYNC_FAILED' as const satisfies typeof ENVIRONMENT_CODES.UPGRADE_SYNC_FAILED,
         message: `${spec} is installed but sync did not finish (${synced.kind === 'refusal' ? synced.code : `exit ${synced.exitCode}`}); the generated files are still those of ${installed}`,
         fix: 'act on what sync reported above, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>' }, synced.exitCode === 0 ? 1 : synced.exitCode)

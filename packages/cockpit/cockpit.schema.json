@@ -688,7 +688,7 @@
           }
         },
         "rules": {
-          "description": "The action of each built-in guard rule: \"allow\", \"approve\" (left to the agent tool, which asks the person) or \"deny\". Unset rules keep their default. The rules are secrets, credential-stores, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, mcp-tools, cockpit-person-commands, cockpit-install, guard-integrity; secrets and guard-integrity are never \"allow\". Moving a rule toward allow waits for a person at approve.",
+          "description": "The action of each built-in guard rule: \"allow\", \"approve\" (left to the agent tool, which asks the person) or \"deny\". Unset rules keep their default. The rules are secrets, credential-stores, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, mcp-tools, cockpit-person-commands, cockpit-install, guard-integrity; secrets and guard-integrity are fixed at \"deny\", and cockpit-install is \"allow\" or \"deny\". Moving a rule toward allow waits for a person at approve.",
           "type": "object",
           "additionalProperties": false,
           "patternProperties": {
@@ -2059,7 +2059,7 @@
     },
     {
       "path": "guards.rules",
-      "rule": "secrets_and_guard_integrity_never_allow"
+      "rule": "each_rule_takes_only_its_actions"
     }
   ],
   "x-cockpit-editor-limitations": [
@@ -2133,7 +2133,7 @@
     },
     {
       "path": "guards.rules",
-      "rule": "secrets_and_guard_integrity_never_allow"
+      "rule": "each_rule_takes_only_its_actions"
     }
   ]
 }

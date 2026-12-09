@@ -123,8 +123,8 @@ export function renderCockpitSchema(): string {
         { path: 'surfaces.overlays[].sources', rule: 'feature_namespace_and_complete_skill_definitions' },
         { path: 'surfaces.overlays[].sources[].bytes', rule: 'utf8_byte_length_at_most_65536' },
         { path: 'surfaces.overlays[].replaces.name', rule: 'matches_declaration_name' },
-        // A rule that protects the guard or keeps secrets from agents is never allowed.
-        { path: 'guards.rules', rule: 'secrets_and_guard_integrity_never_allow' },
+        // secrets and guard-integrity take only deny, and cockpit-install only allow or deny.
+        { path: 'guards.rules', rule: 'each_rule_takes_only_its_actions' },
     ]
     schema['x-cockpit-editor-limitations'] = [
         { path: 'sibling[].environment_files[].instance', rule: 'unique' },
@@ -144,8 +144,8 @@ export function renderCockpitSchema(): string {
         { path: 'surfaces.overlays[].sources', rule: 'feature_namespace_and_complete_skill_definitions' },
         { path: 'surfaces.overlays[].sources[].bytes', rule: 'utf8_byte_length_at_most_65536' },
         { path: 'surfaces.overlays[].replaces.name', rule: 'matches_declaration_name' },
-        // A rule that protects the guard or keeps secrets from agents is never allowed.
-        { path: 'guards.rules', rule: 'secrets_and_guard_integrity_never_allow' },
+        // secrets and guard-integrity take only deny, and cockpit-install only allow or deny.
+        { path: 'guards.rules', rule: 'each_rule_takes_only_its_actions' },
     ]
 
     return `${JSON.stringify(schema, null, 2)}\n`

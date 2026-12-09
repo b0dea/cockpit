@@ -81,7 +81,7 @@ const surfaceRuntimeChecks = [
         { path: 'surfaces.overlays[].sources', rule: 'feature_namespace_and_complete_skill_definitions' },
     { path: 'surfaces.overlays[].sources[].bytes', rule: 'utf8_byte_length_at_most_65536' },
     { path: 'surfaces.overlays[].replaces.name', rule: 'matches_declaration_name' },
-    { path: 'guards.rules', rule: 'secrets_and_guard_integrity_never_allow' },
+    { path: 'guards.rules', rule: 'each_rule_takes_only_its_actions' },
 ]
 
 // @ts-expect-error arbitrary strings are not valid sibling mount modes

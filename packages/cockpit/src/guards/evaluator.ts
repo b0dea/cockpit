@@ -9,7 +9,7 @@ import { installedSyncLine } from '../fix-catalogue.js'
 import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, type ReadOnlyAccess } from './read-only.js'
 import { SURFACE_EXECUTION_CONTROL_PATHS } from '../surfaces/harness-registry.js'
 import { AGENT_HOME_TOOLS, classifyAgentHomeEntry, type AgentHomeTool } from './agent-homes.js'
-import { GUARD_RULES, GUARD_RULE_ACTIONS, guardRuleAction, isGuardRuleName, type GuardRuleName, type GuardRuleOverrides } from './rules.js'
+import { GUARD_RULES, guardRuleAction, guardRuleActions, isGuardRuleName, PACKAGE_MANAGER_ENVIRONMENT, type GuardRuleName, type GuardRuleOverrides } from './rules.js'
 
 /**
  * The cockpit commands that run the words after their `--` as a command of their own, and where it
@@ -391,9 +391,9 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
         ...['secretPaths', 'relatedCheckouts', 'writePaths', 'relatedReserved', 'externalSearchDirectories', 'guardRuntime',
             'agentHomes', 'agentMemoryKeys', 'agentType', 'agentWorkspaces', 'agentReadAreas', 'recordedGuardScript', 'checkoutGroups',
             'declaredApprovals', 'rules', 'personInvocations'].filter(key => p[key] !== undefined)])
-        // A rule that protects the guard or keeps secrets from agents never switches off, whatever produced the policy.
+        // A rule that protects the guard or keeps secrets from agents stays deny, whatever produced the policy.
         || p.rules !== undefined && (!record(p.rules) || Object.entries(p.rules).some(([name, action]) => !isGuardRuleName(name)
-            || !GUARD_RULE_ACTIONS.includes(action as never) || action === 'allow' && !GUARD_RULES[name].allow))
+            || !guardRuleActions(name).includes(action as never)))
         || p.recordedGuardScript !== undefined && p.recordedGuardScript !== true
         || p.readPaths !== undefined && (!strings(p.readPaths) || p.readPaths.length > 64 || !p.readPaths.every(canonical))
         || p.externalReads !== undefined && p.externalReads !== 'grant' && p.externalReads !== 'native'
@@ -1691,10 +1691,13 @@ const NAMED_RUN_FILES = new Set(['opencode.json', 'opencode.jsonc', '.envrc', '.
 export const runsFromCheckout = (name: string) => NAMED_RUN_CONFIGURATION.has(name) || NAMED_RUN_FILES.has(name)
 // What an agent tool loads from the directory a session starts in, beyond its configuration directory.
 const NAMED_INSTRUCTION_FILES = new Set(['claude.md', 'claude.local.md', 'agents.md', 'agents.override.md'])
+const SECRET_HAZARD = 'an environment file or secrets directory'
+// A write into a secret is the secrets rule's; every other hazard changes what runs later, which is guard-integrity's.
+const hazardRule = (hazard: string): GuardRuleName => hazard === SECRET_HAZARD ? 'secrets' : 'guard-integrity'
 function externalWriteHazard(spelled: string, home: string | undefined, searchDirectories: readonly string[]): string | undefined {
     const folded = unfirmlinked(spelled)
     if (credentialStore(folded, home)) return 'a credential store'
-    if (dotenvName(posix.basename(folded)) || folded.split('/').includes('.secrets')) return 'an environment file or secrets directory'
+    if (dotenvName(posix.basename(folded)) || folded.split('/').includes('.secrets')) return SECRET_HAZARD
     if (folded.split('/').some(name => NAMED_RUN_CONFIGURATION.has(name)) || NAMED_RUN_FILES.has(posix.basename(folded))) return 'an agent tool\'s configuration, a cockpit\'s guard or a repository\'s Git hooks'
     if (searchDirectories.some(directory => posix.dirname(folded) === fold(directory) || within(fold(directory), folded))) return 'a command search path directory'
     if (SYSTEM_RUN_CONFIGURATION.some(directory => within(folded, directory))) return 'system configuration, launch daemons or scheduled jobs'
@@ -3020,7 +3023,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                     && paths.every((path) => canonical(path) && typeof observedPath === 'string' && within(path, observedPath)) }) ? evidence : undefined
     }
     let pathCount = input.paths.length + input.invocations.reduce((sum, item) => sum + item.redirects.length, 0)
-    const externalWriteDenial = (path: string, hazard: string) => deny(`Refusing to write ${shownGuardWord(path)}: [guards] write_paths admits writes below the paths it lists, but never into ${hazard}, which changes what agents, the shell or Git run later, or holds credentials. Write elsewhere below the write path.`, 'guard-integrity')
+    const externalWriteDenial = (path: string, hazard: string) => deny(`Refusing to write ${shownGuardWord(path)}: [guards] write_paths admits writes below the paths it lists, but never into ${hazard}, which changes what agents, the shell or Git run later, or holds credentials. Write elsewhere below the write path.`, hazardRule(hazard))
     const outsideWriteRefusal = deny('Guard path escapes configured roots. This command writes outside every root this cockpit manages, and no [guards] write_paths entry covers where it lands: write inside the cockpit or below a [guards] write_paths entry.', 'outside-write')
     // A write outside the roots is admitted only where it lands below a write path, judged where its
     // existing links lead (as the system resolves them, and from / for a Data volume spelling). One that
@@ -3056,7 +3059,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // A resolver, a package manager or a shell walks up to some names beside a project, as Node does to `node_modules`.
         const hazard = externalWriteHazard(folded, resolved.homeDirectory, resolved.externalSearchDirectories ?? [])
             ?? (posix.basename(lexical).startsWith('.') ? 'a dotfile or dot-directory' : ['node_modules', 'bin', 'lib', 'include'].includes(posix.basename(folded)) ? 'a directory a resolver or shell walks up to' : undefined)
-        if (hazard) hold(deny(`Refusing ${shownGuardWord(request.path)} as a new worktree: it would be ${hazard}, which changes what agents, the shell or Git run later, or holds credentials. Name it as a plain directory beside the checkout.`, 'guard-integrity'))
+        if (hazard) hold(deny(`Refusing ${shownGuardWord(request.path)} as a new worktree: it would be ${hazard}, which changes what agents, the shell or Git run later, or holds credentials. Name it as a plain directory beside the checkout.`, hazardRule(hazard)))
         return true
     }
     // The new directory of `git worktree add [-b <branch> | -B <branch> | --detach] <path> [<commit-ish>]`, or of
@@ -3115,7 +3118,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         }
         // The scratchpad is judged as any location outside the roots: what a shell, Git or the system runs later stays refused.
         const hazard = home ? undefined : externalWriteHazard(folded, resolved.homeDirectory, [])
-        if ((hazard) && refuse(`it is ${hazard}`)) return true
+        if ((hazard) && refuse(`it is ${hazard}`, hazardRule(hazard))) return true
         // The home directory itself, as `mkdir -p` names it on the way to an entry.
         if (!home || !segments.length) return true
         if (!entry) {
@@ -4052,6 +4055,17 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const steered = steers(assignment, reachesGit, reachesFetcher)
             if (steered) hold(deny(`Refusing ${named(invocation)}: ${steered.why}.`, steered.rule))
         }
+        // An agent's cockpit upgrade installs and syncs with the environment it runs in, which a package manager and Node
+        // read as configuration: a settings file, a script shell, code to preload. None reaches it from the call.
+        const upgrades = (item: ParsedInvocation) => {
+            const at = cockpitLaunch(item)
+            return at !== undefined && item.argv.slice(at).find(word => !word.startsWith('-')) === 'upgrade'
+        }
+        if (upgrades(invocation) || persists && invocations.slice(invocations.indexOf(invocation) + 1).some(upgrades)) {
+            const configuring = assigned.find(({ name }) => name !== undefined && PACKAGE_MANAGER_ENVIRONMENT.test(name))
+            if (configuring) hold(deny(`Refusing ${named(invocation)}: ${configuring.name} configures the package manager or Node that cockpit upgrade installs and syncs with, `
+                + 'so the install would read settings no person reviewed. Run cockpit upgrade without it.', 'guard-integrity'))
+        }
         // Removing a session marker, or every variable with `env -i`, hides that an agent runs what follows.
         const marker = (word: string) => /^(?:CLAUDECODE|CODEX_THREAD_ID|OPENCODE)$/.test(word)
         if (program === 'unset' && invocation.argv.some(marker)
@@ -4196,18 +4210,14 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (launches && cockpitLaunch(invocation) === undefined && (spelled === 'cockpit' || spelled?.startsWith('cockpit:'))) {
                 hold(deny(`Refusing ${named(invocation)}: it runs cockpit through a launcher that takes options of its own, so the guard cannot tell which cockpit command runs. Spell it \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs <command>\` or \`npx --no cockpit <command>\`.`, 'guard-integrity'))
             } else if (launches) {
-                // A package manager installing cockpit changes the code the guard runs; a command only a person runs on this
-                // configuration is theirs to approve; anything else, such as a command on another configuration, could
-                // publish guards from a file an agent wrote.
-                // Only the registry release itself: a file, link, Git or alias spec, another package or a registry option
-                // installs code the guard has not seen as the cockpit it runs.
-                const installs = ['npm', 'pnpm', 'yarn', 'bun'].includes(executableName) && /^(?:install|i|add)$/.test(operands[0] ?? '')
-                    && operands.length === 2 && /^@b00dea\/cockpit(?:@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)?$/.test(operands[1]!)
-                    && invocation.argv.every(word => !word.startsWith('-') || /^(?:-[DEde]{1,2}|--save-dev|--save-exact|--dev|--exact)$/.test(word))
+                // A command only a person runs on this configuration is theirs to approve. A package manager installing or
+                // removing cockpit changes the code the guard runs, and reads configuration and environment the guard does
+                // not see, so it stays guard-integrity's whatever cockpit-install says; anything else, such as a command on
+                // another configuration, could publish guards from a file an agent wrote.
                 const person = (resolved.personInvocations ?? []).some(profile => foldGuardProgram(profile.executable) === invocation.executable
                     && profile.cwd === invocation.cwd && profile.argv.length === invocation.argv.length && profile.argv.every((word, at) => word === invocation.argv[at]))
                 holdRefusal(invocation, deny(`Refusing ${named(invocation)}: only a person runs this cockpit command here. That is \`approve\`, \`adopt\`, \`tool remove\`, init's interview, an applied reset with no declared seed, a profile that mounts an operator-gated sibling, or a command on another cockpit's configuration.`,
-                    installs ? 'cockpit-install' : person ? 'cockpit-person-commands' : 'guard-integrity'))
+                    person ? 'cockpit-person-commands' : 'guard-integrity'))
             }
         }
         // What a command reads or runs outside the roots is the agent tool's to permit.

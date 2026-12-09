@@ -941,15 +941,14 @@ export async function runGuardEvaluationApplication(
         }
         // Sync or upgrade would apply what the configuration last synced does not grant, and a person reviews it first.
         const applying = widening ? launched.find(entry => ['sync', 'upgrade'].includes(commandSpelling(entry.argv.slice(entry.prefix)).name ?? '')) : undefined
-        // The widening hold protects the guard itself, so a person's rules may hand it to the agent tool's approval, never allow it.
-        const holdWidening = (decision: GuardDecision) => refused(settleGuardDecision(decision, config.guards.rules, identity.configPath) ?? decision)
-        if (applying) return holdWidening({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${commandSpelling(applying.argv.slice(applying.prefix)).name} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
+        // The widening hold protects the guard itself, so it is guard-integrity's, which no rule setting moves.
+        if (applying) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${commandSpelling(applying.argv.slice(applying.prefix)).name} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         // A spelling that does not name cockpit, such as a path into the package through `/./` or another
         // case, still runs it: any cockpit-shaped command naming sync or upgrade is held too.
         const packages = [...policy.cockpitPackageDirectories ?? [], ...policy.executionDirectories]
         const unproven = widening ? parsed.invocations.find(invocation => cockpitShaped(invocation, packages)
             && [invocation.executable ?? '', ...invocation.argv].some(word => /(?:^|:)(?:sync|upgrade)$/.test(word))) : undefined
-        if (unproven) return holdWidening({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${[unproven.executable ?? '', ...unproven.argv].find(word => /(?:^|:)upgrade$/.test(word)) ? 'upgrade' : 'sync'} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
+        if (unproven) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${[unproven.executable ?? '', ...unproven.argv].find(word => /(?:^|:)upgrade$/.test(word)) ? 'upgrade' : 'sync'} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         const authority = { grants: ordinaryGrants(config), profiles: agentProfiles(config) }
         // A cockpit command acts on the configuration it loads, so an agent's runs only on this guard's own,
         // resolved as the CLI resolves it, links included. Another has no guard of this one's to judge an

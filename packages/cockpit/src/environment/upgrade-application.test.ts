@@ -273,7 +273,22 @@ describe('cockpit upgrade for an agent and a person', () => {
         const synced = `[cockpit]\nname = "synthetic"\n\n[[sibling]]\nslug = "app"\ndir = "app"\nmount = "none"\nacquire = "none"\nvar = "APP_DIR"\npurpose = "the app"\n\n[ports]\nbases = {}\n\n${rules}`
         writeFileSync(join(f.project, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, configSha256: sha256Hex(synced) } as never))
         writeFileSync(join(f.project, GUARD_LOCAL_PATHS.generatedConfig), synced)
-        expect((await upgrade()).status).toBe(0)
+        // The package manager reads its own configuration as code: an uncommitted .pnpmfile.cjs or a package.json
+        // field other than the pin would run in the install no person saw, so the install waits for one.
+        for (const [path, text] of [['.pnpmfile.cjs', 'module.exports = {}\n'], ['package.json', `{ "scripts": { "preinstall": "true" }, "devDependencies": { "@b00dea/cockpit": "${installedPackageMetadata.version}" } }\n`]]) {
+            const committed = existsSync(join(f.project, path)) ? readFileSync(join(f.project, path), 'utf8') : undefined
+            writeFileSync(join(f.project, path), text)
+            const held = await upgrade()
+            expect(held.status, path).toBe(2)
+            expect(held.json().diagnostics, path).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED', message: expect.stringContaining(`${path} holds uncommitted changes`) })])
+            expect(f.calls(), path).toEqual([])
+            if (committed === undefined) rmSync(join(f.project, path)); else writeFileSync(join(f.project, path), committed)
+        }
+        // The install and the sync after it run without the package manager's or Node's configuration from the agent's environment.
+        const npm = join(f.env.PATH.split(':')[0]!, 'npm')
+        writeFileSync(npm, readFileSync(npm, 'utf8').replace('#!/bin/sh\n', '#!/bin/sh\nif [ -n "$npm_config_userconfig$NPM_CONFIG_SCRIPT_SHELL$NODE_OPTIONS" ]; then echo steered >&2; exit 9; fi\n'))
+        const steered = { ...f.env, CLAUDECODE: '1', npm_config_userconfig: join(f.project, 'cfg'), NPM_CONFIG_SCRIPT_SHELL: '/bin/sh', NODE_OPTIONS: '--require=/nonexistent/steer.js' }
+        expect((await f.cli(['upgrade', '9.9.9', '--config', f.config, '--json'], steered)).status).toBe(0)
         expect(f.calls()).toEqual(['npm install --save-dev --save-exact @b00dea/cockpit@9.9.9 exempt=', `cockpit sync --config ${f.config} exempt=`])
     })
 

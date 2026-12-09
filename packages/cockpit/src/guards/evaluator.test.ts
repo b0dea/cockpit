@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { evaluateGuard, GUARD_ROOT_PROTECTIONS, type GuardDecision, type PathInspection } from './evaluator.js'
 import { parseGuardInput } from './invocation-parser.js'
-import { GUARD_RULES } from './rules.js'
+import { GUARD_RULE_NAMES, guardRuleActions } from './rules.js'
 import { adaptGuardDecision } from './harness-adapter.js'
 import { invocationCorpus, shellPayload } from './fixtures/invocation-corpus.js'
 import { GuardCommandArgv } from '../schema.js'
@@ -4416,22 +4416,47 @@ describe('guard rule overrides', () => {
         expect(judge('gh pr merge 12 --admin', ruled({ 'gh-merge-admin': 'deny' }))).toMatchObject({ decision: 'deny', rule: 'gh-merge-admin' })
         expect(judge('gh pr merge 12 --admin', ruled({ 'gh-merge-admin': 'allow' })).decision).toBe('allow')
         expect(judge('eval "$X"', ruled({ 'unread-shell': 'deny' }))).toMatchObject({ decision: 'deny', rule: 'unread-shell' })
-        // A rule that keeps secrets from agents may be handed to a person, and never switched off.
-        expect(judge('cat .env', ruled({ secrets: 'approve' }))).toMatchObject({ decision: 'defer', rule: 'secrets' })
-        expect(judge('cat .env', ruled({ secrets: 'allow' })).decision).toBe('unavailable')
+        // A rule that keeps secrets from agents or protects the guard stays deny: an approve defers, which a tool set
+        // never to ask runs unprompted, so a policy that moves either is not one the guard evaluates under.
+        for (const rule of ['secrets', 'guard-integrity']) {
+            for (const action of ['approve', 'allow']) expect(judge('cat .env', ruled({ [rule]: action })).decision, `${rule} ${action}`).toBe('unavailable')
+        }
+        expect(judge('cat .env', ruled({ secrets: 'deny' }))).toMatchObject({ decision: 'deny', rule: 'secrets' })
         // Allowing writes outside the roots still refuses the locations that change what runs later.
         const lands: PathInspection = request => request.operation === 'external-write'
             ? { status: 'resolved', path: posix.resolve(request.cwd, request.path), landsAt: posix.resolve(request.cwd, request.path) } : inspect(request)
         expect(judge('printf ok > /outside/result', policy(), lands)).toMatchObject({ decision: 'deny', rule: 'outside-write' })
         expect(judge('printf ok > /outside/result', ruled({ 'outside-write': 'allow' }), lands)).toMatchObject({ decision: 'defer', rule: 'outside-reach' })
         expect(judge('printf ok > /outside/project/.git/hooks/pre-commit', ruled({ 'outside-write': 'allow' }), lands)).toMatchObject({ decision: 'deny', rule: 'guard-integrity' })
+        // An environment file or secrets directory there is a secret, not a guard control.
+        for (const target of ['/outside/x/.env', '/outside/x/.secrets/k']) {
+            expect(judge(`printf ok > ${target}`, ruled({ 'outside-write': 'allow' }), lands), target).toMatchObject({ decision: 'deny', rule: 'secrets' })
+        }
         // With every rule that may be allowed set to allow, what the guard cannot see into still refuses.
-        const open = ruled(Object.fromEntries(Object.entries(GUARD_RULES).filter(([, rule]) => rule.allow).map(([name]) => [name, 'allow'])))
+        const open = ruled(Object.fromEntries(GUARD_RULE_NAMES.filter(name => guardRuleActions(name).includes('allow')).map(name => [name, 'allow'])))
+        // cockpit-install covers only an agent's cockpit upgrade: a package manager run directly reads configuration and
+        // environment the guard does not see, as npm_config_userconfig naming a file that sets script-shell does.
         for (const command of ['curl -K build/curlrc', 'CURL_HOME=build curl https://example.test/', 'git --git-dir=s.git --work-tree=. checkout -f HEAD',
-            'npm i -E @b00dea/cockpit@file:./copy', 'npm i -E @b00dea/cockpit@9.9.9 ./copy']) {
+            'npm i -E @b00dea/cockpit@file:./copy', 'npm i -E @b00dea/cockpit@9.9.9 ./copy', 'npm i -D -E @b00dea/cockpit@9.9.9',
+            'npm_config_userconfig=build/cfg npm i -D -E @b00dea/cockpit@9.9.9', 'pnpm add -D -E @b00dea/cockpit@9.9.9', 'npm uninstall @b00dea/cockpit']) {
             expect(judge(command, open), command).toMatchObject({ decision: 'deny', rule: 'guard-integrity' })
         }
-        expect(judge('npm i -D -E @b00dea/cockpit@9.9.9', open).decision).toBe('allow')
+    })
+
+    // The install an agent's cockpit upgrade runs under cockpit-install = "allow" reads the package manager's and Node's
+    // configuration from the environment, so the call that runs it carries none of its own.
+    it('refuses cockpit upgrade run with package manager or Node configuration set in the same call', () => {
+        const upgrade = ['--no', 'cockpit', 'upgrade', '9.9.9']
+        const configured = ruled({ 'cockpit-install': 'allow' }, { cockpitInvocations: [{ executable: 'npx', cwd: root, argv: upgrade }] })
+        expect(judge(`npx ${upgrade.join(' ')}`, configured).decision).toBe('allow')
+        for (const command of ['npm_config_userconfig=build/cfg npx --no cockpit upgrade 9.9.9', 'NPM_CONFIG_SCRIPT_SHELL=build/sh npx --no cockpit upgrade 9.9.9',
+            'NODE_OPTIONS=--require=./build/x.js npx --no cockpit upgrade 9.9.9', 'env PNPM_HOME=build npx --no cockpit upgrade 9.9.9',
+            'export YARN_RC_FILENAME=build/rc.yml && npx --no cockpit upgrade 9.9.9', 'BUN_CONFIG_REGISTRY=x; npx --no cockpit upgrade 9.9.9',
+            'export COREPACK_HOME=build; npx --no cockpit upgrade 9.9.9']) {
+            expect(judge(command, configured), command).toMatchObject({ decision: 'deny', rule: 'guard-integrity', reason: expect.stringContaining('cockpit upgrade') })
+        }
+        // Other commands in the call keep their own environment.
+        expect(judge('npm_config_loglevel=warn npm test', configured).decision).toBe('allow')
     })
 
     it('leaves a [[guards.approve]] command to the agent tool unless a denial also matches, and a [[guards.deny]] beats a rule set to allow', () => {

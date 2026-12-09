@@ -587,9 +587,9 @@ once; the evaluator accepts only input that parser produced.
 ### Rule overrides
 
 Every refusal and every deferral names a built-in rule. `[guards.rules]` in `cockpit.toml` sets a rule
-to `allow`, `approve` or `deny`; an unset rule keeps its default, which is how the guard behaves without
-the table. The names, defaults and what each covers are in the
-[rule catalogue](../packages/cockpit/src/guards/rules.ts).
+to `allow`, `approve` or `deny`, among the actions the table below gives it; an unset rule keeps its
+default, which is how the guard behaves without the table. The names, defaults and what each covers are
+in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 
 - `approve` leaves the call to the agent tool's own approval: the guard answers with nothing, so Claude
   Code prompts and Codex asks through its approval policy. A tool set never to ask runs the call.
@@ -600,37 +600,44 @@ the table. The names, defaults and what each covers are in the
 - Moving a rule toward `allow`, or removing a `[[guards.approve]]` entry, widens what agents may do, so
   it waits for a person at `approve` ([Edits the guard has not applied](#edits-the-guard-has-not-applied)).
   Moving a rule toward `deny`, or adding an approval, applies at once.
-- `cockpit-install = "allow"`, once a sync recorded it, also lets an agent's `cockpit upgrade <version>` install and sync
-  without waiting for `approve`.
+- `secrets` and `guard-integrity` are fixed at `deny`. `approve` would leave the call to the agent tool,
+  and OpenCode, a bypass mode or an approval policy that never asks runs it unprompted.
+- `cockpit-install = "allow"`, once a sync recorded it, lets an agent's `cockpit upgrade <version>` install
+  and sync without waiting for `approve`. It covers nothing else: the package manager run directly to install
+  or remove `@b00dea/cockpit` stays refused under `guard-integrity`. The unattended install runs without
+  `npm_config_*`, `YARN_*`, `BUN_*`, `PNPM_*`, `COREPACK_*` and `NODE_OPTIONS` from the agent's environment,
+  and waits for `approve` while `.npmrc`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`, `.yarnrc`, `.yarnrc.yml`,
+  `bunfig.toml`, the lockfile or a `package.json` field other than the cockpit pin differs from HEAD, at the
+  cockpit root or above it. A call that sets any of those variables for `cockpit upgrade` is refused.
 - A check the guard could not complete (`unavailable`) is not a rule, so no setting moves it.
 
-| Rule | Default | Covers | `allow` |
+| Rule | Default | Covers | Takes |
 | --- | --- | --- | --- |
-| `secrets` | deny | `.env` files, `.secrets` directories, declared instances and `secret_paths`, read, written, staged, searched or named, and live keys written into a command | no |
-| `credential-stores` | deny | credential stores and key files, credentials in remote URLs or Git configuration, a recursive search of the home directory | yes |
-| `env-dump` | deny | printing the environment or a variable named as a secret | yes |
-| `prod-hosts` | deny | any spelled use of a `hosted_db_hosts` name | yes |
-| `vendor-hosts` | deny | any spelled use of a `vendor_endpoint_hosts` name | yes |
-| `protected-push` | deny | a push to a protected branch or to a branch the guard cannot tell, and a `gh api` write to a protected branch or its protection | yes |
-| `force-push` | deny | a forced push | yes |
-| `remote-branch-delete` | deny | deleting remote branches with a push | yes |
-| `protected-rewrite` | deny | rewriting, moving, resetting or deleting a protected branch locally, a fetch into it, and redirecting an existing remote | yes |
-| `git-clean` | deny | `git clean` that deletes untracked or ignored files | yes |
-| `work-loss` | deny | deleting an unmerged branch, overwriting uncommitted changes, `git stash clear`, `git worktree remove --force` | yes |
-| `history-expiry` | deny | expiring reflog entries or pruning unreachable objects early | yes |
-| `hook-bypass` | deny | `--no-verify`, a hook manager's skip variable, uninstalling hooks | yes |
-| `privilege-escalation` | deny | `sudo`, `doas`, `pkexec` | yes |
-| `fetched-code` | deny | downloaded text run as code | yes |
-| `gh-publish` | deny | `gh` release, secret and variable changes, deletes on the host, renaming, archiving, deleting or reconfiguring a repository | yes |
-| `gh-merge-admin` | approve | `gh pr merge --admin` and a `gh api` merge | yes |
-| `outside-write` | deny | a write or removal outside the roots that no `write_paths` entry covers, and changing a related checkout | yes |
-| `outside-reach` | approve | a call that reads or runs something outside the roots | yes |
-| `git-environment` | deny | Git metadata and configuration writes, and keys and options that choose a program | yes |
-| `unread-shell` | approve | shell the guard does not read whose words name nothing it refuses | yes |
-| `mcp-tools` | approve | an MCP tool call `[mcp] allowed_tools` permits | yes |
-| `cockpit-person-commands` | deny | `approve`, `adopt`, `tool remove`, init's interview, an unseeded reset, an ungranted profile | yes |
-| `cockpit-install` | deny | installing or upgrading the cockpit package, and an agent's `cockpit upgrade`, which otherwise waits for `approve` | yes |
-| `guard-integrity` | deny | the guard, hook registrations, agent settings, `.cockpit`, the installed cockpit and the command search path, and any command whose effect on them the guard cannot see, such as Git pointed at another repository or `curl -K` | no |
+| `secrets` | deny | `.env` files, `.secrets` directories, declared instances and `secret_paths`, read, written, staged, searched or named, and live keys written into a command | fixed: deny |
+| `credential-stores` | deny | credential stores and key files, credentials in remote URLs or Git configuration, a recursive search of the home directory | allow, approve, deny |
+| `env-dump` | deny | printing the environment or a variable named as a secret | allow, approve, deny |
+| `prod-hosts` | deny | any spelled use of a `hosted_db_hosts` name | allow, approve, deny |
+| `vendor-hosts` | deny | any spelled use of a `vendor_endpoint_hosts` name | allow, approve, deny |
+| `protected-push` | deny | a push to a protected branch or to a branch the guard cannot tell, and a `gh api` write to a protected branch or its protection | allow, approve, deny |
+| `force-push` | deny | a forced push | allow, approve, deny |
+| `remote-branch-delete` | deny | deleting remote branches with a push | allow, approve, deny |
+| `protected-rewrite` | deny | rewriting, moving, resetting or deleting a protected branch locally, a fetch into it, and redirecting an existing remote | allow, approve, deny |
+| `git-clean` | deny | `git clean` that deletes untracked or ignored files | allow, approve, deny |
+| `work-loss` | deny | deleting an unmerged branch, overwriting uncommitted changes, `git stash clear`, `git worktree remove --force` | allow, approve, deny |
+| `history-expiry` | deny | expiring reflog entries or pruning unreachable objects early | allow, approve, deny |
+| `hook-bypass` | deny | `--no-verify`, a hook manager's skip variable, uninstalling hooks | allow, approve, deny |
+| `privilege-escalation` | deny | `sudo`, `doas`, `pkexec` | allow, approve, deny |
+| `fetched-code` | deny | downloaded text run as code | allow, approve, deny |
+| `gh-publish` | deny | `gh` release, secret and variable changes, deletes on the host, renaming, archiving, deleting or reconfiguring a repository | allow, approve, deny |
+| `gh-merge-admin` | approve | `gh pr merge --admin` and a `gh api` merge | allow, approve, deny |
+| `outside-write` | deny | a write or removal outside the roots that no `write_paths` entry covers, and changing a related checkout | allow, approve, deny |
+| `outside-reach` | approve | a call that reads or runs something outside the roots | allow, approve, deny |
+| `git-environment` | deny | Git metadata and configuration writes, and keys and options that choose a program | allow, approve, deny |
+| `unread-shell` | approve | shell the guard does not read whose words name nothing it refuses | allow, approve, deny |
+| `mcp-tools` | approve | an MCP tool call `[mcp] allowed_tools` permits | allow, approve, deny |
+| `cockpit-person-commands` | deny | `approve`, `adopt`, `tool remove`, init's interview, an unseeded reset, an ungranted profile | allow, approve, deny |
+| `cockpit-install` | deny | an agent's `cockpit upgrade <version>` installing and syncing, which otherwise waits for `approve` | allow, deny |
+| `guard-integrity` | deny | the guard, hook registrations, agent settings, `.cockpit`, the installed cockpit and the command search path, and any command whose effect on them the guard cannot see, such as Git pointed at another repository or `curl -K` | fixed: deny |
 
 `outside-write` set to `allow` or `approve` treats every location outside the roots as if a `write_paths`
 entry covered it, so the shell's, Git's and agent tools' configuration there stays refused.
@@ -646,14 +653,14 @@ prefix = ["terraform", "apply"]
 reason = "A person reads the plan before it applies."
 ```
 
-Refuse what the guard otherwise leaves to the agent tool, and have the agent tool ask before an edit
-of the guard instead of refusing it:
+Refuse what the guard otherwise leaves to the agent tool, and let agents install cockpit releases with
+`cockpit upgrade`:
 
 ```toml
 [guards.rules]
 unread-shell = "deny"
 outside-reach = "deny"
-guard-integrity = "approve"
+cockpit-install = "allow"
 ```
 
 ### Read-only commands
@@ -1241,7 +1248,7 @@ inside an agent tool's session, in CI, with `--json` and without a terminal.
 | --- | --- | --- |
 | A change to `cockpit.toml` that widens what agents may do (`GUARD_CONFIG_WIDENED`), including a new or changed MCP server, and the first sync after an upgrade that widens | a person, at `npx --no cockpit approve` | It widens what the agent may run, read or write; [Edits the guard has not applied](#edits-the-guard-has-not-applied). |
 | Any other `cockpit.toml` edit, and `sync` | the agent | The edit does not widen; the agent's plain `sync` applies it. |
-| `upgrade`, which installs a new cockpit release | a person, at `npx --no cockpit approve`; the agent's run records it (`UPGRADE_PERSON_REQUIRED`). With `[guards.rules] cockpit-install = "allow"`, the agent | It installs a new package version, with Safe Chain's minimum package age check waived for `@b00dea/cockpit` for that install only. |
+| `upgrade`, which installs a new cockpit release | a person, at `npx --no cockpit approve`; the agent's run records it (`UPGRADE_PERSON_REQUIRED`). With `[guards.rules] cockpit-install = "allow"`, the agent, while the package manager's files match HEAD ([Rule overrides](#rule-overrides)) | It installs a new package version, with Safe Chain's minimum package age check waived for `@b00dea/cockpit` for that install only. |
 | `reset --apply`, and a `stacks prune --apply` that deletes volumes | the agent where `[environment] seed` is declared and no widening is unsynced; otherwise a person, at `npx --no cockpit approve` | A seed brings the data back. Without one the refusal is `RESET_CONFIRMATION_REQUIRED`. |
 | `setup --write-instruction-files` and `--write-instruction-pointers`, and `sync` removing a file it generated before and no longer generates | the agent | They write or remove cockpit's own output and sibling instruction files the agent may already edit. |
 | Accepting, amending, answering and signing off a work order | the agent | The grade still judges the work. |
@@ -1249,7 +1256,7 @@ inside an agent tool's session, in CI, with `--json` and without a terminal.
 | `browser drive` and `screenshot` without a person | on exactly where the data is isolated, see `[browser] request_preapproval` | On data that is not isolated, restored or reaches production, preapproval is refused. |
 | Starting a profile that mounts an operator-gated sibling | a person | It touches live data or local hardware (`gate = "operator"` on the sibling). |
 | A command the guard refuses for want of proof | the agent, by respelling it as the refusal says; or a `[[guards.allow]]` rule a person wrote | A boundary the guard cannot resolve, such as a push whose destination Git cannot name. A rule never overrides a blocked item, and a merge is refused outright: it is a person's or CI's decision. |
-| Reading secrets and declared instances, writing guard controls | nobody, unless a person sets `secrets` or `guard-integrity` to `approve` | Neither rule can be set to `allow`. |
+| Reading secrets and declared instances, writing guard controls | nobody | `secrets` and `guard-integrity` are fixed at `deny`. |
 | Every other built-in refusal, such as a protected-branch push | nobody by default; a person moves it in [`[guards.rules]`](#rule-overrides) | A widening setting waits for `approve`. |
 | Trusting Codex's hooks, trusting a workspace in Claude Code, signing in to a secrets provider | the person's own tool | `doctor` and `check` report missing Codex hook trust as `CODEX_HOOK_UNTRUSTED`; cockpit cannot observe the other two. |
 | A required `work verify` job on the protected branch | CI | Its point is a run the agent does not control. |
