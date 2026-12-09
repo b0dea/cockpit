@@ -14,7 +14,7 @@ const from = workflow.indexOf('HEAD_REF: ${{ github.head_ref }}')
 const step = /\n {8}run: \|\n(?<body>(?: {10}.*\n|\n)+)/.exec(workflow.slice(from))?.groups?.body ?? ''
 const SLUG = 'synthetic/cockpit'
 const LINUX = ['1/4', '2/4', '3/4', '4/4'].map(shard => `ubuntu-latest, node 22.22.0, full ${shard}`)
-const PLATFORMS = [...['1/2', '2/2'].map(shard => `macos-latest, node 22.22.0, full ${shard}`), 'ubuntu-latest, node 24, compatibility', 'ubuntu-latest, node 26, compatibility']
+const PLATFORMS = [...['1/3', '2/3', '3/3'].map(shard => `macos-latest, node 22.22.0, full ${shard}`), 'ubuntu-latest, node 24, compatibility', 'ubuntu-latest, node 26, compatibility']
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
