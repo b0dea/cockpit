@@ -13,6 +13,14 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.47
+
+### Patch Changes
+
+- b39fb83: Every guard decision is adjustable in `cockpit.toml`. Each refusal and each call left to the agent tool names a built-in rule, and `[guards.rules]` sets a rule to `allow`, `approve` (the agent tool asks the person) or `deny`; unset rules keep today's behaviour. `secrets` and `guard-integrity` are fixed at `deny`, since a deferred call runs unprompted on a tool that never asks. `[[guards.approve]]` leaves a matching command to the agent tool's approval unless a denial also matches. `cockpit-install` takes `allow` or `deny`: `allow` lets an agent's `cockpit upgrade <version>` install and sync without `approve`, with the package manager's and Node's settings stripped from its environment, and only while the package manager's files on disk match the remote default branch; a package manager installing or removing cockpit directly stays refused, as does a `cockpit upgrade` call that sets those settings. Moving a rule toward `allow` waits for a person at `approve`. A call the guard leaves to the agent tool is now the `defer` decision, and a write outside the roots that no write path covers is refused under `outside-write` instead of reported as unavailable.
+- 1968153: `cockpit init` renders its setup skill once per run instead of twice for every answer, and renders the cockpit's surfaces once for the sync and check that finish it, so an answers file finishes the interview several times faster.
+- 1968153: A state change whose lock owner is not a valid holder is refused at once, instead of after waiting out the ten-second lock contention bound.
+
 ## 0.1.46
 
 ### Patch Changes
