@@ -75,35 +75,16 @@ describe('public surface publication transaction', () => {
 
         // A server wrapped as `cockpit session` answers Codex only after up has started the stack, and
         // Codex gives up on a server after 10 s by default, well inside a cold start.
-        it('gives Codex the declared cold start to start a server that runs cockpit session, and only that server', async () => {
-            const fixture = await surfaceConsumer('session-mcp', { mcp: { command: '/usr/bin/true' } })
-            const declared = {
-                'approved-server': { command: 'npx', args: ['--no', 'cockpit', 'session', '--config', '../cockpit.toml', '--', 'node', 'server.js'] },
-                'plain-server': { command: '/usr/bin/true', args: [] },
-            }
-            await writeFile(join(fixture.siblingDirectory, '.mcp.json'), JSON.stringify({ mcpServers: declared }))
-            const config = CockpitConfig.parse(parseToml(await readFile(fixture.configPath, 'utf8')))
-            config.mcp.approved = Object.fromEntries(Object.entries(declared).map(([name, server]) => [name,
-                mcpApprovalDigest({ ...server, cwd: fixture.siblingDirectory, envNames: [] }, fixture.root)]))
-            config.environment.machine = { runtime_memory_mb: 1024, runtime_cpus: 1, free_disk_mb: 1024, cold_start_seconds: 90 }
-            await writeFile(fixture.configPath, stringifyToml(config))
-
-            const result = await syncGeneratedEnvironment({ configPath: fixture.configPath })
-
-            expect(result, JSON.stringify(result.diagnostics)).toMatchObject({ kind: 'complete' })
-            const codex = parseToml(await readFile(join(fixture.root, '.codex/config.toml'), 'utf8')) as { mcp_servers: Record<string, Record<string, unknown>> }
-            expect(codex.mcp_servers['approved-server']).toMatchObject({ startup_timeout_sec: 240 })
-            expect(codex.mcp_servers['plain-server']).not.toHaveProperty('startup_timeout_sec')
-        })
-
         // npm exec, a pinned package version and a shell line all run the same session wrapper.
-        it('recognises every way a server spells its cockpit session launch', async () => {
-            const fixture = await surfaceConsumer('session-spellings', { mcp: { command: '/usr/bin/true' } })
-            const declared = {
-                'approved-server': { command: 'npm', args: ['exec', '--', 'cockpit', 'session', '--', 'node', 'server.js'] },
+        it('gives Codex the declared cold start to start a server that runs cockpit session, however it spells the launch, and only that server', async () => {
+            const fixture = await surfaceConsumer('session-mcp', { mcp: { command: '/usr/bin/true' } })
+            const sessions = {
+                'approved-server': { command: 'npx', args: ['--no', 'cockpit', 'session', '--config', '../cockpit.toml', '--', 'node', 'server.js'] },
+                'exec-server': { command: 'npm', args: ['exec', '--', 'cockpit', 'session', '--', 'node', 'server.js'] },
                 'pinned-server': { command: 'npx', args: ['--yes', '@b00dea/cockpit@0.1.31', 'session', '--', 'node', 'server.js'] },
                 'shell-server': { command: '/bin/sh', args: ['-c', './node_modules/.bin/cockpit --config ../cockpit.toml session -- node server.js'] },
             }
+            const declared = { ...sessions, 'plain-server': { command: '/usr/bin/true', args: [] } }
             await writeFile(join(fixture.siblingDirectory, '.mcp.json'), JSON.stringify({ mcpServers: declared }))
             const config = CockpitConfig.parse(parseToml(await readFile(fixture.configPath, 'utf8')))
             config.mcp.approved = Object.fromEntries(Object.entries(declared).map(([name, server]) => [name,
@@ -115,7 +96,8 @@ describe('public surface publication transaction', () => {
 
             expect(result, JSON.stringify(result.diagnostics)).toMatchObject({ kind: 'complete' })
             const codex = parseToml(await readFile(join(fixture.root, '.codex/config.toml'), 'utf8')) as { mcp_servers: Record<string, Record<string, unknown>> }
-            for (const name of Object.keys(declared)) expect(codex.mcp_servers[name], name).toMatchObject({ startup_timeout_sec: 240 })
+            for (const name of Object.keys(sessions)) expect(codex.mcp_servers[name], name).toMatchObject({ startup_timeout_sec: 240 })
+            expect(codex.mcp_servers['plain-server']).not.toHaveProperty('startup_timeout_sec')
         })
 
         // A script that execs cockpit session inside hides the launch from the declared command, so the
@@ -1141,15 +1123,19 @@ gates = [{ id = "focused", tier = "targeted", stages = ["unit"], changes = "Isol
                 if (synchronized.kind !== 'complete') throw new Error('browser and testing surfaces were not synchronized')
                 // A declared browser makes check read the state root, so a sandbox hiding it must read
                 // as a state problem: that is the code the setup procedure tells an agent to act on.
-                const notADirectory = join(stateHome, 'not-a-directory')
-                await writeFile(notADirectory, '')
-                process.env.HOME = notADirectory
-                process.env.XDG_STATE_HOME = notADirectory
-                const hidden = await checkGeneratedEnvironment({ configPath: fixture.configPath })
-                expect(hidden.diagnostics, JSON.stringify(hidden.diagnostics)).toEqual(expect.arrayContaining(
-                    [expect.objectContaining({ code: 'STATE_ROOT_UNAVAILABLE', message: expect.stringContaining(`${notADirectory} is not a directory`) })]))
-                process.env.HOME = stateHome
-                process.env.XDG_STATE_HOME = join(stateHome, 'state')
+                // Every variant declares the same browser, and where the checkout sits does not move the
+                // state root, so one variant proves it.
+                if (variant.layout === 'standalone' && !variant.endpoint) {
+                    const notADirectory = join(stateHome, 'not-a-directory')
+                    await writeFile(notADirectory, '')
+                    process.env.HOME = notADirectory
+                    process.env.XDG_STATE_HOME = notADirectory
+                    const hidden = await checkGeneratedEnvironment({ configPath: fixture.configPath })
+                    expect(hidden.diagnostics, JSON.stringify(hidden.diagnostics)).toEqual(expect.arrayContaining(
+                        [expect.objectContaining({ code: 'STATE_ROOT_UNAVAILABLE', message: expect.stringContaining(`${notADirectory} is not a directory`) })]))
+                    process.env.HOME = stateHome
+                    process.env.XDG_STATE_HOME = join(stateHome, 'state')
+                }
                 const application = generatedApplicationProjection(synchronized.result.application)
                 if (!application) throw new Error('generated application projection was not issued')
                 const installedSkills = application.surfaceManifest.entries.filter(entry => entry.kind === 'file'
