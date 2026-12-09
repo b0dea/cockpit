@@ -199,6 +199,17 @@ describe('shipped skill contract', () => {
         ]))
     }, 120_000)
 
+    it('renders the same skill set once per process, and renders changed bytes again', async () => {
+        const shipped = await shippedSources()
+        const first = await inspectSkillSet(input(shipped))
+        expect(first.kind).toBe('complete')
+        expect(await inspectSkillSet(input(shipped))).toBe(first)
+        expect(Object.isFrozen(first) && Object.isFrozen(first.files[0])).toBe(true)
+        const changed = await inspectSkillSet(input(changeEntry(shipped, bytes => `${bytes}\nOne more line.\n`)))
+        expect(changed).toMatchObject({ kind: 'complete' })
+        expect(changed).not.toBe(first)
+    }, 120_000)
+
     it('projects inspected bootstrap outputs for exactly one selected target', async () => {
         const result = await inspectSkillSet(input(await shippedSources()))
         expect(result.kind).toBe('complete')
