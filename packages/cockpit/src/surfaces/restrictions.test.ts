@@ -31,7 +31,7 @@ const root = new URL('../../', import.meta.url)
 // The registered guard commands, byte for byte: changing one makes every Codex user trust the hook again.
 const STABLE_GUARD_COMMANDS = {
     claudecode: '/bin/bash "$HOME/.cockpit/guards/check.sh" "${CLAUDE_PROJECT_DIR:-$(pwd -P)}" --harness claudecode; s=$?; case $s in 0|2) exit $s;; esac; echo "cockpit guard failed ($s); a person runs cockpit sync in a terminal" >&2; exit 2',
-    codexcli: '/bin/bash "$HOME/.cockpit/guards/check.sh" "$(pwd -P)" --harness codexcli; s=$?; case $s in 0|2) exit $s;; esac; echo "cockpit guard failed ($s); a person runs cockpit sync in a terminal" >&2; exit 2',
+    codexcli: 'COCKPIT_ASK_IS_DENY=1 /bin/bash "$HOME/.cockpit/guards/check.sh" "$(pwd -P)" --harness codexcli; s=$?; case $s in 0|2) exit $s;; esac; echo "cockpit guard failed ($s); a person runs cockpit sync in a terminal" >&2; exit 2',
 }
 interface GuardContext { root: string; alias: string; api: string; source: string; configPath: string; handler: GuardHandlerIdentity }
 // Rendered bytes no longer name their checkout, so the next completed expansion is bound to the
@@ -810,8 +810,8 @@ while (Date.now() < end) {
             expect(runGuard(result, command, {}, harness)).toMatchObject({ status: 0, stderr: '', stdout: expect.stringContaining('permissionDecision":"deny') })
         }
         expect(runGuard(result, command, {}, 'opencode')).toMatchObject({ status: 2, stdout: '', stderr: expect.stringContaining('Refusing `git clean`') })
-        // No harness is told to turn a prompt into a refusal, since the guard never prompts.
-        for (const name of ['claudecode', 'codexcli', 'opencode'] as const) expect(target(result, name).files[0]!.bytes).not.toContain('ASK_IS_DENY')
+        // The guard never prompts, so only Codex's command keeps the variable, whose bytes its hook trust is pinned to.
+        for (const name of ['claudecode', 'opencode'] as const) expect(target(result, name).files[0]!.bytes).not.toContain('ASK_IS_DENY')
     })
 
     it('bounds rendered UTF-8 output and keeps quote-bearing checkout paths out of it', async () => {
