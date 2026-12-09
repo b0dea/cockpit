@@ -46,6 +46,9 @@ import {
     type GuardProjectCommand,
     type GitTreeTarget,
     guardExtraction,
+    gitBranchDeletions,
+    gitDiscards,
+    guardRootHazard,
 } from '../../guards/evaluator.js'
 import { agentMayRun, commandConfiguration, commandSpelling, type OrdinaryGrant } from '../../command-table.js'
 import { GUARD_INPUT_LIMITS, leavesCdpathAlone, parseGuardInput, type ParsedInvocation } from '../../guards/invocation-parser.js'
@@ -62,6 +65,7 @@ import {
     guardSensitivePathsBelow,
     guardCarriedPathsBelow,
     guardBranchFacts,
+    guardBranchHeld,
     guardPackageManifest,
     guardPatchTargets,
     guardRemoteCredentials,
@@ -697,6 +701,27 @@ export async function runGuardEvaluationApplication(
                 if (!literal && path === ':/' || allowed(target) && (!literal && GIT_GLOB.test(path) || lstatIfPresentSync(target)?.isDirectory())) list(path, literal, pathspec.listing)
             }
         }
+        // What a hard reset, a forced checkout or a restore of the whole tree overwrites: the changed tracked paths, and with
+        // the index the staged ones; and whether HEAD, its upstream or the default branch holds what a deleted branch changed.
+        const held = new Map<string, boolean | null>()
+        const heldKey = (cwd: string, branch: string) => `${cwd}\0${branch}`
+        for (const invocation of parsed.invocations) {
+            const command = gitInvocation(invocation)
+            if (!command || command.uncertain || !allowed(command.cwd)) continue
+            const discards = gitDiscards(command)
+            for (const tracked of discards ? [true, ...discards.staged ? [{ against: 'HEAD' }] : []] as const : []) {
+                const key = stagedKey(command.cwd, discards!.path, false, tracked)
+                if (staged.has(key)) continue
+                staged.set(key, undefined)
+                queries.push(async () => { staged.set(key, await guardStagedPaths(command.cwd, discards!.path, false, git.value, adapters.execute ?? executeProbe, tracked)) })
+            }
+            for (const branch of gitBranchDeletions(command)) {
+                const key = heldKey(command.cwd, branch)
+                if (held.has(key)) continue
+                held.set(key, null)
+                queries.push(async () => { held.set(key, await guardBranchHeld(command.cwd, branch, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
+            }
+        }
         for (const invocation of parsed.invocations) {
             const command = gitInvocation(invocation)
             if ((command?.verb === 'remote' || command?.verb === 'ls-remote') && !command.uncertain) askRemotes(command.cwd)
@@ -776,6 +801,10 @@ export async function runGuardEvaluationApplication(
             if (request.operation === 'branch') {
                 const facts = branches.get(path)
                 return facts ? { status: 'resolved', path, ...facts } : { status: 'unavailable', path, symlink: false }
+            }
+            if (request.operation === 'held') {
+                const answer = request.revision === undefined ? undefined : held.get(heldKey(path, request.revision))
+                return typeof answer === 'boolean' ? { status: 'resolved', path, revision: request.revision, held: answer } : { status: 'unavailable', path, symlink: false }
             }
             if (request.operation === 'remote') {
                 const credentials = remotes.get(path)
@@ -1022,7 +1051,7 @@ type SiblingRoot = Readonly<{ sibling: CockpitConfig['sibling'][number]; index: 
  * recorded, which is where the agent works on that sibling. A recorded checkout that is gone grants
  * nothing. Allowed roots, instance protection and project commands all come from this one list.
  */
-function siblingRoots(config: CockpitConfig, siblingsRoot: string, served: ReadonlyMap<string, ServedSibling>): readonly SiblingRoot[] {
+function siblingRoots(config: CockpitConfig, siblingsRoot: string, served: ReadonlyMap<string, ServedSibling>, rootable: (path: string, trusted: readonly string[]) => boolean): readonly SiblingRoot[] {
     const declared = config.sibling.map((sibling, index) => {
         const root = resolve(siblingsRoot, sibling.dir)
         if (!confinedPath(siblingsRoot, root)) throw new RefusalError('guard policy sibling escapes its declared root')
@@ -1031,7 +1060,7 @@ function siblingRoots(config: CockpitConfig, siblingsRoot: string, served: Reado
     const recorded = declared.flatMap(({ sibling, index }) => {
         const entry = served.get(sibling.slug)
         if (!entry?.overridden) return []
-        if (!lstatIfPresentSync(entry.served)?.isDirectory()) return []
+        if (!lstatIfPresentSync(entry.served)?.isDirectory() || !rootable(entry.served, declared.map(row => row.root))) return []
         return [{ sibling, index, root: entry.served }]
     })
     return [...declared, ...recorded]
@@ -1144,10 +1173,18 @@ export async function prepareGuardEvaluationPolicy(
                 return path
             }
             const canonicalRoot = directory(cockpitRoot)
-            checkoutRoots = siblingRoots(config, directory(resolve(canonicalRoot, config.cockpit.siblings_root)), served)
             // The agent's own worktrees, and the main checkout from one, are its work as much as this checkout is: each is a
             // root, its declared secret paths re-anchored there; guard controls and agent settings are refused by name at any depth.
-            const ownCheckouts = otherCheckoutsOfRepository(canonicalRoot).map(directory)
+            // Every file below a root is the agent's to write, so a checkout another command placed at or above home, in an
+            // agent tool's home or where a write changes what runs later is no root, unless a trusted root already holds it.
+            const home = realpathSync(homedir())
+            const rootable = (path: string, trusted: readonly string[]) => trusted.some(root => confinedPath(root, path)) || guardRootHazard(path, home) === undefined
+            const ownCheckouts: string[] = []
+            for (const top of [...otherCheckoutsOfRepository(canonicalRoot)].sort((a, b) => a.length - b.length)) {
+                if (rootable(top, [canonicalRoot, ...ownCheckouts])) ownCheckouts.push(directory(top))
+            }
+            checkoutRoots = siblingRoots(config, directory(resolve(canonicalRoot, config.cockpit.siblings_root)), served,
+                (path, declared) => rootable(path, [canonicalRoot, ...ownCheckouts, ...declared]))
             const allowedRoots = new Set([canonicalRoot, ...ownCheckouts])
             const instances: Array<{ readonly name: string; readonly path: string }> = []
             const templates: string[] = []
@@ -1179,6 +1216,17 @@ export async function prepareGuardEvaluationPolicy(
                     if (secretPaths.includes(path)) continue
                     protect(root, path, 'any', 'secret')
                     secretPaths.push(path)
+                }
+            }
+            // A sibling kept inside the checkout lies inside every other checkout too, with its instances and secret paths at
+            // the same place, which the guard keeps there as it keeps them here.
+            for (const path of [...instances.map(item => item.path), ...secretPaths]) {
+                if (!confinedPath(canonicalRoot, path) || ownCheckouts.some(top => confinedPath(top, path))) continue
+                for (const top of ownCheckouts) {
+                    const anchored = join(top, relative(canonicalRoot, path))
+                    if (secretPaths.includes(anchored) || instances.some(item => item.path === anchored)) continue
+                    protect(top, anchored, 'any', 'secret')
+                    secretPaths.push(anchored)
                 }
             }
             for (const { path, type } of GUARD_ROOT_PROTECTIONS) protect(canonicalRoot, join(canonicalRoot, path), type, 'guard control or secrets')

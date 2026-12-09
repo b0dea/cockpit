@@ -1525,6 +1525,84 @@ describe('guard policy construction', () => {
         expect((await policy()).allowedRoots).toEqual([root, join(root, 'app')])
     })
 
+    it('roots every other checkout of the repository with each sibling secret protected there, and no checkout that would hand over home', async () => {
+        const { root, configPath } = await observedPolicy()
+        const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
+        const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
+        config.guards.secret_paths = ['.clerk', 'app:tmp/sessions']
+        writeFileSync(configPath, stringify(config))
+        git('commit', '-q', '--allow-empty', '-m', 'Synthetic history')
+        const estate = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-own-checkouts-')))
+        scratch.push(estate)
+        const home = join(estate, 'home')
+        mkdirSync(join(home, '.config'), { recursive: true })
+        const worktree = join(estate, 'wt')
+        const hidden = join(home, '.config/wt')
+        git('worktree', 'add', '-q', '--detach', worktree)
+        git('worktree', 'add', '-q', '--detach', hidden)
+        mkdirSync(join(root, '.cockpit/local'), { recursive: true })
+        const policy = async () => {
+            const loaded = await loadCockpitConfig(configPath)
+            if (loaded.kind !== 'complete') throw new Error('guard fixture did not load')
+            const checkout = await observeSetupCheckout({ source: loaded.result.source, cockpitName: loaded.result.config.cockpit.name,
+                observedAt: new Date().toISOString(), env: {}, gitExecutable })
+            const result = await prepareGuardEvaluationPolicy({ configuration: loaded.result, checkout })
+            if (result.kind !== 'complete') throw new Error(JSON.stringify(result))
+            return result.result.policy
+        }
+        vi.stubEnv('HOME', home)
+        try {
+            const own = await policy()
+            expect(own.allowedRoots).toContain(worktree)
+            expect(own.allowedRoots).not.toContain(hidden)
+            // The sibling kept inside the checkout is inside the worktree too, with its instances and secret paths at the same place.
+            expect(own.secretPaths).toEqual(expect.arrayContaining(['.clerk', 'app/tmp/sessions', 'app/.env', 'app/config/runtime.env'].map(path => join(worktree, path))))
+            expect(own.secretPaths?.filter(path => path.startsWith(`${hidden}/`))).toEqual([])
+            // A checkout `use` recorded at the home directory, or in an agent tool's own directory below it, is no root either.
+            for (const served of [home, join(home, '.claude/app')]) {
+                mkdirSync(served, { recursive: true })
+                writeFileSync(join(root, '.cockpit/local/sibling-checkouts'), JSON.stringify({ format: 'cockpit-sibling-checkouts/v1', checkouts: { app: served } }))
+                expect((await policy()).allowedRoots, served).not.toContain(served)
+            }
+        } finally { vi.unstubAllEnvs() }
+    })
+
+    it('asks Git before work is lost: a branch a squash merge holds goes, uncommitted changes stay', async () => {
+        const { root, configPath } = await observedPolicy()
+        const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
+        expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        writeFileSync(join(root, 'notes.md'), 'notes\n')
+        git('add', 'notes.md')
+        git('commit', '-q', '-m', 'Synthetic history')
+        git('branch', '-M', 'trunk')
+        git('switch', '-q', '-c', 'topic')
+        writeFileSync(join(root, 'notes.md'), 'topic notes\n')
+        git('commit', '-q', '-am', 'Topic')
+        git('switch', '-q', 'trunk')
+        git('merge', '-q', '--squash', 'topic')
+        git('commit', '-q', '-m', 'Squashed topic')
+        git('switch', '-q', '-c', 'unmerged')
+        writeFileSync(join(root, 'notes.md'), 'unmerged notes\n')
+        git('commit', '-q', '-am', 'Unmerged')
+        git('switch', '-q', 'trunk')
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+            resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
+        const decide = async (command: string) => {
+            const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
+            return (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
+                payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
+        }
+        expect(await decide('git branch -D topic')).toMatchObject({ decision: 'allow' })
+        expect(await decide('git branch -D unmerged')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('unpushed work') })
+        writeFileSync(join(root, 'notes.md'), 'staged notes\n')
+        git('add', 'notes.md')
+        for (const command of ['git restore -SW .', 'git checkout HEAD -- .', 'git reset --hard']) {
+            expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('local changes') })
+        }
+        git('reset', '-q', '--hard')
+        for (const command of ['git restore -SW .', 'git reset --hard']) expect(await decide(command), command).toMatchObject({ decision: 'allow' })
+    }, 120_000)
+
     it('keeps absent vendor declarations empty despite local sinks and environment values', async () => {
         const { input } = await observedPolicy(false)
         expect(await prepareGuardEvaluationPolicy(input)).toMatchObject({ kind: 'complete', result: { policy: { vendorHosts: [], hostedDatabaseHosts: ['db.example.test'] } } })

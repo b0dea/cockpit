@@ -150,10 +150,12 @@ interface PathInspectionRequest {
      * `landsAt`, the path with every existing link on the way resolved. An `archive` is an archive of
      * `format` an extraction reads; its evidence carries `entries`, every member name it lists. A
      * `pathspec` is what a `git add` or `git commit` from `cwd` stages; its evidence carries `matches`, every changed or
-     * untracked path Git lists for it, as absolute paths. The pathspec `:/` is the whole tree.
+     * untracked path Git lists for it, as absolute paths. The pathspec `:/` is the whole tree. A `held` asks whether deleting
+     * the local branch `revision` loses no work; its evidence carries `held`, true where HEAD, the branch's upstream or the
+     * default branch already holds every change the branch made.
      */
     /** `list` reads names only; it is asked for a listing outside the roots, where a directory may be listed but not read. */
-    readonly operation: 'cwd' | 'write' | 'stage' | 'read' | 'list' | 'remove' | 'search' | 'unignored-search' | 'repository' | 'branch' | 'remote' | 'patch' | 'tree' | 'manifest' | 'external-write' | 'archive' | 'pathspec'
+    readonly operation: 'cwd' | 'write' | 'stage' | 'read' | 'list' | 'remove' | 'search' | 'unignored-search' | 'repository' | 'branch' | 'remote' | 'patch' | 'tree' | 'manifest' | 'external-write' | 'archive' | 'pathspec' | 'held'
     /** For a `pathspec`, Git reads it as naming one path exactly, as `:(literal)` does; otherwise it is a glob. */
     readonly literal?: true
     /**
@@ -278,7 +280,9 @@ const allowed: GuardDecision = Object.freeze({ decision: 'allow', reason: 'Every
 const mcpDeferred = 'MCP tool satisfies the declared tool restrictions.'
 const outsideDeferred = 'Nothing the guard checks refuses this call; what it reaches outside the configured roots is left to the agent tool\'s own permissions.'
 const unreadDeferred = 'The guard does not read this shell form and its words name nothing it refuses, so the call is left to the agent tool\'s own permissions.'
-export const GUARD_DEFERRED_REASONS = Object.freeze([mcpDeferred, outsideDeferred, unreadDeferred])
+// `gh pr merge --admin` bypasses the branch protection the host enforces on every other merge, so a person approves it in the agent tool.
+const adminMergeDeferred = '`gh pr merge --admin` bypasses branch protection, so the call is left to the agent tool\'s own permissions, where a person approves it.'
+export const GUARD_DEFERRED_REASONS = Object.freeze([mcpDeferred, outsideDeferred, unreadDeferred, adminMergeDeferred])
 function record(value: JsonSnapshot | undefined): value is JsonSnapshotObject {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -348,8 +352,8 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
         || p.readPaths !== undefined && (!strings(p.readPaths) || p.readPaths.length > 64 || !p.readPaths.every(canonical))
         || p.externalReads !== undefined && p.externalReads !== 'grant' && p.externalReads !== 'native'
         || [p.writePaths, p.relatedReserved, p.guardRuntime].some(list => list !== undefined && (!strings(list) || list.length > 64 * 16 || !list.every(canonical)))
-        // A write path that is the home directory or above it would admit every shell startup file below.
-        || Array.isArray(p.writePaths) && typeof p.homeDirectory === 'string' && (p.writePaths as string[]).some(path => within(p.homeDirectory as string, path))
+        // A write path or root that is the home directory or above it would admit every shell startup file below.
+        || [p.writePaths, p.allowedRoots].some(list => Array.isArray(list) && typeof p.homeDirectory === 'string' && (list as string[]).some(path => within(p.homeDirectory as string, path)))
         || !agentAreas(p)
         || p.secretPaths !== undefined && (!strings(p.secretPaths) || p.secretPaths.length > GUARD_LOCATION_LIMITS.secretPaths || !p.secretPaths.every(canonical))
         || p.relatedCheckouts !== undefined && (!strings(p.relatedCheckouts) || p.relatedCheckouts.length > 16 || !p.relatedCheckouts.every(canonical))
@@ -775,6 +779,35 @@ export function gitTreeTargets(git: GitInvocation, stashed = false): GitContentW
     if (git.verb === 'bisect' && !['log', 'visualize', 'view', 'help', 'terms'].includes(subcommand ?? '')) return unmodelled('checks out commits the bisection chooses as it runs')
     if (git.verb === 'read-tree') return unmodelled('replaces the index with a tree that a later checkout writes')
     return undefined
+}
+
+/** The branches a forced `git branch` deletion names: `-D`, or `-d`/`--delete` with `-f`/`--force`. A plain `-d` refuses an unmerged branch itself. */
+export function gitBranchDeletions(git: GitInvocation): readonly string[] {
+    const flags = git.args.filter(arg => /^-[a-zA-Z]+$/.test(arg)).join('')
+    const forced = flags.includes('D') || (flags.includes('d') || git.args.includes('--delete')) && (flags.includes('f') || git.args.includes('--force'))
+    return git.verb === 'branch' && forced ? gitOperands(git.args, []) : []
+}
+
+/**
+ * Where a Git command overwrites local changes nobody committed, as the pathspec Git lists them under, and whether it
+ * overwrites staged ones too: a hard reset and a forced checkout or switch the whole tree, index included; a checkout or
+ * restore of the whole tree its work tree, and its index too where it restores the index (`restore --staged`, or a
+ * checkout from a revision rather than the index). Undefined for any other command.
+ */
+export function gitDiscards(git: GitInvocation): Readonly<{ path: string; staged: boolean }> | undefined {
+    const short = (letter: string) => git.args.some(arg => /^-[a-zA-Z]+$/.test(arg) && arg.includes(letter))
+    if (git.verb === 'reset' && git.args.includes('--hard')) return { path: ':/', staged: true }
+    if (['checkout', 'switch'].includes(git.verb) && (short('f') || git.args.some(arg => ['--force', '--discard-changes'].includes(arg))) && !git.args.includes('--')) return { path: ':/', staged: true }
+    if (git.verb !== 'restore' && git.verb !== 'checkout') return undefined
+    const staged = git.verb === 'restore' && (short('S') || git.args.includes('--staged'))
+    if (staged && !short('W') && !git.args.includes('--worktree')) return undefined
+    const operands = gitOperands(git.args, ['-s', '--source', '--conflict', '--pathspec-from-file', '-b', '-B', '--orphan'])
+    const whole = operands.find(path => ['.', './', ':/', '*'].includes(path))
+    if (whole === undefined) return undefined
+    const end = git.args.indexOf('--')
+    // `checkout <revision> -- .` and `checkout <revision> .` write the revision into the index as well as the work tree.
+    const revision = git.verb === 'checkout' && (end >= 0 ? gitOperands(git.args.slice(0, end), ['-b', '-B', '--orphan', '--conflict', '--pathspec-from-file']).length > 0 : operands.length > 1)
+    return { path: whole === ':/' ? ':/' : '.', staged: staged || revision }
 }
 
 const REMOVERS = new Set(['rm', 'unlink', 'rmdir', 'shred', 'trash', 'rimraf', 'del-cli'])
@@ -1505,6 +1538,22 @@ function externalWriteHazard(spelled: string, home: string | undefined, searchDi
 }
 const dotenvName = (name: string) => name === '.env' || name.startsWith('.env.')
 
+/**
+ * Why a checkout may not become an allowed root, or undefined when it may. Every file below a root is the agent's to write,
+ * so one at or above the home directory, in a dot-directory directly in it (an agent tool's home, ~/.config, ~/.ssh), or
+ * where externalWriteHazard finds a write changes what runs later, would hand the agent all of those. `cockpit use ~`
+ * once made the home directory a root.
+ */
+export function guardRootHazard(path: string, home: string | undefined): string | undefined {
+    const folded = unfirmlinked(fold(path))
+    if (home !== undefined) {
+        const foldedHome = fold(home)
+        if (within(foldedHome, folded)) return 'the home directory or a directory above it'
+        if (within(folded, foldedHome) && folded.slice(foldedHome.length + 1).startsWith('.')) return 'a dot-directory in the home directory, where agent tools, the shell and Git keep their configuration'
+    }
+    return externalWriteHazard(folded, home, [])
+}
+
 // What an agent tool loads from the directory a session starts in, or one between it and the project
 // root, that can register hooks, switch them off or start MCP servers. Claude Code 2.1.323 ran the hook
 // in a subdirectory's .claude/settings.json and read its .claude/settings.local.json (measured
@@ -1534,10 +1583,21 @@ export function guardScriptLocation(folded: string): boolean {
 /** The most members an archive listing may name; a larger archive is not listed, and its members are not judged. */
 export const GUARD_ARCHIVE_ENTRIES = 100_000
 
-// What no agent places anywhere: agent tool settings, hooks and guard scripts, and a `.git` entry, which
-// stops the hook walk and starts a repository the guard is not registered in. Folded spellings.
+// What cockpit generates in a checkout and agent tools load from it: everything below a `.cockpit` directory (the MCP
+// wrappers every harness starts as the server program, the Claude plugin bundle, the machine-local guard identity, the
+// ownership manifest and the work-order records) and Cursor's and Grok's MCP and permission files. Only cockpit writes
+// them, from child processes the guard does not judge file by file, so no agent writes, removes or moves one in any
+// checkout. With `covering`, a `.cursor` or `.grok` directory a move or removal carries whole. Folded spellings.
+const GENERATED_HARNESS_FILES = new Set(['.cursor/mcp.json', '.cursor/cli.json', '.grok/config.toml'])
+export function generatedAgentControl(folded: string, covering = false): boolean {
+    const parts = folded.split('/')
+    return parts.includes('.cockpit') || GENERATED_HARNESS_FILES.has(parts.slice(-2).join('/')) || covering && ['.cursor', '.grok'].includes(parts.at(-1) ?? '')
+}
+
+// What no agent places anywhere: agent tool settings, hooks and guard scripts, what cockpit generates, and a `.git` entry,
+// which stops the hook walk and starts a repository the guard is not registered in. Folded spellings.
 export function plantedAgentControl(folded: string): boolean {
-    return nestedAgentConfiguration(folded, false) || guardScriptLocation(folded) || folded.split('/').includes('.git')
+    return nestedAgentConfiguration(folded, false) || guardScriptLocation(folded) || generatedAgentControl(folded) || folded.split('/').includes('.git')
 }
 
 // Where a writer that places a whole directory may put instruction files: below `.claude/skills`, `agents` or
@@ -1620,6 +1680,31 @@ function optionWrites(invocation: ParsedInvocation, git: GitInvocation | undefin
 }
 
 const URL_OPERAND = /^[a-z][a-z0-9+.-]*:\/\//i
+
+/**
+ * Whether curl reads options from a file (`-K`, `--config`) or wget reads URLs from one (`-i`, `--input-file`), standard
+ * input included: such a file names URLs, output files and uploads the guard never sees. Both take an unambiguous
+ * abbreviation of a long option, and a short one bundled after flags, up to the first letter that takes a value.
+ */
+function readsFetchFile(invocation: ParsedInvocation): boolean {
+    const name = posix.basename(invocation.executable ?? '')
+    const grammar = name === 'curl' ? { short: 'K', long: '--config', shortest: '--conf', takes: 'AbCdeEFHKmoQrtTuwxXyYzDc' }
+        : name === 'wget' ? { short: 'i', long: '--input-file', shortest: '--input-f', takes: 'ABDeiIlPQRtTUwXOoa' } : undefined
+    if (!grammar) return false
+    for (let index = 0; index < invocation.argv.length; index++) {
+        const arg = invocation.argv[index]!
+        if (arg === '--') break
+        const option = arg.split('=')[0]!
+        if (option.length >= grammar.shortest.length && grammar.long.startsWith(option)) return true
+        if (!/^-[^-]/.test(arg)) continue
+        const at = [...arg.slice(1)].findIndex(letter => grammar.takes.includes(letter))
+        if (at < 0) continue
+        if (arg[at + 1] === grammar.short) return true
+        // A value-taking letter that ends the word takes the next word as its value.
+        if (at === arg.length - 2) index++
+    }
+    return false
+}
 // A descriptor names no file in a tree: `<(…)` hands its command a pipe whose commands are judged on their own, and any
 // other descriptor was opened by a redirect, judged as a read or a write.
 const descriptor = (path: string) => /^\/dev\/fd\/\d+$/.test(path)
@@ -2038,8 +2123,10 @@ function writerOperands(invocation: ParsedInvocation, git: GitInvocation | undef
     const local = (word: string) => !word.startsWith('-') && !/^[a-z][a-z0-9+.-]*:\/\//i.test(word) && !/^[^/]*:/.test(word)
     if (git && GIT_CREATES.has(git.verb)) {
         const operands = git.args.filter(local)
-        // `worktree add -b <branch>` names a branch before the path.
-        const paths = git.verb === 'clone' ? operands.slice(1) : git.verb === 'worktree' ? (operands[0] === 'add' ? gitOperands(git.args.slice(git.args.indexOf('add') + 1), ['-b', '-B', '--reason']).filter(local).slice(0, 1) : [])
+        // `worktree add -b <branch>` names a branch before the path; `worktree move <worktree> <new-path>` writes its new path,
+        // which becomes a checkout of the repository, and so a root, as the path `worktree add` names does.
+        const paths = git.verb === 'clone' ? operands.slice(1) : git.verb === 'worktree' ? (operands[0] === 'add' ? gitOperands(git.args.slice(git.args.indexOf('add') + 1), ['-b', '-B', '--reason']).filter(local).slice(0, 1)
+            : operands[0] === 'move' ? gitOperands(git.args.slice(git.args.indexOf('move') + 1), []).filter(local).slice(1, 2) : [])
             : git.verb === 'bundle' ? (operands[0] === 'create' ? operands.slice(1, 2) : []) : operands.slice(0, 1)
         return { cwd: git.cwd, paths }
     }
@@ -2078,11 +2165,13 @@ function gitProgramOption(git: GitInvocation): boolean {
 
 /**
  * Why an assignment is refused, or undefined when it runs. A hook manager's skip variable is `--no-verify` by another
- * name; Git's location variables point it at a repository, index or configuration the guard does not inspect; clearing
- * or setting a session marker hides that an agent runs; and an assignment the guard cannot name may be any of these.
- * Any other variable, HOME and the shell's and terminal multiplexers' among them, runs.
+ * name; Git's location variables point it at a repository, index or configuration the guard does not inspect, and so do
+ * HOME and XDG_CONFIG_HOME where the assignment reaches a Git command (`reachesGit`), since Git reads its global
+ * configuration below them; clearing or setting a session marker hides that an agent runs; and an assignment the guard
+ * cannot name may be any of these. Any other variable, HOME for another program and the shell's and terminal
+ * multiplexers' among them, runs.
  */
-function steers({ name, value }: { readonly name?: string; readonly value: string }): string | undefined {
+function steers({ name, value }: { readonly name?: string; readonly value: string }, reachesGit: boolean): string | undefined {
     if (name === undefined) return 'it sets a variable the guard cannot name. Write the assignment out'
     if (name === 'SKIP' || /^(?:HUSKY|LEFTHOOK)$/.test(name) && /^(?:0|false)$/i.test(value) || name === 'OVERCOMMIT_DISABLE' && !/^(?:0|false|)$/i.test(value)) {
         return `setting ${name} skips the hooks a commit or push runs, as --no-verify does. Fix what the hook reports instead`
@@ -2090,6 +2179,7 @@ function steers({ name, value }: { readonly name?: string; readonly value: strin
     if (/^(?:GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE|GIT_CONFIG.*|GIT_EXEC_PATH|GIT_COMMON_DIR|GIT_OBJECT_DIRECTORY|GIT_ALTERNATE_.*)$/.test(name)) {
         return `${name} points Git at a repository, index or configuration the guard does not inspect. Run Git from the repository, or with -C <directory>`
     }
+    if (reachesGit && /^(?:HOME|XDG_CONFIG_HOME)$/.test(name)) return `Git reads its global configuration below ${name}, which can name programs it runs; drop the ${name} override`
     if (/^(?:CLAUDECODE|CODEX_THREAD_ID|OPENCODE)$/.test(name)) return `${name} marks that an agent runs the command. Run it without that assignment`
     return undefined
 }
@@ -2223,6 +2313,23 @@ function expandsToDots(segment: string): boolean {
     return new RegExp(`^${pattern}$`).test('..')
 }
 
+// Parts of the names agent tools, cockpit, Git hooks and direnv load from, folded. A write or removal target an expansion
+// builds can splice one back together, as `$(printf .cla)ude` does, past every check that reads names as spelled.
+const AGENT_CONTROL_FRAGMENTS = [...new Set(['.claude', '.cockpit', '.codex', '.mcp', 'opencode', 'settings', 'hooks', 'config.toml',
+    ...[...NAMED_RUN_CONFIGURATION, ...NAMED_RUN_FILES].filter(name => name !== '.git')])]
+/**
+ * The first agent control name fragment shell text spells, read as written and with quotes, expansions and the spaces
+ * between words taken out, as an expansion splices them. `.git` counts only as a whole name, so a clone URL's `r.git` does not.
+ */
+function controlFragment(text: string): string | undefined {
+    const folded = fold(text)
+    const spliced = folded.replace(/[\s'"`$(){}\\]+/g, '')
+    return AGENT_CONTROL_FRAGMENTS.find(fragment => folded.includes(fragment) || spliced.includes(fragment)) ?? (/(?<![\w.-])\.git(?![\w.-])/.test(folded) ? '.git' : undefined)
+}
+// Shell text that writes or removes a target an expansion builds: a redirect to one, or a writer or remover given one.
+const EXPANDED_TARGET = [/(?:^|[^<>&\d])\d*>{1,2}\|?\s*["']?[^\s;&|<>'"]*[$`]/, /(?:^|[\s;&|(`])(?:rm|unlink|rmdir|shred|mv|cp|tee|touch|truncate|ln|install|dd|rsync)\s[^;&|\n]*[$`]/]
+const expansionTargetReason = (fragment: string) => `the target is built by an expansion, in a call that spells ${shownGuardWord(fragment)}, part of the name of an agent tool's, cockpit's or Git's configuration, which the expansion can splice together. Name the target literally.`
+
 /** Shell text without its single-quoted spans, where `$` and backquotes expand nothing. */
 function outsideSingleQuotes(text: string): string {
     let out = ''
@@ -2262,6 +2369,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const cockpitCommand = (invocation: ParsedInvocation) => cockpitShaped(invocation, [...resolved.cockpitPackageDirectories ?? [], ...resolved.executionDirectories])
     const inRoots = (lexical: string) => resolved.allowedRoots.some(root => within(lexical, root))
     let outside = false
+    let adminMerge = false
     const secretRoot = absolute(SECRETS_ROOT)
     const controlFiles = GUARD_CONTROL_FILES.map(absolute)
     const controlDirectories = GUARD_CONTROL_DIRECTORIES.map(absolute)
@@ -2313,6 +2421,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const nestedConfigurationDenial = deny('Refusing to write an agent tool\'s settings, hooks or MCP configuration (.claude/settings*.json, .claude/hooks, .mcp.json, .codex/config.toml or hooks.json, opencode.json, .opencode/plugins) at any depth: a session started in that directory loads it, and it can switch the guard off or start code there. Leave it as it is.')
     const configurationRemovalDenial = deny('Refusing to remove or move an agent tool\'s settings, hooks or MCP configuration, or a guard script or .cockpit directory, at any depth: a session started there would run without the guard. Leave them in place.')
     const guardScriptDenial = deny('Refusing to write a path below .cockpit/guards, or a directory named .cockpit: cockpit sync writes the guard script there, and a Codex session runs the one it finds above it. Agents never write one.')
+    const generatedControlDenial = deny('Refusing to write, remove or move what cockpit generates in a checkout: anything below a .cockpit directory, .cursor/mcp.json, .cursor/cli.json or .grok/config.toml. Agent tools start those MCP servers and read those permissions, and only cockpit sync writes them. Leave them as they are, and let a person run sync.')
     // Guard files a call stages, as spelled, which only a person stages unless sync recorded them.
     const stagedControls: string[] = []
     const stagedControlDenial = deny('Refusing to stage a guard file.')
@@ -2379,9 +2488,10 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // Each command's first refusal of a form the guard cannot judge safe, as a push whose branch it cannot tell, reported
     // after every hard denial, which names the stronger boundary.
     const refusals = new Map<ParsedInvocation, GuardDecision>()
-    // A person's [[guards.allow]] rule for the command as spelled, which admits a listing of Git configuration or a clean.
-    const declaredAllow = (invocation: ParsedInvocation) => !invocation.wrapped && !invocation.words.some((word) => word.role === 'environment-assignment-value')
-        && resolved.declaredAllows.some(rule => ruleMatches(invocation, rule))
+    // A person's [[guards.allow]] rule for the command as spelled. Admitting a listing of Git configuration or a clean, it
+    // names the whole command: a rule for `git config --get-regexp user` matched as a prefix also admitted `… remote`.
+    const declaredAllow = (invocation: ParsedInvocation, whole = false) => !invocation.wrapped && !invocation.words.some((word) => word.role === 'environment-assignment-value')
+        && resolved.declaredAllows.some(rule => ruleMatches(invocation, rule) && (!whole || rule.argv.length === invocation.argv.length + 1))
     const holdRefusal = (invocation: ParsedInvocation, decision: GuardDecision) => { if (!refusals.has(invocation)) refusals.set(invocation, decision) }
     // In the agent tool's own directories only the credential entries and key-file names are credentials; the
     // directory as a whole is not, or the agent could not read back its own memory and tool output.
@@ -2425,7 +2535,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // A name of a guard control, an agent tool's settings at any depth, or the installed cockpit.
     const controlNameDenial = (folded: string): GuardDecision | undefined =>
         controlFiles.some(path => folded === fold(path)) || controlDirectories.some(path => within(folded, fold(path))) || guardScriptLocation(folded) ? controlDenial
-        : nestedAgentConfiguration(folded, false) ? nestedConfigurationDenial : installedCode(folded, false) ? unreadInstalledCodeDenial : undefined
+        : nestedAgentConfiguration(folded, false) ? nestedConfigurationDenial : generatedAgentControl(folded) ? generatedControlDenial : installedCode(folded, false) ? unreadInstalledCodeDenial : undefined
     // In an agent tool's home only a login or key file is a credential.
     const agentHomeCredential = (folded: string) => credentialName(folded, resolved.homeDirectory)
         || agentHomes.some(item => within(folded, fold(item.path)) && folded !== fold(item.path)
@@ -2485,7 +2595,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const judged = inner.judged ?? input.unreadable.text
         const words = judged.split(/[\s;&|()<>`"'{}]+/).filter(Boolean)
         const declared = resolved.declaredDenies.find(rule => words.some((_, at) => rule.argv.every((_, offset) => ruleWordMatches(rule.argv, offset, words[at + offset], true))))
-        const refusal = textDenial(judged, input.cwd)
+        const fragment = EXPANDED_TARGET.some(target => target.test(outsideSingleQuotes(judged))) ? controlFragment(judged) : undefined
+        const refusal = textDenial(judged, input.cwd) ?? (fragment === undefined ? undefined : deny(`Refusing a shell form the guard does not read (${input.unreadable.reason}) that writes or removes a path: ${expansionTargetReason(fragment)}`))
         // Running cockpit beside a form the guard cannot read is refused for the form; name it, so the fix is plain.
         if (refusal === unreadInstalledCodeDenial) return deny(`${refusal.reason} Here it is a form the guard does not read: ${input.unreadable.reason}`)
         // A command the text runs is judged as written: a secret or the root read or archived through eval, a shell's -c,
@@ -2695,25 +2806,26 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (hazard) hold(deny(`Refusing ${shownGuardWord(request.path)} as a new worktree: it would be ${hazard}, which changes what agents, the shell or Git run later, or holds credentials. Name it as a plain directory beside the checkout.`))
         return true
     }
-    // The new directory of `git worktree add [-b <branch> | -B <branch> | --detach] <path> [<commit-ish>]` when it lies
-    // beside the checkout the command runs in; any other option, `--force` among them, leaves it judged as any write
-    // outside the roots. Nothing else in the call can follow the new tree: a command that makes a link, as `worktree add`
-    // does, is refused beside any other.
+    // The new directory of `git worktree add [-b <branch> | -B <branch> | --detach] <path> [<commit-ish>]`, or of
+    // `git worktree move <worktree> <new-path>`, when it lies beside the checkout the command runs in; any other option,
+    // `--force` among them, leaves it judged as any write outside the roots. Nothing else in the call can follow the new
+    // tree: a command that makes a link, as `worktree add` does, is refused beside any other.
     const worktreeBeside = (invocation: ParsedInvocation, git: GitInvocation): string | undefined => {
-        if (git.verb !== 'worktree' || git.args[0] !== 'add' || git.uncertain || invocation.dynamic || invocation.background || input.loop) return undefined
+        const moving = git.args[0] === 'move'
+        if (git.verb !== 'worktree' || git.args[0] !== 'add' && !moving || git.uncertain || invocation.dynamic || invocation.background || input.loop) return undefined
         const operands: string[] = []
         const rest = git.args.slice(1)
         for (let at = 0; at < rest.length; at++) {
             const arg = rest[at]!
             if (arg === '--') { operands.push(...rest.slice(at + 1)); break }
-            if (arg === '-b' || arg === '-B') {
+            if (!moving && (arg === '-b' || arg === '-B')) {
                 if (rest[at + 1] === undefined || rest[at + 1]!.startsWith('-')) return undefined
                 at++
-            } else if (arg.startsWith('-') && arg !== '-d' && arg !== '--detach') return undefined
+            } else if (arg.startsWith('-') && (moving || arg !== '-d' && arg !== '--detach')) return undefined
             else if (!arg.startsWith('-')) operands.push(arg)
         }
-        if (operands.length < 1 || operands.length > 2) return undefined
-        const path = posix.resolve(git.cwd, operands[0]!)
+        if (moving ? operands.length !== 2 : operands.length < 1 || operands.length > 2) return undefined
+        const path = posix.resolve(git.cwd, operands[moving ? 1 : 0]!)
         const checkout = resolved.allowedRoots.filter(root => within(git.cwd, root)).sort((a, b) => b.length - a.length)[0]
         return checkout !== undefined && !inRoots(path) && posix.dirname(path) === posix.dirname(checkout) ? path : undefined
     }
@@ -2832,6 +2944,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             hold(stagedControlDenial)
         }
         if (request.operation === 'write' && guardScriptLocation(folded)) hold(guardScriptDenial)
+        else if (request.operation === 'write' && generatedAgentControl(folded, controlCoverage)) hold(generatedControlDenial)
         // A guard control's own denial, held before or below, names the stronger boundary.
         if (request.operation === 'write' && nestedAgentConfiguration(folded, controlCoverage) && !controlFiles.some(path => folded === fold(path))
             && (hardDeny === undefined || hardDeny === configurationRemovalDenial)) hold(nestedConfigurationDenial)
@@ -2940,6 +3053,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // Removing or moving away a checkout's hook registration, MCP configuration or guard script, at any depth, leaves a
         // session started there unguarded, as a linked worktree's own copies would be.
         if (nestedAgentConfiguration(fold(lexical), true) || guardScriptLocation(fold(lexical))) { if (!hardDeny) hold(configurationRemovalDenial); return false }
+        if (generatedAgentControl(fold(lexical), true)) { if (!hardDeny) hold(generatedControlDenial); return false }
         if (installedCode(fold(lexical), true)) { hold(executionDenial); return false }
         if (aliasedLocation(lexical)) { hold(aliasDenial(path)); return false }
         if (inRelatedCheckout(lexical) || reservedForRelated(lexical)) { hold(relatedDenial); return false }
@@ -3219,7 +3333,14 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (controlPathspec(path, invocation.cwd) || components.some(loads) || [...NAMED_RUN_FILES].some(name => globPattern(components.at(-1)!).test(name))) {
                 holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it writes to ${shownGuardWord(path)}, a glob that can match a guard control or agent configuration. Write the path out.`))
             }
-        } else if (/[$`]/.test(path)) { const refusal = textDenial(path, invocation.cwd); if (refusal) hold(refusal) }
+        } else if (/[$`]/.test(path)) { const refusal = textDenial(path, invocation.cwd) ?? expandedTarget(invocation, path); if (refusal) hold(refusal) }
+    }
+    // The call's words as one text, each name a standalone assignment holds literally put in for its reference.
+    const callText = invocations.flatMap(item => [...item.words.map(word => word.value), ...item.redirects.map(redirect => redirect.target)]).join(' ')
+        .replace(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g, (spelled, name: string) => literals.get(name) ?? spelled)
+    const expandedTarget = (invocation: ParsedInvocation, path: string): GuardDecision | undefined => {
+        const fragment = controlFragment(callText)
+        return fragment === undefined ? undefined : deny(`Refusing ${named(invocation)}: it writes or removes ${shownGuardWord(path)}, and ${expansionTargetReason(fragment)}`)
     }
     // Whether a command makes a link, or moves or copies an existing one, which a later write could follow.
     // With `carried` false, only a link the command spells itself: `ln`, `cp -s` or `-l`, `install`, `pax` or `cpio -l`, `rsync --link-dest`,
@@ -3341,6 +3462,34 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (hazard) hold(deny(`Refusing ${shownGuardWord(word)} after cd ${shownGuardWord(spelled)}: the commands after it may climb back out of the cockpit, and a shell with CDPATH set can resolve the name from the home directory, where it reaches ${hazard}. Write \`cd ./<dir>\`.`))
         }
     })
+    // A new worktree needs the main checkout's environment files and declared secret paths. A plain `cp` or `rsync -a`,
+    // alone in its call and printing nothing, from protected secrets only to names that keep the copy as unreadable as the
+    // original, inside the roots, lets the agent read neither: the read and write denials have nothing left to keep.
+    const secretCopy = (): boolean => {
+        const [copy] = invocations
+        if (input.tool !== 'Bash' || invocations.length !== 1 || input.paths.length || input.removed.length || !copy || copy.executable === null || copy.wrapped
+            || copy.dynamic || copy.piped || copy.background || copy.redirects.length || copy.words.some(word => word.role !== 'executable' && word.role !== 'argument')) return false
+        const name = copy.executable
+        const options = copy.argv.filter(arg => arg.startsWith('-'))
+        const operands = copy.argv.filter(arg => !arg.startsWith('-'))
+        if (!(name === 'cp' && options.every(arg => /^-[Rrpa]+$/.test(arg)) || name === 'rsync' && options.length === 1 && options[0] === '-a') || operands.length < 2) return false
+        const sources = operands.slice(0, -1)
+        const destination = operands.at(-1)!
+        const lexical = (path: string) => posix.resolve(copy.cwd, path)
+        const secretSource = (path: string) => { const folded = fold(path); return dotenvSecret(folded) || inSecretPath(folded) || resolved.instances.some(item => within(folded, fold(item.path))) }
+        const secretTarget = (path: string) => { const folded = fold(path); return (dotenvSecret(folded) || inSecretPath(folded)) && !plantedAgentControl(folded) && !executes(folded, true) && !inRelatedCheckout(path) }
+        // rsync copies what a source spelled with a trailing slash holds into the destination; otherwise the source lands as
+        // the destination, or under its own name inside it when that is a directory, as a trailing slash says it is.
+        const targets = sources.flatMap(source => name === 'rsync' && source.endsWith('/') ? [lexical(destination)]
+            : [...destination.endsWith('/') ? [] : [lexical(destination)], posix.join(lexical(destination), posix.basename(lexical(source)))])
+        if (!sources.every(source => inRoots(lexical(source)) && secretSource(lexical(source))) || !targets.every(target => inRoots(target) && secretTarget(target))) return false
+        // Each path is reached through no link, and no destination file has another hard link.
+        return [...sources.map(path => ({ path, operation: 'read' as const })), ...targets.map(path => ({ path, operation: 'write' as const }))].every(({ path, operation }) => {
+            const evidence = resolvedEvidence({ path, cwd: copy.cwd, operation })
+            return evidence !== undefined && evidence.canonicalPath === undefined && !(typeof evidence.links === 'number' && evidence.links > 1)
+        })
+    }
+    if (secretCopy()) return hardDeny ?? authorityUnavailable ?? allowed
     for (const invocation of invocations) {
         // Redirects, heredocs, comments and definitions are not executable host use.
         // A host passed to printf is still an argument and remains a hard denial.
@@ -3408,6 +3557,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const executableName = posix.basename(invocation.executable ?? '')
         const removed = removedOperands(invocation, git)
         for (const path of removed?.paths ?? []) {
+            const expanded = /[$`]/.test(path) ? expandedTarget(invocation, path) : undefined
+            if (expanded) hold(expanded)
             if (inspectRemoval(path, removed!.cwd)) hold(deny(`Refusing to remove ${shownGuardWord(path)}: it is outside the configured roots and no [guards] write_paths entry covers it. Remove paths inside the cockpit.`))
         }
         const operands = cockpitArgs(invocation) ?? invocation.argv
@@ -3550,6 +3701,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (['pre-commit', 'husky', 'lefthook'].includes(posix.basename(invocation.executable ?? '')) && invocation.argv.includes('uninstall')) {
             hold(deny(`Refusing ${named(invocation)}: it removes the repository's hooks, so later commits skip them. Leave the hooks installed.`))
         }
+        if (readsFetchFile(invocation)) hold(deny(`Refusing ${named(invocation)}: it reads its options or URLs from a file or standard input the guard does not read, which can name where it writes, what it sends and which hosts it reaches. Name the URL and -o on the command line.`))
         if (printsCredential(invocation, git)) hold(deny(`Refusing ${named(invocation)}: it prints a credential or a URL that can carry one. Use the credential through the tool that owns it.`))
         // A remote URL is printed as configured, so it is refused only when one carries a password or token.
         else if (printsRemoteUrl(git) && remoteCredentials(git!.cwd)) {
@@ -3575,13 +3727,15 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 hold(deny('Refusing a GitHub API write that moves, forces or deletes a branch, commits or merges into a protected branch, or changes branch protection: push to a work branch instead.'))
             }
         }
-        // gh's own commands that merge into, force or delete a repository's branches, or change who may.
+        // gh's own commands that force or delete a repository's branches, or change who may. The host enforces branch
+        // protection, required checks and reviews included, on every merge, so a merge runs; one with `--admin`, which
+        // bypasses it, is left to the agent tool's own permissions.
         const gh = posix.basename(invocation.executable ?? '') === 'gh' ? invocation.argv.filter((arg, at) => !arg.startsWith('-') && !['-R', '--repo'].includes(invocation.argv[at - 1] ?? '')).slice(0, 2).join(' ') : ''
-        if (gh === 'pr merge' && invocation.argv.includes('--admin') || gh === 'repo sync' && invocation.argv.some(arg => arg === '--force' || /^-[a-zA-Z]*f/.test(arg))
+        if (gh === 'pr merge') {
+            adminMerge ||= invocation.argv.some(arg => /^--admin(?:=(?!false$).*)?$/.test(arg))
+        } else if (gh === 'repo sync' && invocation.argv.some(arg => arg === '--force' || /^-[a-zA-Z]*f/.test(arg))
             || gh === 'repo delete' || gh === 'repo edit' && invocation.argv.some(arg => /^--(?:default-branch|visibility|enable-|allow-update-branch|delete-branch-on-merge)/.test(arg))) {
-            hold(deny(`Refusing ${named(invocation)}: it bypasses branch protection, overwrites or deletes a repository's branches, or changes its default branch, visibility or merge settings.`))
-        } else if (gh === 'pr merge') {
-            holdRefusal(invocation, deny(`Refusing ${named(invocation)}: merging into the base branch is for review and CI to decide. Leave the pull request open.`))
+            hold(deny(`Refusing ${named(invocation)}: it overwrites or deletes a repository's branches, or changes its default branch, visibility or merge settings.`))
         } else if (['repo rename', 'repo archive', 'repo unarchive'].includes(gh)) {
             holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it renames or archives the repository on its host.`))
         } else if (GH_PUBLISHES.test(gh)) {
@@ -3610,8 +3764,11 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 if (control) hold(control)
             }
         }
+        // A prefix assignment reaches only the command it prefixes; an exported or standalone one reaches every later command too.
+        const persists = invocation.executable === null || ['export', 'declare', 'typeset', 'readonly', 'local'].includes(program)
+        const reachesGit = git !== undefined || persists && invocations.slice(invocations.indexOf(invocation) + 1).some(later => gitInvocation(later) !== undefined)
         for (const assignment of assigned) {
-            const why = steers(assignment)
+            const why = steers(assignment, reachesGit)
             if (why) hold(deny(`Refusing ${named(invocation)}: ${why}.`))
         }
         // Removing a session marker, or every variable with `env -i`, hides that an agent runs what follows.
@@ -3932,24 +4089,24 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it writes indexed files below a prefix, where no path the guard reads names them. Check out the files in place.`))
         }
         if (git.verb === 'config' && !gitConfigReads(git.args) && !gitConfigPlainWrite(git.args)) hold(gitMetadataDenial)
-        else if (git.verb === 'config' && gitConfigReads(git.args) && !externalAccess && !declaredAllow(invocation)) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: a listing, a pattern, another file or a key outside a few sections can print a remote URL, an http header or a credential helper that holds a credential. Read one key with \`git config --get <key>\` from a section such as user, core or init.`))
+        else if (git.verb === 'config' && gitConfigReads(git.args) && !externalAccess && !declaredAllow(invocation, true)) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: a listing, a pattern, another file or a key outside a few sections can print a remote URL, an http header or a credential helper that holds a credential. Read one key with \`git config --get <key>\` from a section such as user, core or init.`))
         // Git metadata decides what read-only Git commands show and run, so agents do not write it.
         // `git clean -x` also deletes what Git ignores: environment files, machine-local guard state and installed packages.
         if (git.verb === 'clean' && !git.args.some(arg => /^-[^-]*n/.test(arg) || arg === '--dry-run')) {
             if (git.args.some(arg => /^-[^-]*[xX]/.test(arg))) hold(deny('Refusing `git clean -x`: it deletes ignored files too, environment files, machine-local guard state and installed packages among them. Clean named paths, or preview with `git clean -n`.'))
-            else if (git.args.some(arg => /^-[^-]*[fd]/.test(arg) || arg === '--force') && !declaredAllow(invocation)) holdRefusal(invocation, deny('Refusing `git clean`: it deletes untracked files, which may be work nobody committed. Remove the paths you mean by name.'))
+            else if (git.args.some(arg => /^-[^-]*[fd]/.test(arg) || arg === '--force') && !declaredAllow(invocation, true)) holdRefusal(invocation, deny('Refusing `git clean`: it deletes untracked files, which may be work nobody committed. Remove the paths you mean by name.'))
         }
         const stashVerb = git.args.find(arg => !arg.startsWith('-'))
         // Work nobody pushed or committed is lost to a forced branch deletion, a hard reset or a checkout over local changes,
-        // a dropped stash and a forced worktree removal. A branch is kept only where its commits add nothing over its merge
-        // base with HEAD or over its upstream; a reset or checkout is refused only where Git lists local changes it overwrites.
-        const flags = git.args.filter(arg => /^-[a-zA-Z]+$/.test(arg)).join('')
-        if (git.verb === 'branch' && (flags.includes('D') || (flags.includes('d') || git.args.includes('--delete')) && (flags.includes('f') || git.args.includes('--force')))) {
-            for (const branch of gitOperands(git.args, [])) {
-                const kept = [{ revision: branch, from: ':merge-base' }, { revision: branch, from: `${branch}@{upstream}` }]
-                    .some(target => treeFacts(git.cwd, { ...target, lists: true })?.listed?.length === 0)
-                if (!kept) hold(deny(`Refusing ${named(invocation)}: ${shownGuardWord(branch)} has commits on neither HEAD nor its upstream, so deleting it loses unpushed work. Push or merge it first; \`git branch -d\` deletes a merged branch.`))
-            }
+        // a cleared stash and a forced worktree removal. A branch is kept where HEAD, its upstream or the default branch
+        // already holds what it changed, as after a squash or rebase merge whose remote branch was deleted; a reset or
+        // checkout is refused only where Git lists local changes it overwrites. A dropped stash entry stays recoverable for
+        // a while, and applying then dropping one is everyday work.
+        for (const branch of gitBranchDeletions(git)) {
+            let evidence: JsonSnapshot | undefined
+            try { evidence = snapshotJson(inspect({ path: '.', cwd: git.cwd, operation: 'held', revision: branch })) } catch { evidence = undefined } // no answer refuses the deletion
+            const held = record(evidence) && evidence.status === 'resolved' && evidence.path === git.cwd && evidence.revision === branch && evidence.held === true
+            if (!held) hold(deny(`Refusing ${named(invocation)}: neither HEAD, its upstream nor the default branch holds what ${shownGuardWord(branch)} changed, so deleting it loses unpushed work. Push or merge it first; \`git branch -d\` deletes a merged branch.`))
         }
         // Whether Git lists a change below `path` that the command overwrites: in the work tree, or with `staged` in the index too.
         const localChanges = (path: string, staged: boolean) => ([true, ...staged ? [{ against: 'HEAD' }] : []] as const).some(tracked => {
@@ -3957,13 +4114,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             try { evidence = snapshotJson(inspect({ path, cwd: git.cwd, operation: 'pathspec', tracked })) } catch { return false } // no listing shows no change
             return record(evidence) && evidence.status === 'resolved' && (evidence.matches === null || Array.isArray(evidence.matches) && evidence.matches.length > 0)
         })
-        const discarded = git.verb === 'reset' && git.args.includes('--hard') ? localChanges(':/', true)
-            : ['checkout', 'switch'].includes(git.verb) && git.args.some(arg => ['-f', '--force', '--discard-changes'].includes(arg)) && !git.args.includes('--') ? localChanges(':/', true)
-            : (git.verb === 'restore' && !git.args.some(arg => arg === '--staged' || arg === '-S') || git.verb === 'checkout')
-                ? gitOperands(git.args, ['-s', '--source', '--conflict', '--pathspec-from-file', '-b', '-B', '--orphan']).some(path => ['.', './', ':/', '*'].includes(path)) && localChanges('.', false)
-                : false
-        if (discarded) hold(deny(`Refusing ${named(invocation)}: it overwrites local changes nobody committed. Commit or stash them first, or name the files you mean to restore.`))
-        if (git.verb === 'stash' && ['drop', 'clear'].includes(stashVerb ?? '')) hold(deny(`Refusing ${named(invocation)}: it deletes stashed work nobody committed. Leave the stash, or apply it with \`git stash pop\`.`))
+        const discards = gitDiscards(git)
+        if (discards && localChanges(discards.path, discards.staged)) hold(deny(`Refusing ${named(invocation)}: it overwrites local changes nobody committed. Commit or stash them first, or name the files you mean to restore.`))
+        if (git.verb === 'stash' && stashVerb === 'clear') hold(deny(`Refusing ${named(invocation)}: it deletes every stashed entry nobody committed. Drop the entries you mean one at a time with \`git stash drop\`, or apply them with \`git stash pop\`.`))
         if (git.verb === 'worktree' && gitOperands(git.args, [])[0] === 'remove' && git.args.some(arg => arg === '--force' || /^-[a-zA-Z]*f/.test(arg))) {
             hold(deny(`Refusing ${named(invocation)}: --force removes the worktree with its uncommitted changes. Commit or stash them there first; without --force Git removes a clean worktree.`))
         }
@@ -4051,6 +4204,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // A rule admits a command, never a read the guard found would reach a secret.
     for (const invocation of invocations) { const refusal = refusals.get(invocation); if (refusal) return refusal }
     const declaredReasons = invocations.flatMap(invocation => declaredAllow(invocation) ? resolved.declaredAllows.find(rule => ruleMatches(invocation, rule))!.reason : [])
+    if (adminMerge) return { decision: 'allow', reason: adminMergeDeferred }
     if (outside) return { decision: 'allow', reason: outsideDeferred }
     return declaredReasons.length === 1 ? { decision: 'allow', reason: declaredReasons[0]! } : allowed
 }
