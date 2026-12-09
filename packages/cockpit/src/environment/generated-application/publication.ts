@@ -53,8 +53,9 @@ import {
     sha256,
     siblingRootsCurrent,
     sourceIdentity,
+    unplacedReadRefusal,
 } from './shared.js'
-import { type OwnershipState, expectedOutputExists, prepare, readOwnership, renamedStackRefusal, safePath, syncCommandInput } from './prepare.js'
+import { type OwnershipState, expectedOutputExists, ownershipFrom, prepare, readOwnership, renamedStackRefusal, safePath, syncCommandInput } from './prepare.js'
 import { type UnfinishedInit, authenticatedBootstrapPriorSurfaces, unfinishedInitSurfaces } from './bootstrap-skill.js'
 import { prepareSurfaces, type SurfacePreflight } from './surfaces.js'
 
@@ -285,6 +286,9 @@ async function surfaceObservationMaxBytes(root: string, path: string): Promise<n
 
 export type SurfaceState = Readonly<{ observed: readonly SurfaceObservedEntry[]; raw: ReadonlyMap<string, AnchoredEntry>; opaque: ReadonlySet<string> }>
 
+/** The ledger and surfaces one observation read together, for a check to judge as they were then. */
+export type PublicationObservedState = Readonly<{ ownership: OwnershipState; surfaceState: SurfaceState }>
+
 /** The entry reads that observe every surface path this environment declares or its prior ledger owned, in path order. */
 export async function surfaceObservationReads(
     prepared: PreparedEnvironment,
@@ -477,9 +481,9 @@ export async function preparePublication(
     seed?: PreparedEnvironment,
     knownOwnership?: OwnershipState,
 ): Promise<RefusalOutcome | Readonly<{
-    prepared: PreparedEnvironment; ownership: OwnershipState; surfaceState: SurfaceState; plan: PublicationPlan
+    prepared: PreparedEnvironment; ownership: OwnershipState; observed?: PublicationObservedState; plan: PublicationPlan
 }> | Readonly<{
-    prepared: PreparedEnvironment; ownership: OwnershipState; surfaceState: SurfaceState; refusal: RefusalOutcome
+    prepared: PreparedEnvironment; ownership: OwnershipState; observed?: PublicationObservedState; refusal: RefusalOutcome
 }>> {
     const request = syncCommandInput(input)
     if (!request) return refuse('GENERATED_INPUT_INVALID', 'generated environment command input is invalid', 'generated-environment')
@@ -552,8 +556,10 @@ export async function preparePublication(
     const failed = observed.reads?.kind === 'invalid' ? observed.reads.index : undefined
     // The ledger read cleanly twice before this; one that no longer reads is one that changed.
     if (failed === 0) return refuse('GENERATED_OWNERSHIP_INVALID', 'generated ownership metadata changed after observation', OWNERSHIP_PATH)
+    // A failure that names no row blames none of the ledger, surfaces and outputs it covered.
+    if (!observed.reads) return unplacedReadRefusal()
     // A surface whose read failed, for growing past its hint or anything else, is refused, never read again.
-    if (!observed.reads || failed !== undefined && failed < surfaceEnd) return refuse('SURFACE_STATE_CONFLICT', 'surface state could not be observed safely', 'surfaces')
+    if (failed !== undefined && failed < surfaceEnd) return refuse('SURFACE_STATE_CONFLICT', 'surface state could not be observed safely', 'surfaces')
     // An environment output that failed dropped the surface rows read before it, so those alone are
     // read again: the surfaces are judged first, and the failed output is refused without a retry.
     const surfaceState = failed === undefined && observed.reads.kind === 'complete'
@@ -564,10 +570,14 @@ export async function preparePublication(
     if (classified.kind !== 'complete') return refuse(classified.diagnostic.code, classified.diagnostic.message, classified.diagnostic.target)
     const unknown = classified.paths.find(row => row.state === 'unknown')
     if (unknown) return refuse('SURFACE_STATE_CONFLICT', 'owned surface identity or confinement is unknown', unknown.fact.path)
+    // The ledger this read saw, beside the surfaces it saw. The ownership above was read before
+    // rendering, so a ledger changed since then shows here, and admission refuses it.
+    const seen = failed === undefined && observed.reads.kind === 'complete'
+        ? { ownership: ownershipFrom(prepared, observed.reads.results[0]!), surfaceState } : undefined
     const effectivePriorSurfaces = priorSurfaces
     const environment = await environmentMutations(prepared, manifest, environmentPaths, observed.reads.kind === 'complete'
         ? { kind: 'complete', results: observed.reads.results.slice(surfaceEnd) } : { kind: 'invalid', index: observed.reads.index - surfaceEnd })
-    if (environment.kind === 'invalid') return { prepared, ownership, surfaceState, refusal: refuse(
+    if (environment.kind === 'invalid') return { prepared, ownership, ...(seen ? { observed: seen } : {}), refusal: refuse(
         'GENERATED_STALE_ARTIFACT_DRIFT', 'a generated whole-file path is unmanaged, changed, or unsafe', environment.path,
     ) }
     const plan = planObservedSurfaces(prepared, effectivePriorSurfaces, surfaceState)
@@ -590,6 +600,6 @@ export async function preparePublication(
         surfaceActions: plan.actions,
         ...(observed.observation ? { observation: observed.observation } : {}),
     }, adapters)
-    if (publication.kind === 'refusal') return { prepared, ownership, surfaceState, refusal: publication }
-    return { prepared, ownership, surfaceState, plan: publication.plan }
+    if (publication.kind === 'refusal') return { prepared, ownership, ...(seen ? { observed: seen } : {}), refusal: publication }
+    return { prepared, ownership, ...(seen ? { observed: seen } : {}), plan: publication.plan }
 }

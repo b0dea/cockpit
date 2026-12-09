@@ -70,9 +70,10 @@ export async function prepareGeneratedEnvironmentCurrentness(
     const ownership = 'status' in base ? undefined : await readOwnership(base, adapters)
     const publication = 'status' in base ? base : await preparePublication(input, adapters, base, ownership)
     const prepared = 'prepared' in publication ? publication.prepared : undefined
-    // Check judges the very outputs this preparation observed; its inputs are read again at the end.
+    // Check judges the ledger and outputs this preparation observed together, or observes them itself when
+    // that read did not complete; its inputs are read again at the end.
     const outcome = 'status' in publication ? publication : await checkCanonicalGeneratedEnvironment(input, prepared, adapters,
-        { observed: { ownership: publication.ownership, surfaceState: publication.surfaceState } })
+        publication.observed ? { observed: publication.observed } : {})
     const authority = prepared && 'plan' in publication
         ? issueRepairAuthority({ prepared, plan: publication.plan, adapters }) : undefined
     return {

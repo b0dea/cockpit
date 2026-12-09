@@ -13,14 +13,25 @@ import { encodeOwnershipManifest } from '../surfaces/ownership.js'
 import { stagedPublicationInputs } from '../../test-support/generated-fixtures.js'
 import * as ownership from '../surfaces/ownership.js'
 import { inspectSkillSet, projectInspectedSkillOutputs } from '../surfaces/skill-contract.js'
-import { admitPublicationPlan, authorizePublicationPlan, nodeAuthority, readAnchoredConfigSource,
-    runPublicationPlan } from './transaction.js'
+import { admitPublicationPlan, authorizePublicationPlan, nodeAuthority, observePublicationTargets, readAnchoredConfigSource,
+    readAnchoredRoots, runPublicationPlan, type AnchoredBatchOutcome, type PublicationCurrentnessRead } from './transaction.js'
+
+// A test may stand in a helper that lies in its receipt, which no adapter can forge: the parent
+// authenticates the outcome object it issued and the bytes of the program it ran.
+const helper = vi.hoisted(() => ({ program: undefined as Readonly<{ path: string; sha256: string }> | undefined }))
+vi.mock('../environment-exec/libexec-program.js', async importOriginal => {
+    const actual = await importOriginal<typeof import('../environment-exec/libexec-program.js')>()
+    return { ...actual, libexecProgram: (name: string) => ({ ...actual.libexecProgram(name), ...helper.program }) }
+})
 
 const roots: string[] = []
 const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex')
 const ledgerPath = '.cockpit/generated-environment-ownership.json'
 
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
+afterEach(async () => {
+    helper.program = undefined
+    await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
+})
 
 async function bootstrapPublication() {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-setup-publication-')))
@@ -926,5 +937,145 @@ describe('generated publication transaction', () => {
         expect(await readFile(join(root, 'z-shared.md'), 'utf8')).toBe(before)
         expect(await readFile(join(root, ledgerPath), 'utf8')).toBe(prior.bytes)
         await expect(lstat(join(root, 'nested/new.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+})
+
+describe('anchored reads across roots', () => {
+    async function twoRoots() {
+        const a = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-read-root-a-')))
+        const b = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-read-root-b-')))
+        roots.push(a, b, `${b}.old`)
+        await writeFile(join(a, 'a.txt'), 'a\n')
+        await writeFile(join(b, 'b.txt'), 'b\n')
+        const node = await nodeAuthority()
+        if (!node) throw new Error('Node authority unavailable')
+        return { a, b, node }
+    }
+
+    it('refuses a second root replaced after the parent observed it', async () => {
+        const { a, b, node } = await twoRoots()
+        let swapped = false
+        const result = await readAnchoredRoots([
+            { root: a, path: 'a.txt', maxBytes: 64, action: 'read-file' },
+            { root: b, path: 'b.txt', maxBytes: 64, action: 'read-file' },
+        ], node, { execute: async step => {
+            if (step.labels.action === 'read-batch' && !swapped) {
+                await rename(b, `${b}.old`)
+                await mkdir(b)
+                await writeFile(join(b, 'b.txt'), 'replaced\n')
+                swapped = true
+            }
+            return executeProbe(step)
+        } })
+        expect(swapped).toBe(true)
+        expect(result).toEqual({ kind: 'invalid', index: 1 })
+    })
+
+    it('refuses a receipt row its helper moved to another root', async () => {
+        const { a, b, node } = await twoRoots()
+        // The helper reports every row as read under the first root, with that root's identity.
+        const source = await readFile(new URL('../../libexec/generated-filesystem.cjs', import.meta.url), 'utf8')
+        const lying = ([
+            ['...(roots ? { root: entry.root } : {})', '...(roots ? { root: 0 } : {})'],
+            ['identity: { root: { dev: start.dev, ino: start.ino }', 'identity: { root: { dev: request.identity.dev, ino: request.identity.ino }'],
+        ] as const).reduce((text, [from, to]) => {
+            expect(text.split(from)).toHaveLength(2)
+            return text.replace(from, to)
+        }, source)
+        const directory = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-lying-helper-')))
+        roots.push(directory)
+        await writeFile(join(directory, 'generated-filesystem.cjs'), lying)
+        helper.program = { path: join(directory, 'generated-filesystem.cjs'), sha256: digest(lying) }
+        const actions: string[] = []
+        const result = await readAnchoredRoots([
+            { root: a, path: 'a.txt', maxBytes: 64, action: 'read-file' },
+            { root: b, path: 'b.txt', maxBytes: 64, action: 'read-file' },
+        ], node, { execute: async step => {
+            actions.push(step.labels.action!)
+            return executeProbe(step)
+        } })
+        expect(actions).toEqual(['read-batch'])
+        expect(result).toBeUndefined()
+    })
+
+    it('fails the first row read under a root that is gone', async () => {
+        const { a, b, node } = await twoRoots()
+        const gone = join(b, 'gone')
+        const result = await readAnchoredRoots([
+            { root: a, path: 'a.txt', maxBytes: 64, action: 'read-file' },
+            { root: gone, path: 'first.txt', maxBytes: 64, action: 'read-file' },
+            { root: gone, path: 'second.txt', maxBytes: 64, action: 'read-file' },
+        ], node, { execute: executeProbe })
+        expect(result).toEqual({ kind: 'invalid', index: 1 })
+    })
+})
+
+describe('publication observations', () => {
+    const observe = (root: string, node: Parameters<typeof observePublicationTargets>[2]) =>
+        observePublicationTargets(root, [{ path: ledgerPath, maxBytes: 1 << 20 }], node, { execute: executeProbe })
+
+    it('admits an observation it issued for the same root', async () => {
+        const { input, root } = await smallFilePublication()
+        const own = await observe(root, input.node)
+        expect(own.observation).toBeDefined()
+        const admitted = await admitPublicationPlan({ ...input, observation: own.observation }, { execute: executeProbe })
+        expect(admitted, JSON.stringify(admitted)).toMatchObject({ kind: 'complete' })
+    })
+
+    it('refuses an observation this transaction did not issue', async () => {
+        const { input } = await smallFilePublication()
+        const forged = await admitPublicationPlan({ ...input, observation: Object.freeze({ kind: 'publication-observation' as const }) },
+            { execute: executeProbe })
+        expect(forged).toMatchObject({ kind: 'refusal', diagnostics: [{ message: 'publication observation was not issued by this transaction' }] })
+    })
+
+    it('refuses an observation read under another root, and spends it', async () => {
+        const { input, root } = await smallFilePublication()
+        const other = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-observation-other-')))
+        roots.push(other)
+        await mkdir(join(other, '.cockpit'))
+        await writeFile(join(other, ledgerPath), await readFile(join(root, ledgerPath)))
+        const foreign = await observe(other, input.node)
+        expect(foreign.observation).toBeDefined()
+        const wrongRoot = await admitPublicationPlan({ ...input, observation: foreign.observation }, { execute: executeProbe })
+        expect(wrongRoot).toMatchObject({ kind: 'refusal', diagnostics: [{ message: 'publication observation was read under another root' }] })
+        const replay = await admitPublicationPlan({ ...input, observation: foreign.observation }, { execute: executeProbe })
+        expect(replay).toMatchObject({ kind: 'refusal', diagnostics: [{ message: 'publication observation was not issued by this transaction' }] })
+    })
+
+    it('spends an observation offered with a bootstrap plan', async () => {
+        const { input, root } = await smallFilePublication()
+        const own = await observe(root, input.node)
+        expect(own.observation).toBeDefined()
+        const bootstrap = await admitPublicationPlan({ mode: 'bootstrap', observation: own.observation } as never, { execute: executeProbe })
+        expect(bootstrap).toMatchObject({ kind: 'refusal' })
+        const replay = await admitPublicationPlan({ ...input, observation: own.observation }, { execute: executeProbe })
+        expect(replay).toMatchObject({ kind: 'refusal', diagnostics: [{ message: 'publication observation was not issued by this transaction' }] })
+    })
+})
+
+describe('currentness reads shared with the plan', () => {
+    async function preview(read: (offered: PublicationCurrentnessRead, root: string) => Promise<AnchoredBatchOutcome | undefined>) {
+        const { input, root } = await smallFilePublication()
+        const admitted = await admitPublicationPlan(input, { execute: executeProbe })
+        if (admitted.kind !== 'complete') throw new Error(JSON.stringify(admitted))
+        let caller: AnchoredBatchOutcome | undefined
+        const outcome = await runPublicationPlan(admitted.plan, { execute: executeProbe, dryRun: true, revalidate: async (_deadline, _stage, offered) => {
+            caller = await read(offered!, root)
+            return true
+        } })
+        return { outcome, caller }
+    }
+
+    it('holds the caller to its own size bound on a row the plan also reads', async () => {
+        const { outcome, caller } = await preview((read, root) => read([{ root, path: 'owned-00.txt', maxBytes: 1, action: 'read-entry' }]))
+        expect(caller).toEqual({ kind: 'invalid', index: 0 })
+        expect(outcome).toMatchObject({ kind: 'complete' })
+    })
+
+    it('leaves the plan unconfirmed when a caller row fails', async () => {
+        const { outcome, caller } = await preview((read, root) => read([{ root, path: 'a-stale.txt', maxBytes: 1, action: 'read-file' }]))
+        expect(caller).toEqual({ kind: 'invalid', index: 0 })
+        expect(outcome).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'GENERATED_SOURCE_CHANGED', message: 'publication preview identities changed' }] })
     })
 })

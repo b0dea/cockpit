@@ -738,18 +738,18 @@ export async function readAnchoredBatches(
 }
 
 // Reads in request order, one helper process per bounded chunk. On a failure it returns the rows of
-// the chunks that completed, and the failed row: the one the helper named, or, when the helper's
-// answer could not be placed on a row, the first row of the chunk that failed.
+// the chunks that completed, and the row the helper named as failed. A timeout, a crash or an answer
+// that cannot be authenticated names no row, and is returned as unplaced: no row is blamed for it.
 async function readAnchoredChunks(
     requests: readonly AnchoredRootedReadRequest[],
     node: NodeAuthority,
     adapters: PublicationAdapters,
     deadline?: number,
-): Promise<Readonly<{ results: readonly AnchoredBatchReadResult[]; failed?: Readonly<{ index: number; placed: boolean }> }>> {
+): Promise<Readonly<{ results: readonly AnchoredBatchReadResult[]; failed?: number | 'unplaced' }>> {
     const results: AnchoredBatchReadResult[] = []
     let offset = 0
     while (offset < requests.length) {
-        if (deadline !== undefined && Date.now() >= deadline) return { results, failed: { index: offset, placed: false } }
+        if (deadline !== undefined && Date.now() >= deadline) return { results, failed: 'unplaced' }
         let end = offset
         let requestedBytes = 0
         const targets = new Set<string>()
@@ -762,14 +762,14 @@ async function readAnchoredChunks(
             requestedBytes += next.maxBytes
             end += 1
         }
-        if (end === offset) return { results, failed: { index: offset, placed: false } }
+        if (end === offset) return { results, failed: 'unplaced' }
         let batch = await readAnchoredBatch(requests.slice(offset, end), node, adapters, deadline)
         while (batch?.kind === 'split') {
             end = offset + Math.ceil((end - offset) / 2)
             batch = await readAnchoredBatch(requests.slice(offset, end), node, adapters, deadline)
         }
-        if (!batch) return { results, failed: { index: offset, placed: false } }
-        if (batch.kind === 'invalid') return { results, failed: { index: offset + batch.index, placed: true } }
+        if (!batch) return { results, failed: 'unplaced' }
+        if (batch.kind === 'invalid') return { results, failed: offset + batch.index }
         results.push(...batch.results)
         offset = end
     }
@@ -787,31 +787,32 @@ export async function readAnchoredRoots(
     deadline?: number,
 ): Promise<AnchoredBatchOutcome | undefined> {
     const { results, failed } = await readAnchoredChunks(requests, node, adapters, deadline)
-    return !failed ? { kind: 'complete', results } : failed.placed ? { kind: 'invalid', index: failed.index } : undefined
+    return failed === undefined ? { kind: 'complete', results } : failed === 'unplaced' ? undefined : { kind: 'invalid', index: failed }
 }
 
 /**
  * Reads like readAnchoredRoots, but keeps each row: a failed row is marked invalid and never retried,
  * the rows before it that its failed helper call dropped are read again, and the rows after it are left
- * unread (undefined). A failure the helper's answer does not place is charged to the first row it
- * covered, which a separate read in request order would have met first. Each caller so judges its rows
- * in its own order and reads an unread one where it needs it.
+ * unread (undefined). Each caller so judges its rows in its own order and reads an unread one where it
+ * needs it. A failure that names no row returns undefined rather than blaming one: the rows a helper
+ * call covers are unrelated, so whichever came first is no more likely the cause than any other.
  */
 export async function readAnchoredRows(
     requests: readonly AnchoredRootedReadRequest[],
     node: NodeAuthority,
     adapters: PublicationAdapters,
     deadline?: number,
-): Promise<readonly (AnchoredBatchReadResult | undefined)[]> {
+): Promise<readonly (AnchoredBatchReadResult | undefined)[] | undefined> {
     const rows: Array<AnchoredBatchReadResult | undefined> = requests.map(() => undefined)
     let start = 0
     let end = requests.length
     while (start < end) {
         const { results, failed } = await readAnchoredChunks(requests.slice(start, end), node, adapters, deadline)
         results.forEach((read, index) => { rows[start + index] = read })
-        if (!failed) break
-        rows[start + failed.index] = { kind: 'invalid' }
-        end = start + failed.index
+        if (failed === undefined) break
+        if (failed === 'unplaced') return undefined
+        rows[start + failed] = { kind: 'invalid' }
+        end = start + failed
         start += results.length
     }
     return rows
@@ -1708,7 +1709,8 @@ async function readWithPlan(
             }),
         }
     }
-    // A failure the read cannot place is the caller's, whose rows came first; nothing is read again.
+    // A failure that names no row reaches the caller as one, and leaves the plan unconfirmed as well; a
+    // failed caller row ends the batch before the plan's rows were read. Nothing is read again.
     if (!reads || reads.kind === 'invalid' && reads.index < requests.length) return { caller: reads, planCurrent: false }
     // A plan row failed after every caller row was read; the batch dropped those results, so they are
     // read again on their own and the caller still judges its own rows.
@@ -1752,12 +1754,13 @@ export async function admitPublicationPlan(input: AdmittedPublicationPlanInput, 
 
 async function admitPlan(input: AdmittedPublicationPlanInput, adapters: PublicationAdapters): Promise<PublicationRefusal | Readonly<{ kind: 'complete'; plan: PublicationPlan }>> {
     const record = ownRecord(input)
-    if (record?.mode === 'bootstrap') return admitBootstrapPlan(input as BootstrapPublicationPlanInput, adapters)
     // The observation is held by identity, never copied, so it is taken before the input is captured.
     const { observation: offered, ...supplied } = record ?? {}
     const observed = offered === undefined ? undefined : issuedObservations.get(offered as PublicationObservation)
-    // An observation is adopted once, by the admission it was read for.
+    // An observation is offered once, whatever the admission makes of it, so it is spent before any branch.
     if (offered !== undefined) issuedObservations.delete(offered as PublicationObservation)
+    // A bootstrap plan takes no observation; its exact keys refuse one.
+    if (record?.mode === 'bootstrap') return admitBootstrapPlan(input as BootstrapPublicationPlanInput, adapters)
     if (offered !== undefined && !observed) {
         return refuse('GENERATED_PUBLICATION_FAILED', 'publication observation was not issued by this transaction', 'generated-environment')
     }

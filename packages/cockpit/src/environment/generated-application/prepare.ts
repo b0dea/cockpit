@@ -34,6 +34,7 @@ import {
     confined,
     ownRecord,
     sha256,
+    unplacedReadRefusal,
 } from './shared.js'
 
 export function commandInput(input: unknown): GeneratedEnvironmentCommandInput | undefined {
@@ -243,6 +244,7 @@ export async function prepare(input: unknown, adapters: GeneratedEnvironmentComm
         ...config.environment.compose_files.map(path => ({ root, path, maxBytes: COMPOSE_SOURCE_BYTES, action: 'read-file' as const })),
         { root, path: sourcePath, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const },
     ], node, adapters)
+    if (!early) return unplacedReadRefusal()
     if (config.environment.compose_files.length > 0) {
         for (const [index, reference] of config.environment.compose_files.entries()) {
             const read = early[index] ?? await readAnchoredFile(root, reference, COMPOSE_SOURCE_BYTES, node, adapters)

@@ -563,6 +563,16 @@ export function siblingGuideMissing(slug: string, guide: string, sourcePath: str
         }] }
 }
 
+/**
+ * A batch of anchored reads failed without naming the read that failed: the helper timed out, crashed or
+ * returned an answer that could not be authenticated. Its rows are unrelated inputs and outputs, so
+ * the refusal names the batch, never whichever row happened to come first.
+ */
+export function unplacedReadRefusal(): RefusalOutcome {
+    return refuse('GENERATED_READ_FAILED', 'a batch of authenticated reads failed without naming the file it failed on: '
+        + 'the filesystem helper timed out, stopped or returned an answer that could not be authenticated; retry the command', 'generated-environment')
+}
+
 export function overrideChangedRefusal(finding: SurfaceUpgradeFinding): RefusalOutcome {
     return { kind: 'refusal', artifact: null, destination: null, result: null, status: 2,
         diagnostics: [overrideChanged(finding, 'error')] }

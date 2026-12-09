@@ -78,6 +78,7 @@ import {
     siblingRootsCurrent,
     skillDescription,
     sourceIdentity,
+    unplacedReadRefusal,
 } from './shared.js'
 import {
     GUIDE_LOAD_CHARACTERIZATIONS,
@@ -128,13 +129,14 @@ export async function prepareSurfaces(
     const early = await readAnchoredRows([...preflight ? [preflight.read] : [], ...mcpSources.map(row => row.read),
         ...SURFACE_ASSET_PATHS.map(path => ({ root: SURFACE_ROOT, path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const })),
         ...claudeRead], prepared.node, adapters)
+    if (!early) return unplacedReadRefusal()
     const earlyRows = [...early]
     const preflightRow = preflight ? earlyRows.shift() : undefined
     const mcpRows = new Map(mcpSources.map(row => [row.source, earlyRows.shift()]))
     const earlyAssets = earlyRows.splice(0, SURFACE_ASSET_PATHS.length)
     const [claudeRow] = earlyRows
     if (preflight) {
-        const refused = preflight.refusal(preflightRow ?? (await readAnchoredRows([preflight.read], prepared.node, adapters))[0] ?? { kind: 'invalid' })
+        const refused = preflight.refusal(preflightRow ?? (await readAnchoredRows([preflight.read], prepared.node, adapters))?.[0] ?? { kind: 'invalid' })
         if (refused) return refused
     }
     // Only the listed tools are rendered and drift-checked; an unlisted tool's files become stale.

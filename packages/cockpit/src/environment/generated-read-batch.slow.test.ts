@@ -87,20 +87,22 @@ describe('generated application authenticated read batching', () => {
         expect(batch.changed).toBe(true)
         expect(batch.result).toBeUndefined()
 
+        // Preparation reads the ledger it is about to render from in the same request list as the declared
+        // sources, ledger first. A receipt that cannot be authenticated names no row, so the refusal must
+        // name the batch, not claim the ledger or any one source changed.
         let changed = false
+        const ledger = '.cockpit/generated-environment-ownership.json'
         const sourcePaths = new Set(fixture.sources.map(source => source.path))
         const result = await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true }, {
             execute: async step => {
                 const outcome = await executeProbe(step)
-                if (!changed && step.cwd === join(fixture.root, 'app')
-                    && step.labels.action === 'read-batch' && outcome.kind === 'complete') {
+                if (!changed && step.labels.action === 'read-batch' && outcome.kind === 'complete') {
                     const request = JSON.parse(step.argv[3]!) as {
                         entries: Array<{ segments: string[]; name: string }>
                         receiptOutput?: string
                     }
-                    const readsDeclaredSource = request.entries.some(entry =>
-                        sourcePaths.has([...entry.segments, entry.name].join('/')))
-                    if (request.receiptOutput && readsDeclaredSource) {
+                    const paths = request.entries.map(entry => [...entry.segments, entry.name].join('/'))
+                    if (request.receiptOutput && paths[0] === ledger && paths.some(path => sourcePaths.has(path))) {
                         await writeFile(request.receiptOutput, '{}\n')
                         changed = true
                     }
@@ -109,10 +111,8 @@ describe('generated application authenticated read batching', () => {
             },
         })
         expect(changed).toBe(true)
-        // Preparation reads the declared sources in batches, so the first tampered receipt is refused there,
-        // as the source it could not authenticate.
         expect(result).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({
-            code: 'MCP_DECLARATION_INVALID', target: expect.toSatisfy((target: string) => sourcePaths.has(target)),
+            code: 'GENERATED_READ_FAILED', target: 'generated-environment',
         })] })
     })
 
