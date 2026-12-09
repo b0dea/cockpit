@@ -947,7 +947,8 @@ export async function runGuardEvaluationApplication(
         // resolved as the CLI resolves it, links included. Another has no guard of this one's to judge an
         // edit against, and sync would publish guards and settings from a file the agent wrote.
         // The same configuration in another checkout of this repository, such as the agent's own worktree, is this one's.
-        const ownConfigurations = otherCheckoutsOfRepository(identity.root).map(top => join(top, relative(identity.root, identity.configPath)))
+        const ownConfigurations = otherCheckoutsOfRepository(identity.root).filter(top => policy.allowedRoots.includes(top))
+            .map(top => join(top, relative(identity.root, identity.configPath)))
         const foreignConfiguration = (entry: Launched): string | undefined => {
             const target = commandConfiguration(entry.argv.slice(entry.prefix), entry.cwd)
             if (target === undefined) return undefined
