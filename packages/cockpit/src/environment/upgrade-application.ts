@@ -14,7 +14,7 @@
  * Comparing the Git tree before and after names the files the upgrade wrote, which the next steps list and
  * `--commit` stages by path.
  */
-import { lstat, readFile, readlink, realpath, stat } from 'node:fs/promises'
+import { lstat, readFile, readlink, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parse as parseToml, TomlError } from 'smol-toml'
 import { readBoundedInput } from '../config/load.js'
@@ -72,6 +72,10 @@ const AGE_EXEMPTION = 'SAFE_CHAIN_MINIMUM_PACKAGE_AGE_EXCLUSIONS'
 // What npm and pnpm print when no published version satisfies the request, which is how a release an
 // age filter hid looks to the package manager when the filter's notice went to another process's output.
 const NO_MATCHING_VERSION = /ERR_PNPM_NO_MATCHING_VERSION|ETARGET|No matching version/i
+// A 404 for the tarball right after a publish is the registry's CDN not having it yet.
+const TARBALL_NOT_SERVED = /ERR_PNPM_FETCH_404|E404|\b404\b/
+// What puts back the tree the lockfile describes; each manager's install without a lockfile change.
+const FROZEN_INSTALL: Readonly<Record<string, readonly string[]>> = { npm: ['ci'], pnpm: ['install', '--frozen-lockfile'], yarn: ['install', '--immutable'] }
 const LOOKUP_TIMEOUT_MS = 60_000
 const INSTALL_TIMEOUT_MS = 600_000
 
@@ -441,6 +445,12 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
         return { status: EXIT_CODES.cancelled, diagnostics: [], result: null }
     }
 
+    // A package manager may remove the installed package before it fails to fetch the new one, so the
+    // manifests are kept to be written back and the previous tree is reinstalled from them.
+    const manifests = await Promise.all(['package.json', found[0]!].map(async file => {
+        try { return { path: join(root, file), bytes: await readFile(join(root, file)) } }
+        catch (error) { if (hasErrorCode(error, 'ENOENT')) return undefined; throw error }
+    }))
     const install = step(manager.value, root, input.confirm ? { ...input.env, ...exemption } : installEnv, 'upgrade:install', installArgv.slice(1), INSTALL_TIMEOUT_MS)
     const installOutcome = authenticatedExecutionOutcome(await dependencies.execute(install), install)
     const installOutput = installOutcome?.kind === 'complete' ? '' : installOutcome ? `${installOutcome.stdout.toString('utf8')}\n${installOutcome.stderr.toString('utf8')}` : ''
@@ -454,8 +464,24 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
         // Approve keeps the step after a failed install, so its rerun carries the exemption to the wrapper's filter.
         const rerun = `cd ${formatShellCommand([root])} && ${AGE_EXEMPTION}=${name} `
             + (input.confirm ? 'npx --no cockpit approve' : formatShellCommand([`./node_modules/${name}/bin/cockpit.mjs`, 'upgrade', target, '--config', configPath]))
+        const restoreCommand = `cd ${formatShellCommand([root])} && ${formatShellCommand([lockfile.manager, ...FROZEN_INSTALL[lockfile.manager]!])}`
+        let restored: string
+        try {
+            for (const manifest of manifests) if (manifest) await writeFile(manifest.path, manifest.bytes)
+            const present = await stat(join(root, 'node_modules', name, 'bin', 'cockpit.mjs')).then(() => true, error => { if (hasErrorCode(error, 'ENOENT')) return false; throw error })
+            if (present) restored = `; package.json, ${found[0]} and the installed ${installed} are as they were`
+            else {
+                const reinstall = step(manager.value, root, installEnv, 'upgrade:restore', FROZEN_INSTALL[lockfile.manager]!, INSTALL_TIMEOUT_MS)
+                const done = authenticatedExecutionOutcome(await dependencies.execute(reinstall), reinstall)
+                restored = done?.kind === 'complete' ? `; package.json, ${found[0]} and the installed ${installed} were restored`
+                    : `; restoring the installed ${installed} failed too, so run: ${restoreCommand}`
+            }
+        } catch (error) {
+            restored = `; restoring package.json and ${found[0]} failed (${errorCause(error)}), so put them back from Git and run: ${restoreCommand}`
+        }
         return refused({ severity: 'error' as const, code: 'UPGRADE_INSTALL_FAILED' as const satisfies typeof ENVIRONMENT_CODES.UPGRADE_INSTALL_FAILED,
             message: `${result.install} failed (${installOutcome ? `${installOutcome.code}, exit ${installOutcome.execution.exitCode}: ${installCause.join(' | ').slice(0, 512)}` : 'the outcome could not be authenticated'})`
+                + (TARBALL_NOT_SERVED.test(installOutput) ? `; npm has not served this version yet; retry in a few minutes` : '') + restored
                 + (safeChain && ageRefused ? `; Safe Chain's minimum package age check refused ${spec}, a release younger than its minimum age. It reads the exemption only from the command it wraps, so ${input.confirm ? 'the step still waits; ' : ''}run it again as: ${rerun}`
                     : ageRefused ? `; the package manager's package-age filter refused ${spec}, a release that is too new: wait until it is older than the filter's minimum age, or exempt ${name} in your package manager's age-filter settings` : ''),
             fix: 'fix what the package manager reported (is the version published?), then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config <your cockpit.toml> <version>' })

@@ -77,6 +77,40 @@ describe('cockpit upgrade', () => {
         expect(f.calls()[0]).toBe('pnpm add --save-dev --save-exact @b00dea/cockpit@9.9.9')
     })
 
+    // A package manager removes the old package before it fetches the new one, so a 404 for a release npm has
+    // not propagated yet used to leave node_modules without cockpit and the next run unable to start.
+    it('leaves the previous install and manifests in place when the install fails on a 404, and says to retry', async () => {
+        const f = fixture('9.9.9', ['pnpm-lock.yaml'])
+        const pkg = join(f.project, 'node_modules', '@b00dea', 'cockpit')
+        const entry = join(pkg, 'bin', 'cockpit.mjs')
+        mkdirSync(join(pkg, 'bin'), { recursive: true })
+        writeFileSync(entry, '// previous cockpit\n')
+        writeFileSync(join(f.project, 'package.json'), '{"name":"consumer"}\n')
+        writeFileSync(join(f.project, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n')
+        const log = join(f.project, '..', 'calls.log')
+        writeFileSync(join(f.project, '..', 'bin', 'pnpm'), `#!/bin/sh
+echo "pnpm $*" >> '${log}'
+if [ "$1" = add ]; then
+  rm -rf '${pkg}'; echo '{"name":"changed"}' > '${join(f.project, 'package.json')}'; echo 'changed' > '${join(f.project, 'pnpm-lock.yaml')}'
+  echo 'ERR_PNPM_FETCH_404 GET https://registry.invalid/@b00dea/cockpit/-/cockpit-9.9.9.tgz: Not Found - 404' >&2; exit 1
+fi
+mkdir -p '${join(pkg, 'bin')}'; echo '// previous cockpit' > '${entry}'
+`)
+        const outcome = await f.run({ version: '9.9.9' })
+        expect(outcome.diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_INSTALL_FAILED',
+            message: expect.stringContaining('npm has not served this version yet; retry in a few minutes') })])
+        expect(f.calls()).toEqual(['pnpm add --save-dev --save-exact @b00dea/cockpit@9.9.9', 'pnpm install --frozen-lockfile'])
+        expect(readFileSync(entry, 'utf8')).toBe('// previous cockpit\n')
+        expect(readFileSync(join(f.project, 'package.json'), 'utf8')).toBe('{"name":"consumer"}\n')
+        expect(readFileSync(join(f.project, 'pnpm-lock.yaml'), 'utf8')).toBe('lockfileVersion: 9\n')
+    })
+
+    it('names the exact command to run when restoring the previous install fails too', async () => {
+        const f = fixture('9.9.9', ['pnpm-lock.yaml'], undefined, 'ERR_PNPM_FETCH_404 Not Found - 404')
+        const outcome = await f.run({ version: '9.9.9' })
+        expect(outcome.diagnostics[0]!.message).toContain(`cd ${f.project} && pnpm install --frozen-lockfile`)
+    })
+
     // An agent asked to upgrade an install that is already current has finished, not failed.
     it('succeeds without running anything when already current or when the latest is older', async () => {
         const current = fixture(installedPackageMetadata.version)
