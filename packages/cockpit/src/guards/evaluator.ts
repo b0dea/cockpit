@@ -860,6 +860,52 @@ function shortensRecovery(git: GitInvocation, keys: readonly string[]): boolean 
     return false
 }
 
+// Options of `git repack` that take the next word as their value when given without `=`.
+const REPACK_VALUED = ['--window', '--window-memory', '--depth', '--threads', '--max-pack-size', '--filter', '--keep-pack', '--geometric', '--expire-to',
+    '--filter-to', '--cruft-expiration', '--unpack-unreachable', '--combine-cruft-below-size', '--max-cruft-size', '--name-hash-version']
+/**
+ * Whether `git repack` packs everything into one (-a) and deletes the packs it replaces (-d) without keeping their
+ * unreachable objects: -A loosens them and --cruft packs them apart, both for gc to expire on Git's schedule unless an
+ * expiry given here is sooner, and -k keeps them in the new pack.
+ */
+function repackDropsUnreachable(git: GitInvocation): boolean {
+    if (git.verb !== 'repack') return false
+    let all = false, loosen = false, cruft = false, keep = false, remove = false
+    let unpackExpiry: string | undefined, cruftExpiry: string | undefined
+    for (let at = 0; at < git.args.length; at++) {
+        const arg = git.args[at]!
+        if (arg === '--') break
+        if (arg.startsWith('--')) {
+            const name = arg.split('=')[0]!
+            if (name === '--cruft') cruft = true
+            else if (name === '--no-cruft') cruft = false
+            else if (abbreviates(name, '--keep-unreachable', 8)) keep = true
+            else if (abbreviates(name, '--no-keep-unreachable', 11)) keep = false
+            else {
+                const valued = REPACK_VALUED.find(option => abbreviates(name, option, 4))
+                if (valued === undefined) continue
+                const value = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : git.args[++at]
+                if (valued === '--unpack-unreachable') unpackExpiry = value
+                if (valued === '--cruft-expiration') cruftExpiry = value
+            }
+            continue
+        }
+        if (!/^-[^-]/.test(arg)) continue
+        // Short flags bundle up to -g, whose value is the rest of the word or the next one.
+        for (const [index, letter] of [...arg.slice(1)].entries()) {
+            if (letter === 'g') { if (index === arg.length - 2) at++; break }
+            if (letter === 'a') all = true
+            else if (letter === 'A') { all = true; loosen = true }
+            else if (letter === 'd') remove = true
+            else if (letter === 'k') keep = true
+        }
+    }
+    if (!remove) return false
+    if (cruft) return cruftExpiry !== undefined && !keepsDays(cruftExpiry, EXPIRY_DAYS.prune)
+    if (loosen) return unpackExpiry !== undefined && !keepsDays(unpackExpiry, EXPIRY_DAYS.prune)
+    return all && !keep
+}
+
 /**
  * Where a Git command overwrites local changes nobody committed, as the pathspec Git lists them under, and whether it
  * overwrites staged ones too: a hard reset and a forced checkout or switch the whole tree, index included; a checkout or
@@ -1758,14 +1804,15 @@ const URL_OPERAND = /^[a-z][a-z0-9+.-]*:\/\//i
 
 /**
  * Whether curl reads options from a file (`-K`, `--config`) or wget reads URLs (`-i`, `--input-file`) or its settings
- * (`--config`) from one, standard input included: such a file names URLs, output files and uploads the guard never sees.
+ * (`--config`) from one, standard input included, or runs a wgetrc command (`-e`, `--execute`): such a file or command
+ * names URLs, output files and uploads the guard never sees.
  * Both take an unambiguous abbreviation of a long option, and a short one bundled after flags, up to the first letter
  * that takes a value.
  */
 function readsFetchFile(invocation: ParsedInvocation): boolean {
     const name = posix.basename(invocation.executable ?? '')
     const grammar = name === 'curl' ? { short: 'K', long: [['--config', 6]] as const, takes: 'AbCdeEFHKmoQrtTuwxXyYzDc' }
-        : name === 'wget' ? { short: 'i', long: [['--input-file', 9], ['--config', 6]] as const, takes: 'ABDeiIlPQRtTUwXOoa' } : undefined
+        : name === 'wget' ? { short: 'ie', long: [['--input-file', 9], ['--config', 6], ['--execute', 5]] as const, takes: 'ABDeiIlPQRtTUwXOoa' } : undefined
     if (!grammar) return false
     for (let index = 0; index < invocation.argv.length; index++) {
         const arg = invocation.argv[index]!
@@ -1774,7 +1821,7 @@ function readsFetchFile(invocation: ParsedInvocation): boolean {
         if (!/^-[^-]/.test(arg)) continue
         const at = [...arg.slice(1)].findIndex(letter => grammar.takes.includes(letter))
         if (at < 0) continue
-        if (arg[at + 1] === grammar.short) return true
+        if (grammar.short.includes(arg[at + 1]!)) return true
         // A value-taking letter that ends the word takes the next word as its value.
         if (at === arg.length - 2) index++
     }
@@ -3260,10 +3307,13 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // A named file or listing outside the roots is the agent tool's to permit, its name already judged above; a
             // recursive search there may reach a credential store under a name no rule here sees.
             const coversHome = home === undefined || within(home, folded)
-            if (external && !approvedExternalRead && !readableOutside(lexical)) {
-                if (kind !== 'tree' || !coversHome) return
+            const outsideSearch = () => {
+                if (!coversHome) return
                 safe = false
                 searchBlocker ??= deny(`Refusing a recursive search of ${shownGuardWord(path)}: it covers the home directory, whose credential stores no name in the command shows. Search a directory below it.`)
+            }
+            if (external && !approvedExternalRead && !readableOutside(lexical)) {
+                if (kind === 'tree') outsideSearch()
                 return
             }
             pathCount++
@@ -3280,6 +3330,12 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (!evidence && inspectedLink && external && kind !== 'tree' && resolved.externalReads === 'native') {
                 const landing = externalLanding({ path, cwd: access.cwd, operation: 'read' }, lexical)
                 if (landing && landing.landsAt !== lexical) { visit(landing.landsAt, kind); return }
+            }
+            // The inspector walks no tree outside the roots but a related checkout's, so a search the person's read paths, a grant
+            // or native external reads admit there is judged as one they do not: an agent tool's own home stays refused below.
+            if (!evidence && external && kind === 'tree' && !inspectedLink && inspectionFailure === undefined && !agentHomeOf(lexical)) {
+                outsideSearch()
+                return
             }
             if (!evidence || external && evidence.identity === null && !(kind === 'read' && access.revisionOperands)) {
                 // A spelling that leaves a link through `..`, or a path the inspector could not read, may reach a protected file.
@@ -3803,7 +3859,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (['pre-commit', 'husky', 'lefthook'].includes(posix.basename(invocation.executable ?? '')) && invocation.argv.includes('uninstall')) {
             hold(deny(`Refusing ${named(invocation)}: it removes the repository's hooks, so later commits skip them. Leave the hooks installed.`))
         }
-        if (readsFetchFile(invocation)) hold(deny(`Refusing ${named(invocation)}: it reads its options or URLs from a file or standard input the guard does not read, which can name where it writes, what it sends and which hosts it reaches. Name the URL and -o on the command line.`))
+        if (readsFetchFile(invocation)) hold(deny(`Refusing ${named(invocation)}: it reads its options or URLs from a file or standard input, or runs a wgetrc command with -e, which the guard does not read and which can name where it writes, what it sends and which hosts it reaches. Name the URL and -o on the command line.`))
         if (printsCredential(invocation, git)) hold(deny(`Refusing ${named(invocation)}: it prints a credential or a URL that can carry one. Use the credential through the tool that owns it.`))
         // A remote URL is printed as configured, so it is refused only when one carries a password or token.
         else if (printsRemoteUrl(git) && remoteCredentials(git!.cwd)) {
@@ -4224,6 +4280,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         }
         if (shortensRecovery(git, globals.keys)) {
             hold(deny(`Refusing ${named(invocation)}: it expires reflog entries or prunes unreachable objects sooner than Git's defaults, which keep a dropped stash, a reset or a deleted branch recoverable. Leave expiry to Git's defaults.`))
+        }
+        if (repackDropsUnreachable(git)) {
+            hold(deny(`Refusing ${named(invocation)}: it deletes the packs it replaces and the unreachable objects in them, which keep a dropped stash, a reset or a deleted branch recoverable. Add -A or --cruft so gc expires them on Git's schedule, and leave their expiry to Git's defaults.`))
         }
         // Whether Git lists a change below `path` that the command overwrites: in the work tree, or with `staged` in the index too.
         const localChanges = (path: string, staged: boolean) => ([true, ...staged ? [{ against: 'HEAD' }] : []] as const).some(tracked => {

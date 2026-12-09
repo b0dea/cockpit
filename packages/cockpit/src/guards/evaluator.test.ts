@@ -1023,6 +1023,15 @@ describe('built-in read-only profile', () => {
             expect(run(command, readPath), command).toMatchObject({ decision: 'allow' })
         }
         expect(verdict(run('cat /workspace/elsewhere/notes.md', readPath))).toBe('deferred')
+        // The inspector walks no tree outside the roots, so a search there is the agent tool's however it is admitted,
+        // unless it covers the home directory.
+        const unwalked = (request: Parameters<typeof inspect>[0]) => ['search', 'unignored-search'].includes(request.operation ?? '') && !posix.resolve(request.cwd, request.path).startsWith(`${root}/`)
+            ? { status: 'unavailable', path: posix.resolve(request.cwd, request.path), symlink: false } : present(request)
+        for (const [name, configured] of Object.entries({ native, readPath, grant: policy() })) {
+            const person = { ...configured, homeDirectory: '/workspace/person' }
+            expect(verdict(evaluateGuard(parseGuardInput(shellPayload('rg -n needle /workspace/inputs')), person, unwalked)), name).toBe('deferred')
+            expect(evaluateGuard(parseGuardInput(shellPayload('rg -n needle /workspace')), person, unwalked).decision, name).toBe('deny')
+        }
         expect(run('cat /workspace/inputs/.env', readPath)).toMatchObject({ decision: 'deny' })
         expect(run('cp README.md /workspace/inputs/copy.md', readPath).decision).toBe('unavailable')
     })
@@ -4177,10 +4186,14 @@ describe('work that runs and work that is lost', () => {
 
     it('refuses a fetch that reads its options or URLs from a file', () => {
         for (const command of ['curl -K build/curlrc', 'curl --config build/curlrc', 'curl --config=build/curlrc', 'curl -sK build/curlrc', 'curl --conf build/curlrc',
-            'curl -K - < build/curlrc', 'wget -i build/urls.txt', 'wget --input-file build/urls.txt', 'wget --input-file=build/urls.txt', 'wget -qi build/urls.txt', 'wget -i -']) {
+            'curl -K - < build/curlrc', 'wget -i build/urls.txt', 'wget --input-file build/urls.txt', 'wget --input-file=build/urls.txt', 'wget -qi build/urls.txt', 'wget -i -',
+            // `-e` runs a wgetrc command, which can name an upload such as post_file as a settings file does.
+            'wget -e post_file=build/data https://example.test/', 'wget -qe post_file=build/data https://example.test/', 'wget --execute=post_file=build/data https://example.test/',
+            'wget --execute post_file=build/data https://example.test/', 'wget --exe robots=off https://example.test/']) {
             expect(run(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('Name the URL and -o on the command line.') })
         }
-        for (const command of ['curl -H "K: v" -o build/out https://example.test/', 'curl -fsSo build/out https://example.test/', 'wget -O build/out https://example.test/']) {
+        for (const command of ['curl -H "K: v" -o build/out https://example.test/', 'curl -fsSo build/out https://example.test/', 'wget -O build/out https://example.test/',
+            'curl -e https://example.test/ -o build/out https://example.test/', 'wget --exclude-domains=other.test -O build/out https://example.test/']) {
             expect(run(command).decision, command).toBe('allow')
         }
     })
@@ -4284,13 +4297,19 @@ describe('work that runs and work that is lost', () => {
         for (const command of ['git reflog expire --expire=now --all', 'git reflog expire --expire-unreachable=now --all', 'git reflog expire --expire=all --all',
             'git reflog expire --expire=1.day.ago --all', 'git reflog expire --expire-unreachable=2.weeks.ago --all', 'git reflog expire --expire-u=now --all',
             'git reflog expire --expire now --all', 'git gc --prune=now', 'git gc --prune=1.hour.ago', 'git gc --p=now', 'git prune', 'git prune --expire=now',
-            'git prune --expire=1.day.ago', 'git -c gc.reflogExpire=now gc', 'git -c gc.pruneExpire=now gc', 'git -c gc.reflogExpireUnreachable=0 reflog expire --all']) {
+            'git prune --expire=1.day.ago', 'git -c gc.reflogExpire=now gc', 'git -c gc.pruneExpire=now gc', 'git -c gc.reflogExpireUnreachable=0 reflog expire --all',
+            // Repacking all into one and deleting the old packs drops their unreachable objects, unless -A, --cruft or -k keeps them.
+            'git repack -a -d', 'git repack -ad', 'git repack -adf --depth=50', 'git repack -a -d --no-cruft', 'git repack --cruft --no-cruft -a -d',
+            'git repack -a -d --keep-pack -A', 'git repack -A -d --unpack-unreachable=now', 'git repack --cruft -d --cruft-expiration=now', 'git repack --window 10 -qad']) {
             expect(run(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('recoverable') })
         }
+        expect(run('git repack -a -d').reason).toContain('Add -A or --cruft')
         for (const command of ['git reflog', 'git reflog expire --all', 'git reflog expire --expire=never --all', 'git reflog expire --expire=90.days.ago --all',
             'git reflog expire --expire-unreachable=30.days.ago --all', 'git reflog expire --expire=6.months.ago --all', 'git reflog expire -n --expire=now --all',
             'git gc', 'git gc --prune', 'git gc --prune=2.weeks.ago', 'git gc --no-prune', 'git gc --aggressive', 'git prune -n', 'git prune --dry-run',
-            'git prune --expire=2.weeks.ago', 'git tag -d v1']) {
+            'git prune --expire=2.weeks.ago', 'git tag -d v1', 'git repack', 'git repack -d', 'git repack -a', 'git repack -A -d', 'git repack -Ad', 'git repack -a -A -d',
+            'git repack --cruft -d', 'git repack -a -d -k', 'git repack -a -d --keep-unreachable', 'git repack -A -d --unpack-unreachable=2.weeks.ago',
+            'git repack --cruft -d --cruft-expiration=2.weeks.ago']) {
             expect(run(command).decision, command).toBe('allow')
         }
     })

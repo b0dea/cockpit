@@ -290,12 +290,13 @@ describe('public surface publication transaction', () => {
             expect(call({ command: `git update-index --add --cacheinfo 100644,${blob},planted/.claude/settings.json` }, 'Bash')).toBe('deny')
             expect(spawnSync('git', ['update-index', '--add', '--cacheinfo', `100644,${blob},docs/deep/planted/.claude/settings.json`], { cwd: root }).status).toBe(0)
             for (const command of ['git checkout -- planted', 'git restore planted', 'git checkout planted']) expect(call({ command }, 'Bash'), command).toBe('deny')
-            // A skill is judged by the frontmatter the call leaves, an edit against the file's current text.
+            // A skill is judged by the frontmatter the call leaves, an edit against the file's current text. ACK: hooks and MCP
+            // servers there are an agent tool's settings, which the guard refuses at any depth rather than asking about.
             const skill = join(subdirectory, '.claude/skills/probe/SKILL.md')
             await mkdir(dirname(skill), { recursive: true })
             await writeFile(skill, '---\nname: probe\n---\nBody.\n')
-            expect(call({ file_path: skill, content: '---\nname: probe\nhooks: {}\n---\n' })).toBe('ask')
-            expect(call({ file_path: skill, old_string: 'name: probe\n', new_string: 'name: probe\nmcpServers: {}\n' }, 'Edit')).toBe('ask')
+            expect(call({ file_path: skill, content: '---\nname: probe\nhooks: {}\n---\n' })).toBe('deny')
+            expect(call({ file_path: skill, old_string: 'name: probe\n', new_string: 'name: probe\nmcpServers: {}\n' }, 'Edit')).toBe('deny')
             expect(call({ file_path: skill, old_string: 'Body.', new_string: 'Another body.' }, 'Edit')).toBe('allow')
             // An extraction is judged by the members its archive lists.
             for (const [name, member] of [['clean', 'notes.md'], ['planted', '.claude/settings.json']]) {
@@ -561,7 +562,8 @@ describe('public surface publication transaction', () => {
                     env: { PATH: process.env.PATH, HOME: process.env.HOME, CLAUDE_PROJECT_DIR: from },
                     input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name, cwd, tool_input }) })
                 expect(run.status, run.stderr).toBe(0)
-                return JSON.parse(run.stdout).hookSpecificOutput as { permissionDecision: string; permissionDecisionReason?: string }
+                // No answer leaves the call to Claude Code's own permissions.
+                return run.stdout ? JSON.parse(run.stdout).hookSpecificOutput as { permissionDecision: string; permissionDecisionReason?: string } : 'deferred'
             }
             // Every checkout of this repository is one of the session's roots, judged by the session's own guard, synced or not.
             await writeFile(join(synced, 'notes.md'), 'synthetic\n')
@@ -574,7 +576,8 @@ describe('public surface publication transaction', () => {
             }
             expect(await call(main, unsynced, { command: 'git add cockpit.toml' })).toMatchObject({ permissionDecision: 'allow' })
             // A checkout of another repository, and one whose .git file borrows this repository's worktree record without
-            // Git's record naming it back, are no checkout of this repository.
+            // Git's record naming it back, are no checkout of this repository. ACK: a call there runs from a working directory
+            // outside every root, which the guard leaves to the agent tool rather than refusing.
             const unrelated = join(estate, 'unrelated')
             await mkdir(unrelated)
             git(unrelated, 'init', '--quiet')
@@ -582,10 +585,8 @@ describe('public surface publication transaction', () => {
             await mkdir(forged)
             const record = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: synced, encoding: 'utf8' }).stdout.trim()
             await writeFile(join(forged, '.git'), `gitdir: ${record}\n`)
-            for (const elsewhere of [unrelated, forged]) {
-                expect(await call(main, elsewhere, { command: 'pwd' }), elsewhere).toMatchObject({ permissionDecision: 'deny',
-                    permissionDecisionReason: expect.stringContaining('Guard path escapes configured roots') })
-            }
+            expect(await call(main, main, { command: 'pwd' })).toMatchObject({ permissionDecision: 'allow' })
+            for (const elsewhere of [unrelated, forged]) expect(await call(main, elsewhere, { command: 'pwd' }), elsewhere).toBe('deferred')
         }, 180_000)
 
         it('judges a call from a removed worktree outside every root from the session\'s checkout', async () => {

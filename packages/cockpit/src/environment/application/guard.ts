@@ -735,7 +735,11 @@ export async function runGuardEvaluationApplication(
         }
         for (const invocation of parsed.invocations) {
             const access = classifyReadOnlyInvocation(invocation, { ripgrepConfigActive: data.ripgrepConfigActive === true })
-            if (access?.trackedContent && (allowed(access.cwd) || nativeGit(access.cwd) && parsed.invocations.length === 1)) {
+            // A Git command that prints committed content outside the roots is the agent tool's to permit in either
+            // external_reads mode and in any call, so its repository is listed for secrets in every case: under grant, or
+            // piped on, `git -C <repo> show HEAD` printing a committed .env was otherwise left to the agent tool. A secret
+            // found refuses the call; finding none admits nothing outside the roots. The listing runs no hook or fsmonitor.
+            if (access?.trackedContent) {
                 if (!tracked.has(access.cwd)) {
                     tracked.set(access.cwd, null)
                     queries.push(async () => { tracked.set(access.cwd, await guardTrackedSensitivePaths(access.cwd, watchedPaths, git.value, adapters.execute ?? executeProbe)) })
