@@ -169,7 +169,7 @@ export const HARNESS_REGISTRY = Object.freeze([
         remoteMcp: noRemoteMcp, servedCheckoutGrant: noServedGrant, guardFiles: noGuardFileProtection,
     }),
     Object.freeze({
-        target: 'grokcli', type: 'agent' as const, displayName: 'Grok Build', rulesyncTarget: 'grokcli',
+        target: 'grokcli', type: 'agent' as const, displayName: 'Grok Build', rulesyncTarget: 'grokbuild',
         rulesyncFeatures: completeRulesyncFeatures,
         outputs: Object.freeze({ instruction: 'AGENTS.md', skills: '.grok/skills', mcp: '.grok/config.toml', permissions: Object.freeze(['.grok/config.toml']) }),
         guard: noGuardAdapter, native: generatedNative, sessionStart: noSessionStart('cockpit generates no hook for this tool'), subagentGrader: subagentUnmeasured,
