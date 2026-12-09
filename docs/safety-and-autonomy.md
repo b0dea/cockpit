@@ -607,8 +607,11 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
   or remove `@b00dea/cockpit` stays refused under `guard-integrity`. The unattended install runs without
   `npm_config_*`, `YARN_*`, `BUN_*`, `PNPM_*`, `COREPACK_*` and `NODE_OPTIONS` from the agent's environment,
   and waits for `approve` while `.npmrc`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`, `.yarnrc`, `.yarnrc.yml`,
-  `bunfig.toml`, the lockfile or a `package.json` field other than the cockpit pin differs from HEAD, at the
-  cockpit root or above it. A call that sets any of those variables for `cockpit upgrade` is refused.
+  `bunfig.toml`, a lockfile or a `package.json` field other than the cockpit pin differs on disk, tracked,
+  ignored or untracked, from the remote default branch, at the cockpit root or above it. That branch is
+  `origin/HEAD`, else the first `protected_branches` entry on `origin`, else `origin/main` or
+  `origin/master`; with none of them, the install waits for `approve` too. A call that sets any of those
+  variables for `cockpit upgrade` is refused.
 - A check the guard could not complete (`unavailable`) is not a rule, so no setting moves it.
 
 | Rule | Default | Covers | Takes |
@@ -1248,7 +1251,7 @@ inside an agent tool's session, in CI, with `--json` and without a terminal.
 | --- | --- | --- |
 | A change to `cockpit.toml` that widens what agents may do (`GUARD_CONFIG_WIDENED`), including a new or changed MCP server, and the first sync after an upgrade that widens | a person, at `npx --no cockpit approve` | It widens what the agent may run, read or write; [Edits the guard has not applied](#edits-the-guard-has-not-applied). |
 | Any other `cockpit.toml` edit, and `sync` | the agent | The edit does not widen; the agent's plain `sync` applies it. |
-| `upgrade`, which installs a new cockpit release | a person, at `npx --no cockpit approve`; the agent's run records it (`UPGRADE_PERSON_REQUIRED`). With `[guards.rules] cockpit-install = "allow"`, the agent, while the package manager's files match HEAD ([Rule overrides](#rule-overrides)) | It installs a new package version, with Safe Chain's minimum package age check waived for `@b00dea/cockpit` for that install only. |
+| `upgrade`, which installs a new cockpit release | a person, at `npx --no cockpit approve`; the agent's run records it (`UPGRADE_PERSON_REQUIRED`). With `[guards.rules] cockpit-install = "allow"`, the agent, while the package manager's files match the remote default branch ([Rule overrides](#rule-overrides)) | It installs a new package version, with Safe Chain's minimum package age check waived for `@b00dea/cockpit` for that install only. |
 | `reset --apply`, and a `stacks prune --apply` that deletes volumes | the agent where `[environment] seed` is declared and no widening is unsynced; otherwise a person, at `npx --no cockpit approve` | A seed brings the data back. Without one the refusal is `RESET_CONFIRMATION_REQUIRED`. |
 | `setup --write-instruction-files` and `--write-instruction-pointers`, and `sync` removing a file it generated before and no longer generates | the agent | They write or remove cockpit's own output and sibling instruction files the agent may already edit. |
 | Accepting, amending, answering and signing off a work order | the agent | The grade still judges the work. |

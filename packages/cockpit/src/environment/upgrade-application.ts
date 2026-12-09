@@ -9,13 +9,13 @@
  *
  * Installing a release is a person's step: an agent's run stops before the install and leaves it for
  * `cockpit approve`, unless the configuration last synced sets `[guards.rules] cockpit-install` to "allow". Then
- * the agent's run installs only from the package manager configuration HEAD holds, and without the package
- * manager's or Node's settings from its environment.
+ * the agent's run installs only from the package manager files the remote default branch holds, and without the
+ * package manager's or Node's settings from its environment.
  * Comparing the Git tree before and after names the files the upgrade wrote, which the next steps list and
  * `--commit` stages by path.
  */
 import { lstat, readFile, readlink, realpath, stat } from 'node:fs/promises'
-import { basename, dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { parse as parseToml, TomlError } from 'smol-toml'
 import { readBoundedInput } from '../config/load.js'
 import { Guards } from '../schema.js'
@@ -110,30 +110,74 @@ async function lockfilesAt(root: string): Promise<string[]> {
 const PACKAGE_MANAGER_FILES = new Set(['.npmrc', '.pnpmfile.cjs', 'pnpm-workspace.yaml', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'package.json', ...LOCKFILES])
 
 /**
- * The package manager files at or above `root` that differ from HEAD, as the tree names them. package.json counts
- * only where a field other than the cockpit pin differs, the one change upgrade itself makes there.
+ * The remote branch a person reviews: origin's default branch, else the first protected branch, as the configuration
+ * last synced names them, or main or master, that exists on origin; undefined where none resolves.
  */
-async function unreviewedPackageManagerFiles(tree: Tree, root: string, env: Readonly<Record<string, string>>,
-    execute: UpgradeDependencies['execute']): Promise<readonly string[]> {
-    const changed = [...tree.files.keys()].filter(path => PACKAGE_MANAGER_FILES.has(basename(path))
-        && dirname(path).split('/').every(part => part === '.' || part === '..'))
-    if (!changed.includes('package.json')) return changed
+async function reviewedBranch(tree: Tree, root: string, env: Readonly<Record<string, string>>, execute: UpgradeDependencies['execute'],
+    guardedNames: readonly string[]): Promise<string | undefined> {
+    const candidates = [tree.defaultRef, ...guardedNames.map(name => `origin/${name}`), 'origin/main', 'origin/master']
+    for (const ref of new Set(candidates.filter((ref): ref is string => ref !== undefined && PLAIN_REF.test(ref)))) {
+        if (await readGit(tree.git, root, env, execute, 'upgrade:git-reviewed-ref', ['rev-parse', '--verify', '--quiet', `refs/remotes/${ref}^{commit}`]) !== undefined) return ref
+    }
+    return undefined
+}
+
+/**
+ * The package manager files at or above `root`, up to the top of the work tree, whose bytes on disk differ from
+ * `ref`, named from `root`, or why they could not be compared. A file is judged on disk whether Git tracks, ignores
+ * or has never seen it, and one absent both there and on `ref` is no difference. package.json counts only where a
+ * field other than the cockpit pin differs, the one change upgrade itself makes there.
+ */
+async function packageManagerFilesDiffering(tree: Tree, root: string, env: Readonly<Record<string, string>>,
+    execute: UpgradeDependencies['execute'], ref: string): Promise<readonly string[] | string> {
+    let real: string
+    try { real = await realpath(root) } catch (error) { return `${root} could not be resolved: ${errorCause(error)}` }
+    const fromTop = relative(tree.top, real)
+    if (fromTop.startsWith('..')) return `${root} is not below the work tree's top ${tree.top}`
+    const directories = fromTop === '' ? [''] : fromTop.split('/').map((_, at, parts) => parts.slice(0, parts.length - at).join('/')).concat('')
+    const candidates = directories.flatMap(directory => [...PACKAGE_MANAGER_FILES].map(name => {
+        const path = directory === '' ? name : `${directory}/${name}`
+        return { path, shown: relative(real, join(tree.top, path)) }
+    }))
+    const git = (id: string, args: readonly string[]) => readGit(tree.git, root, env, execute, id, args)
+    const listed = await git('upgrade:git-reviewed-files', ['--literal-pathspecs', 'ls-tree', '-z', '--full-tree', ref, '--', ...candidates.map(item => item.path)])
+    if (listed === undefined) return `git ls-tree did not answer for ${ref}`
+    const onRef = new Map(listed.split('\0').filter(Boolean).map(record => {
+        const [mode, type, oid] = record.slice(0, record.indexOf('\t')).split(' ')
+        return [record.slice(record.indexOf('\t') + 1), type === 'blob' && /^100(?:644|755)$/.test(mode ?? '') ? oid : 'not-a-file'] as const
+    }))
+    const onDisk = new Map<string, string>()
+    const hashed: string[] = []
+    for (const { path } of candidates) {
+        try { onDisk.set(path, (await lstat(join(tree.top, path))).isFile() ? 'file' : 'not-a-file') } catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR')) throw error }
+        if (onDisk.get(path) === 'file') hashed.push(path)
+    }
+    if (hashed.length) {
+        const oids = (await git('upgrade:git-hash-files', ['hash-object', '--no-filters', '--', ...hashed.map(path => join(tree.top, path))]))?.trim().split('\n')
+        if (oids?.length !== hashed.length) return 'git hash-object did not answer for the package manager files'
+        hashed.forEach((path, at) => onDisk.set(path, oids[at]!))
+    }
     const unpinned = (text: string | undefined) => {
         const parsed = text === undefined ? undefined : tryParseJson(text)
         if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
-        const fields = parsed as Record<string, unknown>
         for (const field of ['dependencies', 'devDependencies']) {
-            const pins = fields[field]
+            const pins = (parsed as Record<string, unknown>)[field]
             if (pins !== null && typeof pins === 'object' && !Array.isArray(pins)) delete (pins as Record<string, unknown>)[installedPackageMetadata.name]
         }
         return JSON.stringify(parsed)
     }
-    const read = step(tree.git, root, env, 'upgrade:git-head-package', [...GIT_CHILD_CONFIG, 'cat-file', 'blob', 'HEAD:./package.json'], LOOKUP_TIMEOUT_MS, 'whole')
-    const outcome = authenticatedExecutionOutcome(await execute(read), read)
-    let working: string | undefined
-    try { working = await readFile(join(root, 'package.json'), 'utf8') } catch (error) { if (!hasErrorCode(error, 'ENOENT')) throw error }
-    const before = unpinned(outcome?.kind === 'complete' ? outcome.stdout.toString('utf8') : undefined)
-    return before !== undefined && before === unpinned(working) ? changed.filter(path => path !== 'package.json') : changed
+    const differing: string[] = []
+    for (const { path, shown } of candidates) {
+        const disk = onDisk.get(path)
+        const reviewed = onRef.get(path)
+        if (disk === reviewed && disk !== 'not-a-file') continue
+        if (shown === 'package.json' && disk !== undefined && disk !== 'not-a-file' && reviewed !== undefined && reviewed !== 'not-a-file') {
+            const before = unpinned(await git('upgrade:git-reviewed-package', ['cat-file', 'blob', reviewed]))
+            if (before !== undefined && before === unpinned(await readFile(join(tree.top, path), 'utf8'))) continue
+        }
+        differing.push(shown)
+    }
+    return differing
 }
 
 /** The `Upgrade:` lines of every changelog entry after `from` up to and including `to`. */
@@ -176,23 +220,27 @@ function publishedVersion(stdout: string): string | undefined {
  * is staged, and a digest of every changed or untracked file, keyed by its path from the cockpit root.
  * Comparing two of these names exactly the files the upgrade wrote.
  */
-type Tree = Readonly<{ git: ResolvedExecutable; branch: string | null; defaultRef: string | undefined
+type Tree = Readonly<{ git: ResolvedExecutable; top: string; branch: string | null; defaultRef: string | undefined
     staged: readonly string[]; files: ReadonlyMap<string, string> }>
 
 const MAX_HASHED_BYTES = 16_777_216
 // A ref printed into a command a person pastes stays plain; anything else is named as a placeholder.
 const PLAIN_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/
 
-/** The tree at `root`, or why it cannot be read; reads run with repository hooks and fsmonitor off. */
+/** What a Git read printed, or undefined where it failed; reads run with repository hooks and fsmonitor off. */
+async function readGit(git: ResolvedExecutable, cwd: string, env: Readonly<Record<string, string>>, execute: UpgradeDependencies['execute'],
+    id: string, args: readonly string[]): Promise<string | undefined> {
+    const read = step(git, cwd, env, id, [...GIT_CHILD_CONFIG, ...args], LOOKUP_TIMEOUT_MS, 'whole')
+    const outcome = authenticatedExecutionOutcome(await execute(read), read)
+    return outcome?.kind === 'complete' ? outcome.stdout.toString('utf8') : undefined
+}
+
+/** The tree at `root`, or why it cannot be read. */
 async function observeTree(root: string, env: Readonly<Record<string, string>>,
     execute: UpgradeDependencies['execute']): Promise<Tree | string> {
     const git = await resolveExecutable('git', env)
     if (git.state !== 'available') return `git is not on PATH: ${git.reason}`
-    const run = async (id: string, args: readonly string[], cwd: string) => {
-        const read = step(git.value, cwd, env, id, [...GIT_CHILD_CONFIG, ...args], LOOKUP_TIMEOUT_MS, 'whole')
-        const outcome = authenticatedExecutionOutcome(await execute(read), read)
-        return outcome?.kind === 'complete' ? outcome.stdout.toString('utf8') : undefined
-    }
+    const run = (id: string, args: readonly string[], cwd: string) => readGit(git.value, cwd, env, execute, id, args)
     const top = (await run('upgrade:git-top', ['rev-parse', '--show-toplevel'], root))?.trim()
     if (!top) return `${root} is not in a Git repository`
     const status = await run('upgrade:git-status', ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'], top)
@@ -234,7 +282,7 @@ async function observeTree(root: string, env: Readonly<Record<string, string>>,
         files.set(relative(real, absolute), digest)
     }
     const origin = (await run('upgrade:git-default', ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], top))?.trim()
-    return { git: git.value, branch, defaultRef: origin && PLAIN_REF.test(origin) ? origin : undefined,
+    return { git: git.value, top, branch, defaultRef: origin && PLAIN_REF.test(origin) ? origin : undefined,
         staged: staged.map(path => relative(real, join(top, path))), files }
 }
 
@@ -366,14 +414,20 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
             fix: 'in a terminal outside the agent, run `cd <the cockpit root> && npx --no cockpit approve`' }] })
     // A person who set cockpit-install to allow lets an agent install a release unprompted. The rule is read from the
     // configuration last synced, which a person approved: the file on disk may hold an edit made in the same call.
-    const agentInstalls = input.agent === true && guardRuleAction('cockpit-install', (await readSyncedGuardConfig(root))?.guards.rules) === 'allow'
+    const lastSynced = input.agent ? await readSyncedGuardConfig(root) : undefined
+    const agentInstalls = input.agent === true && guardRuleAction('cockpit-install', lastSynced?.guards.rules) === 'allow'
     if (input.agent && !agentInstalls) return personRequired('a person approves')
-    // Unattended, the install runs only from what HEAD holds: an agent's edit to the package manager's configuration or
-    // the lockfile beside it would run as part of an install no person saw.
+    // Unattended, the install reads only package manager files the remote default branch holds: an agent's edit to
+    // them, or to the lockfile, would run in an install no person saw, and a commit on its own branch, or an ignored
+    // file, is still its edit.
     if (agentInstalls) {
-        if (typeof before === 'string') return personRequired(`a person approves here, since an agent's install reads only package manager files HEAD holds and ${before}`)
-        const unreviewed = await unreviewedPackageManagerFiles(before, root, input.env, dependencies.execute)
-        if (unreviewed.length) return personRequired(`a person approves here, since an agent's install reads only package manager files HEAD holds and ${unreviewed.join(', ')} ${unreviewed.length === 1 ? 'holds' : 'hold'} uncommitted changes`)
+        const unattended = 'a person approves here, since an agent\'s install reads only package manager files the remote default branch holds'
+        if (typeof before === 'string') return personRequired(`${unattended} and ${before}`)
+        const reviewed = await reviewedBranch(before, root, input.env, dependencies.execute, lastSynced?.guards.protected_branches ?? [])
+        if (reviewed === undefined) return personRequired(`${unattended}, and none of origin/HEAD, a protected branch on origin, origin/main or origin/master resolves`)
+        const differing = await packageManagerFilesDiffering(before, root, input.env, dependencies.execute, reviewed)
+        if (typeof differing === 'string') return personRequired(`${unattended} and ${differing}`)
+        if (differing.length) return personRequired(`${unattended}, and ${differing.join(', ')} ${differing.length === 1 ? 'differs' : 'differ'} from ${reviewed}`)
     }
     // Nor does it take the package manager's or Node's settings from the agent's environment.
     const installEnv = agentInstalls ? Object.fromEntries(Object.entries(input.env).filter(([name]) => !PACKAGE_MANAGER_ENVIRONMENT.test(name))) : input.env

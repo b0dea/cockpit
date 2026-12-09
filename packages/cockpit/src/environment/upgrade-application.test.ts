@@ -273,17 +273,38 @@ describe('cockpit upgrade for an agent and a person', () => {
         const synced = `[cockpit]\nname = "synthetic"\n\n[[sibling]]\nslug = "app"\ndir = "app"\nmount = "none"\nacquire = "none"\nvar = "APP_DIR"\npurpose = "the app"\n\n[ports]\nbases = {}\n\n${rules}`
         writeFileSync(join(f.project, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, configSha256: sha256Hex(synced) } as never))
         writeFileSync(join(f.project, GUARD_LOCAL_PATHS.generatedConfig), synced)
-        // The package manager reads its own configuration as code: an uncommitted .pnpmfile.cjs or a package.json
-        // field other than the pin would run in the install no person saw, so the install waits for one.
+        // The package manager reads its own configuration as code: a .pnpmfile.cjs or a package.json field other than the
+        // pin that the remote default branch does not hold would run in an install no person saw, so the install waits for one.
+        const held = async (path: string) => {
+            const outcome = await upgrade()
+            expect(outcome.status, path).toBe(2)
+            expect(outcome.json().diagnostics, path).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED', message: expect.stringContaining(`${path} differs from origin/main`) })])
+            expect(f.calls(), path).toEqual([])
+        }
         for (const [path, text] of [['.pnpmfile.cjs', 'module.exports = {}\n'], ['package.json', `{ "scripts": { "preinstall": "true" }, "devDependencies": { "@b00dea/cockpit": "${installedPackageMetadata.version}" } }\n`]]) {
             const committed = existsSync(join(f.project, path)) ? readFileSync(join(f.project, path), 'utf8') : undefined
             writeFileSync(join(f.project, path), text)
-            const held = await upgrade()
-            expect(held.status, path).toBe(2)
-            expect(held.json().diagnostics, path).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED', message: expect.stringContaining(`${path} holds uncommitted changes`) })])
-            expect(f.calls(), path).toEqual([])
+            await held(path)
             if (committed === undefined) rmSync(join(f.project, path)); else writeFileSync(join(f.project, path), committed)
         }
+        // Committing it on the agent's own branch makes HEAD match, not the branch a person reviews.
+        writeFileSync(join(f.project, '.pnpmfile.cjs'), 'module.exports = {}\n')
+        f.git('add', '--', '.pnpmfile.cjs')
+        f.git('commit', '--quiet', '-m', 'Add a pnpmfile')
+        await held('.pnpmfile.cjs')
+        f.git('rm', '--quiet', '--', '.pnpmfile.cjs')
+        f.git('commit', '--quiet', '-m', 'Remove the pnpmfile')
+        // Git status does not show an ignored file, which the package manager still reads.
+        writeFileSync(join(f.project, '.git', 'info', 'exclude'), '.npmrc\n')
+        writeFileSync(join(f.project, '.npmrc'), 'script-shell=./build/sh\n')
+        await held('.npmrc')
+        rmSync(join(f.project, '.npmrc'))
+        // With no remote default branch to compare against, nothing tells a reviewed file from an agent's.
+        f.git('remote', 'rename', 'origin', 'upstream')
+        const unresolved = await upgrade()
+        expect(unresolved.json().diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED', message: expect.stringContaining('origin/main or origin/master resolves') })])
+        expect(f.calls()).toEqual([])
+        f.git('remote', 'rename', 'upstream', 'origin')
         // The install and the sync after it run without the package manager's or Node's configuration from the agent's environment.
         const npm = join(f.env.PATH.split(':')[0]!, 'npm')
         writeFileSync(npm, readFileSync(npm, 'utf8').replace('#!/bin/sh\n', '#!/bin/sh\nif [ -n "$npm_config_userconfig$NPM_CONFIG_SCRIPT_SHELL$NODE_OPTIONS" ]; then echo steered >&2; exit 9; fi\n'))
