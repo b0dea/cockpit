@@ -8,14 +8,17 @@
  * `environment-exec/execute.ts`; sync's own refusals and exit code pass through unchanged.
  *
  * Installing a release is a person's step: an agent's run stops before the install and leaves it for
- * `cockpit approve`. Comparing the Git tree before and after names the files the upgrade wrote, which
- * the next steps list and `--commit` stages by path.
+ * `cockpit approve`, unless the configuration last synced sets `[guards.rules] cockpit-install` to "allow".
+ * Comparing the Git tree before and after names the files the upgrade wrote, which the next steps list and
+ * `--commit` stages by path.
  */
 import { lstat, readFile, readlink, realpath, stat } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parse as parseToml, TomlError } from 'smol-toml'
 import { readBoundedInput } from '../config/load.js'
 import { Guards } from '../schema.js'
+import { guardRuleAction } from '../guards/rules.js'
+import { readSyncedGuardConfig } from '../guards/policy-change.js'
 import type { ExecuteProbeOutcome, ForegroundProcessInput, ForegroundProcessOutcome } from '../environment-exec/execute.js'
 import { authenticatedExecutionOutcome } from '../environment-exec/execute.js'
 import { readLatestRelease, type ReleaseMetadataTransport } from '../freshness.js'
@@ -322,7 +325,10 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
     const approve = branchCommand
         ? `in a terminal outside the agent, run \`${oneCommandLine([branchCommand, approveCommand], root)}\` to start a branch first and approve the upgrade`
         : `in a terminal outside the agent, run \`${oneCommandLine([approveCommand], root)}\` to approve the upgrade`
-    if (input.agent) return { status: 2, result: { ...result, approve: approveCommand, next: approve },
+    // A person who set cockpit-install to allow lets an agent install a release unprompted. The rule is read from the
+    // configuration last synced, which a person approved: the file on disk may hold an edit made in the same call.
+    const agentInstalls = input.agent === true && guardRuleAction('cockpit-install', (await readSyncedGuardConfig(root))?.guards.rules) === 'allow'
+    if (input.agent && !agentInstalls) return { status: 2, result: { ...result, approve: approveCommand, next: approve },
         diagnostics: [{ severity: 'error' as const, code: 'UPGRADE_PERSON_REQUIRED' as const satisfies typeof ENVIRONMENT_CODES.UPGRADE_PERSON_REQUIRED,
             message: `upgrading cockpit from ${installed} to ${target} installs a new package version, which a person approves; nothing was installed${branch ? `; ${branch}` : ''}; `
                 + 'the approval installs it and syncs, which binds this checkout\'s guard to it, a linked worktree\'s included, so no other sync or --bind-worktree follows',

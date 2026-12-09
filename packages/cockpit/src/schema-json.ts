@@ -123,6 +123,8 @@ export function renderCockpitSchema(): string {
         { path: 'surfaces.overlays[].sources', rule: 'feature_namespace_and_complete_skill_definitions' },
         { path: 'surfaces.overlays[].sources[].bytes', rule: 'utf8_byte_length_at_most_65536' },
         { path: 'surfaces.overlays[].replaces.name', rule: 'matches_declaration_name' },
+        // A rule that protects the guard or keeps secrets from agents is never allowed.
+        { path: 'guards.rules', rule: 'secrets_and_guard_integrity_never_allow' },
     ]
     schema['x-cockpit-editor-limitations'] = [
         { path: 'sibling[].environment_files[].instance', rule: 'unique' },
@@ -142,6 +144,8 @@ export function renderCockpitSchema(): string {
         { path: 'surfaces.overlays[].sources', rule: 'feature_namespace_and_complete_skill_definitions' },
         { path: 'surfaces.overlays[].sources[].bytes', rule: 'utf8_byte_length_at_most_65536' },
         { path: 'surfaces.overlays[].replaces.name', rule: 'matches_declaration_name' },
+        // A rule that protects the guard or keeps secrets from agents is never allowed.
+        { path: 'guards.rules', rule: 'secrets_and_guard_integrity_never_allow' },
     ]
 
     return `${JSON.stringify(schema, null, 2)}\n`

@@ -493,7 +493,7 @@
         },
         "deny": {
           "default": [],
-          "description": "Commands refused in addition to the built-in rules.",
+          "description": "Commands refused in addition to the built-in rules, whatever [guards.rules] says.",
           "maxItems": 64,
           "type": "array",
           "items": {
@@ -603,6 +603,103 @@
                 "additionalProperties": false
               }
             ]
+          }
+        },
+        "approve": {
+          "default": [],
+          "description": "Commands the guard leaves to the agent tool's own approval, so Claude Code prompts and Codex asks through its approval policy; a built-in or declared denial still refuses them.",
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "prefix": {
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\uD800-\\uDFFF]{1,128}(?![\\s\\S])"
+                    },
+                    "description": "Command prefix, as an argument list, that the agent tool asks a person about."
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "allOf": [
+                      {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                      }
+                    ],
+                    "description": "Why a person approves the command."
+                  }
+                },
+                "required": [
+                  "prefix",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "contains": {
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\uD800-\\uDFFF]{1,128}(?![\\s\\S])"
+                    },
+                    "description": "Argument sequence that makes the agent tool ask a person wherever it appears in a command."
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "allOf": [
+                      {
+                        "type": "string",
+                        "pattern": "\\S"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+                      }
+                    ],
+                    "description": "Why a person approves the command."
+                  }
+                },
+                "required": [
+                  "contains",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "rules": {
+          "description": "The action of each built-in guard rule: \"allow\", \"approve\" (left to the agent tool, which asks the person) or \"deny\". Unset rules keep their default. The rules are secrets, credential-stores, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, mcp-tools, cockpit-person-commands, cockpit-install, guard-integrity; secrets and guard-integrity are never \"allow\". Moving a rule toward allow waits for a person at approve.",
+          "type": "object",
+          "additionalProperties": false,
+          "patternProperties": {
+            "^(?:secrets|credential-stores|env-dump|prod-hosts|vendor-hosts|protected-push|force-push|remote-branch-delete|protected-rewrite|git-clean|work-loss|history-expiry|hook-bypass|privilege-escalation|fetched-code|gh-publish|gh-merge-admin|outside-write|outside-reach|git-environment|unread-shell|mcp-tools|cockpit-person-commands|cockpit-install|guard-integrity)$": {
+              "type": "string",
+              "enum": [
+                "allow",
+                "approve",
+                "deny"
+              ]
+            }
           }
         },
         "read_paths": {
@@ -1959,6 +2056,10 @@
     {
       "path": "surfaces.overlays[].replaces.name",
       "rule": "matches_declaration_name"
+    },
+    {
+      "path": "guards.rules",
+      "rule": "secrets_and_guard_integrity_never_allow"
     }
   ],
   "x-cockpit-editor-limitations": [
@@ -2029,6 +2130,10 @@
     {
       "path": "surfaces.overlays[].replaces.name",
       "rule": "matches_declaration_name"
+    },
+    {
+      "path": "guards.rules",
+      "rule": "secrets_and_guard_integrity_never_allow"
     }
   ]
 }

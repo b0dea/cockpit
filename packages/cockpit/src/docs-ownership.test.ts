@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { walkMarkdownProse } from './docs/markdown.js'
+import { GUARD_RULES } from './guards/rules.js'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const PUBLIC_POLICIES = [
@@ -151,6 +152,15 @@ describe('effective documentation ownership', () => {
             .map(line => line.trim()).filter(line => line !== '' && !line.startsWith('#'))
         // GitHub applies the last matching rule, so the catch-all must come first to leave later rules effective.
         expect(rules[0]).toMatch(/^\*\s+@[A-Za-z0-9][A-Za-z0-9-]*$/)
+    })
+
+    // A person picks a rule's setting from this table, so a rule missing from it, or shown with another default, misleads.
+    it('lists every guard rule in the safety guide with its default and whether it may be allowed', () => {
+        const rows = readFileSync(join(ROOT, 'docs/safety-and-autonomy.md'), 'utf8').split('\n').flatMap(line => {
+            const cells = /^\| `([a-z-]+)` \| (deny|approve) \| .+ \| (yes|no) \|$/.exec(line)
+            return cells ? [[cells[1]!, { default: cells[2], allow: cells[3] === 'yes' }] as const] : []
+        })
+        expect(Object.fromEntries(rows)).toEqual(Object.fromEntries(Object.entries(GUARD_RULES).map(([name, rule]) => [name, { default: rule.default, allow: rule.allow }])))
     })
 
     it('labels an upgrade step Upgrade:, the only line cockpit upgrade prints', () => {

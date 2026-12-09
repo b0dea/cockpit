@@ -43,10 +43,10 @@ export function instructionFrontmatterDenial(input: Readonly<{ tool: string; cwd
     const targets = input.paths.map(path => posix.resolve(input.cwd, path)).filter(path => agentInstructionFile(foldGuardSpelling(path)))
     for (const target of targets) {
         const shown = posix.relative(input.cwd, target) || target
-        if (!input.content) return { decision: 'deny', reason: `Refusing to write ${shown}: it is a skill, command or agent file, and the guard was not given the text the change leaves. Write it with an edit tool that passes its text.` }
+        if (!input.content) return { decision: 'deny', rule: 'guard-integrity', reason: `Refusing to write ${shown}: it is a skill, command or agent file, and the guard was not given the text the change leaves. Write it with an edit tool that passes its text.` }
         const proposed = proposedText(input.content, path => posix.resolve(input.cwd, path) === target, read(target) ?? '')
         const why = proposed === undefined || proposed === 'untouched' ? undefined : instructionRisk(proposed)
-        if (why !== undefined) return { decision: 'deny', reason: `Refusing to write ${shown}: it is a skill, command or agent file, and ${why}, which Claude Code runs outside the guard. Leave that out.` }
+        if (why !== undefined) return { decision: 'deny', rule: 'guard-integrity', reason: `Refusing to write ${shown}: it is a skill, command or agent file, and ${why}, which Claude Code runs outside the guard. Leave that out.` }
     }
     return undefined
 }

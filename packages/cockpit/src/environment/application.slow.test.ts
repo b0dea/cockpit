@@ -12,7 +12,6 @@ import { executeProbe } from '../environment-exec/execute.js'
 import { fileFingerprint } from '../environment-exec/verified-digest.js'
 import { evaluateGuard, GUARD_ROOT_PROTECTIONS, guardIdentity } from '../guards/evaluator.js'
 import { parseGuardInput } from '../guards/invocation-parser.js'
-import { GUARD_DEFERRED_REASONS } from '../guards/evaluator.js'
 import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS, parseGuardLocalIdentity, type GuardHandlerIdentity } from '../guards/local-identity.js'
 import { shellPayload } from '../guards/fixtures/invocation-corpus.js'
 import { parseOwnershipManifest } from '../surfaces/ownership.js'
@@ -26,8 +25,8 @@ import { renderGuardProjectCommand } from './install-policy.js'
 import { createApplicationFixtureSupport } from '../../test-support/application-fixture.js'
 
 const scratch: string[] = []
-// A call the guard leaves to the agent tool's own permissions reaches the projection as an allow with a deferred reason.
-const verdict = (judged: { decision: string; reason: string }) => judged.decision === 'allow' && GUARD_DEFERRED_REASONS.includes(judged.reason) ? 'deferred' : judged.decision
+// A call the guard leaves to the agent tool's own permissions reaches the projection as a deferral.
+const verdict = (judged: { decision: string; reason: string }) => judged.decision === 'defer' ? 'deferred' : judged.decision
 const gitDirectory = mkdtempSync(join(tmpdir(), 'cockpit-application-git-'))
 const gitCanonicalPath = join(gitDirectory, 'git-executable')
 const gitInvocationPath = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
@@ -234,7 +233,7 @@ describe('guard policy construction', () => {
         // The guard walks no tree outside the roots, so a granted search there is left to the agent tool too.
         expect(verdict(await decide(spell(commands[7]!)))).toBe('deferred')
         expect(await decide(spell(commands[6]!))).toMatchObject({ decision: 'allow' })
-        expect(await decide(`cat '${input}' > '${join(external, 'copy.md')}'`)).toMatchObject({ decision: 'unavailable' })
+        expect(await decide(`cat '${input}' > '${join(external, 'copy.md')}'`)).toMatchObject({ decision: 'deny' })
         symlinkSync(input, join(external, 'alias.md'))
         expect(await decide(spell(commands[4]!))).toMatchObject({ decision: 'deny' })
         const secretDecision = await decide(spell(commands[5]!))
@@ -290,10 +289,10 @@ describe('guard policy construction', () => {
         expect(verdict(await decide(`cat '${inputs}/photo.jpg'`))).toBe('deferred')
         await sync()
         for (const command of [`cat '${inputs}/photo.jpg'`, `ls '${inputs}'`, `rg -n synthetic '${inputs}/photo.jpg'`]) {
-            expect(await decide(command), command).toMatchObject({ decision: 'allow' })
+            expect(await decide(command), command).toMatchObject({ decision: 'defer' })
         }
         expect(await decide(`cat '${inputs}/.env'`)).toMatchObject({ decision: 'deny' })
-        expect(await decide(`ls '${inputs}/album'`)).toMatchObject({ decision: 'allow' })
+        expect(await decide(`ls '${inputs}/album'`)).toMatchObject({ decision: 'defer' })
         // Outside its work tree git diff compares two directories file by file, reading every file below them.
         mkdirSync(join(inputs, 'empty'))
         const seenA: string[] = []
@@ -303,8 +302,8 @@ describe('guard policy construction', () => {
             seenA.push(verdict(await decide(command)))
         }
         // ACK: a read or search outside the roots is left to the agent tool, which used to ask; a directory read as a file and a read
-        // through a link the guard cannot inspect are refused, and a write outside every root is refused as unavailable.
-        expect(seenA).toEqual(['deferred', 'deferred', 'deny', 'deferred', 'deferred', 'deny', 'deferred', 'unavailable'])
+        // through a link the guard cannot inspect are refused, and a write outside every root is refused under outside-write.
+        expect(seenA).toEqual(['deferred', 'deferred', 'deny', 'deferred', 'deferred', 'deny', 'deferred', 'deny'])
         // Native external reads hand every named read outside the roots to the agent tool's own permission.
         config.guards.read_paths = []
         config.guards.external_reads = 'native'
@@ -374,17 +373,17 @@ describe('guard policy construction', () => {
             payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
         for (const command of [`git -C '${upstream}' log -1`, `git -C '${upstream}' status --short`, `cat '${upstream}/README.md'`, `rg -n synthetic '${upstream}'`,
             `cp notes.md '${outside}/copy.md'`, `mv '${outside}/photo.png' photo.png`]) {
-            expect(await decide(command), command).toMatchObject({ decision: 'allow' })
+            expect(await decide(command), command).toMatchObject({ decision: 'defer' })
         }
         const seenC: string[] = []
         for (const command of [`echo x > '${upstream}/notes.md'`, `git -C '${upstream}' commit --allow-empty -m x`, `cp notes.md '${outside}/guards-link/bash-guard.sh'`,
             `echo x >> '${homedir()}/.zshrc'`, `cp notes.md '${homedir()}/.claude/settings.json'`]) {
             seenC.push((await decide(command)).decision)
         }
-        // A write into a related checkout, a guard file through a link, or an agent tool's settings is refused; a shell start-up file outside every root is refused as unavailable.
-        expect(seenC).toEqual(['deny', 'deny', 'deny', 'unavailable', 'deny'])
+        // A write into a related checkout, a guard file through a link, or an agent tool's settings is refused; a shell start-up file outside every root is refused under outside-write.
+        expect(seenC).toEqual(['deny', 'deny', 'deny', 'deny', 'deny'])
         // Outside a write path, and through the Data volume's spelling of the cockpit, a write stays refused.
-        expect((await decide(`cp notes.md '${unlisted}/copy.md'`)).decision).toBe('unavailable')
+        expect((await decide(`cp notes.md '${unlisted}/copy.md'`)).decision).toBe('deny')
         expect(await decide(`cp notes.md '/System/Volumes/Data${root}/node_modules/copy.md'`)).toMatchObject({ decision: 'deny' })
         expect(await decide(`cp notes.md '${outside}/.toolrc'`)).toMatchObject({ decision: 'deny' })
     }, 120_000)
@@ -415,7 +414,7 @@ describe('guard policy construction', () => {
             payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
         const linked = join(checkout, 'node_modules/@scope/pkg')
         for (const command of [`grep -n -B3 -A12 'would read' '${linked}/dist/guards/evaluator.js' | head -120`, `cat '${linked}/dist/guards/evaluator.js'`]) {
-            expect(await decide(command), command).toEqual({ decision: 'allow', reason: expect.stringContaining('outside') })
+            expect(await decide(command), command).toEqual({ decision: 'defer', rule: 'outside-reach', reason: expect.stringContaining('outside') })
         }
         // A secret where the link leads, a declared instance through a link into the roots, and a link that leads nowhere stay refused.
         for (const command of [`cat '${checkout}/notes.md'`, `cat '${checkout}/config-link/runtime.env'`, `cat '${checkout}/dangling'`]) {
@@ -465,7 +464,7 @@ describe('guard policy construction', () => {
         for (const command of [`mkdir -p '${join(parent, 'later')}'`, `ln -s '${upstream}' '${declared}'`, `touch '${join(parent, 'later/notes.md')}'`]) {
             expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('[guards] related_checkouts') })
         }
-        expect(await decide(`touch '${join(parent, 'other.md')}'`)).toMatchObject({ decision: 'allow' })
+        expect(await decide(`touch '${join(parent, 'other.md')}'`)).toMatchObject({ decision: 'defer' })
         // A link someone else put there grants nothing: the checkout is read only under the spelling declared.
         mkdirSync(join(parent, 'later'))
         symlinkSync(upstream, declared)
@@ -646,12 +645,12 @@ describe('guard policy construction', () => {
             `git -C ${leaky} show HEAD | head -n 5`]
         for (const command of leaks) expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('.env') })
         await configure('grant', [inventory.split(' ')])
-        expect(await decide(inventory)).toMatchObject({ decision: 'allow' })
+        expect(await decide(inventory)).toMatchObject({ decision: 'defer' })
         await configure('native')
         for (const command of [inventory, `git -C ${product} status --short`, `git -C ${product} log --oneline -5`, `git -C ${product} show HEAD`,
             `git -C ${product} diff main --stat`, `git -C ${product} branch -l`, `git -C ${product} ls-files -z`, `git -C ${product} cat-file -p HEAD`]) {
             const decision = await decide(command)
-            expect(decision, `${command}: ${decision.reason}`).toMatchObject({ decision: 'allow' })
+            expect(decision, `${command}: ${decision.reason}`).toMatchObject({ decision: 'defer' })
         }
         // ACK: none of these is allowed outright. Writes, network access, programs a repository's configuration or the command
         // line chooses, a pipe, a directory that is not a repository and a `--no-index` comparison there are the agent tool's
@@ -662,11 +661,11 @@ describe('guard policy construction', () => {
             expect(verdict(await decide(command)), command).toBe('deferred')
         }
         // A new worktree outside every write path, and a pager chosen on the command line, stay refused.
-        expect(await decide(`git -C ${product} worktree add ../copy`)).toMatchObject({ decision: 'unavailable' })
+        expect(await decide(`git -C ${product} worktree add ../copy`)).toMatchObject({ decision: 'deny' })
         expect(await decide(`git -C ${product} -c core.pager=cat log`)).toMatchObject({ decision: 'deny' })
         for (const command of leaks) expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('.env') })
         // Inventories that print no file content stay readable beside a tracked secret.
-        expect(await decide(`git -C ${leaky} log --oneline`)).toMatchObject({ decision: 'allow' })
+        expect(await decide(`git -C ${leaky} log --oneline`)).toMatchObject({ decision: 'defer' })
     }, 120_000)
 
     it('reads a named package document, and searches a package directory, through a confined package symlink', async () => {
@@ -719,26 +718,24 @@ describe('guard policy construction', () => {
         try {
             const read = await decide('cd .worktrees/x && pwd', 'claudecode', '')
             expect(read.decision).toBe('allow')
-            expect(GUARD_DEFERRED_REASONS).not.toContain(read.reason)
             // ACK: a name that exists nowhere below, under a CDPATH known to be empty, fails where it is: the guard no longer asks
             // about a `cd` the person's shell might redefine. A nested shell reads start-up files that can set its own CDPATH.
             const missing = await decide('cd .claude/missing && pwd', 'claudecode', '')
             expect(missing.decision).toBe('allow')
-            expect(GUARD_DEFERRED_REASONS).not.toContain(missing.reason)
-            expect((await decide("bash -c 'cd .worktrees/x && pwd'", 'claudecode', '')).reason).toBeOneOf([...GUARD_DEFERRED_REASONS])
+            expect((await decide("bash -c 'cd .worktrees/x && pwd'", 'claudecode', '')).decision).toBe('defer')
             // A file the call sources may set CDPATH in this shell, so the cd after it is judged as before CDPATH was known.
             for (const directory of ['.aws', '.config/gh', 'Library/LaunchAgents']) mkdirSync(join(root, directory), { recursive: true })
             for (const command of ['. ./x.sh && cd .aws && cat credentials', 'source ./x.sh; cd .config/gh; cat hosts.yml', '. ./x.sh && cd Library/LaunchAgents && ls']) {
                 const sourced = await decide(command, 'claudecode', '')
                 expect(sourced, command).toEqual(await decide(command, 'claudecode'))
-                expect(sourced.decision === 'allow' && !GUARD_DEFERRED_REASONS.includes(sourced.reason), command).toBe(false)
+                expect(sourced.decision, command).not.toBe('allow')
             }
             // So may any builtin that evaluates text in this shell, however it is spelled.
             for (const command of ["emulate sh -c '. ./x.sh'; cd .aws && cat credentials", "mapfile -C '. ./x.sh' -c 1 a < README.md; cd .aws && cat credentials",
                 'enable -f ./x.so cd; cd .aws && cat credentials']) {
                 const evaluated = await decide(command, 'claudecode', '')
                 expect(evaluated, command).toEqual(await decide(command, 'claudecode'))
-                expect(evaluated.decision === 'allow' && !GUARD_DEFERRED_REASONS.includes(evaluated.reason), command).toBe(false)
+                expect(evaluated.decision, command).not.toBe('allow')
             }
             // External programs and inert builtins leave it alone, so a dot name is judged as the directory below.
             mkdirSync(join(root, '.x'), { recursive: true })
@@ -746,11 +743,11 @@ describe('guard policy construction', () => {
                 ['cd .x && ls', 'cd ./.x && ls'], ['cd .x && rg foo', 'cd ./.x && rg foo'], ['cd .x && npm test', 'cd ./.x && npm test']]) {
                 const admitted = await decide(dotted!, 'claudecode', '')
                 expect(admitted, dotted).toEqual(await decide(explicit!, 'claudecode', ''))
-                expect(GUARD_DEFERRED_REASONS, dotted).not.toContain(admitted.reason)
+                expect(admitted.decision, dotted).not.toBe('defer')
             }
             // A CDPATH the guard cannot follow, or a harness whose shell may set one, leaves the call unread.
             for (const [harness, cdpath] of [['claudecode', '/somewhere'], ['codexcli', ''], ['opencode', '']] as const) {
-                expect((await decide('cd .worktrees/x && pwd', harness, cdpath)).reason, `${harness} ${cdpath}`).toBeOneOf([...GUARD_DEFERRED_REASONS])
+                expect((await decide('cd .worktrees/x && pwd', harness, cdpath)).decision, `${harness} ${cdpath}`).toBe('defer')
             }
             // Where a CDPATH entry could send a bare name, it is still judged from home.
             mkdirSync(join(root, 'Library/LaunchAgents'), { recursive: true })
@@ -887,7 +884,7 @@ describe('guard policy construction', () => {
                 expect(await decide(command), command).toMatchObject({ decision: 'allow' })
             }
             expect(await decide('cp notes/page.md.new .cockpit/guards/bash-guard.sh')).toMatchObject({ decision: 'deny' })
-            expect(await decide(`cp notes/page.md.new ${join(outside, 'page.md')}`)).toMatchObject({ decision: 'unavailable', reason: expect.stringContaining('escapes configured roots') })
+            expect(await decide(`cp notes/page.md.new ${join(outside, 'page.md')}`)).toMatchObject({ decision: 'deny', rule: 'outside-write', reason: expect.stringContaining('escapes configured roots') })
         } finally { rmSync(join(root, 'notes'), { recursive: true, force: true }) }
     }, 120_000)
 
@@ -1359,7 +1356,7 @@ describe('guard policy construction', () => {
         const notice = ` ${canonicalConfig} has an unapproved edit that widens what agents may do (guards.write_paths); calls are judged under the configuration last synced until a person runs \`cd ${root} && npx --no cockpit approve\` in a terminal outside the agent, and confirms it.`
         expect(await runGuardEvaluationApplication(request, adapters)).toMatchObject({ decision: { decision: 'allow' }, diagnostics: [] })
         const release = await runGuardEvaluationApplication({ ...request, searchPath: '/usr/bin:/bin', payload: shellPayload(`echo x > ${join(outside, 'notes.md')}`, root) }, adapters)
-        expect(release.decision.decision).toBe('unavailable')
+        expect(release.decision.decision).toBe('deny')
         expect(release.decision.reason.endsWith(notice)).toBe(true)
         const launcher = resolve(dirname(identity.module), '../bin/cockpit.mjs')
         // A spelling the guard cannot prove starts the installed cockpit is held as surely: `/./`, another case, or a path from inside the package's scope.
@@ -1496,6 +1493,7 @@ describe('guard policy construction', () => {
             protectedBranches: ['main', 'master'], hostedDatabaseHosts: ['db.example.test'], vendorHosts: ['api.vendor.example.test'],
             declaredAllows: [{ argv: ['make', 'verify'], reason: 'Repository verification is safe.', cwd: root }],
             declaredDenies: [{ match: 'contains', argv: ['--environment', 'shared'], reason: 'Shared environments are human-operated.', fix: 'Use a local environment.' }],
+            declaredApprovals: [], rules: {},
             ripgrepConfigActive: false, externalReads: 'grant', readPaths: [], homeDirectory: realpathSync(homedir()),
             secretPaths: [], relatedCheckouts: [], relatedReserved: [],
             // The system temporary directories are write paths with nothing declared, except one holding the home directory.

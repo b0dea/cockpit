@@ -21,9 +21,11 @@ import { CockpitConfig } from '../../schema.js'
 import { instructionFrontmatterDenial } from '../../guards/instruction-frontmatter.js'
 import { readBoundedFile } from '../../bounded-read.js'
 import { policyChange } from '../../guards/policy-change.js'
+import { guardRuleAction } from '../../guards/rules.js'
 import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from '../../guards/related-checkouts.js'
 import {
     evaluateGuard,
+    settleGuardDecision,
     approvedReadOnlyInvocation,
     cockpitLaunch,
     stashedBefore,
@@ -304,7 +306,7 @@ export async function runGuardEvaluationApplication(
         return { decision: { decision: 'unavailable', reason }, diagnostics: [{ severity: 'error', code: 'GUARD_AUTHORITY_UNAVAILABLE', message: reason, target: 'guard' }] }
     }
     const refused = (decision: GuardDecision): GuardEvaluationApplicationResult => {
-        if (decision.decision === 'allow') return { decision, diagnostics: [] }
+        if (decision.decision === 'allow' || decision.decision === 'defer') return { decision, diagnostics: [] }
         const reason = decision.reason + notice
         return { decision: { ...decision, reason }, diagnostics: [{ severity: 'error', code: 'GUARD_REFUSED', message: reason, target: 'guard' }] }
     }
@@ -939,13 +941,15 @@ export async function runGuardEvaluationApplication(
         }
         // Sync or upgrade would apply what the configuration last synced does not grant, and a person reviews it first.
         const applying = widening ? launched.find(entry => ['sync', 'upgrade'].includes(commandSpelling(entry.argv.slice(entry.prefix)).name ?? '')) : undefined
-        if (applying) return refused({ decision: 'deny', reason: `Refusing to run cockpit ${commandSpelling(applying.argv.slice(applying.prefix)).name} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
+        // The widening hold protects the guard itself, so a person's rules may hand it to the agent tool's approval, never allow it.
+        const holdWidening = (decision: GuardDecision) => refused(settleGuardDecision(decision, config.guards.rules, identity.configPath) ?? decision)
+        if (applying) return holdWidening({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${commandSpelling(applying.argv.slice(applying.prefix)).name} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         // A spelling that does not name cockpit, such as a path into the package through `/./` or another
         // case, still runs it: any cockpit-shaped command naming sync or upgrade is held too.
         const packages = [...policy.cockpitPackageDirectories ?? [], ...policy.executionDirectories]
         const unproven = widening ? parsed.invocations.find(invocation => cockpitShaped(invocation, packages)
             && [invocation.executable ?? '', ...invocation.argv].some(word => /(?:^|:)(?:sync|upgrade)$/.test(word))) : undefined
-        if (unproven) return refused({ decision: 'deny', reason: `Refusing to run cockpit ${[unproven.executable ?? '', ...unproven.argv].find(word => /(?:^|:)upgrade$/.test(word)) ? 'upgrade' : 'sync'} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
+        if (unproven) return holdWidening({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${[unproven.executable ?? '', ...unproven.argv].find(word => /(?:^|:)upgrade$/.test(word)) ? 'upgrade' : 'sync'} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         const authority = { grants: ordinaryGrants(config), profiles: agentProfiles(config) }
         // A cockpit command acts on the configuration it loads, so an agent's runs only on this guard's own,
         // resolved as the CLI resolves it, links included. Another has no guard of this one's to judge an
@@ -962,23 +966,26 @@ export async function runGuardEvaluationApplication(
             return loads === identity.configPath || ownConfigurations.includes(loads) ? undefined : target
         }
         // A session inside a session would run a command the evaluator never sees.
-        const cockpitInvocations: GuardInvocationProfile[] = launched.filter(entry => agentMayRun(entry.argv.slice(entry.prefix), authority)
-            && foreignConfiguration(entry) === undefined && !(entry.nested && innerCommand(entry.argv.slice(entry.prefix))))
+        const ownCockpit = launched.filter(entry => foreignConfiguration(entry) === undefined && !(entry.nested && innerCommand(entry.argv.slice(entry.prefix))))
+        const cockpitInvocations: GuardInvocationProfile[] = ownCockpit.filter(entry => agentMayRun(entry.argv.slice(entry.prefix), authority))
+            .map(({ executable, cwd, argv }) => ({ executable, cwd, argv }))
+        // What only a person runs here, which `[guards.rules] cockpit-person-commands` decides.
+        const personInvocations: GuardInvocationProfile[] = ownCockpit.filter(entry => !agentMayRun(entry.argv.slice(entry.prefix), authority))
             .map(({ executable, cwd, argv }) => ({ executable, cwd, argv }))
         if (cockpitInvocations.length + prepared.result.policy.projectCommands.length > GUARD_INPUT_LIMITS.invocations) return unavailable('Guard candidates exceed the invocation bound.')
-        const decision = evaluateGuard(parsed, { ...prepared.result.policy, cockpitInvocations,
+        const decision = evaluateGuard(parsed, { ...prepared.result.policy, cockpitInvocations, ...personInvocations.length ? { personInvocations } : {},
             mcpAllowedTools: config.mcp.allowed_tools,
             searchDirectories: guardSearchDirectories(searchPath, prepared.result.policy.allowedRoots),
             // A write path still never takes a program planted in a search path directory, nor the Node the guard runs.
             ...agentAreas,
-            ...policy.writePaths?.length || agentRoots.length ? { externalSearchDirectories: externalSearchDirectories(searchPath, policy.allowedRoots),
+            ...policy.writePaths?.length || agentRoots.length || guardRuleAction('outside-write', config.guards.rules) !== 'deny' ? { externalSearchDirectories: externalSearchDirectories(searchPath, policy.allowedRoots),
                 guardRuntime: [...new Set([identity.node, node.canonicalPath, dirname(dirname(node.canonicalPath))])].filter(path => path !== '/') } : {},
             // The guard script on disk is the one the person's sync recorded, so staging it stages what a person ran sync for.
             ...inspectGuardRecord(identity.root) === 'match' ? { recordedGuardScript: true } : {},
             ripgrepConfigActive: data.ripgrepConfigActive === true }, inspect)
         // A Write or Edit of a skill, command or agent file is judged by the frontmatter it leaves; a file
         // too large to read leaves no text an edit can be proven against.
-        const instruction = decision.decision === 'allow' ? instructionFrontmatterDenial(parsed, path => {
+        const instruction = decision.decision === 'allow' || decision.decision === 'defer' ? instructionFrontmatterDenial(parsed, path => {
             try { const read = readBoundedFile(path, 1_048_576); return read.kind === 'complete' ? read.bytes.toString('utf8') : undefined }
             catch (error) { if (hasErrorCode(error, 'ENOENT')) return undefined; throw new CallPathUnreadable(path, error) }
         }) : undefined
@@ -999,7 +1006,7 @@ export async function runGuardEvaluationApplication(
             if (currentPublication.get(path)!.sha256 !== hash) return unavailable('Guard publication changed during evaluation.')
         }
         if (unwrap(await moduleAfter).sha256 !== identity.moduleSha256) return unavailable('Guard handler changed during evaluation.')
-        const judged = instruction ?? decision
+        const judged = instruction ? settleGuardDecision(instruction, config.guards.rules, identity.configPath) ?? decision : decision
         return refused(judged)
     } catch (error) {
         if (error instanceof CallPathUnreadable) return unavailable(error.message)
@@ -1270,6 +1277,11 @@ export async function prepareGuardEvaluationPolicy(
                     argv: [...('prefix' in rule ? rule.prefix : rule.contains)], reason: rule.reason,
                     ...(rule.fix === undefined ? {} : { fix: rule.fix }),
                 })),
+                declaredApprovals: config.guards.approve.map(rule => ({
+                    match: 'prefix' in rule ? 'prefix' as const : 'contains' as const,
+                    argv: [...('prefix' in rule ? rule.prefix : rule.contains)], reason: rule.reason,
+                })),
+                rules: { ...config.guards.rules },
                 ripgrepConfigActive: false, externalReads: config.guards.external_reads,
                 homeDirectory: realpathSync(homedir()),
                 // A related checkout is granted only where it already exists under exactly the spelling declared: a
