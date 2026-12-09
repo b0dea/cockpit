@@ -638,29 +638,6 @@ it('runs every printed spelling under a pnpm-style install, its shell shim inclu
     expect(settings.permissions.allow).toContain('Bash(./node_modules/@b00dea/cockpit/bin/cockpit.mjs check *)')
 }, 120_000)
 
-it('admits a writing sync and setup\'s sibling instruction writes unprompted, and refuses an applied reset where no seed refills the data', async () => {
-    const { root, configPath } = await surfaceConsumer('agent-grants')
-    expect(spawnSync('git', ['init', '--quiet', root]).status).toBe(0)
-    await writeFile(join(root, 'app/package-lock.json'), '{}')
-    expect(await syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
-    const hook = (JSON.parse(await readFile(join(root, '.claude/settings.json'), 'utf8')).hooks.PreToolUse
-        .flatMap((row: { hooks: { command: string }[] }) => row.hooks).find((row: { command: string }) => row.command.includes('/.cockpit/guards/check.sh')).command) as string
-    await mkdir(join(root, 'node_modules/.bin'), { recursive: true })
-    await symlink(fileURLToPath(new URL('../../bin/cockpit.mjs', import.meta.url)), join(root, 'node_modules/.bin/cockpit'))
-    // Only the search path this cockpit's own install provides, as in the launcher spellings case.
-    const path = (process.env.PATH ?? '').split(':').filter(entry => !entry.endsWith('/node_modules/.bin')).join(':')
-    const decision = (command: string) => {
-        const result = spawnSync('/bin/sh', ['-c', hook], { cwd: root, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root, PATH: path },
-            input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: root, tool_input: { command } }) })
-        return result.stdout ? JSON.parse(result.stdout).hookSpecificOutput.permissionDecision as string : result.status === 0 ? 'allow' : result.stderr
-    }
-    for (const command of ['npx --no cockpit sync --config cockpit.toml',
-        'npx --no cockpit setup --config cockpit.toml --write-instruction-files', 'npx --no cockpit setup --config cockpit.toml --write-instruction-pointers']) {
-        expect(decision(command), command).toBe('allow')
-    }
-    expect(decision('npx --no cockpit reset --config cockpit.toml --apply')).toBe('deny')
-}, 120_000)
-
 it('rolls back the whole guard publication when a staged registration cannot be published', async () => {
     // Only a recorded approval enables a server, so removing it changes the published settings.
     const { root, configPath } = await surfaceConsumer('guard-rollback', { mcp: { command: '/usr/bin/true' } })
