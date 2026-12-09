@@ -67,13 +67,16 @@ export const invocationCorpus = [
         const capture = captures[row.name]
         const witness = typeof capture.candidate === 'string' ? git('push', 'origin', 'main') : capture.candidate.at(-1)
         if (!witness) throw new Error(`Missing executable corpus witness: ${row.name}`)
+        const hosts = ['redirect data', 'assignment host'].includes(row.name)
+        const clean = typeof capture.candidate !== 'string' && row.candidate.includes('git clean')
         return { ...row, capture, witness,
-            cause: typeof capture.candidate === 'string' ? unreadPush : row.candidate.includes('git clean') ? untrackedClean : ['redirect data', 'assignment host'].includes(row.name) ? hosted : protectedPush,
+            cause: typeof capture.candidate === 'string' ? unreadPush : clean ? untrackedClean : hosts ? hosted : protectedPush,
+            rule: clean ? 'git-clean' : hosts && typeof capture.candidate !== 'string' ? 'prod-hosts' : 'protected-push',
         }
     }),
     ...['config/*', 'config/active.*', 'config/active.?nstance', 'config/[a]ctive.instance', ':(glob)config/*'].map((path) => ({
         name: `unproven staging pathspec ${path}`, candidate: `git add '${path}'`, control: 'git add config/template', decision: 'unavailable' as const,
-        capture: { candidate: [git('add', path)], control: [git('add', 'config/template')] }, cause: pathspec, witness: git('add', path),
+        capture: { candidate: [git('add', path)], control: [git('add', 'config/template')] }, cause: pathspec, rule: undefined, witness: git('add', path),
     })),
 ]
 

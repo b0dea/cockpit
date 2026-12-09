@@ -11,6 +11,8 @@ import { runCli, type CliIo } from '../cli.js'
 import type { Approval } from '../operator-confirmation.js'
 import { PENDING_APPROVALS_PATH } from '../pending-approvals.js'
 import type { OperatorPolicy } from './operator-application.js'
+import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from '../guards/local-identity.js'
+import { sha256Hex } from '../sha256.js'
 
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
@@ -253,6 +255,62 @@ describe('cockpit upgrade for an agent and a person', () => {
         // Staged by explicit path: a file the upgrade did not write stays untracked.
         expect(f.git('status', '--porcelain')).toBe('?? notes.md\n')
         expect(f.pending()).toEqual([])
+    })
+
+    // A person who set [guards.rules] cockpit-install to allow, and synced it, lets an agent install a release without approve.
+    it('installs and syncs an agent\'s upgrade without approve where the last sync set cockpit-install to allow', async () => {
+        const f = repository({ branch: 'topic' })
+        const rules = '[guards.rules]\ncockpit-install = "allow"\n'
+        writeFileSync(f.config, rules)
+        const upgrade = () => f.cli(['upgrade', '9.9.9', '--config', f.config, '--json'], { ...f.env, CLAUDECODE: '1' })
+        // An edit on disk that no sync recorded, as one made earlier in the same call, does not count.
+        expect((await upgrade()).status).toBe(2)
+        expect(f.calls()).toEqual([])
+        mkdirSync(join(f.project, GUARD_LOCAL_PATHS.directory), { recursive: true })
+        const identity = Object.fromEntries(['root', 'rootInode', 'configPath', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'module', 'moduleSha256']
+            .map(key => [key, 'synthetic']))
+        // What sync recorded is a whole configuration that loads.
+        const synced = `[cockpit]\nname = "synthetic"\n\n[[sibling]]\nslug = "app"\ndir = "app"\nmount = "none"\nacquire = "none"\nvar = "APP_DIR"\npurpose = "the app"\n\n[ports]\nbases = {}\n\n${rules}`
+        writeFileSync(join(f.project, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, configSha256: sha256Hex(synced) } as never))
+        writeFileSync(join(f.project, GUARD_LOCAL_PATHS.generatedConfig), synced)
+        // The package manager reads its own configuration as code: a .pnpmfile.cjs or a package.json field other than the
+        // pin that the remote default branch does not hold would run in an install no person saw, so the install waits for one.
+        const held = async (path: string) => {
+            const outcome = await upgrade()
+            expect(outcome.status, path).toBe(2)
+            expect(outcome.json().diagnostics, path).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED', message: expect.stringContaining(`${path} differs from origin/main`) })])
+            expect(f.calls(), path).toEqual([])
+        }
+        for (const [path, text] of [['.pnpmfile.cjs', 'module.exports = {}\n'], ['package.json', `{ "scripts": { "preinstall": "true" }, "devDependencies": { "@b00dea/cockpit": "${installedPackageMetadata.version}" } }\n`]]) {
+            const committed = existsSync(join(f.project, path)) ? readFileSync(join(f.project, path), 'utf8') : undefined
+            writeFileSync(join(f.project, path), text)
+            await held(path)
+            if (committed === undefined) rmSync(join(f.project, path)); else writeFileSync(join(f.project, path), committed)
+        }
+        // Committing it on the agent's own branch makes HEAD match, not the branch a person reviews.
+        writeFileSync(join(f.project, '.pnpmfile.cjs'), 'module.exports = {}\n')
+        f.git('add', '--', '.pnpmfile.cjs')
+        f.git('commit', '--quiet', '-m', 'Add a pnpmfile')
+        await held('.pnpmfile.cjs')
+        f.git('rm', '--quiet', '--', '.pnpmfile.cjs')
+        f.git('commit', '--quiet', '-m', 'Remove the pnpmfile')
+        // Git status does not show an ignored file, which the package manager still reads.
+        writeFileSync(join(f.project, '.git', 'info', 'exclude'), '.npmrc\n')
+        writeFileSync(join(f.project, '.npmrc'), 'script-shell=./build/sh\n')
+        await held('.npmrc')
+        rmSync(join(f.project, '.npmrc'))
+        // With no remote default branch to compare against, nothing tells a reviewed file from an agent's.
+        f.git('remote', 'rename', 'origin', 'upstream')
+        const unresolved = await upgrade()
+        expect(unresolved.json().diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED', message: expect.stringContaining('origin/main or origin/master resolves') })])
+        expect(f.calls()).toEqual([])
+        f.git('remote', 'rename', 'upstream', 'origin')
+        // The install and the sync after it run without the package manager's or Node's configuration from the agent's environment.
+        const npm = join(f.env.PATH.split(':')[0]!, 'npm')
+        writeFileSync(npm, readFileSync(npm, 'utf8').replace('#!/bin/sh\n', '#!/bin/sh\nif [ -n "$npm_config_userconfig$NPM_CONFIG_SCRIPT_SHELL$NODE_OPTIONS" ]; then echo steered >&2; exit 9; fi\n'))
+        const steered = { ...f.env, CLAUDECODE: '1', npm_config_userconfig: join(f.project, 'cfg'), NPM_CONFIG_SCRIPT_SHELL: '/bin/sh', NODE_OPTIONS: '--require=/nonexistent/steer.js' }
+        expect((await f.cli(['upgrade', '9.9.9', '--config', f.config, '--json'], steered)).status).toBe(0)
+        expect(f.calls()).toEqual(['npm install --save-dev --save-exact @b00dea/cockpit@9.9.9 exempt=', `cockpit sync --config ${f.config} exempt=`])
     })
 
     it('ends with the checklist in order: a branch when the tree was dirty or the branch is the default, the exact files, then check and doctor', async () => {

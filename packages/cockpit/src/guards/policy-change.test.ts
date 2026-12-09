@@ -27,6 +27,8 @@ const declared: Declared = {
         hosted_db_hosts: ['db.example.test'], vendor_endpoint_hosts: ['api.vendor.example.test'],
         allow: [{ argv: ['make', 'verify'], reason: 'Verification is safe.' }],
         deny: [{ prefix: ['make', 'deploy'], reason: 'Deploys are a person\'s.' }],
+        approve: [{ prefix: ['terraform', 'apply'], reason: 'A person reads the plan.' }],
+        rules: { 'outside-reach': 'deny' },
         secret_paths: ['var/sessions'], related_checkouts: ['../upstream'], external_reads: 'grant',
     },
     mcp: { approved: { docs: 'a'.repeat(64) } },
@@ -57,6 +59,9 @@ describe('policyChange', () => {
         ['a removed vendor host', config => { config.guards.vendor_endpoint_hosts = [] }, ['guards.vendor_endpoint_hosts']],
         ['a removed protected branch', config => { config.guards.protected_branches = ['main'] }, ['guards.protected_branches']],
         ['a removed deny rule', config => { config.guards.deny = [] }, ['guards.deny']],
+        ['a removed approval', config => { config.guards.approve = [] }, ['guards.approve']],
+        // Unsetting a rule returns it to its default, which widens where the setting was stricter.
+        ['guard rules moved toward allow', config => { config.guards.rules = { 'force-push': 'approve' } }, ['guards.rules.force-push', 'guards.rules.outside-reach']],
         ['a new read path', config => { config.guards.read_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }, ['guards.read_paths']],
         ['external reads handed to the agent tools', config => { config.guards.external_reads = 'native' }, ['guards.external_reads']],
         ['a removed secret path', config => { config.guards.secret_paths = [] }, ['guards.secret_paths']],
@@ -121,6 +126,8 @@ describe('policyChange', () => {
             config.guards.hosted_db_hosts.push('*.warehouse.example.test')
             config.guards.vendor_endpoint_hosts.push('second.vendor.example.test')
             config.guards.protected_branches = ['main', 'master', 'release']
+            config.guards.approve.push({ contains: ['--admin'], reason: 'A person merges past protection.' })
+            config.guards.rules = { 'outside-reach': 'deny', 'unread-shell': 'deny', 'gh-merge-admin': 'approve' }
         }],
         ['a removed MCP approval', config => { config.mcp.approved = {} }],
         ['a reworded purpose', config => { config.sibling[0].purpose = 'the storefront' }],

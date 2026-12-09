@@ -26,6 +26,7 @@ import { McpAllowedTools, type CockpitConfig } from '../schema.js'
 import { sha256Hex } from '../sha256.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS } from '../surfaces/harness-registry.js'
 import { GUARD_LOCAL_PATHS, parseGuardLocalIdentity } from './local-identity.js'
+import { GUARD_RULE_NAMES, GUARD_RULE_RANK, guardRuleAction, type GuardRuleOverrides } from './rules.js'
 import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from './related-checkouts.js'
 
 type PolicyChange = Readonly<{ kind: 'non-widening' }> | Readonly<{ kind: 'widening'; fields: readonly string[] }>
@@ -104,6 +105,11 @@ const siblings: Rule = (before: CockpitConfig['sibling'], after: CockpitConfig['
     ...after.filter(row => !before.some(candidate => candidate.slug === row.slug)).map(row => `${at}.${row.slug}`),
 ]
 
+// A built-in rule moved toward allow (deny to approve, approve to allow) lets agents do more; removing a setting
+// returns the rule to its default, which widens where the setting was stricter.
+const guardRules: Rule = (before: GuardRuleOverrides = {}, after: GuardRuleOverrides = {}, at: string) => GUARD_RULE_NAMES
+    .filter(name => GUARD_RULE_RANK[guardRuleAction(name, after)] > GUARD_RULE_RANK[guardRuleAction(name, before)]).map(name => `${at}.${name}`)
+
 // A policy row admits its build and test commands in every sibling of its toolchain.
 const installPolicies: Rule = (before: CockpitConfig['environment']['install_policies'],
     after: CockpitConfig['environment']['install_policies'], at: string) => after.flatMap(row => {
@@ -117,6 +123,9 @@ const CHANGE_RULES: Rules = {
     'cockpit.guide_cap': safe,
     'guards.allow': onlyRemoves,
     'guards.deny': onlyAdds,
+    // An approval only asks a person about what would otherwise run; a denial still refuses it.
+    'guards.approve': onlyAdds,
+    'guards.rules': guardRules,
     'guards.read_paths': onlyRemoves,
     // Handing named external reads to the agent tool's own permissions widens; returning to grants narrows.
     'guards.external_reads': (before: string | undefined, after: string | undefined, at: string) => after === 'native' && before !== 'native' ? [at] : [],
@@ -213,6 +222,23 @@ export function guardConfigHeldReason(change: Exclude<GuardConfigChange, Readonl
  */
 export async function observeGuardConfigChange(root: string,
     current: Readonly<{ sha256: string; config: CockpitConfig }>): Promise<GuardConfigChange | undefined> {
+    const recorded = await readGuardRecord(root)
+    if (!recorded) return undefined
+    // The guard resolves related checkouts from the real cockpit root and the home directory.
+    const context = { root: await realpath(root), home: homedir() }
+    return guardConfigChange(recorded.configSha256, recorded.config, current, context)
+}
+
+/**
+ * The configuration the guards on this machine were generated from, as sync recorded it and a person approved
+ * any widening in it, or undefined where no guard was generated here or the record does not load.
+ */
+export async function readSyncedGuardConfig(root: string): Promise<CockpitConfig | undefined> {
+    const recorded = await readGuardRecord(root)
+    return recorded?.config && sha256Hex(recorded.config) === recorded.configSha256 ? parseCockpitConfigBytes(recorded.config) : undefined
+}
+
+async function readGuardRecord(root: string): Promise<Readonly<{ configSha256: string; config: Uint8Array | undefined }> | undefined> {
     const local = async (path: string) => {
         try {
             const read = await readBoundedInput(join(root, path))
@@ -224,10 +250,7 @@ export async function observeGuardConfigChange(root: string,
     }
     const identityBytes = await local(GUARD_LOCAL_PATHS.identity)
     const identity = identityBytes && parseGuardLocalIdentity(identityBytes.toString('utf8'))
-    if (!identity) return undefined
-    // The guard resolves related checkouts from the real cockpit root and the home directory.
-    const context = { root: await realpath(root), home: homedir() }
-    return guardConfigChange(identity.configSha256, await local(GUARD_LOCAL_PATHS.generatedConfig), current, context)
+    return identity ? { configSha256: identity.configSha256, config: await local(GUARD_LOCAL_PATHS.generatedConfig) } : undefined
 }
 
 /**

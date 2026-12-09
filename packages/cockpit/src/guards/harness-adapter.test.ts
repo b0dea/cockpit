@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { adaptGuardDecision, normalizeOpenCodeInput } from './harness-adapter.js'
 import { parseGuardInput } from './invocation-parser.js'
-import { evaluateGuard, GUARD_DEFERRED_REASONS, GUARD_ROOT_PROTECTIONS } from './evaluator.js'
+import { evaluateGuard, GUARD_ROOT_PROTECTIONS } from './evaluator.js'
 
 const cwd = '/workspace/product'
 const protectedIdentities = GUARD_ROOT_PROTECTIONS.map(({ path }) => `${cwd}/${path}`).map(path => ({ path, identity: null, ancestors: [] }))
@@ -69,7 +69,7 @@ describe('closed native guard representation', () => {
             executionDirectories: [], searchDirectories: [], secretFileIdentities: [], protectedFilesLinked: false,
             cockpitInvocations: [{ executable: 'git', cwd, argv: ['push', 'origin', source] }], projectCommands: [],
         }, ({ path }) => ({ status: 'resolved', path, symlink: false, identity: null, ancestors: [] }))
-        expect(decision).toEqual({ decision: 'deny', reason: 'Refusing a push whose remote branch the guard could not tell, which may be protected. Name it: `git push origin <branch>:<branch>`.' })
+        expect(decision).toEqual({ decision: 'deny', rule: 'protected-push', reason: 'Refusing a push whose remote branch the guard could not tell, which may be protected. Name it: `git push origin <branch>:<branch>`.' })
         for (const target of ['claudecode', 'codexcli', 'opencode'] as const) {
             const native = adaptGuardDecision(target, decision)
             expect(native.decision).toBe('deny')
@@ -90,8 +90,8 @@ describe('closed native guard representation', () => {
                 hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'Exact match.' } })}\n` : '')
             // Nor is a call asking to leave Claude Code's sandbox, whose retry an allow answer could approve unprompted.
             expect(adaptGuardDecision(target, { decision: 'allow', reason: 'Exact match.' }, { leavesSandbox: true }).stdout).toBe('')
-            // An allow the guard leaves to the agent tool's own permissions is not answered on any harness.
-            for (const reason of GUARD_DEFERRED_REASONS) expect(adaptGuardDecision(target, { decision: 'allow', reason })).toMatchObject({ decision: 'allow', exitCode: 0, stdout: '', stderr: '' })
+            // A call the guard leaves to the agent tool's own permissions is not answered on any harness.
+            expect(adaptGuardDecision(target, { decision: 'defer', reason: 'Left to the tool.', rule: 'unread-shell' })).toMatchObject({ decision: 'defer', exitCode: 0, stdout: '', stderr: '' })
             const unavailable = adaptGuardDecision(target, { decision: 'unavailable', reason: 'Parser absent.' })
             expect(unavailable.decision).toBe('unavailable')
             expect(refusal(target, unavailable)).toBe('Parser absent.')
