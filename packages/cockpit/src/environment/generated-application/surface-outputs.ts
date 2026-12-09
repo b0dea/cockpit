@@ -30,7 +30,7 @@ export function expectedSurfaceOutputs(
         const permissionSource = sources.find(source => source.path === 'permissions.jsonc')
         if (!permissionSource) return false
         const source = ownRecord(JSON.parse(permissionSource.bytes))
-        const sections = [ownRecord(source?.permission), ownRecord(ownRecord(source?.[target])?.permission)]
+        const sections = [ownRecord(source?.permission), ownRecord(ownRecord(source?.[harnessFact(target).rulesyncTarget])?.permission)]
         return sections.some(permission => permission !== undefined && Object.values(permission).some(value => {
             const rules = ownRecord(value)
             return rules !== undefined && Object.keys(rules).length > 0
@@ -337,7 +337,7 @@ export function nativeSources(
                 write: Object.fromEntries(paths('cursor').map(path => [`${path}/**`, 'allow'])),
             },
         },
-        grokcli: {
+        grokbuild: {
             permission: {
                 read: Object.fromEntries(paths('grokcli').map(path => [`${path}/**`, 'allow'])),
                 edit: Object.fromEntries(paths('grokcli').map(path => [`${path}/**`, 'allow'])),

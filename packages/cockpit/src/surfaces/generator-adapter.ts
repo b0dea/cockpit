@@ -155,7 +155,7 @@ interface EstatePassResult {
 
 // The bundled Rulesync release, recorded as every generated surface's provenance. Written by
 // npm run bundle:rulesync from devDependencies.rulesync in package.json; --check refuses a drift.
-export const RULESYNC_VERSION = '43.8.3'
+export const RULESYNC_VERSION = '43.20.1'
 const OPERATION_TIMEOUT_MS = 30_000
 const CLEANUP_TIMEOUT_MS = 2_000
 const MAX_NODE_BYTES = 536_870_912
@@ -173,7 +173,7 @@ const EMPTY_WARNINGS = Object.freeze([]) as readonly SurfaceGenerationWarning[]
 // This digest binds the checked-in, self-contained generator asset. The build-time package
 // tree is deliberately absent from the runtime authority boundary. npm run bundle:rulesync
 // writes it with the bundle.
-const PINNED_GENERATOR_BUNDLE_SHA256 = '44f280d50488ca14048b1ce7eff31ea626ad9efd92ffa6324c2d4e4a01fe861a'
+const PINNED_GENERATOR_BUNDLE_SHA256 = '91fb2129ec5b9634a5310f3a59e5670ead1179718e3c97246442f35dced1146e'
 // The worker programs enforce these bounds; they receive them in each request so the limits keep
 // one owner here.
 const WORKER_OUTPUT_LIMITS = Object.freeze({
@@ -372,7 +372,7 @@ function permissionRulesForTarget(sources: SurfaceBatch['sources'], target: 'cod
     if (!source) return false
     try {
         const record = ownRecord(JSON.parse(source.bytes))
-        const sections = [ownRecord(record?.permission), ownRecord(ownRecord(record?.[target])?.permission)]
+        const sections = [ownRecord(record?.permission), ownRecord(ownRecord(record?.[harnessFact(target).rulesyncTarget])?.permission)]
         return sections.some(permission => permission !== undefined && Object.values(permission).some(value => {
             const rules = ownRecord(value)
             return rules !== undefined && Object.keys(rules).length > 0
