@@ -13,6 +13,7 @@
 // The rules read the configuration rather than compare the guard policy each side would build: most
 // of what they judge (Compose files and profiles, resettable volumes, the tools guarded, a sibling's
 // operator gate) never reaches that policy, and building it observes the checkouts on disk.
+import { realpathSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
@@ -21,12 +22,12 @@ import { isDeepStrictEqual } from 'node:util'
 import { parseCockpitConfigBytes, readBoundedInput } from '../config/load.js'
 import type { ENVIRONMENT_CODES, EnvironmentDiagnostic } from '../environment/contract.js'
 import { hasErrorCode } from '../environment/contract.js'
-import { cockpitCommand } from '../fix-catalogue.js'
+import { cockpitCommand, formatShellCommand, oneCommandLine } from '../fix-catalogue.js'
 import { McpAllowedTools, type CockpitConfig } from '../schema.js'
 import { sha256Hex } from '../sha256.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS } from '../surfaces/harness-registry.js'
 import { guardIdentityRecorded } from './guard-record.js'
-import { checkoutOf } from './linked-worktree.js'
+import { boundApproveArgv, checkoutOf } from './linked-worktree.js'
 import { GUARD_LOCAL_PATHS, parseGuardLocalIdentity, type GuardHandlerIdentity } from './local-identity.js'
 import { GUARD_RULE_NAMES, GUARD_RULE_RANK, guardRuleAction, type GuardRuleOverrides } from './rules.js'
 import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from './related-checkouts.js'
@@ -285,6 +286,17 @@ async function readGuardRecord(configPath: string): Promise<GuardRecord | undefi
 }
 
 /**
+ * The approve line for the cockpit configured at `configPath`: in a linked worktree, the cockpit its guard is bound to,
+ * when npx would run one installed there that an agent may have written.
+ */
+function approveLine(configPath: string): string {
+    let root = dirname(resolve(configPath))
+    try { root = realpathSync(root) } catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR')) throw error }
+    const bound = boundApproveArgv(root)
+    return `\`${bound ? oneCommandLine([formatShellCommand(bound)], root) : 'cd <the cockpit root> && npx --no cockpit approve'}\``
+}
+
+/**
  * Sync's refusal of an edit that widens the guard, or of one it cannot compare because the record of the
  * configuration last synced is missing or no longer loads, until a person confirms it.
  */
@@ -293,7 +305,7 @@ export function guardWideningUnconfirmedDiagnostic(fields: readonly string[] | '
     return { severity: 'error' as const, target: 'guard',
         code: 'GUARD_CONFIG_WIDENED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED,
         message: `cockpit.toml changed since the guards were generated and ${reason}; nothing was written, as sync applies it only once a person confirms it`,
-        fix: 'this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, or the change is reverted' }
+        fix: `this needs a person: they run ${approveLine(configPath)} in a terminal outside the agent, or the change is reverted` }
 }
 
 /** What `check` reports about an edit the guards were not regenerated for, or nothing. */
@@ -304,13 +316,13 @@ export async function inspectGuardConfigChange(configPath: string,
     if (change.kind === 'non-widening') return [{ severity: 'warning' as const, target: 'guard',
         code: 'GUARD_CONFIG_UNSYNCED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_UNSYNCED,
         message: 'cockpit.toml changed since the guards were generated without widening what agents may do; the guard judges agent calls under it, while the generated files still follow the configuration last synced until it is synced',
-        fix: `run ${cockpitCommand('sync', { config: configPath })}; an agent may run it while the guard can build its policy from the edit. Where it cannot, calls are judged under the configuration last synced and an agent's sync is refused: correct or revert the edit, or a person runs \`cd <the cockpit root> && npx --no cockpit approve\` in a terminal outside the agent` }]
+        fix: `run ${cockpitCommand('sync', { config: configPath })}; an agent may run it while the guard can build its policy from the edit. Where it cannot, calls are judged under the configuration last synced and an agent's sync is refused: correct or revert the edit, or a person runs ${approveLine(configPath)} in a terminal outside the agent` }]
     return [{ severity: 'error' as const, target: 'guard',
         code: 'GUARD_CONFIG_WIDENED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED,
         message: `cockpit.toml changed since the guards were generated and ${guardConfigHeldReason(change)}; ${change.kind === 'widening'
             ? 'the guard judges agent calls under the configuration last synced, and refuses an agent\'s sync or upgrade, until a person syncs'
             : `the guard holds ${GUARD_HELD_CALLS} until a person syncs, while ${GUARD_UNHELD_CALLS} continue`}`,
         fix: change.kind === 'widening'
-            ? 'this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, or the change is reverted'
+            ? `this needs a person: they run ${approveLine(configPath)} in a terminal outside the agent, or the change is reverted`
             : `a person reads the change and runs ${cockpitCommand('sync', { config: configPath })} in a terminal outside the agent, or the change is reverted` }]
 }

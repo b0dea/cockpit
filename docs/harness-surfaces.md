@@ -500,8 +500,9 @@ ride along. The guard
 refuses an agent's `upgrade` (`GUARD_CONFIG_WIDENED`) while an unsynced widening waits. `--dry-run`
 is never gated. Until
 `sync` finishes, the guard holds every guarded agent tool call, because it trusts only the cockpit
-and `cockpit.toml` it was generated for. A Node upgrade or a second Node install does not hold
-calls: the hook runs Node by the path sync found on the search path. A built-in that one of your overlays replaces and the
+and `cockpit.toml` it was generated for. A second Node install does not hold calls, since the hook
+runs Node by the path sync found on the search path, but a change to that Node file does, a Node
+upgrade included, until a person runs sync. A built-in that one of your overlays replaces and the
 release changed is reported as `OVERRIDDEN_CORE_CHANGED`. Then follow the `next:` lines.
 
 Dependabot and Renovate can bump the pin on their own; the `cockpit-check` action then reports drift

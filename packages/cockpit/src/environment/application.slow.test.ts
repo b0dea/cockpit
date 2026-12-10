@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, renameSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs'
+import { chmodSync, constants, copyFileSync, existsSync, renameSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { basename } from 'node:path'
@@ -100,7 +100,7 @@ describe('guard policy construction', () => {
         const identity = {
             root, rootInode: '0', configPath, configSha256: digest,
             configInode: '0', node: process.execPath, nodeSha256: digest,
-            nodeFingerprint: 'synthetic', module: join(base, 'other-cli.js'), moduleSha256: digest,
+            nodeFingerprint: 'synthetic', nodeStat: '1 1 1 1 1', module: join(base, 'other-cli.js'), moduleSha256: digest,
         }
         const result = await runGuardEvaluationApplication({ identity, guardRoot: root, payload: {}, harness: 'claudecode', cwd: root }, {
             loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
@@ -125,7 +125,7 @@ describe('guard policy construction', () => {
         const identity = {
             root, rootInode: String(rootStatus.ino), configPath, configSha256: digest,
             configInode: '0', node: process.execPath, nodeSha256: digest,
-            nodeFingerprint: 'synthetic', module: realpathSync(fileURLToPath(new URL('../../dist/cli.js', import.meta.url))), moduleSha256: digest,
+            nodeFingerprint: 'synthetic', nodeStat: '1 1 1 1 1', module: realpathSync(fileURLToPath(new URL('../../dist/cli.js', import.meta.url))), moduleSha256: digest,
         }
         const result = await runGuardEvaluationApplication({ identity, guardRoot: root, payload: {}, harness: 'claudecode', cwd: root }, {
             loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
@@ -657,13 +657,26 @@ describe('guard policy construction', () => {
 
     // The hook runs the Node sync bound before any check of its own, so a Node an agent may replace would become the guard:
     // a hard link to the real one in the cockpit, swapped for a script that prints allow, once let every call through.
-    it('binds the guard to no Node where an agent may write, and keeps every write from one bound there', async () => {
+    // A copy stands in for that link: a second name for the Node running the tests would change it under every guard
+    // bound to it on this machine, which the guard script refuses.
+    it('binds the guard to no Node where an agent may write or that has another name, and keeps every write from one bound there', async () => {
         const { root, configPath } = await observedPolicy()
         mkdirSync(join(root, 'node_modules/@b00dea'), { recursive: true })
         symlinkSync(fileURLToPath(new URL('../../', import.meta.url)), join(root, 'node_modules/@b00dea/cockpit'))
         const realNode = realpathSync(process.execPath)
         const planted = join(root, 'app/node')
-        try { linkSync(realNode, planted) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error; writeFileSync(planted, readFileSync(realNode), { mode: 0o755 }) }
+        copyFileSync(realNode, planted, constants.COPYFILE_FICLONE)
+        // A Node outside every place an agent writes, with a second name inside the cockpit to write it through.
+        const outside = join(fileURLToPath(new URL('../../../../node_modules/.cache/', import.meta.url)), basename(root))
+        mkdirSync(outside, { recursive: true })
+        scratch.push(outside)
+        copyFileSync(realNode, join(outside, 'node'), constants.COPYFILE_FICLONE)
+        linkSync(join(outside, 'node'), join(root, 'app/n'))
+        const linked = spawnSync(join(outside, 'node'), [join(root, 'node_modules/@b00dea/cockpit/bin/cockpit.mjs'), 'sync', '--config', join(root, basename(configPath)), '--json'],
+            { cwd: root, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME! } })
+        expect(linked.status).not.toBe(0)
+        expect(`${linked.stdout}${linked.stderr}`).toContain('has 2 hard links')
+        expect(existsSync(join(root, GUARD_LOCAL_PATHS.identity))).toBe(false)
         mkdirSync(join(root, 'app/bin'))
         symlinkSync(realNode, join(root, 'app/bin/node'))
         const launcher = join(root, 'node_modules/@b00dea/cockpit/bin/cockpit.mjs')

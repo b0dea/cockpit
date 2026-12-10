@@ -360,7 +360,7 @@ describe('work-order lifecycle', () => {
         const checksToml = offToml.replace('grading = "off"', 'grading = "checks"')
         mkdirSync(join(root, GUARD_LOCAL_PATHS.directory), { recursive: true })
         const identity = Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256',
-            'nodeFingerprint', 'module', 'moduleSha256'].map(key => [key, 'synthetic']))
+            'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'].map(key => [key, 'synthetic']))
         const identityText = encodeGuardLocalIdentity({ ...identity, root, configPath: join(root, 'cockpit.toml'), configSha256: sha256Hex(checksToml) } as never)
         writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), identityText)
         // Sync records the identity it writes below the home directory.

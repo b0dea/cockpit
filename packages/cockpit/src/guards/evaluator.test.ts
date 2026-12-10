@@ -1534,7 +1534,7 @@ describe('allow by default', () => {
         'gh pr checks 12 --watch', 'gh pr create --title Fix --body Done', "sed -i '' 's/old/new/' src/a.ts", 'git worktree add build/worktrees/topic -b topic',
         'git worktree remove build/worktrees/topic', 
         // Programs the guard does not know, and inline code, run as a project script does.
-        'xcrun simctl list', 'arch -x86_64 make', 'ssh host true', 'kubectl get pods', 'osascript notes.scpt', 'launchctl list', 'crontab -l', 'perl script.pl',
+        'xcrun simctl list', 'xcrun --show-sdk-path', 'arch', 'arch -x86_64 make', 'ssh host true', 'ssh -T git@github.com', 'kubectl get pods', 'osascript notes.scpt', 'launchctl list', 'crontab -l', 'perl script.pl',
         'python3 -c "print(1)"', "node -e 'console.log(1)'", "ruby -e 'puts 1'", 'deno eval "1"', 'find src -exec touch {} ;', "awk '{system($0)}' notes.md",
         "sed -e '1e date' notes.md", 'npx some-unknown-tool src', "python3 - <<'EOF'\nprint(1)\nEOF", 'docker run alpine true', 'docker exec web sh',
         `git commit -m "$(cat <<'EOF'\nFix the parser\n\nCo-Authored-By: Agent <agent@example.test>\nEOF\n)"`,
@@ -2730,8 +2730,22 @@ git status -s | rg -v "^\?\?"`
         ['protected reset', 'git pull', 'refs/heads/main', { facts: { pullRebase: true } }],
         ...['unset CLAUDECODE', 'env -u CODEX_THREAD_ID npm test', 'OPENCODE= npm test', 'export CLAUDECODE=', 'env -i npm test',
             "printf -v CLAUDECODE ''", 'printf -vCLAUDECODE x', 'read CLAUDECODE < /dev/null', 'read -r OPENCODE < /dev/null', 'typeset +x CLAUDECODE',
-            'declare +x CODEX_THREAD_ID', 'export -n CLAUDECODE', 'local CLAUDECODE', 'unset -v CLAUDECODE']
+            'declare +x CODEX_THREAD_ID', 'export -n CLAUDECODE', 'local CLAUDECODE', 'unset -v CLAUDECODE',
+            "for CLAUDECODE in ''; do npm test; done", 'select CLAUDECODE in a; do npm test; done', "print -v CLAUDECODE ''", 'zstyle -s a b CLAUDECODE',
+            'sysread CLAUDECODE', 'vared CLAUDECODE', 'env -uCLAUDECODE npm test', 'env --u=CLAUDECODE npm test', 'env --unset=CLAUDECODE npm test',
+            ': ${CLAUDECODE::=}', 'echo ${CLAUDECODE:=}', 'env - npm test', 'exec -c npm test', 'arch -d CLAUDECODE npm test', 'arch -c npm test',
+            'arch -e CLAUDECODE= npm test']
             .map(command => ['agent session marker', command] as const),
+        // Each runs the rest of its command line, which the guard judges as the command it is or as shell it does not read.
+        // A wrapper's command is parsed, so privilege escalation is refused as unavailable; the rest are shell the guard does not read.
+        ...['arch -arm64 sudo true', 'arch -arch x86_64 -e X=1 sudo true', 'xcrun sudo true', 'xcrun -sdk macosx sudo true']
+            .map(command => ['command run by a launcher', command, undefined, { decision: 'unavailable' }] as const),
+        ...['launchctl asuser 501 sudo true', 'launchctl bsexec 1 sudo true', 'launchctl submit -l x -- sudo true', "sandbox-exec -p '(version 1)' sudo true",
+            'ssh localhost sudo true', 'ssh -p 22 -l me localhost sudo true', "ssh -o 'ProxyCommand=sudo true' localhost", 'unshare -r sudo true',
+            'strace -f sudo true', 'faketime 2020-01-01 sudo true', 'xvfb-run -a sudo true']
+            .map(command => ['command run by a launcher', command] as const),
+        ...['deno run node_modules/@b00dea/cockpit/bin/cockpit.mjs approve', 'deno run -A node_modules/@b00dea/cockpit/bin/cockpit.mjs check']
+            .map(command => ['cockpit through deno', command] as const),
         ['hook removal', 'pre-commit uninstall'], ['hook removal', 'husky uninstall'], ['hook removal', 'npx husky uninstall'], ['hook removal', 'lefthook uninstall'],
         ['allowed inline code over a blocked item', "python3 -c 'import sys; print(sys.stdin.read())' < .env", undefined,
             { declaredAllows: [{ argv: ['python3', '-c'], cwd: root, reason: 'Run inline Python.' }] }],
@@ -3343,7 +3357,7 @@ describe('cockpit structure protection', () => {
 describe('installed code, search path and secret links', () => {
     const installed = `${root}/node_modules/@b00dea/cockpit`
     const execution = 'Refusing to change the installed cockpit, a node_modules/.bin directory or a command search path directory: code there runs as the guard or in place of a permitted command. To refresh dependencies, reinstall with your package manager\'s clean install instead of removing node_modules.'
-    const link = 'Refusing to link to a secrets directory, a declared environment instance, a guard control or the installed cockpit: the link would reach it under a name the guard does not protect.'
+    const link = 'Refusing to link to a secrets directory, a declared environment instance, a guard control, the installed cockpit or the Node the guard runs: the link would reach it under a name the guard does not protect.'
     const payload = (tool_name: string, tool_input: object) => ({ hook_event_name: 'PreToolUse', tool_name, cwd: root, tool_input })
     const configured = () => {
         const value = policy()
@@ -3655,11 +3669,14 @@ describe('installed code, search path and secret links', () => {
         }
     })
 
-    it('denies links to secrets, instances, guard controls and installed code', () => {
+    it('denies links to secrets, instances, guard controls, installed code and the guard\'s Node wherever it lies', () => {
+        // A hard link to the Node the guard runs, made inside the roots, was a name to rewrite it through.
+        const runtime = { ...configured(), guardRuntime: ['/opt/sdk/node/bin/node', '/opt/sdk/node'] }
         for (const command of ['ln env/.secrets/token notes/token', 'ln -s ../env/.secrets/token notes/token', 'ln -s env/.SECRETS notes/secrets',
             'ln config/active.instance notes/copy', 'ln -s ../config/active.instance notes/copy', 'ln -s config notes/config', 'ln -s ../other/.secrets/key notes/key',
-            'ln .claude/settings.json notes/settings.json', `ln ${installed}/dist/cli.js notes/cli.js`, 'ln -st notes ../node_modules/@b00dea/cockpit']) {
-            expect(evaluateGuard(parseGuardInput(shellPayload(command)), configured(), inspect), command).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: link })
+            'ln .claude/settings.json notes/settings.json', `ln ${installed}/dist/cli.js notes/cli.js`, 'ln -st notes ../node_modules/@b00dea/cockpit',
+            'ln /opt/sdk/node/bin/node notes/n', 'ln -s /opt/sdk/node notes/sdk']) {
+            expect(evaluateGuard(parseGuardInput(shellPayload(command)), runtime, inspect), command).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: link })
         }
         expect(evaluateGuard(parseGuardInput(shellPayload('ln -s ../README.md notes/readme.md')), configured(), inspect).decision).toBe('allow')
         expect(evaluateGuard(parseGuardInput(shellPayload('ln --unknown notes/a notes/b')), configured(), inspect)).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: expect.stringContaining('uses a form of this writer the guard does not model') })

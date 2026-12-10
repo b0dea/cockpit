@@ -6,7 +6,7 @@
 // file against the running process and the published surfaces before any policy is resolved.
 import { exactKeys } from '../exact-keys.js'
 import { createHash, randomBytes } from 'node:crypto'
-import { realpathSync } from 'node:fs'
+import { lstatSync, realpathSync } from 'node:fs'
 import { lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 
@@ -23,15 +23,19 @@ export interface GuardHandlerIdentity {
     readonly configSha256: string
     readonly configInode: string
     /**
-     * The Node the hook runs, by the path the search path of the sync that wrote this names it. Any Node
-     * found there runs the guard: a terminal and an agent tool on different Node installs, or a Node
-     * upgraded in place, held every guarded call until a person ran sync, and an agent able to replace
-     * Node could as well replace the unhashed modules the handler imports.
+     * The Node the hook runs, by the path the search path of the sync that wrote this names it, so the same path serves
+     * a terminal and an agent tool whatever their own search paths hold.
      */
     readonly node: string
     /** The digest of the Node file sync ran, only to spare the guard re-hashing it while its fingerprint holds. */
     readonly nodeSha256: string
     readonly nodeFingerprint: string
+    /**
+     * The Node file as the guard script checks it before running it, from {@link nodeStatLine}. The script runs Node before
+     * any check of the application's, so a Node rewritten through a hard link an agent made, or a link a package manager
+     * re-pointed, ran agent code as the guard; one that changed in any way holds every call until a person syncs.
+     */
+    readonly nodeStat: string
     readonly module: string
     readonly moduleSha256: string
 }
@@ -50,9 +54,19 @@ export const GUARD_LOCAL_FORMAT = 'cockpit-guard-local/v1'
 const FORMAT = GUARD_LOCAL_FORMAT
 const LOCAL_FILE_MAX_BYTES = 65_536
 const KEYS = ['root', 'rootInode', 'configPath', 'configSha256', 'configInode',
-    'node', 'nodeSha256', 'nodeFingerprint', 'module', 'moduleSha256'] as const satisfies readonly (keyof GuardHandlerIdentity)[]
+    'node', 'nodeSha256', 'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'] as const satisfies readonly (keyof GuardHandlerIdentity)[]
 const IGNORE_BYTES = '# cockpit-owned: machine-local files, written by `cockpit sync`, never committed\n*\n'
 const INSTALLED_HANDLER = 'node_modules/@b00dea/cockpit/dist/cli.js'
+
+/**
+ * The file at canonical `path` as `stat` prints it on macOS and Linux: inode, size, link count, and modification and
+ * change times in whole seconds. A write, a new name or a replacement changes one of them; a change time can only move
+ * forward, and the Node's was set when it was installed.
+ */
+export function nodeStatLine(path: string): string {
+    const status = lstatSync(path, { bigint: true })
+    return `${status.ino} ${status.size} ${status.nlink} ${status.mtimeNs / 1_000_000_000n} ${status.ctimeNs / 1_000_000_000n}`
+}
 
 /** The canonical handler of the cockpit installed under `root`, or undefined when none is installed there. */
 export function installedGuardHandler(root: string): string | undefined {

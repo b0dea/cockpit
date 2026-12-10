@@ -129,10 +129,11 @@ async function personBindRoute(configPath: string): Promise<string> {
     const config = await realpath(configPath)
     const waiting = pending.kind === 'complete' ? pending.items.filter(item => item.config === config).map(item => item.argv[0]) : []
     if (waiting.includes('upgrade') || waiting.includes('sync')) {
-        return `a person runs \`cd ${formatShellCommand([root])} && ${await personApproveCommand(process.env, root)}\` in a terminal outside the agent: `
+        return `a person runs \`cd ${formatShellCommand([root])} && ${await personApproveCommand(process.env, dirname(config))}\` in a terminal outside the agent: `
             + `the ${waiting.includes('upgrade') ? 'upgrade waiting there installs and syncs' : 'sync waiting there runs'}, which binds the worktree's guard to the cockpit installed there, and no bind follows it`
     }
-    return `a person reviews the worktree${installedGuardHandler(root) === undefined ? ', installs its dependencies' : ''}, then runs `
+    // An agent can write the worktree's node_modules before anything binds its guard, so the install it syncs from is the person's own.
+    return `a person reviews the worktree, ${installedGuardHandler(root) === undefined ? 'installs its dependencies' : 'reinstalls its dependencies with a clean install, since an agent may have written them'}, then runs `
         + `\`${installedSyncLine(configPath)}\` in a terminal outside the agent, which binds the worktree's guard to the cockpit installed there`
 }
 

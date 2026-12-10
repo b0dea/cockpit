@@ -243,7 +243,7 @@ describe('observation application runners', () => {
             // The guards on this machine were generated from `synced`, which sync recorded beside their identity.
             mkdirSync(join(directory, GUARD_LOCAL_PATHS.directory), { recursive: true })
             writeFileSync(join(directory, GUARD_LOCAL_PATHS.generatedConfig), synced)
-            const identity = Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'module', 'moduleSha256']
+            const identity = Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256']
                 .map(key => [key, 'synthetic']))
             writeFileSync(join(directory, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root: directory, configPath,
                 configSha256: createHash('sha256').update(synced).digest('hex') } as never))

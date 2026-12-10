@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { runCli, type CliIo } from '../cli.js'
 import type { Approval } from '../operator-confirmation.js'
 import { PENDING_APPROVALS_PATH } from '../pending-approvals.js'
+import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from '../guards/local-identity.js'
 import type { OperatorPolicy } from './operator-application.js'
 
 const roots: string[] = []
@@ -348,6 +349,46 @@ describe('cockpit upgrade for an agent and a person', () => {
         expect(kept.stderr).toMatch(/UPGRADE_COMMIT_FAILED.*package\.json/)
         expect(edited.git('log', '-1', '--format=%s').trim()).toBe('Create synthetic cockpit')
         expect(edited.git('diff', '--cached', '--name-only')).toBe('')
+    })
+
+    // In a linked worktree npx runs the cockpit installed there, which an agent can write before anything binds the
+    // worktree's guard: a person's approve, run as the guidance said, ran what the agent had put there.
+    it('sends a linked worktree\'s person to the cockpit its guard is bound to, and refuses an approve run from another', async () => {
+        const f = repository({ branch: 'topic' })
+        const bound = join(f.project, '..', 'bound-cockpit')
+        mkdirSync(join(bound, 'dist'), { recursive: true })
+        writeFileSync(join(bound, 'dist/cli.js'), '')
+        mkdirSync(join(f.project, GUARD_LOCAL_PATHS.directory), { recursive: true })
+        writeFileSync(join(f.project, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ root: f.project, rootInode: '1', configPath: f.config,
+            configSha256: 'a'.repeat(64), configInode: '1', node: '/opt/sdk/node/bin/node', nodeSha256: 'a'.repeat(64), nodeFingerprint: 'synthetic',
+            nodeStat: '1 1 1 1 1', module: join(bound, 'dist/cli.js'), moduleSha256: 'a'.repeat(64) }))
+        const worktree = join(f.project, '..', 'project-feature')
+        f.git('worktree', 'add', '--quiet', worktree)
+        // A cockpit commits its guards under .cockpit, so a worktree holds the directory its approvals are recorded in.
+        mkdirSync(join(worktree, '.cockpit'))
+        const config = join(worktree, 'cockpit.toml')
+        const line = `cd ${worktree} && /opt/sdk/node/bin/node ${join(bound, 'bin/cockpit.mjs')} approve --config ${config}`
+        const agent = (await f.cli(['upgrade', '--config', config, '--json'], { ...f.env, CLAUDECODE: '1' })).json()
+        expect(agent.result.next).toContain(line)
+        expect(agent.diagnostics[0].message).toContain(`For the person: run \`${line}\``)
+        const person = await f.cli(['approve', '--config', config], f.env, { confirm: async () => true })
+        expect(person.status).toBe(2)
+        expect(person.stderr).toContain('APPROVE_COCKPIT_UNBOUND')
+        expect(person.stderr).toContain(line)
+        expect(f.calls().filter(call => call.startsWith('npm install'))).toEqual([])
+        // The main checkout's own approve runs its installed cockpit, as before.
+        expect((await f.cli(['upgrade', '--config', f.config, '--json'], { ...f.env, CLAUDECODE: '1' })).json().result.next).toContain(`cd ${f.project} && npx --no cockpit approve`)
+    })
+
+    // A person who ran the step at their own terminal is told what to run, not to leave an agent they are not in.
+    it('drops "outside the agent" from the guidance when a person runs the step at a terminal', async () => {
+        const f = repository({ branch: 'topic' })
+        let printed = ''
+        const write = (text: string) => ((printed += text), true)
+        const status = await runCli(['upgrade', '--config', f.config], { stdout: { write }, stderr: { write, isTTY: true }, stdin: { isTTY: true } } as unknown as CliIo, {}, { env: f.env })
+        expect(status).toBe(2)
+        expect(printed).toContain(`run \`cd ${f.project} && npx --no cockpit approve\``)
+        expect(printed).not.toContain('outside the agent')
     })
 
     // A branch made with `git switch -c` has no upstream until its first push; it is still a branch to commit on.

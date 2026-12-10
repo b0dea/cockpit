@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, posix, resolve } from 'node:path'
+import { dirname, join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 // The surfaces a consumer's cockpit renders send agents to the user guide. They run after cockpit
@@ -118,6 +118,81 @@ export async function writePackagedDocumentation(repositoryRoot: string, package
     }
 }
 
+// The guard runs dist/cli.js, and a bare import there resolves through every node_modules directory above the package,
+// which a cockpit's agent can write: a planted `node_modules/@b00dea/node_modules/zod` ran as the guard on every call.
+// So each runtime dependency is bundled into dist/vendor, inside the package the guard keeps every write from, and every
+// import of it in dist names that copy. The package's own declarations keep the bare names, for its types.
+const VENDOR = 'dist/vendor'
+const VENDOR_NOTICE = `${VENDOR}/NOTICE.md`
+
+function runtimeDependencies(packageRoot: string): readonly string[] {
+    const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')) as { dependencies?: Record<string, string> }
+    return Object.keys(manifest.dependencies ?? {}).sort()
+}
+
+/** Package paths of the bundled runtime dependencies and their licence notice, as the package ships them. */
+export function vendoredPackageFiles(packageRoot: string): string[] {
+    const names = runtimeDependencies(packageRoot)
+    return names.length ? [...names.map(name => `${VENDOR}/${name}.js`), VENDOR_NOTICE] : []
+}
+
+export async function vendorRuntimeDependencies(packageRoot: string): Promise<void> {
+    const root = await canonicalPackageRoot(packageRoot)
+    const names = runtimeDependencies(root)
+    if (!names.length) return
+    const files: string[] = []
+    const visit = (directory: string): void => {
+        for (const entry of readdirSync(directory, { withFileTypes: true })) {
+            const path = join(directory, entry.name)
+            if (entry.isDirectory()) { if (path !== join(root, VENDOR)) visit(path) } else if (entry.name.endsWith('.js')) files.push(path)
+        }
+    }
+    visit(join(root, 'dist'))
+    const alternatives = names.map(name => name.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')).join('|')
+    // Only named imports are rewritten, so the copy exports exactly what dist uses: a CommonJS package's names are not
+    // known to the bundler, and any other form of import is refused below rather than left loading from node_modules.
+    const named = new RegExp(`(^|\\n)((?:import|export)\\s*\\{([^}]*)\\}\\s*from\\s*)(['"])(${alternatives})\\4`, 'g')
+    const used = new Map<string, Set<string>>(names.map(name => [name, new Set<string>()]))
+    const sources = new Map(await Promise.all(files.map(async path => [path, await readFile(path, 'utf8')] as const)))
+    for (const text of sources.values()) {
+        for (const match of text.matchAll(named)) {
+            for (const item of match[3]!.split(',').map(part => part.trim()).filter(part => part && !part.startsWith('type '))) used.get(match[5]!)!.add(item.split(/\s+as\s+/)[0]!)
+        }
+    }
+    const { build: bundle } = await import('esbuild')
+    const notices: string[] = []
+    for (const name of names) {
+        const exported = [...used.get(name)!].sort()
+        if (!exported.length) throw new Error(`[PACKAGE_VENDOR_INVALID] dist imports nothing from the runtime dependency ${name}; remove it from dependencies`)
+        await bundle({ stdin: { contents: `export { ${exported.join(', ')} } from ${JSON.stringify(name)}\n`, resolveDir: root, sourcefile: `${name}.js` },
+            bundle: true, format: 'esm', platform: 'node', target: 'node22', outfile: join(root, VENDOR, `${name}.js`), legalComments: 'inline', logLevel: 'warning',
+            // A CommonJS package bundled as a module still requires Node's builtins, which only a real require loads.
+            banner: { js: "import { createRequire as vendorRequire } from 'node:module';\nconst require = vendorRequire(import.meta.url);" } })
+        // A package need not export its package.json, so its directory is the nearest above its entry that names it.
+        let directory = dirname(fileURLToPath(import.meta.resolve(name)))
+        while (!existsSync(join(directory, 'package.json')) || (JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as { name?: string }).name !== name) {
+            if (directory === dirname(directory)) throw new Error(`[PACKAGE_VENDOR_INVALID] the package directory of ${name} was not found`)
+            directory = dirname(directory)
+        }
+        const licence = readdirSync(directory).find(entry => /^licen[cs]e(?:\.|$)/i.test(entry))
+        if (licence === undefined) throw new Error(`[PACKAGE_VENDOR_INVALID] ${name} ships no licence file`)
+        const { version } = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')) as { version: string }
+        notices.push(`## ${name} ${version}\n\n\`\`\`text\n${(await readFile(join(directory, licence), 'utf8')).trimEnd()}\n\`\`\`\n`)
+    }
+    await writeFile(join(root, VENDOR_NOTICE), `# Bundled runtime dependencies\n\nThese packages are bundled into ${VENDOR}, each under its own licence.\n\n${notices.join('\n')}`)
+    const left = new RegExp(`['"](?:${alternatives})(?:/[^'"]*)?['"]`)
+    for (const [path, text] of sources) {
+        const rewritten = text.replace(named, (_, start: string, head: string, _names: string, quote: string, name: string) => {
+            const target = relative(dirname(path), join(root, VENDOR, `${name}.js`))
+            return `${start}${head}${quote}${target.startsWith('.') ? target : `./${target}`}${quote}`
+        })
+        // Any other spelling would still load the dependency from whichever node_modules directory Node finds first.
+        const stray = rewritten.split('\n').find(line => /\b(?:import|from|require)\b/.test(line) && left.test(line))
+        if (stray !== undefined) throw new Error(`[PACKAGE_VENDOR_INVALID] ${relative(root, path)} loads a runtime dependency other than by a named import: ${stray.trim()}`)
+        if (rewritten !== text) await writeFile(path, rewritten)
+    }
+}
+
 async function build() {
     const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
     const packageRoot = join(repositoryRoot, 'packages/cockpit')
@@ -132,7 +207,8 @@ async function build() {
     ], { cwd: packageRoot, stdio: 'inherit' })
     if (result.error) throw new Error(`[PACKAGE_BUILD_FAILED] TypeScript did not start: ${result.error.message}`, { cause: result.error })
     if (result.signal) throw new Error(`[PACKAGE_BUILD_FAILED] TypeScript ended on signal ${result.signal}`)
-    if (result.status !== 0) process.exitCode = result.status ?? 1
+    if (result.status !== 0) { process.exitCode = result.status ?? 1; return }
+    await vendorRuntimeDependencies(packageRoot)
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

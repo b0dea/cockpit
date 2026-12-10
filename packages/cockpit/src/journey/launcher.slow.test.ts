@@ -74,11 +74,15 @@ it('behaves the same through every documented launcher, any Node binary and unde
     expect(guardDecision(shop, 'diff <(ls) <(ls src)', agentPath)).toBe('allow')
     // A stash made and popped in one call does not exist yet when the hook looks.
     expect(guardDecision(shop, 'git stash && git stash pop', agentPath)).toBe('allow')
-    // After the Node upgrade the hook runs the new Node through the same link, with no sync in between.
+    // The hook runs the Node sync recorded before any check of its own, so a Node upgrade that re-points the link holds
+    // every call until a person syncs with the new one: the same link re-pointed by an agent ran its code as the guard.
     const upgraded = installNode('b')
     rmSync(join(brew, 'Cellar', 'a'), { recursive: true })
     rmSync(linkedNode)
     symlinkSync(upgraded, linkedNode)
+    expect(guardDecision(shop, `${PACKAGE_LAUNCHER} sync --config cockpit.toml --dry-run`, agentPath)).toContain('changed since sync recorded it')
+    const resynced = shop.cockpit(['sync'])
+    expect(resynced.status, explain(resynced)).toBe(0)
     expect(guardDecision(shop, `${PACKAGE_LAUNCHER} sync --config cockpit.toml --dry-run`, agentPath)).toBe('allow')
     expect(guardDecision(shop, 'git push --force origin main', agentPath)).toBe('deny')
 }, JOURNEY_TIMEOUT)

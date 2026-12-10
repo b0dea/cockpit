@@ -29,6 +29,7 @@ import type { Approval } from '../operator-confirmation.js'
 import { compareVersions, EXACT_VERSION, installedPackageMetadata } from '../package-metadata.js'
 import { sha256Hex } from '../sha256.js'
 import { ENVIRONMENT_CODES, errorCause, hasErrorCode, tryParseJson, type ExecutionStep } from './contract.js'
+import { boundApproveArgv } from '../guards/linked-worktree.js'
 import { GIT_CHILD_CONFIG, locateExecutable, resolveExecutable, resolveExecutablePath, type ResolvedExecutable } from './executable.js'
 
 export interface UpgradeInput {
@@ -237,9 +238,14 @@ async function branchesNotToCommitOn(configPath: string): Promise<readonly strin
     return field.success ? field.data : undefined
 }
 
+/**
+ * The approve a person runs at canonical `root`: `npx --no cockpit approve`, or in a linked worktree the cockpit its guard
+ * is bound to, when npx would run one installed there that an agent may have written.
+ */
 export async function personApproveCommand(env: Readonly<Record<string, string | undefined>>, root: string): Promise<string> {
     const safeChain = await locateExecutable('safe-chain', env, root)
-    return `${safeChain.state === 'present' ? `${AGE_EXEMPTION}=${installedPackageMetadata.name} ` : ''}npx --no cockpit approve`
+    const bound = boundApproveArgv(root)
+    return `${safeChain.state === 'present' ? `${AGE_EXEMPTION}=${installedPackageMetadata.name} ` : ''}${bound ? formatShellCommand(bound) : 'npx --no cockpit approve'}`
 }
 
 export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDependencies): Promise<UpgradeOutcome> {

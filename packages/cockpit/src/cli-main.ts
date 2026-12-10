@@ -7,16 +7,19 @@ import { validateTeamMetadata, type TeamMetadataResult } from './team-metadata.j
 import { renderComposeScaffold, SCAFFOLD_BACKING_SERVICES, writeComposeScaffold, type ScaffoldBackingService } from './init/scaffold.js'
 import { discoverReleaseFreshness, type ReleaseMetadataTransport } from './freshness.js'
 import { observeMcpStartup } from './environment/mcp-observation.js'
+import { realpathSync } from 'node:fs'
 import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { parse as parseToml, TomlError } from 'smol-toml'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { createInvocationRecord, EXIT_CODES } from './invocation.js'
 import { commandGroups, commandSpelling, commandStages, commands, describePublicOption, internalCommands, isWorkHandler, isRecordedAnswerField, schemaFileReference, type CommandDefinition, type HandlerIdentifier, type WorkHandlerIdentifier } from './command-table.js'
 import { SURFACE_TARGETS, type SurfaceTarget } from './surfaces/contract.js'
 import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS, isGuardSurfaceTarget } from './surfaces/harness-registry.js'
-import { bindConfigPath, cockpitCommand, formatShellCommand, initCommand, type FixContext } from './fix-catalogue.js'
+import { bindConfigPath, cockpitCommand, formatShellCommand, initCommand, oneCommandLine, type FixContext } from './fix-catalogue.js'
+import { boundApproveArgv, linkedWorktreeBinding } from './guards/linked-worktree.js'
 import { type Diagnostic, renderHumanDiagnostics, renderHumanValue, renderJsonResponse, reportListsDiagnostics } from './diagnostics.js'
 import { classifyEstateObservation, draftFromEstate, observeCockpitRoot, observePublicEstate } from './init/draft.js'
 import { runInitOperatorCommand, type UnattendedInit } from './init/command.js'
@@ -1482,9 +1485,15 @@ async function canonicalConfig(configPath: string): Promise<string> {
 // What an agent hands the person for a step left waiting: one line to copy, and where it runs. Claude Code's `!` runs a
 // command inside the agent's session, where approve finds no person to answer it.
 const approveHandOff = (command = 'npx --no cockpit approve') => `run \`cd <the cockpit root> && ${command}\` in a terminal outside the agent, not with \`!\` in this session, which can't take your answer`
+// A person who ran the step at their own terminal is already outside any agent, so the guidance does not tell them to leave one.
+const forPresentPerson = (text: string) => text.replace(/ in a terminal outside the agent(?:, not with `!` in this session, which can't take your answer)?/g, '')
+    .replace(/in a terminal outside the agent, /g, '')
 
-/** Records a step that waits for a person, as the command to run again, with its configuration made canonical. */
-async function recordForPerson(handler: HandlerIdentifier, configured: string, args: readonly string[], outcome: CommandOutcome): Promise<CommandOutcome> {
+/**
+ * Records a step that waits for a person, as the command to run again, with its configuration made canonical. `present`
+ * says the run is a person's at a terminal, as approve's own check finds.
+ */
+async function recordForPerson(handler: HandlerIdentifier, configured: string, args: readonly string[], outcome: CommandOutcome, present = false): Promise<CommandOutcome> {
     const title = isPersonHandler(handler) ? (outcome.result as { title?: unknown } | null)?.title : PERSON_TITLES[handler]
     if (typeof title !== 'string' || args.includes('--dry-run') || !outcome.diagnostics.some(waitsForPerson)) return outcome
     const config = await canonicalConfig(configured)
@@ -1494,9 +1503,17 @@ async function recordForPerson(handler: HandlerIdentifier, configured: string, a
     const argv = handler === 'upgrade' && typeof resolved === 'string' && words.slice(1).every(word => word.startsWith('-'))
         ? [words[0]!, resolved, ...words.slice(1)] : words
     const failed = await recordPendingApproval(dirname(config), { argv: [...argv, '--config', config], config, title, at: new Date().toISOString() })
-    // An upgrade names the command the person runs, which may carry Safe Chain's age exemption.
+    // An upgrade names the command the person runs, which may carry Safe Chain's age exemption; a linked worktree's runs
+    // the cockpit its guard is bound to.
     const command = handler === 'upgrade' ? (outcome.result as { approve?: unknown } | null)?.approve : undefined
-    const handOff = bindConfigPath(approveHandOff(typeof command === 'string' ? command : undefined), { resolvedConfigPath: config, generatedTargets: [] })
+    const bound = boundApproveArgv(dirname(config))
+    const handOff = bindConfigPath(approveHandOff(typeof command === 'string' ? command : bound && formatShellCommand(bound)), { resolvedConfigPath: config, generatedTargets: [] })
+    if (failed === undefined && present) {
+        const next = (outcome.result as { next?: unknown } | null)?.next
+        return { ...outcome, ...typeof next === 'string' ? { result: { ...outcome.result as object, next: forPresentPerson(next) } } : {},
+            diagnostics: outcome.diagnostics.map(row => waitsForPerson(row) ? { ...row, message: `${forPresentPerson(row.message)}. Next: ${forPresentPerson(handOff)}`,
+                ...row.fix === undefined ? {} : { fix: forPresentPerson(row.fix) } } : row) }
+    }
     return failed === undefined ? { ...outcome, diagnostics: outcome.diagnostics.map(row => waitsForPerson(row) ? { ...row, message: `${row.message}. For the person: ${handOff}` } : row) }
         : { ...outcome, diagnostics: [...outcome.diagnostics, { severity: 'error', target: 'approve',
         code: 'APPROVAL_NOT_RECORDED', message: `this step could not be left for a person to approve: ${failed}`,
@@ -1522,6 +1539,17 @@ async function runApprove(configPath: string, io: CliIo, overrides: CliHandlerOv
             ? `; for the waiting upgrade, the person runs \`cd ${formatShellCommand([root])} && ${await personApproveCommand(runtime.env ?? process.env, root)}\`` : ''
         return refused('APPROVE_TERMINAL_REQUIRED', `approve asks a person, and this run has none: ${absent}${upgrade}`,
             'run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, not with `!` in this session, which can\'t take your answer')
+    }
+    // In a linked worktree, npx runs the cockpit installed there, which an agent can write before anything binds the
+    // worktree's guard; a person's approve then ran what the agent put there. So approve runs only from the cockpit the
+    // worktree's guard is bound to. A copy the agent changed decides for itself whether to look; this stops the rest.
+    const binding = linkedWorktreeBinding(root)
+    const running = binding && realpathSync(fileURLToPath(new URL('../dist/cli.js', import.meta.url)))
+    if (binding !== undefined && running !== binding.module) {
+        const bound = [binding.node, join(dirname(dirname(binding.module)), 'bin/cockpit.mjs'), 'approve', '--config', config]
+        return refused('APPROVE_COCKPIT_UNBOUND', `this approve runs the cockpit at ${dirname(dirname(running!))}, not ${dirname(dirname(binding.module))}, the one the guard of this linked worktree is bound to; `
+            + 'an agent can write a worktree\'s own install before its guard is bound, so nothing was approved',
+            `run \`${oneCommandLine([formatShellCommand(bound)], root)}\`, which runs the cockpit the guard is bound to`)
     }
     if (read.kind === 'refusal') return refused('PENDING_APPROVALS_INVALID', read.message,
         'delete that file; each step an agent runs again that needs a person is recorded again')
@@ -1733,7 +1761,8 @@ export async function runCli(
             }
             // The run approve makes for a person never records itself again.
             if (runtime.approving === undefined && typeof parsed.values.config === 'string') {
-                outcome = await recordForPerson(definition.handler, parsed.values.config, args, outcome!)
+                outcome = await recordForPerson(definition.handler, parsed.values.config, args, outcome!,
+                    personAbsence(io, runtime.env ?? process.env, parsed.values.json === true) === undefined)
             }
             if (!parsed.values.json) {
                 try {

@@ -31,7 +31,8 @@ export function agentWritablePlaces(roots: readonly string[], writePaths: readon
 
 /**
  * The first of `paths` that lies in one of `places`, judged by where it is reached: the path as spelled, its directory's
- * real path and its own real path. A link or hard link there can be replaced by anything an agent writes.
+ * real path and its own real path. A symbolic link there can be replaced by anything an agent writes. A hard link's other
+ * names are not found from its path, so a caller that binds a file refuses one with more than one name.
  */
 export function agentWritablePath(paths: readonly string[], places: readonly string[]): string | undefined {
     const inside = (path: string) => places.some(place => { const below = relative(place, path); return !isAbsolute(below) && below !== '..' && !below.startsWith('../') })

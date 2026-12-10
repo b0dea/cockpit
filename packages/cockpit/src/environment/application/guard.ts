@@ -342,10 +342,11 @@ export async function runGuardEvaluationApplication(
             return knownEmpty && parsed.status === 'parsed' && (parsed.unreadable || !parsed.invocations.every(leavesCdpathAlone))
                 ? parseGuardInput(payload, { home: homedir() }) : parsed
         }
-        const captured = ownDataValues(snapshotJson(data.identity), ['root', 'rootInode', 'configPath', 'configSha256', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'module', 'moduleSha256'])
+        const captured = ownDataValues(snapshotJson(data.identity), ['root', 'rootInode', 'configPath', 'configSha256', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'])
         if (!captured
             || !Object.values(captured).every(value => typeof value === 'string')
-            || !['configSha256', 'nodeSha256', 'moduleSha256'].every(key => /^[a-f0-9]{64}$/.test(String(captured[key])))) return unavailable('Installed guard identity is missing or malformed.')
+            || !['configSha256', 'nodeSha256', 'moduleSha256'].every(key => /^[a-f0-9]{64}$/.test(String(captured[key])))
+            || !/^[0-9]+(?: [0-9]+){4}$/.test(String(captured.nodeStat))) return unavailable('Installed guard identity is missing or malformed.')
         const identity = captured as unknown as GuardHandlerIdentity
         if ([identity.root, identity.configPath, identity.node, identity.module].some(path => !isAbsolute(path) || resolve(path) !== path || /[\x00-\x1f\x7f-\x9f]/.test(path))
             || dirname(identity.configPath) !== identity.root || typeof data.cwd !== 'string' || realpathSync(data.cwd) !== data.cwd
@@ -982,8 +983,9 @@ export async function runGuardEvaluationApplication(
             searchDirectories: guardSearchDirectories(searchPath, prepared.result.policy.allowedRoots),
             // A write path still never takes a program planted in a search path directory, nor the Node the guard runs.
             ...agentAreas,
-            ...policy.writePaths?.length || agentRoots.length || guardRuleAction('outside-write', config.guards.rules) !== 'deny' ? { externalSearchDirectories: externalSearchDirectories(searchPath, policy.allowedRoots),
-                guardRuntime: [...new Set([identity.node, node.canonicalPath, dirname(dirname(node.canonicalPath))])].filter(path => path !== '/') } : {},
+            ...policy.writePaths?.length || agentRoots.length || guardRuleAction('outside-write', config.guards.rules) !== 'deny' ? { externalSearchDirectories: externalSearchDirectories(searchPath, policy.allowedRoots) } : {},
+            // Wherever it lies: a hard link to it made inside the roots is another name to write it through.
+            guardRuntime: [...new Set([identity.node, node.canonicalPath, dirname(dirname(node.canonicalPath))])].filter(path => path !== '/'),
             // The guard script on disk is the one the person's sync recorded, so staging it stages what a person ran sync for.
             ...inspectGuardRecord(identity.root) === 'match' ? { recordedGuardScript: true } : {},
             ripgrepConfigActive: data.ripgrepConfigActive === true }, inspect)

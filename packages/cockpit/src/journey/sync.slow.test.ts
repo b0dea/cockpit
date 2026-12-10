@@ -99,7 +99,7 @@ it('binds a linked worktree\'s guard in the sync an upgrade there runs, and answ
     expect(stale.status, stale.output).toBe(2)
     expect(JSON.parse(stale.stdout)).toMatchObject({ diagnostics: [{ code: 'GUARD_WORKTREE_BIND_REFUSED',
         message: `package.json in ${feature.root} pins @b00dea/cockpit 9.9.9, newer than the ${version} running: that checkout runs its own cockpit, not this one, so the worktree's guard was not bound and nothing was written` }],
-        guidance: [{ text: `a person reviews the worktree, then runs \`cd ${feature.root} && ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml\` in a terminal outside the agent, which binds the worktree's guard to the cockpit installed there` }] })
+        guidance: [{ text: `a person reviews the worktree, reinstalls its dependencies with a clean install, since an agent may have written them, then runs \`cd ${feature.root} && ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml\` in a terminal outside the agent, which binds the worktree's guard to the cockpit installed there` }] })
     expect(write()).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.not.stringContaining('--bind-worktree') })
     // With an upgrade waiting for the person, the approve that installs and syncs it is the one step.
     feature.write('package-lock.json', '{}\n')

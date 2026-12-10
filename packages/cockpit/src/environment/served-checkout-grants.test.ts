@@ -221,7 +221,7 @@ describe('Claude Code local guard registration', () => {
             writeFileSync(join(root, '.cockpit/guards/bash-guard.sh'), 'guard\n')
             const digest = '0'.repeat(64)
             writeFileSync(join(root, '.cockpit/local/guard-identity'), encodeGuardLocalIdentity({ root, rootInode: '1', configPath: join(root, 'cockpit.toml'),
-                configSha256: digest, configInode: '2', node: '/usr/bin/node', nodeSha256: digest, nodeFingerprint: 'synthetic',
+                configSha256: digest, configInode: '2', node: '/usr/bin/node', nodeSha256: digest, nodeFingerprint: 'synthetic', nodeStat: '1 1 1 1 1',
                 module: join(bound, 'dist/cli.js'), moduleSha256: digest }))
             await writeGuardRecord(root, home)
             expect(inspectAgentSettingsHazards(root, [], home)).toEqual([])
@@ -237,7 +237,7 @@ describe('Claude Code local guard registration', () => {
             writeFileSync(join(main, 'cli.js'), '')
             writeFileSync(join(main, '../package.json'), JSON.stringify({ name: '@b00dea/cockpit', version: '1.0.1' }))
             writeFileSync(join(root, '.cockpit/local/guard-identity'), encodeGuardLocalIdentity({ root, rootInode: '1', configPath: join(root, 'cockpit.toml'),
-                configSha256: digest, configInode: '2', node: '/usr/bin/node', nodeSha256: digest, nodeFingerprint: 'synthetic',
+                configSha256: digest, configInode: '2', node: '/usr/bin/node', nodeSha256: digest, nodeFingerprint: 'synthetic', nodeStat: '1 1 1 1 1',
                 module: join(main, 'cli.js'), moduleSha256: digest }))
             await writeGuardRecord(root, home)
             expect(inspectAgentSettingsHazards(root, [], home)).toEqual([])

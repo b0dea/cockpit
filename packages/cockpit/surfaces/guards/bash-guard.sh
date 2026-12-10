@@ -42,6 +42,28 @@ if [ ! -x "$node" ] || [ ! -r "$handler" ]; then
     cockpit_guard_recovery "$root" "$config"
     exit 2
 fi
+# Node runs before any check of the application's, so code written into it runs as the guard: an agent rewrote the
+# Node sync bound through a hard link it made inside the roots, and a package manager can re-point the link sync named.
+# The file must still be the one sync recorded: same inode, size and link count, and the same modification and change
+# times, which a write, a new name or a replacement moves. stat comes from the system's own directories, not the session's
+# search path.
+pattern='"nodeStat":"([0-9]+( [0-9]+){4})"'
+recorded=''
+[[ $identity =~ $pattern ]] && recorded=${BASH_REMATCH[1]}
+case ${OSTYPE:-} in
+    darwin*) current=$(/usr/bin/stat -L -f '%i %z %l %m %c' -- "$node" 2>/dev/null) || current='' ;;
+    *) current=$(command -p stat -L -c '%i %s %h %Y %Z' -- "$node" 2>/dev/null) || current='' ;;
+esac
+if [ -z "$recorded" ]; then
+    printf 'cockpit guard: %s records no fingerprint of the Node it runs, as one another cockpit version wrote does not, so shell commands, file edits and writes, and restricted MCP tools under Claude Code are refused. ' "$local_file" >&2
+    cockpit_guard_recovery "$root" "$config"
+    exit 2
+fi
+if [ "$current" != "$recorded" ]; then
+    printf 'cockpit guard: the Node the guard runs, %s, changed since sync recorded it (rewritten, replaced, upgraded or given another name), so shell commands, file edits and writes, and restricted MCP tools under Claude Code are refused. ' "$node" >&2
+    cockpit_guard_recovery "$root" "$config"
+    exit 2
+fi
 export COCKPIT_GUARD_IDENTITY="$identity" COCKPIT_GUARD_ROOT="$root"
 # Ambient Node options can execute code before the authenticated application starts.
 unset NODE_OPTIONS NODE_PATH

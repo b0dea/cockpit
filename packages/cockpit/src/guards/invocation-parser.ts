@@ -41,6 +41,8 @@ export interface ParsedInvocation {
     readonly piped?: true
     /** It runs as a background job, which outlives the call: its list ends in `&`, or `nohup` or `setsid` detaches it. */
     readonly background?: true
+    /** A wrapper starts it with an empty environment: `env -i`, `env -`, `exec -c` or `arch -c`. */
+    readonly clearsEnvironment?: true
 }
 /** The new text a file tool call carries, as the payload spells it, kept so the guard can judge the text an instruction file would hold. */
 export type GuardFileContent =
@@ -512,11 +514,19 @@ const separators = new Set([';', '\n', '&&', '||', '|', '&'])
 const redirects = new Set(['<', '>', '>>', '<<', '<<-', '>&', '<&', '<>', '>|'])
 // `-` is zsh's precommand modifier that runs the command as a login shell would name it.
 // xargs runs its command with words read from standard input appended, which the command is judged with as a word it cannot see.
-const wrappers = new Set(['timeout', 'nice', 'nohup', 'setsid', 'env', 'command', 'exec', 'time', 'caffeinate', 'stdbuf', 'ionice', 'noglob', 'nocorrect', '-', 'xargs'])
+// macOS's arch runs its command under another architecture, and xcrun runs a developer tool by name: each runs the rest of its
+// command line, which went unjudged while they were read as programs of their own.
+const wrappers = new Set(['timeout', 'nice', 'nohup', 'setsid', 'env', 'command', 'exec', 'time', 'caffeinate', 'stdbuf', 'ionice', 'noglob', 'nocorrect', '-', 'xargs',
+    'arch', 'xcrun'])
+// arch names the architecture as an option of its own (`-arm64`), besides `-arch <name>`.
+const ARCH_NAMES = ['-32', '-64', '-arm64', '-arm64e', '-x86_64', '-x86_64h', '-i386']
 // Each runs a command or code from its arguments that the guard does not follow: an evaluating builtin, a shell it does
 // not read, or a program that runs the rest of its command line in a form the guard does not read as a wrapper.
 const dynamicExecutables = new Set(['eval', 'dash', 'ksh', 'fish', 'csh', 'tcsh', 'mksh', 'yash', 'busybox', 'pwsh', 'builtin',
-    'trap', 'let', 'chrt', 'taskset', 'unbuffer', 'watch', 'script', 'flock', 'parallel', 'entr'])
+    'trap', 'let', 'chrt', 'taskset', 'unbuffer', 'watch', 'script', 'flock', 'parallel', 'entr',
+    // Each runs the command after its own options in a namespace, sandbox, tracer or altered environment.
+    'unshare', 'nsenter', 'setpriv', 'bwrap', 'firejail', 'chroot', 'runcon', 'cgexec', 'numactl', 'prlimit', 'cpulimit', 'strace', 'ltrace',
+    'valgrind', 'eatmydata', 'faketime', 'torsocks', 'proxychains', 'proxychains4', 'xvfb-run', 'dbus-launch', 'expect', 'dtach', 'abduco'])
 // tmux commands that list, attach, capture or end sessions, which run no shell text.
 const TMUX_PLAIN = new Set(['ls', 'list-sessions', 'attach', 'attach-session', 'a', 'has-session', 'has', 'kill-session', 'kill-server', 'list-windows',
     'lsw', 'list-panes', 'lsp', 'list-clients', 'lsc', 'capture-pane', 'capturep', 'detach-client', 'detach'])
@@ -549,7 +559,34 @@ function launchesShellText(name: string, args: readonly string[]): boolean {
     if (name === 'open') return args.includes('--args')
     if (TERMINALS.has(name)) return args.some(arg => !['-h', '-help', '--help', '-v', '-V', '-version', '--version'].includes(arg))
     if (name === 'osascript') return args.some(arg => /do\s+shell\s+script/i.test(arg))
+    // launchd runs a submitted job after the call returns, and again whenever it exits.
+    if (name === 'launchctl') return args[0] === 'submit'
     return false
+}
+// ssh's options that take the next word.
+const SSH_VALUES = new Set(['-B', '-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-P', '-p', '-Q', '-R', '-S', '-W', '-w'])
+/**
+ * Whether a program runs a command from its arguments in a form the guard does not read as a wrapper: launchctl's
+ * `asuser` and `bsexec`, sandbox-exec, and ssh given a command after its destination (a shell on the far side runs it,
+ * localhost included) or a configuration that runs a local command (`-o ProxyCommand=…`, `-F <file>`).
+ */
+function runsUnreadCommand(name: string, args: readonly string[]): boolean {
+    if (name === 'launchctl') return ['asuser', 'bsexec'].includes(args[0] ?? '')
+    if (name === 'sandbox-exec') return true
+    if (name !== 'ssh') return false
+    const operands: string[] = []
+    for (let at = 0; at < args.length; at++) {
+        const arg = args[at]!
+        if (operands.length || !arg.startsWith('-') || arg === '-') { operands.push(arg); continue }
+        if (arg === '--') { operands.push(...args.slice(at + 1)); break }
+        // As getopt reads a group: flags until one that takes a value, which is the rest of the word or the next word.
+        const taking = [...arg.slice(1)].findIndex(letter => SSH_VALUES.has(`-${letter}`))
+        if (taking < 0) continue
+        const letter = arg[taking + 1]
+        const value = taking + 2 < arg.length ? arg.slice(taking + 2) : args[++at] ?? ''
+        if (letter === 'F' || letter === 'o' && /^(?:proxycommand|localcommand|permitlocalcommand|knownhostscommand|remotecommand|match)/i.test(value)) return true
+    }
+    return operands.length > 1
 }
 /**
  * Whether unread shell text may start something that outlives the call: the parser stops at the first construct it
@@ -560,6 +597,7 @@ function textOutlives(text: string): boolean {
     if (/(?:^|[^&>|])&(?![&>])/.test(text)) return true
     const words = text.split(/[\s;&|()<>`"'{}]+/).filter(Boolean).map((word) => posix.basename(word))
     return words.some((word, at) => ['tmux', 'screen', 'crontab', 'systemd-run', 'nohup', 'setsid', 'disown', 'osascript'].includes(word) || TERMINALS.has(word)
+        || word === 'launchctl' && words[at + 1] === 'submit'
         || ['at', 'batch'].includes(word) && /^(?:-|now$|noon$|midnight$|tomorrow$|\d)/.test(words[at + 1] ?? ''))
 }
 // Enough runs to cover an eval or a shell's -c beside a few other commands; a call past it is judged by its first ones.
@@ -754,7 +792,9 @@ const SHELL_BUILTINS = new Set(['.', ':', '[', '-', 'alias', 'autoload', 'bg', '
     'integer', 'jobs', 'kill', 'let', 'limit', 'local', 'log', 'logout', 'mapfile', 'noglob', 'popd', 'print', 'printf', 'private', 'pushd', 'pushln',
     'pwd', 'r', 'read', 'readarray', 'readonly', 'rehash', 'return', 'sched', 'set', 'setopt', 'shift', 'shopt', 'source', 'suspend', 'test', 'times',
     'trap', 'true', 'ttyctl', 'type', 'typeset', 'ulimit', 'umask', 'unalias', 'unfunction', 'unhash', 'unlimit', 'unset', 'unsetopt', 'vared', 'wait',
-    'whence', 'where', 'which', 'zcompile', 'zformat', 'zle', 'zmodload', 'zparseopts', 'zregexparse', 'zsocket', 'zstat', 'zstyle', 'ztcp'])
+    'whence', 'where', 'which', 'zcompile', 'zformat', 'zle', 'zmodload', 'zparseopts', 'zregexparse', 'zsocket', 'zstat', 'zstyle', 'ztcp',
+    // zsh's loadable modules' builtins, several of which set a variable they are handed by name.
+    'sysread', 'sysopen', 'syswrite', 'sysseek', 'zselect', 'strftime', 'zsystem', 'ztie', 'zuntie', 'zgdbmpath', 'zpty'])
 // Builtins that neither evaluate text nor set a variable they are handed by name.
 const INERT_BUILTINS = new Set(['cd', 'pwd', 'echo', 'test', '[', 'true', 'false', ':', 'exit', 'return', 'printf'])
 
@@ -765,10 +805,16 @@ const INERT_BUILTINS = new Set(['cd', 'pwd', 'echo', 'test', '[', 'true', 'false
  */
 export function leavesCdpathAlone(item: ParsedInvocation): boolean {
     if (item.executable === null) return item.words.every((entry) => ['directory', 'redirect-target', 'heredoc-body', 'comment'].includes(entry.role))
-    if (item.executable.includes('/')) return true
-    if (reserved.has(item.executable)) return false
-    if (!SHELL_BUILTINS.has(item.executable)) return true
-    return INERT_BUILTINS.has(item.executable) && !(item.executable === 'printf' && item.argv.some((arg) => /^-[^-]*v/.test(arg)))
+    return !reserved.has(item.executable) && !setsShellState(item)
+}
+
+/**
+ * Whether a parsed invocation is a builtin of bash or zsh that may evaluate text or set a variable it is handed by name,
+ * in the calling shell itself; an external program runs in a child process and changes none of the shell's variables.
+ */
+export function setsShellState(item: ParsedInvocation): boolean {
+    if (item.executable === null || item.executable.includes('/') || !SHELL_BUILTINS.has(item.executable)) return false
+    return !INERT_BUILTINS.has(item.executable) || item.executable === 'printf' && item.argv.some((arg) => /^-[^-]*v/.test(arg))
 }
 
 function evaluationRefusal(token: Token): never {
@@ -975,6 +1021,7 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
     let detached = false
     // `env` sets or clears variables the program starts with.
     let environment = false
+    let clearsEnvironment = false
     // The word in command position, a wrapper's or the program's, is read under its folded name.
     const commandWord = () => {
         const token = args[cursor]
@@ -985,9 +1032,11 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
         // `command -v NAME` and `command -V NAME` only print where a command is.
         if (posix.basename(args[cursor].value) === 'command' && /^-[vV]$/.test(args[cursor + 1]?.value ?? '')
             && args.length > cursor + 2 && args.slice(cursor + 2).every((token) => !token.value.startsWith('-'))) break
+        // Bare `arch` prints the architecture, and xcrun with options alone prints a path or version: neither runs a command.
+        if (['arch', 'xcrun'].includes(posix.basename(args[cursor].value)) && args.slice(cursor + 1).every((token) => token.value.startsWith('-'))) break
         const wrapper = posix.basename(args[cursor++].value)
         wrapped = true
-        if (wrapper === 'env') environment = true
+        if (wrapper === 'env' || wrapper === 'arch') environment = true
         if (wrapper === 'nohup' || wrapper === 'setsid') { context.seen.background = true; detached = true }
         const take = () => {
             const token = args[cursor++]
@@ -1008,17 +1057,25 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
                 : wrapper === 'caffeinate' ? ['-t', '-w']
                 : wrapper === 'stdbuf' ? ['-i', '-o', '-e', '--input', '--output', '--error']
                 : wrapper === 'ionice' ? ['-c', '-n', '--class', '--classdata']
+                : wrapper === 'arch' ? ['-arch', '-d', '-e']
+                : wrapper === 'xcrun' ? ['-sdk', '--sdk', '-toolchain', '--toolchain']
                 : wrapper === 'xargs' ? ['-n', '-L', '-P', '-s', '-d', '-E', '--max-args', '--max-lines', '--max-procs', '--max-chars', '--delimiter', '--eof'] : []
             const plainFlags = wrapper === 'timeout' ? ['--foreground', '--preserve-status', '-v', '--verbose']
-                : wrapper === 'env' ? ['-i', '--ignore-environment']
+                : wrapper === 'env' ? ['-i', '--ignore-environment', '-']
                 : wrapper === 'setsid' ? ['-f', '--fork', '-w', '--wait']
                 : wrapper === 'command' || wrapper === 'time' ? ['-p'] : wrapper === 'exec' ? ['-c', '-l']
                 : wrapper === 'caffeinate' ? ['-d', '-i', '-m', '-s', '-u']
                 : wrapper === 'ionice' ? ['-t', '--ignore']
+                : wrapper === 'arch' ? [...ARCH_NAMES, '-c', '-h']
+                : wrapper === 'xcrun' ? ['-l', '--log', '-v', '--verbose', '-n', '--no-cache', '-k', '--kill-cache', '-r', '--run', '-f', '--find']
                 : wrapper === 'xargs' ? ['-0', '--null', '-r', '--no-run-if-empty', '-t', '--verbose', '-x', '--exit', '-o', '--open-tty', '-p', '--interactive'] : []
             // As getopt reads them: a short option's value may be attached (`-oL`), and plain short flags may be grouped (`-dims`).
-            if (attached === undefined && /^-[^-]./.test(flag) && valueFlags.includes(flag.slice(0, 2))) [flag, attached] = [flag.slice(0, 2), flag.slice(2)]
-            const grouped = attached === undefined && /^-[^-]{2,}$/.test(flag) && [...flag.slice(1)].every((letter) => plainFlags.includes(`-${letter}`))
+            // arch's and xcrun's single-dash words are whole options, never letters run together.
+            const whole = wrapper === 'arch' || wrapper === 'xcrun'
+            if (!whole && attached === undefined && /^-[^-]./.test(flag) && valueFlags.includes(flag.slice(0, 2))) [flag, attached] = [flag.slice(0, 2), flag.slice(2)]
+            const grouped = !whole && attached === undefined && /^-[^-]{2,}$/.test(flag) && [...flag.slice(1)].every((letter) => plainFlags.includes(`-${letter}`))
+            if (attached === undefined && (wrapper === 'env' && ['-i', '--ignore-environment', '-'].includes(flag) || grouped && wrapper === 'env' && flag.includes('i')
+                || wrapper === 'exec' && (flag === '-c' || grouped && flag.includes('c')) || wrapper === 'arch' && flag === '-c')) clearsEnvironment = true
             if (valueFlags.includes(flag)) {
                 const valueToken = attached === undefined ? take() : optionToken
                 const value = attached === undefined ? valueToken.value : attached
@@ -1029,6 +1086,10 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
                     // env changes directory as the system does, resolving `..` from where a link leads.
                     if (climbsOutOfName(value)) refuse(`env ${flag} ${shown(value)} climbs out of a named directory with .., which resolves from wherever a link there leads. Write the directory without it.`)
                     cwd = path(posix.resolve(cwd, value))
+                }
+                // arch -e sets a variable the program starts with, as an assignment before it does.
+                if (wrapper === 'arch' && flag === '-e' && value.indexOf('=') > 0) {
+                    words.push({ role: 'environment-assignment-value', value: value.slice(value.indexOf('=') + 1), name: value.slice(0, value.indexOf('=')) })
                 }
             } else if (!(attached === undefined && (plainFlags.includes(flag) || grouped || wrapper === 'nice' && /^-\d+$/.test(flag)))) {
                 refuse(wrapper === 'command'
@@ -1103,7 +1164,7 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
         }
         const built = `${shown(executable)} runs a command or script built from its arguments, which the guard does not parse. Run the command itself.`
         if (!session && launchesShellText(name, args.slice(cursor + 1).map((token) => token.value))) throw new OutlivingShell(built)
-        if (dynamicExecutables.has(name)) refuse(built)
+        if (dynamicExecutables.has(name) || runsUnreadCommand(name, args.slice(cursor + 1).map((token) => token.value))) refuse(built)
         if (reserved.has(executable)) refuse(`Shell control flow (${executable}) is not parsed by the guard. Run each command on its own.`)
         words.push({ role: 'executable', value: executable })
         cursor++
@@ -1112,7 +1173,8 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
     words.push(...operands.map((token) => word('argument', token)))
     return [{ executable, argv: operands.map(({ value }) => value), cwd, wrapped, words, redirects: redirectPaths,
         ...args.some((token) => token.status) ? { expandsStatus: true as const } : {},
-        ...words.some((item) => item.dynamic) ? { dynamic: true as const } : {}, ...detached ? { background: true as const } : {} },
+        ...words.some((item) => item.dynamic) ? { dynamic: true as const } : {}, ...detached ? { background: true as const } : {},
+        ...clearsEnvironment ? { clearsEnvironment: true as const } : {} },
     ...detached ? nested.map((item) => ({ ...item, background: true as const })) : nested]
 }
 

@@ -213,7 +213,7 @@ describe('inspectGuardConfigChange', () => {
         try {
             mkdirSync(join(root, GUARD_LOCAL_PATHS.directory), { recursive: true })
             const identity = Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256',
-                'nodeFingerprint', 'module', 'moduleSha256'].map(key => [key, 'synthetic']))
+                'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'].map(key => [key, 'synthetic']))
             writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root, configPath: join(root, 'cockpit.toml'),
                 configSha256: sha256Hex(generated) } as never))
             writeFileSync(join(root, GUARD_LOCAL_PATHS.generatedConfig), generated)
