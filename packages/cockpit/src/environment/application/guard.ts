@@ -60,7 +60,7 @@ import { readAnchoredFile, readAnchoredBatches, nodeAuthority } from '../../gene
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
 import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, handlerVersion, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { checkoutOf, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, recordedWorktreeHolds, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { checkoutOf, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, recordedWorktreeHolds, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
 import { inspectGuardRecord } from '../../guards/guard-record.js'
 import {
     guardInstalledDirectories,
@@ -286,6 +286,46 @@ function bootstrapAdmits(parsed: Extract<ReturnType<typeof parseGuardInput>, { s
         || call.background || call.expandsStatus || call.redirects.length || call.words.length !== call.argv.length + 1 || call.words.some(word => word.dynamic)) return false
     const spelled = [call.executable, ...call.argv]
     return spelled.length === bootstrap.bind.length && spelled.every((word, index) => word === bootstrap.bind[index])
+}
+
+/** `path` with its longest existing leading part resolved, as the system resolves it, and the missing rest kept as spelled. */
+function canonicalAsFarAsExists(path: string): string {
+    const rest: string[] = []
+    for (let at = path; ; at = dirname(at)) {
+        try { return join(realpathSync(at), ...rest) }
+        catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR') || at === dirname(at)) throw error; rest.unshift(basename(at)) }
+    }
+}
+
+/**
+ * The refusal of a sync or upgrade, launched as `entry` spells it, that could bind the guard of a linked worktree no sync
+ * has recorded a guard for to code an agent can write; undefined for any other call. Such a worktree is judged by another
+ * checkout's guard, so the cockpit installed in it is no guard's package: an agent may install it and write into it, and
+ * a sync run from it would bind the worktree's guard there, so every later call in the worktree ran the agent's code. The
+ * copy that runs cannot be trusted to refuse itself. The worktree counts when the call runs in it, configures it or
+ * launches cockpit from it, and only a launcher inside the package its main checkout's guard runs is admitted.
+ */
+function unboundWorktreeBind(entry: Readonly<{ executable: string; cwd: string; argv: readonly string[]; prefix: number }>, identity: GuardHandlerIdentity): string | undefined {
+    const command = commandSpelling(entry.argv.slice(entry.prefix)).name
+    if (command !== 'sync' && command !== 'upgrade') return undefined
+    const word = entry.prefix === 0 ? entry.executable : entry.argv[entry.prefix - 1]!
+    // A bare name runs whatever npx or the search path finds, which may be the worktree's own install.
+    const launcher = word.includes('/') ? canonicalAsFarAsExists(resolve(entry.cwd, word)) : undefined
+    const target = commandConfiguration(entry.argv.slice(entry.prefix), entry.cwd)
+    // The package the running guard runs is guard code wherever it lies, as in a cockpit developed in a linked worktree.
+    const launchedFrom = launcher !== undefined && !confinedPath(dirname(dirname(identity.module)), launcher) ? launcher : undefined
+    for (const place of [entry.cwd, launchedFrom, target === undefined || target === 'unclear' ? undefined : dirname(target)]) {
+        const top = place === undefined ? undefined : checkoutOf(canonicalAsFarAsExists(place))?.top
+        if (top === undefined || !unboundLinkedWorktree(top)) continue
+        const main = mainCheckoutGuardIdentity(top)
+        if (main !== undefined && launcher !== undefined && confinedPath(dirname(dirname(main.module)), launcher)) continue
+        const bind = main && worktreeBind(top, main)
+        const fix = bind && bind.refused === undefined && !pinsOtherCockpit(top, main)
+            ? `Bind its guard to the cockpit and configuration its main checkout synced instead, which an agent may run: \`${formatShellCommand(bind.bind)}\`.`
+            : `A person reviews the worktree, reinstalls its dependencies with a clean install, and runs \`${installedSyncCommand(top, join(top, relative(identity.root, identity.configPath)))}\` in a terminal outside the agent.`
+        return `Refusing cockpit ${command} in the linked worktree ${top}: no sync has recorded a guard there, so another checkout's guard judges it and the cockpit installed in it is code an agent can write; ${command} run from that copy would bind the worktree's guard to it. ${fix}`
+    }
+    return undefined
 }
 
 // A guard message reaches the agent and the harness's log: text it forwards from a failure stays one
@@ -952,6 +992,8 @@ export async function runGuardEvaluationApplication(
         const unproven = widening ? parsed.invocations.find(invocation => cockpitShaped(invocation, packages)
             && [invocation.executable ?? '', ...invocation.argv].some(word => /(?:^|:)(?:sync|upgrade)$/.test(word))) : undefined
         if (unproven) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${[unproven.executable ?? '', ...unproven.argv].find(word => /(?:^|:)upgrade$/.test(word)) ? 'upgrade' : 'sync'} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
+        const unbound = launched.map(entry => unboundWorktreeBind(entry, identity)).find(reason => reason !== undefined)
+        if (unbound) return refused({ decision: 'deny', rule: 'guard-integrity', reason: unbound })
         const authority = { grants: ordinaryGrants(config), profiles: agentProfiles(config) }
         // A cockpit command acts on the configuration it loads, so an agent's runs only on this guard's own,
         // resolved as the CLI resolves it, links included. Another has no guard of this one's to judge an

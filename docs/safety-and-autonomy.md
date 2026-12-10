@@ -171,6 +171,10 @@ Limits, stated plainly:
   and one more command, run alone from the worktree root: `cockpit sync --bind-worktree` through the
   Node and the cockpit package the main checkout's guard runs, each by absolute path, which the refusal
   prints. No install comes first, since an install runs the worktree's own package scripts and settings.
+  Until the worktree is bound, a `cockpit sync` or `cockpit upgrade` that runs in it, configures it or
+  is launched from its own install is refused, however it is spelled, unless it runs the cockpit the
+  main checkout's guard runs: an agent can install and write the worktree's copy, and a sync from it
+  would bind the worktree's guard to that code. The refusal prints the bind.
   The bind writes no tracked file. It checks for itself that the worktree is a linked worktree of the
   checkout whose cockpit is running, that the configuration it read has the bytes that checkout synced,
   that each sibling resolves to the same directory or to the same place inside each checkout, and that

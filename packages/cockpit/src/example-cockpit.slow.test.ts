@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { resolveDockerExecutable } from './environment/executable.js'
 import { runCli, type CliIo } from './cli.js'
 import { inventory } from '../test-support/example-inventory.js'
@@ -207,8 +207,11 @@ describe('the compose-first and docs-only example cockpits', () => {
         const unconfirmed = run(root, ['cockpit', 'sync', '--config', 'cockpit.toml', '--json'])
         expect(unconfirmed.status).toBe(2)
         expect(unconfirmed.response.diagnostics).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED' })])
-        expect(await runCli(['approve', '--config', realpathSync(configPath)], { stdout: { write: () => true }, stderr: { write: () => true },
-            confirm: async () => true } as CliIo, {}, { env: {} })).toBe(0)
+        vi.stubEnv('HOME', join(scratch, '.environment', basename(root), 'home'))
+        try {
+            expect(await runCli(['approve', '--config', realpathSync(configPath)], { stdout: { write: () => true }, stderr: { write: () => true },
+                confirm: async () => true } as CliIo, {}, { env: {} })).toBe(0)
+        } finally { vi.unstubAllEnvs() }
         const unmounted = run(root, ['cockpit', 'check', '--config', 'cockpit.toml', '--json'])
         expect(unmounted.status, unmounted.stdout).toBe(2)
         expect(unmounted.response.diagnostics.filter((row: { severity: string }) => row.severity === 'error')).toEqual([

@@ -27,7 +27,7 @@ import { McpAllowedTools, type CockpitConfig } from '../schema.js'
 import { sha256Hex } from '../sha256.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS } from '../surfaces/harness-registry.js'
 import { guardIdentityRecorded } from './guard-record.js'
-import { boundApproveArgv, checkoutOf } from './linked-worktree.js'
+import { boundApproveArgv, checkoutOf, unboundLinkedWorktree, unboundWorktreeBindArgv } from './linked-worktree.js'
 import { GUARD_LOCAL_PATHS, parseGuardLocalIdentity, type GuardHandlerIdentity } from './local-identity.js'
 import { GUARD_RULE_NAMES, GUARD_RULE_RANK, guardRuleAction, type GuardRuleOverrides } from './rules.js'
 import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from './related-checkouts.js'
@@ -285,13 +285,23 @@ async function readGuardRecord(configPath: string): Promise<GuardRecord | undefi
     return unauthenticated === undefined ? undefined : { unauthenticated }
 }
 
+function configuredRoot(configPath: string): string {
+    const root = dirname(resolve(configPath))
+    try { return realpathSync(root) } catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR')) throw error; return root }
+}
+
+/** How an agent binds the guard of the unbound linked worktree at canonical `root`, after a comma, or nothing where its main checkout has no guard. */
+function bindLine(root: string): string {
+    const bind = unboundWorktreeBindArgv(root)
+    return bind ? `, and an agent binds the worktree's guard to what its main checkout synced: \`${formatShellCommand(bind)}\`` : ''
+}
+
 /**
  * The approve line for the cockpit configured at `configPath`: in a linked worktree, the cockpit its guard is bound to,
  * when npx would run one installed there that an agent may have written.
  */
 function approveLine(configPath: string): string {
-    let root = dirname(resolve(configPath))
-    try { root = realpathSync(root) } catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR')) throw error }
+    const root = configuredRoot(configPath)
     const bound = boundApproveArgv(root)
     return `\`${bound ? oneCommandLine([formatShellCommand(bound)], root) : 'cd <the cockpit root> && npx --no cockpit approve'}\``
 }
@@ -316,7 +326,12 @@ export async function inspectGuardConfigChange(configPath: string,
     if (change.kind === 'non-widening') return [{ severity: 'warning' as const, target: 'guard',
         code: 'GUARD_CONFIG_UNSYNCED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_UNSYNCED,
         message: 'cockpit.toml changed since the guards were generated without widening what agents may do; the guard judges agent calls under it, while the generated files still follow the configuration last synced until it is synced',
-        fix: `run ${cockpitCommand('sync', { config: configPath })}; an agent may run it while the guard can build its policy from the edit. Where it cannot, calls are judged under the configuration last synced and an agent's sync is refused: correct or revert the edit, or a person runs ${approveLine(configPath)} in a terminal outside the agent` }]
+        // The guard refuses an agent's sync in a linked worktree no sync has bound; there the agent's route is the bind,
+        // which copies only the configuration its main checkout synced.
+        fix: unboundLinkedWorktree(configuredRoot(configPath))
+            ? `a person runs ${cockpitCommand('sync', { config: configPath })} in a terminal outside the agent, since the guard refuses an agent's sync in a linked worktree no sync has bound; or correct or revert the edit${
+                bindLine(configuredRoot(configPath))}`
+            : `run ${cockpitCommand('sync', { config: configPath })}; an agent may run it while the guard can build its policy from the edit. Where it cannot, calls are judged under the configuration last synced and an agent's sync is refused: correct or revert the edit, or a person runs ${approveLine(configPath)} in a terminal outside the agent` }]
     return [{ severity: 'error' as const, target: 'guard',
         code: 'GUARD_CONFIG_WIDENED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED,
         message: `cockpit.toml changed since the guards were generated and ${guardConfigHeldReason(change)}; ${change.kind === 'widening'

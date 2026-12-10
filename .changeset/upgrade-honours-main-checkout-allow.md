@@ -25,3 +25,5 @@ The guard refuses cockpit run through `deno`, as through `bun`.
 In a linked worktree, the approve line handed to a person runs the cockpit the worktree's guard is bound to, and an approve run from another copy refuses with `APPROVE_COCKPIT_UNBOUND`.
 
 Guidance for a person's step run at their own terminal no longer tells them to leave the agent.
+
+In a linked worktree whose guard no sync has bound, the guard refuses an agent's `cockpit sync` or `cockpit upgrade` run from the worktree's own install, which the agent can write, and names the `sync --bind-worktree` command through the main checkout's cockpit instead.

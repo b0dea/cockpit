@@ -35,7 +35,7 @@ import { stripDevelopmentMarkers } from '../../surfaces/development-markers.js'
 import { renderConsumerInstructions } from '../../surfaces/consumer-instructions.js'
 import { expandRestrictions } from '../../surfaces/restrictions.js'
 import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, installedGuardHandler, nodeStatLine, parseGuardLocalIdentity, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { mainCheckoutGuardIdentity, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { mainCheckoutGuardIdentity, unboundWorktreeBindArgv, worktreeBindArgv } from '../../guards/linked-worktree.js'
 import { agentWritablePath, agentWritablePlaces } from '../../guards/agent-writable.js'
 import { formatShellCommand, installedSyncLine, oneCommandLine } from '../../fix-catalogue.js'
 import { fileFingerprint, verifiedDigest } from '../../environment-exec/verified-digest.js'
@@ -457,12 +457,17 @@ export async function prepareSurfaces(
         return `\`${installedSyncLine(prepared.configPath)}\`${guardRuns ? '' : ' in a terminal'}`
     }
     if (!bindWorktree && (installed !== undefined ? installed !== modulePath : boundModule !== undefined && boundModule !== modulePath)) {
-        // A linked worktree whose main checkout synced can instead bind its guard to that checkout's cockpit.
+        // A linked worktree whose main checkout synced can instead bind its guard to that checkout's cockpit. Until a sync
+        // binds it, that bind is the agent's only route: the guard refuses an agent's sync from the worktree's own install.
+        const unbound = unboundWorktreeBindArgv(prepared.root)
+        const reason = `this cockpit runs from ${modulePath}, not the ${installed !== undefined ? `installed cockpit at ${installed}` : `module the guard is bound to, ${boundModule}`}, `
+            + 'and the guard would run whichever copy sync binds'
+        if (unbound) return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', reason, 'guard', `bind the worktree's guard to the cockpit and configuration its main checkout synced, `
+            + `which an agent may run: \`${formatShellCommand(unbound)}\`; or a person reviews the worktree and runs \`${installedSyncLine(prepared.configPath)}\` in a terminal outside the agent`)
         const main = mainCheckoutGuardIdentity(prepared.root)
         const bind = main && `; or, alone in a call from the worktree root ${prepared.root}, bind its guard to the cockpit and configuration its main checkout `
             + `synced: \`${formatShellCommand(worktreeBindArgv(prepared.root, main))}\``
-        return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', `this cockpit runs from ${modulePath}, not the ${installed !== undefined ? `installed cockpit at ${installed}` : `module the guard is bound to, ${boundModule}`}, `
-            + 'and the guard would run whichever copy sync binds', 'guard', `run ${syncLine()}${bind ?? ''}`)
+        return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', reason, 'guard', `run ${syncLine()}${bind ?? ''}`)
     }
     const moduleRead = await readAnchoredFile(dirname(modulePath), basename(modulePath), MAX_GENERATED_BYTES, prepared.node, adapters)
     if (moduleRead.kind !== 'complete') return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', 'the installed guard handler is unavailable', 'guard')

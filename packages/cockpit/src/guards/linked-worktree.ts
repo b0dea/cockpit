@@ -92,12 +92,26 @@ export function mainCheckoutGuardIdentity(worktree: string): GuardHandlerIdentit
 export function linkedWorktreeBinding(root: string): GuardHandlerIdentity | undefined {
     const main = linkedWorktreeMainCheckout(root)
     if (main === undefined || main === root) return undefined
+    return recordedOwnIdentity(root) ?? mainCheckoutGuardIdentity(root)
+}
+
+/** The guard identity at canonical `root` that names `root` and that sync recorded below the home directory, or undefined. */
+function recordedOwnIdentity(root: string): GuardHandlerIdentity | undefined {
     let read
     try { read = readBoundedFile(join(root, GUARD_LOCAL_PATHS.identity), 65_536) }
     catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR', 'ELOOP', 'EISDIR')) throw error }
     const bytes = read?.kind === 'complete' ? read.bytes : undefined
     const own = bytes && parseGuardLocalIdentity(bytes.toString('utf8'))
-    return own && own.root === root && guardIdentityRecorded(root, bytes) ? own : mainCheckoutGuardIdentity(root)
+    return own && own.root === root && guardIdentityRecorded(root, bytes) ? own : undefined
+}
+
+/**
+ * Whether the canonical `root` is a linked worktree with no guard identity sync recorded there, so another checkout's
+ * guard judges it and the cockpit installed in it is no guard's package.
+ */
+export function unboundLinkedWorktree(root: string): boolean {
+    const main = linkedWorktreeMainCheckout(root)
+    return main !== undefined && main !== root && recordedOwnIdentity(root) === undefined
 }
 
 /**
@@ -115,6 +129,12 @@ export function boundApproveArgv(root: string): readonly string[] | undefined {
 export function worktreeBindArgv(root: string, identity: GuardHandlerIdentity): readonly string[] {
     // The launcher of the package the guard's own handler belongs to; the handler path is canonical already.
     return [identity.node, join(dirname(dirname(identity.module)), 'bin/cockpit.mjs'), 'sync', '--config', join(root, relative(identity.root, identity.configPath)), '--bind-worktree']
+}
+
+/** The bind of the canonical `root` an agent may run, as argv, while it is a linked worktree no sync has bound and its main checkout has a guard identity. */
+export function unboundWorktreeBindArgv(root: string): readonly string[] | undefined {
+    const main = unboundLinkedWorktree(root) ? mainCheckoutGuardIdentity(root) : undefined
+    return main && worktreeBindArgv(root, main)
 }
 
 /**

@@ -235,9 +235,11 @@ describe('inspectGuardConfigChange', () => {
                 expect(await reports(edited(config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }))), checkout)
                     .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED',
                         message: expect.stringMatching(/the guard judges agent calls under the configuration last synced, and refuses an agent's sync or upgrade, until a person syncs$/) })])
+                // The guard refuses an agent's sync in the worktree no sync has bound, so there the sync is a person's and the bind the agent's.
                 expect(await reports(edited(config => { config.sibling[0].purpose = 'the storefront' })), checkout).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED',
                     message: expect.stringMatching(/the guard judges agent calls under it, while the generated files still follow the configuration last synced until it is synced$/),
-                    fix: expect.stringContaining('correct or revert the edit') })])
+                    fix: checkout === root ? expect.stringMatching(/an agent may run it[\s\S]*correct or revert the edit/)
+                        : expect.stringMatching(/in a terminal outside the agent[\s\S]*correct or revert the edit, and an agent binds the worktree's guard[\s\S]*--bind-worktree`$/) })])
             }
         } finally { rmSync(base, { recursive: true, force: true }) }
     })

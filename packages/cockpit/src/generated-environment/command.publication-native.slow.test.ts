@@ -480,7 +480,7 @@ describe('public surface publication transaction', () => {
         // Each hook call and bind starts Node and Git several times, and this walks every way a bind is refused.
         }, 180_000)
 
-        it('answers a worktree sync run through its main checkout\'s cockpit with the worktree\'s own sync and the bind', async () => {
+        it('binds an unsynced worktree that installs cockpit only through its main checkout\'s cockpit', async () => {
             const git = (cwd: string, ...args: string[]) => expect(spawnSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args],
                 { cwd, encoding: 'utf8' }).status).toBe(0)
             const estate = await realpath(await mkdtemp(join(tmpdir(), 'own-install-')))
@@ -494,7 +494,8 @@ describe('public surface publication transaction', () => {
             expect(await syncTeamGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'complete' })
             git(fixture.root, 'add', '-A')
             git(fixture.root, 'commit', '--quiet', '-m', 'Synthetic cockpit')
-            const worktree = `${await realpath(fixture.root)}-feature`
+            const mainRoot = await realpath(fixture.root)
+            const worktree = `${mainRoot}-feature`
             git(fixture.root, 'worktree', 'add', '--quiet', '--detach', worktree)
             const identity = parseGuardLocalIdentity(await readFile(join(fixture.root, '.cockpit/local/guard-identity'), 'utf8'))!
             const packageRoot = dirname(dirname(identity.module))
@@ -506,20 +507,33 @@ describe('public surface publication transaction', () => {
             }
             const ownSync = `cd ${worktree} && ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`
             const refusal = async () => (await syncGeneratedEnvironment({ configPath: join(worktree, 'cockpit.toml') })).diagnostics[0]
-            // Nobody synced the worktree, so its guard admits only the bind, and the worktree's own sync is a person's.
-            expect(await refusal()).toMatchObject({ code: 'GENERATED_EXECUTABLE_UNAVAILABLE', fix: expect.stringContaining(`run \`${ownSync}\` in a terminal; or`) })
-            expect((await refusal())?.fix).toContain(`\`${bind.join(' ')}\``)
+            const hook = (JSON.parse(await readFile(join(worktree, '.claude/settings.json'), 'utf8')) as {
+                hooks: { PreToolUse: Array<{ hooks: Array<{ command: string }> }> } }).hooks.PreToolUse.at(-1)!.hooks[0]!.command
+            const call = (command: string, cwd = worktree) => {
+                const run = spawnSync('/bin/sh', ['-c', hook], { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, CLAUDE_PROJECT_DIR: worktree },
+                    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command } }) })
+                expect(run.status, run.stderr).toBe(0)
+                return JSON.parse(run.stdout).hookSpecificOutput as { permissionDecision: string; permissionDecisionReason?: string }
+            }
+            // Nobody synced the worktree, so the main checkout's guard judges it, and the cockpit installed there is code the
+            // agent may have written: a sync or upgrade run from it would bind the worktree's guard to that code. Every
+            // spelling of one is refused, naming the bind, which is the agent's route; sync names it first as well.
+            expect(await refusal()).toMatchObject({ code: 'GENERATED_EXECUTABLE_UNAVAILABLE', fix: expect.stringContaining(`which an agent may run: \`${bind.join(' ')}\`; or a person`) })
+            expect((await refusal())?.fix).toContain(`\`${ownSync}\` in a terminal outside the agent`)
+            for (const [command, cwd] of [[ownSync, worktree], ['npx --no cockpit sync --config cockpit.toml', worktree],
+                ['node node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml', worktree],
+                [`cd ${worktree} && ./node_modules/.bin/cockpit sync --config cockpit.toml --bind-worktree`, mainRoot],
+                [`${join(worktree, 'node_modules/@b00dea/cockpit/bin/cockpit.mjs')} sync --config ${join(mainRoot, 'cockpit.toml')}`, mainRoot]] as const) {
+                expect(call(command, cwd), command).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining(`\`${bind.join(' ')}\``) })
+            }
+            expect(call(bind.join(' ')).permissionDecision).toBe('allow')
             const [node, ...argv] = bind
             const bound = spawnSync(node!, argv, { cwd: worktree, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME } })
             expect(bound.status, `${bound.stdout}${bound.stderr}`).toBe(0)
+            expect(parseGuardLocalIdentity(await readFile(join(worktree, '.cockpit/local/guard-identity'), 'utf8'))).toMatchObject({ root: worktree, module: identity.module })
             // Bound to the same cockpit bytes it installs, the worktree's guard runs, so the agent runs its own sync as printed.
             expect((await refusal())?.fix).toContain(`run \`${ownSync}\`; or`)
-            const hook = (JSON.parse(await readFile(join(worktree, '.claude/settings.json'), 'utf8')) as {
-                hooks: { PreToolUse: Array<{ hooks: Array<{ command: string }> }> } }).hooks.PreToolUse.at(-1)!.hooks[0]!.command
-            const run = spawnSync('/bin/sh', ['-c', hook], { cwd: worktree, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, CLAUDE_PROJECT_DIR: worktree },
-                input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: worktree, tool_input: { command: ownSync } }) })
-            expect(run.status, run.stderr).toBe(0)
-            expect(JSON.parse(run.stdout).hookSpecificOutput.permissionDecision).toBe('allow')
+            expect(call(ownSync).permissionDecision).toBe('allow')
         }, 120_000)
 
         it('judges every checkout of the repository from any other with the session\'s own guard', async () => {
