@@ -192,7 +192,8 @@ Limits, stated plainly:
   whose working directory lies outside the session's roots and inside such a checkout is handed, with
   the same input, to the hook's check for that checkout, and its answer stands as given. That
   checkout's guard judges the call as it would for a session started there: its own guard once synced,
-  else the main checkout's, admitting only `cd`, `pwd` and the bind. The checkout must be one whose Git
+  else the main checkout's, which treats the worktree as one of its roots and refuses a sync or upgrade
+  run from the worktree's own install, naming the bind. The checkout must be one whose Git
   files name this repository back, the bound the check applies; a checkout of another repository, or a
   `.git` file Git's record does not name, is outside the roots. A handed-over call is never handed on,
   and it shares the guard's deadline. A call from the session's own checkout that names a path in
@@ -1363,7 +1364,7 @@ generated Claude Code and Codex commands are one line that runs the committed gu
 holds the recovery text. Each takes the outermost directory at or above the session's that holds the
 guard script, starting for Claude Code from `CLAUDE_PROJECT_DIR`, else the working directory, and
 stopping at the nearest directory with a `.git` entry, so a linked worktree kept below its main checkout
-runs its own guard once synced there, and until then the main checkout's, found from the worktree's Git files for a worktree kept beside it, admitting only `cd`, `pwd` and the sync that binds the worktree's guard; it blocks the call when more than one directory within that bound holds one, since
+runs its own guard once synced there, and until then the main checkout's, found from the worktree's Git files for a worktree kept beside it, which refuses a sync or upgrade run from the worktree's own install and names the bind; it blocks the call when more than one directory within that bound holds one, since
 it cannot tell which is the cockpit's; a script that is missing or exits with any status but 0 or 2 blocks
 the call with `cockpit guard failed (<status>); a person runs cockpit sync in a terminal`. The generated Claude Code and Codex registrations give the guard hook a
 `timeout` of 30 seconds; a guard call spawns several Node and Git processes and was seen to exceed

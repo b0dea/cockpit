@@ -143,12 +143,11 @@ person reviews what changed the script and runs sync; a linked `.cockpit`, `.coc
 `.cockpit/local` holds it too, naming the link. `GUARD_WORKTREE_UNGUARDED`
 names a worktree kept below the root that holds no guard script, or one sync did not record there.
 
-A refusal saying a directory `is in a linked worktree where nobody has installed dependencies and
-synced cockpit` comes from the worktree's main checkout, which judges calls there until the
-worktree's own guard is bound. The message prints the one command that binds it: `cockpit sync
---bind-worktree`, run alone from the worktree root through the main checkout's Node and cockpit by
-absolute path. The agent runs it, then installs the worktree's dependencies under the worktree's own
-guard. A worktree's own guard held because its binding went stale, after a rebase or an install that
+A refusal of `cockpit sync` or `cockpit upgrade` in a linked worktree whose guard is not yet bound
+comes from the worktree's main checkout, which judges calls there until the worktree's own guard is
+bound, and refuses a sync or upgrade run from the worktree's own install, which an agent can write. The
+message prints the one command that binds it: `cockpit sync --bind-worktree`, run through the main
+checkout's Node and cockpit by absolute path. The agent runs it itself. A worktree's own guard held because its binding went stale, after a rebase or an install that
 changed cockpit, prints and admits the same command, unless the worktree pins another cockpit release
 than its main checkout runs: that bind would refuse, so the hold names the worktree's own sync, and a
 worktree nobody has synced is not admitted the bind either. A bind of a worktree whose guard is already
