@@ -604,16 +604,17 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
   and OpenCode, a bypass mode or an approval policy that never asks runs it unprompted.
 - `cockpit-install = "allow"`, once a sync recorded it, lets an agent's `cockpit upgrade <version>` install
   and sync without waiting for `approve`. In a linked worktree nobody has synced, the main checkout's sync
-  counts, while the worktree's own `cockpit.toml` widens nothing that sync recorded; otherwise the upgrade
-  waits for `approve`. It covers nothing else: the package manager run directly to install
+  is the one that counts. The upgrade waits for `approve` while `cockpit.toml` on disk widens what that
+  sync recorded or does not load. It covers nothing else: the package manager run directly to install
   or remove `@b00dea/cockpit` stays refused under `guard-integrity`. The unattended install runs without
   `npm_config_*`, `YARN_*`, `BUN_*`, `PNPM_*`, `COREPACK_*` and `NODE_OPTIONS` from the agent's environment,
   and waits for `approve` while `.npmrc`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`, `.yarnrc`, `.yarnrc.yml`,
   `bunfig.toml`, a lockfile or a `package.json` field other than the cockpit pin differs on disk, tracked,
   ignored or untracked, from the remote default branch, at the cockpit root or above it. That branch is
-  `origin/HEAD`, else the first `protected_branches` entry on `origin`, else `origin/main` or
-  `origin/master`; with none of them, the install waits for `approve` too. A call that sets any of those
-  variables for `cockpit upgrade` is refused.
+  the one `origin` reports as its default, else the first of the synced `protected_branches`, `main` and
+  `master` that `origin` holds. Cockpit asks `origin` itself, since an agent can move the local
+  `refs/remotes`; when `origin` does not answer or holds none of them, the install waits for `approve`
+  too. A call that sets any of those variables for `cockpit upgrade` is refused.
 - A check the guard could not complete (`unavailable`) is not a rule, so no setting moves it.
 
 | Rule | Default | Covers | Takes |
@@ -1294,8 +1295,11 @@ and the browser commands refuse while a `[work]`, `[testing]` or `[browser]` fie
 Sync itself refuses to publish a widening that nobody confirmed (`GUARD_CONFIG_WIDENED`), whoever
 runs it: a person runs `npx --no cockpit approve`, reads the screen and answers `y`. Sync judges
 the exact bytes it publishes, so an edit made while it runs is judged too. An `init` rerun is gated
-the same way. The first sync on a machine, before any guard is recorded, runs unattended. Cockpit
-cannot tell a person from a program driving a terminal.
+the same way. The first sync on a machine, before any guard is recorded, runs unattended. A linked
+worktree nobody has synced has no record of its own, so its `cockpit.toml` is compared with the one
+its main checkout last synced: an agent that adds a worktree and widens the file there is held by
+sync, `check`, `reset` and work grading as in the main checkout. Cockpit cannot tell a person from a
+program driving a terminal.
 
 When `cockpit.toml` is missing, a link, unreadable or does not load, or loads but the guard cannot
 build its policy from it, every call is judged under the configuration last synced, as with a

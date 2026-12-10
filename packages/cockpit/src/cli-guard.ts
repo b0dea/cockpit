@@ -14,7 +14,7 @@ import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutablePath, resolveGitExecutab
 import { authenticatedExecutionOutcome, executeProbe, runUntilDeadline } from './environment-exec/execute.js'
 import { loadCockpitConfig } from './config/load.js'
 import { GUARD_AGENT_VARIABLES } from './guards/agent-workspaces.js'
-import { GUARD_CHECK_PATH, GUARD_CHECK_UNSYNCED_PROTOCOL } from './guards/guard-record.js'
+import { GUARD_CHECK_PATH } from './guards/guard-record.js'
 
 /**
  * Whether a file Claude Code's non-interactive shell reads before each command may set CDPATH where the hook cannot see
@@ -163,7 +163,6 @@ export async function runGuardCommand(
                 .flatMap(([name, key]) => reported(key) === undefined ? [] : [[name, reported(key)]]))
             const agentEnvironment = Object.fromEntries(GUARD_AGENT_VARIABLES.flatMap(name => guardEnvironment[name] ? [[name, guardEnvironment[name]]] : []))
             const response = await runGuardEvaluationApplication({ identity: JSON.parse(identityBytes), guardRoot, payload, harness, cwd,
-                unsyncedWorktree: guardEnvironment.COCKPIT_GUARD_CHECK_PROTOCOL === GUARD_CHECK_UNSYNCED_PROTOCOL,
                 delegated: guardEnvironment.COCKPIT_GUARD_DELEGATED === '1',
                 ripgrepConfigActive: Object.hasOwn(guardEnvironment, 'RIPGREP_CONFIG_PATH') || guardEnvironment.COCKPIT_RIPGREP_CONFIG_ACTIVE === '1',
                 searchPath: guardEnvironment.PATH ?? '', agentSession, agentEnvironment,

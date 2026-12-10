@@ -26,6 +26,9 @@ import { writeSiblingCheckouts } from '../environment/sibling-checkouts.js'
 import { stubComposeTopology } from '../../test-support/compose-topology-docker.js'
 import { claudeProjectKey } from '../guards/agent-homes.js'
 import { parseGuardLocalIdentity } from '../guards/local-identity.js'
+import { runCli, type CliIo } from '../cli.js'
+import type { Approval } from '../operator-confirmation.js'
+import { sha256Hex } from '../sha256.js'
 
 const { roots, cleanup, surfaceConsumer, digest, runGeneratedGuard, bytes } = createGeneratedCommandFixture()
 afterEach(cleanup)
@@ -572,6 +575,19 @@ describe('public surface publication transaction', () => {
             await writeFile(join(forged, '.git'), `gitdir: ${record}\n`)
             expect(await call(main, main, { command: 'pwd' })).toMatchObject({ permissionDecision: 'allow' })
             for (const elsewhere of [unrelated, forged]) expect(await call(main, elsewhere, { command: 'pwd' }), elsewhere).toBe('deferred')
+            // The worktree nobody synced has no record of its own, and an agent adds worktrees at will, so its first sync is
+            // compared with what the main checkout synced: a widening there waits for a person, who approves from inside it.
+            const unsyncedConfig = join(unsynced, 'cockpit.toml')
+            await writeFile(unsyncedConfig, `${await readFile(unsyncedConfig, 'utf8')}\n[[guards.allow]]\nargv = ["cat", "notes.md"]\ncwd = "."\nreason = "Read the selected input."\n`)
+            expect(await syncTeamGeneratedEnvironment({ configPath: unsyncedConfig })).toMatchObject({ kind: 'refusal',
+                diagnostics: [expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('(guards.allow)') })] })
+            await expect(lstat(join(unsynced, '.cockpit/local/guard-identity'))).rejects.toMatchObject({ code: 'ENOENT' })
+            const shown: Approval[] = []
+            expect(await runCli(['approve', '--config', unsyncedConfig], { stdout: { write: () => true }, stderr: { write: () => true },
+                confirm: async (approval: Approval) => { shown.push(approval); return true } } as CliIo, {}, { env: {} })).toBe(0)
+            expect(shown).toEqual([expect.objectContaining({ details: ['Widens guards.allow'] })])
+            expect(parseGuardLocalIdentity(await readFile(join(unsynced, '.cockpit/local/guard-identity'), 'utf8')))
+                .toMatchObject({ root: unsynced, configSha256: sha256Hex(await readFile(unsyncedConfig)) })
         }, 180_000)
 
         it('judges a call from a removed worktree outside every root from the session\'s checkout', async () => {

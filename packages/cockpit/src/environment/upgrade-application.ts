@@ -115,16 +115,38 @@ async function lockfilesAt(root: string): Promise<string[]> {
 const PACKAGE_MANAGER_FILES = new Set(['.npmrc', '.pnpmfile.cjs', 'pnpm-workspace.yaml', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'package.json', ...LOCKFILES])
 
 /**
- * The remote branch a person reviews: origin's default branch, else the first protected branch, as the configuration
- * last synced names them, or main or master, that exists on origin; undefined where none resolves.
+ * The commit a person reviews, as origin reports it now: its default branch, else the first of the protected branches the
+ * approved configuration names, main and master that origin holds. Origin is asked rather than the remote-tracking refs,
+ * which an agent moves at will (`git update-ref`, a forced fetch into them, `git remote set-head`), while the guard keeps
+ * it from changing where origin points. The commit is fetched without moving any ref when it is not here yet. A string
+ * says why none could be read, which no local ref stands in for.
  */
-async function reviewedBranch(tree: Tree, root: string, env: Readonly<Record<string, string>>, execute: UpgradeDependencies['execute'],
-    guardedNames: readonly string[]): Promise<string | undefined> {
-    const candidates = [tree.defaultRef, ...guardedNames.map(name => `origin/${name}`), 'origin/main', 'origin/master']
-    for (const ref of new Set(candidates.filter((ref): ref is string => ref !== undefined && PLAIN_REF.test(ref)))) {
-        if (await readGit(tree.git, root, env, execute, 'upgrade:git-reviewed-ref', ['rev-parse', '--verify', '--quiet', `refs/remotes/${ref}^{commit}`]) !== undefined) return ref
+async function reviewedCommit(tree: Tree, root: string, env: Readonly<Record<string, string>>, execute: UpgradeDependencies['execute'],
+    guardedNames: readonly string[]): Promise<Readonly<{ name: string; commit: string }> | string> {
+    const git = (id: string, args: readonly string[]) => readGit(tree.git, root, env, execute, id, args)
+    const names = [...new Set([...guardedNames, 'main', 'master'].filter(name => PLAIN_REF.test(name)))]
+    const listed = await git('upgrade:git-remote-heads', ['ls-remote', '--symref', 'origin', 'HEAD', ...names.map(name => `refs/heads/${name}`)])
+    if (listed === undefined) return 'origin did not answer git ls-remote, so the branch a person reviews could not be read from it'
+    // A pattern matches any ref ending in it, so only the exact names count.
+    const refs = new Map<string, string>()
+    let head: string | undefined
+    for (const line of listed.split('\n')) {
+        const symbolic = /^ref: refs\/heads\/(\S+)\tHEAD$/.exec(line)
+        if (symbolic) head = symbolic[1]
+        const named = /^([0-9a-f]{40}|[0-9a-f]{64})\t(HEAD|refs\/heads\/\S+)$/.exec(line)
+        if (named) refs.set(named[2]!, named[1]!)
     }
-    return undefined
+    const fallback = names.find(name => refs.has(`refs/heads/${name}`))
+    const reviewed = head !== undefined && PLAIN_REF.test(head) && refs.has('HEAD') ? { name: head, commit: refs.get('HEAD')! }
+        : fallback === undefined ? undefined : { name: fallback, commit: refs.get(`refs/heads/${fallback}`)! }
+    if (reviewed === undefined) return 'origin reports none of a default branch, a protected branch, main or master'
+    const present = () => git('upgrade:git-reviewed-commit', ['cat-file', '-e', `${reviewed.commit}^{commit}`])
+    if (await present() === undefined) {
+        // By name, which every server serves, into no ref; a branch that moved since it was listed leaves the commit missing.
+        await git('upgrade:git-fetch-reviewed', ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--refmap=', 'origin', `refs/heads/${reviewed.name}`])
+        if (await present() === undefined) return `the commit origin reports for ${reviewed.name}, ${reviewed.commit}, could not be fetched`
+    }
+    return reviewed
 }
 
 /**
@@ -417,11 +439,12 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
             message: `upgrading cockpit from ${installed} to ${target} installs a new package version, which ${why}; nothing was installed${branch ? `; ${branch}` : ''}; `
                 + 'the approval installs it and syncs, which binds this checkout\'s guard to it, a linked worktree\'s included, so no other sync or --bind-worktree follows',
             fix: 'in a terminal outside the agent, run `cd <the cockpit root> && npx --no cockpit approve`' }] })
-    // A person who set cockpit-install to allow lets an agent install a release unprompted. The rule is read from the
-    // configuration a person approved, the one last synced: the file on disk may hold an edit made in the same call.
+    // A person who set cockpit-install to allow lets an agent install a release unprompted. The rule, and the branches
+    // the install is compared with, are read from the configuration a person approved, the one last synced: the file
+    // on disk may hold an edit made in the same call.
     const approved = input.agent ? await readApprovedGuardConfig(configPath) : undefined
-    const lastSynced = typeof approved === 'string' ? undefined : approved
-    const agentInstalls = input.agent === true && guardRuleAction('cockpit-install', lastSynced?.guards.rules) === 'allow'
+    const approvedConfig = typeof approved === 'string' ? undefined : approved
+    const agentInstalls = input.agent === true && guardRuleAction('cockpit-install', approvedConfig?.guards.rules) === 'allow'
     if (input.agent && !agentInstalls) return personRequired(typeof approved === 'string' ? `a person approves, since ${approved}` : 'a person approves')
     // Unattended, the install reads only package manager files the remote default branch holds: an agent's edit to
     // them, or to the lockfile, would run in an install no person saw, and a commit on its own branch, or an ignored
@@ -429,11 +452,13 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
     if (agentInstalls) {
         const unattended = 'a person approves here, since an agent\'s install reads only package manager files the remote default branch holds'
         if (typeof before === 'string') return personRequired(`${unattended} and ${before}`)
-        const reviewed = await reviewedBranch(before, root, input.env, dependencies.execute, lastSynced?.guards.protected_branches ?? [])
-        if (reviewed === undefined) return personRequired(`${unattended}, and none of origin/HEAD, a protected branch on origin, origin/main or origin/master resolves`)
-        const differing = await packageManagerFilesDiffering(before, root, input.env, dependencies.execute, reviewed)
+        // Git's own variables can point it at another repository, configuration or transport, which would answer for origin.
+        const gitEnv = Object.fromEntries(Object.entries(input.env).filter(([name]) => !/^GIT_/i.test(name)))
+        const reviewed = await reviewedCommit(before, root, gitEnv, dependencies.execute, approvedConfig?.guards.protected_branches ?? [])
+        if (typeof reviewed === 'string') return personRequired(`${unattended}, and ${reviewed}`)
+        const differing = await packageManagerFilesDiffering(before, root, gitEnv, dependencies.execute, reviewed.commit)
         if (typeof differing === 'string') return personRequired(`${unattended} and ${differing}`)
-        if (differing.length) return personRequired(`${unattended}, and ${differing.join(', ')} ${differing.length === 1 ? 'differs' : 'differ'} from ${reviewed}`)
+        if (differing.length) return personRequired(`${unattended}, and ${differing.join(', ')} ${differing.length === 1 ? 'differs' : 'differ'} from origin/${reviewed.name}`)
     }
     // Nor does it take the package manager's or Node's settings from the agent's environment.
     const installEnv = agentInstalls ? Object.fromEntries(Object.entries(input.env).filter(([name]) => !PACKAGE_MANAGER_ENVIRONMENT.test(name))) : input.env

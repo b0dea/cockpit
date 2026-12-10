@@ -290,7 +290,7 @@ async function unapprovedGuardWidening(prepared: PreparedEnvironment, approval: 
     const read = await readBoundedInput(prepared.configPath)
     const config = read.kind === 'complete' && sha256(read.bytes) === prepared.sourceSha256 ? parseCockpitConfigBytes(read.bytes) : undefined
     if (!config) return refuse('GENERATED_SOURCE_CHANGED', 'the configuration changed before generated files could be published', prepared.configSource.path)
-    const change = await observeGuardConfigChange(prepared.root, { sha256: prepared.sourceSha256, config })
+    const change = await observeGuardConfigChange(prepared.configPath, { sha256: prepared.sourceSha256, config })
     if (change?.kind !== 'widening' && change?.kind !== 'unrecorded') return undefined
     if (approval?.configSha256 === prepared.sourceSha256) return undefined
     const refusal = guardWideningUnconfirmedDiagnostic(change.kind === 'widening' ? change.fields : 'unrecorded', prepared.configPath)

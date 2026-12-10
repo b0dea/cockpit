@@ -15,7 +15,7 @@
 // operator gate) never reaches that policy, and building it observes the checkouts on disk.
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { parseCockpitConfigBytes, readBoundedInput } from '../config/load.js'
@@ -25,8 +25,8 @@ import { cockpitCommand } from '../fix-catalogue.js'
 import { McpAllowedTools, type CockpitConfig } from '../schema.js'
 import { sha256Hex } from '../sha256.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS } from '../surfaces/harness-registry.js'
-import { mainCheckoutGuardIdentity } from './linked-worktree.js'
-import { GUARD_LOCAL_PATHS, parseGuardLocalIdentity } from './local-identity.js'
+import { checkoutOf } from './linked-worktree.js'
+import { GUARD_LOCAL_PATHS, parseGuardLocalIdentity, type GuardHandlerIdentity } from './local-identity.js'
 import { GUARD_RULE_NAMES, GUARD_RULE_RANK, guardRuleAction, type GuardRuleOverrides } from './rules.js'
 import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from './related-checkouts.js'
 
@@ -218,55 +218,42 @@ export function guardConfigHeldReason(change: Exclude<GuardConfigChange, Readonl
 
 
 /**
- * How the configuration on disk differs from the one the guards on this machine were generated from,
- * or undefined where no guard was generated here: nothing holds an agent there, as on a first sync.
+ * How the configuration at `configPath` differs from the one its guard record holds (see `readGuardRecord`), or
+ * undefined where no guard was generated for it: nothing holds an agent there, as on a first sync.
  */
-export async function observeGuardConfigChange(root: string,
+export async function observeGuardConfigChange(configPath: string,
     current: Readonly<{ sha256: string; config: CockpitConfig }>): Promise<GuardConfigChange | undefined> {
-    const recorded = await readGuardRecord(root)
+    const recorded = await readGuardRecord(configPath)
     if (!recorded) return undefined
     // The guard resolves related checkouts from the real cockpit root and the home directory.
-    const context = { root: await realpath(root), home: homedir() }
+    const context = { root: await realpath(dirname(configPath)), home: homedir() }
     return guardConfigChange(recorded.configSha256, recorded.config, current, context)
 }
 
 /**
- * The configuration the guards on this machine were generated from, as sync recorded it and a person approved
- * any widening in it, or undefined where no guard was generated here or the record does not load.
- */
-export async function readSyncedGuardConfig(root: string): Promise<CockpitConfig | undefined> {
-    const recorded = await readGuardRecord(root)
-    return recorded?.config && sha256Hex(recorded.config) === recorded.configSha256 ? parseCockpitConfigBytes(recorded.config) : undefined
-}
-
-/**
- * The configuration agents act under at the cockpit configured by `configPath`, as a person approved it: the one last
- * synced there, or, in a linked worktree nobody has synced, its own file while that widens nothing its main checkout
- * last synced, as the main checkout's guard judges calls there and judges a non-widening edit. Sync records such a
- * worktree's file without comparing it to anything, so a widening one is not approved here: the reason is returned
- * instead. Undefined where neither checkout recorded a configuration that loads.
+ * The configuration agents act under at the cockpit configured by `configPath`, as a person approved it: the one its
+ * guard record holds, never the file on disk, which an agent may have edited in the same call. Where that file widens
+ * it, which sync holds for a person, or does not load, which no sync applies, the reason is returned instead. Undefined
+ * where no record that loads governs the file.
  */
 export async function readApprovedGuardConfig(configPath: string): Promise<CockpitConfig | string | undefined> {
-    const root = dirname(configPath)
-    if (await readGuardRecord(root)) return readSyncedGuardConfig(root)
-    const worktree = await realpath(root)
-    const main = mainCheckoutGuardIdentity(worktree)
-    // The main checkout's record speaks for this file only where it was synced from the same place in that checkout.
-    if (main === undefined || main.configPath !== join(main.root, basename(configPath))) return undefined
-    const approved = await readSyncedGuardConfig(main.root)
-    if (!approved) return undefined
+    const recorded = await readGuardRecord(configPath)
+    const approved = recorded?.config && sha256Hex(recorded.config) === recorded.configSha256 ? parseCockpitConfigBytes(recorded.config) : undefined
+    if (!recorded || !approved) return undefined
     let read
     try { read = await readBoundedInput(configPath) }
     catch (error) { if (!hasErrorCode(error, 'ENOENT', 'EISDIR')) throw error }
     const current = read?.kind === 'complete' ? parseCockpitConfigBytes(read.bytes) : undefined
-    if (!current) return `${configPath} does not load, so it cannot be shown to widen nothing ${main.root} last synced`
-    const change = policyChange(approved, current, { root: worktree, home: homedir() })
-    return change.kind === 'widening'
-        ? `${configPath} widens what ${main.root} last synced (${change.fields.join(', ')}), and no sync here holds that for a person`
-        : current
+    if (read?.kind !== 'complete' || !current) return `${configPath} does not load, so it cannot be shown to widen nothing the last sync recorded`
+    const change = guardConfigChange(recorded.configSha256, recorded.config, { sha256: sha256Hex(read.bytes), config: current },
+        { root: await realpath(dirname(configPath)), home: homedir() })
+    return change.kind === 'widening' ? `${configPath} widens what the last sync recorded (${change.fields.join(', ')}), which sync holds for a person` : approved
 }
 
-async function readGuardRecord(root: string): Promise<Readonly<{ configSha256: string; config: Uint8Array | undefined }> | undefined> {
+type GuardRecord = Readonly<{ configSha256: string; config: Uint8Array | undefined }>
+
+/** The record sync kept at `root` itself, with the identity it names, or undefined where it kept none. */
+async function readOwnGuardRecord(root: string): Promise<Readonly<{ identity: GuardHandlerIdentity; config: Uint8Array | undefined }> | undefined> {
     const local = async (path: string) => {
         try {
             const read = await readBoundedInput(join(root, path))
@@ -278,7 +265,29 @@ async function readGuardRecord(root: string): Promise<Readonly<{ configSha256: s
     }
     const identityBytes = await local(GUARD_LOCAL_PATHS.identity)
     const identity = identityBytes && parseGuardLocalIdentity(identityBytes.toString('utf8'))
-    return identity ? { configSha256: identity.configSha256, config: await local(GUARD_LOCAL_PATHS.generatedConfig) } : undefined
+    return identity ? { identity, config: await local(GUARD_LOCAL_PATHS.generatedConfig) } : undefined
+}
+
+/**
+ * The record of the configuration last synced that governs the cockpit configured at `configPath`: the one sync kept
+ * there, or, in a linked worktree nobody has synced, the one its main checkout's sync kept at the same place. That
+ * checkout's guard judges calls in such a worktree, and an agent may add the worktree at will, so its first sync is
+ * compared with what the main checkout synced: compared with nothing, it would record a widening as on a first sync.
+ * A main checkout record kept for another file names no configuration, so a change is held as unrecorded. Undefined
+ * where neither checkout has synced.
+ */
+async function readGuardRecord(configPath: string): Promise<GuardRecord | undefined> {
+    const root = dirname(configPath)
+    const own = await readOwnGuardRecord(root)
+    if (own) return { configSha256: own.identity.configSha256, config: own.config }
+    const real = await realpath(root)
+    const checkout = checkoutOf(real)
+    if (checkout === undefined || checkout.top === checkout.main) return undefined
+    const mainRoot = join(checkout.main, relative(checkout.top, real))
+    const main = await readOwnGuardRecord(mainRoot)
+    if (!main) return undefined
+    const sameFile = main.identity.root === mainRoot && main.identity.configPath === join(mainRoot, basename(configPath))
+    return { configSha256: main.identity.configSha256, config: sameFile ? main.config : undefined }
 }
 
 /**
@@ -294,9 +303,9 @@ export function guardWideningUnconfirmedDiagnostic(fields: readonly string[] | '
 }
 
 /** What `check` reports about an edit the guards were not regenerated for, or nothing. */
-export async function inspectGuardConfigChange(root: string, configPath: string,
+export async function inspectGuardConfigChange(configPath: string,
     current: Readonly<{ sha256: string; config: CockpitConfig }>): Promise<readonly EnvironmentDiagnostic[]> {
-    const change = await observeGuardConfigChange(root, current)
+    const change = await observeGuardConfigChange(configPath, current)
     if (!change || change.kind === 'unchanged') return []
     if (change.kind === 'non-widening') return [{ severity: 'warning' as const, target: 'guard',
         code: 'GUARD_CONFIG_UNSYNCED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_UNSYNCED,

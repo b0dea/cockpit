@@ -686,7 +686,7 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
             const metadata = teamMetadataOutcome(await validateTeamMetadata(input.configPath))
             if (metadata) return metadata
             // An edit the guards were not regenerated for holds the agent; one that widens them waits for a person.
-            const guardChange = await inspectGuardConfigChange(dirname(loaded.result.source.path), loaded.result.source.path,
+            const guardChange = await inspectGuardConfigChange(loaded.result.source.path,
                 { sha256: loaded.result.source.sha256, config: loaded.result.config })
             // Codex hook trust concerns a Codex user only; a leftover hooks.json of an unlisted Codex is stale, which check reports.
             const [outcome, hookTrust] = await Promise.all([checkGeneratedEnvironment(input),

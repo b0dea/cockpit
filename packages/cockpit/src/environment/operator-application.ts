@@ -1,5 +1,3 @@
-import { dirname } from 'node:path'
-
 import { loadCockpitConfig, readBoundedInput } from '../config/load.js'
 import { recordMcpApprovals } from '../config/mcp-approved-toml.js'
 import { guardWideningUnconfirmedDiagnostic, observeGuardConfigChange } from '../guards/policy-change.js'
@@ -78,7 +76,7 @@ export async function loadOperatorPolicy(configPath: string): Promise<OperatorPo
     const loaded = await loadCockpitConfig(configPath)
     if (loaded.kind !== 'complete') return { status: 2, result: null, diagnostics: loaded.diagnostics }
     const { config, source } = loaded.result
-    const change = await observeGuardConfigChange(dirname(source.path), { sha256: source.sha256, config })
+    const change = await observeGuardConfigChange(source.path, { sha256: source.sha256, config })
     return { configSha256: source.sha256, widened: change?.kind === 'widening' ? change.fields : [], unrecorded: change?.kind === 'unrecorded',
         seeded: config.environment.seed !== undefined,
         approveMcp: async approvals => {

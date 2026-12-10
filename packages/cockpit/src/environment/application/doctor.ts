@@ -171,7 +171,7 @@ async function doctorGuardConfigDiagnostics(loading: Promise<LoadedDoctorConfig>
     const loaded = await loading
     if (loaded.kind !== 'complete') return []
     const { source, config } = loaded.result
-    return (await inspectGuardConfigChange(dirname(source.path), source.path, { sha256: source.sha256, config }))
+    return (await inspectGuardConfigChange(source.path, { sha256: source.sha256, config }))
         .filter(row => row.code === ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED).map(row => ({ ...row, severity: 'warning' as const }))
 }
 
