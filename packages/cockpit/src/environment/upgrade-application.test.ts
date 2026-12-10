@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { symlinkSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { executeForegroundProcess, executeProbe } from '../environment-exec/execute.js'
@@ -12,6 +12,7 @@ import type { Approval } from '../operator-confirmation.js'
 import { PENDING_APPROVALS_PATH } from '../pending-approvals.js'
 import type { OperatorPolicy } from './operator-application.js'
 import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from '../guards/local-identity.js'
+import { guardRecordPath } from '../guards/guard-record.js'
 import { sha256Hex } from '../sha256.js'
 
 const roots: string[] = []
@@ -249,7 +250,20 @@ function repository(options: { branch?: string } = {}) {
             { loadPolicy }, { env: runEnv })
         return { status, stdout, stderr, json: () => JSON.parse(stdout) }
     }
-    return { project, config, env, git, calls, pending, cli }
+    // An agent tool's environment: the person's own home, and a temporary directory of its own, which holds no fixture.
+    const agentEnv = { ...env, CLAUDECODE: '1', HOME: userInfo().homedir, TMPDIR: join(base, 'tmp') }
+    mkdirSync(agentEnv.TMPDIR)
+    // What a person's sync at `root` records: the identity naming `synced` there, a copy of it, and the identity's digest below home.
+    const recordSync = (root: string, configPath: string, synced: string) => {
+        mkdirSync(join(root, GUARD_LOCAL_PATHS.directory), { recursive: true })
+        const identity = encodeGuardLocalIdentity({ ...Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'module', 'moduleSha256']
+            .map(key => [key, 'synthetic'])), root, configPath, configSha256: sha256Hex(synced) } as never)
+        writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), identity)
+        writeFileSync(join(root, GUARD_LOCAL_PATHS.generatedConfig), synced)
+        mkdirSync(join(guardRecordPath(root), '..'), { recursive: true })
+        writeFileSync(guardRecordPath(root), `${'0'.repeat(64)}\n${sha256Hex(identity)}\n`)
+    }
+    return { project, config, env, agentEnv, git, calls, pending, cli, recordSync }
 }
 
 describe('cockpit upgrade for an agent and a person', () => {
@@ -298,15 +312,23 @@ describe('cockpit upgrade for an agent and a person', () => {
         // What sync records is a whole configuration that loads, as the file on disk must be.
         const synced = `[cockpit]\nname = "synthetic"\n\n[[sibling]]\nslug = "app"\ndir = "app"\nmount = "none"\nacquire = "none"\nvar = "APP_DIR"\npurpose = "the app"\n\n[ports]\nbases = {}\n\n${rules}`
         writeFileSync(f.config, synced)
-        const upgrade = () => f.cli(['upgrade', '9.9.9', '--config', f.config, '--json'], { ...f.env, CLAUDECODE: '1' })
+        const upgrade = (env: Record<string, string> = f.agentEnv) => f.cli(['upgrade', '9.9.9', '--config', f.config, '--json'], env)
         // An edit on disk that no sync recorded, as one made earlier in the same call, does not count.
         expect((await upgrade()).status).toBe(2)
         expect(f.calls()).toEqual([])
-        mkdirSync(join(f.project, GUARD_LOCAL_PATHS.directory), { recursive: true })
-        const identity = Object.fromEntries(['root', 'rootInode', 'configPath', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'module', 'moduleSha256']
-            .map(key => [key, 'synthetic']))
-        writeFileSync(join(f.project, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, configSha256: sha256Hex(synced) } as never))
-        writeFileSync(join(f.project, GUARD_LOCAL_PATHS.generatedConfig), synced)
+        f.recordSync(f.project, f.config, synced)
+        // The install, the sync after it and the guard that sync binds run the Git, package manager and Node the agent's
+        // search path finds, under its home: one where an agent writes, or another home, waits for a person.
+        const planted = join(f.project, 'build', 'bin')
+        mkdirSync(planted, { recursive: true })
+        writeFileSync(join(planted, 'npm'), readFileSync(join(f.env.PATH.split(':')[0]!, 'npm')))
+        chmodSync(join(planted, 'npm'), 0o755)
+        for (const [env, why] of [[{ ...f.agentEnv, PATH: `${planted}:${f.agentEnv.PATH}` }, `it would run ${join(planted, 'npm')}, which lies where an agent may write`],
+            [{ ...f.agentEnv, HOME: f.env.HOME }, `HOME names ${f.env.HOME}`]] as const) {
+            expect((await upgrade(env)).json().diagnostics, why).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED', message: expect.stringContaining(why) })])
+            expect(f.calls(), why).toEqual([])
+        }
+        rmSync(join(f.project, 'build'), { recursive: true })
         // The package manager reads its own configuration as code: a .pnpmfile.cjs or a package.json field other than the
         // pin that the remote default branch does not hold would run in an install no person saw, so the install waits for one.
         const held = async (path: string) => {
@@ -350,7 +372,7 @@ describe('cockpit upgrade for an agent and a person', () => {
         // The install and the sync after it run without the package manager's or Node's configuration from the agent's environment.
         const npm = join(f.env.PATH.split(':')[0]!, 'npm')
         writeFileSync(npm, readFileSync(npm, 'utf8').replace('#!/bin/sh\n', '#!/bin/sh\nif [ -n "$npm_config_userconfig$NPM_CONFIG_SCRIPT_SHELL$NODE_OPTIONS" ]; then echo steered >&2; exit 9; fi\n'))
-        const steered = { ...f.env, CLAUDECODE: '1', npm_config_userconfig: join(f.project, 'cfg'), NPM_CONFIG_SCRIPT_SHELL: '/bin/sh', NODE_OPTIONS: '--require=/nonexistent/steer.js' }
+        const steered = { ...f.agentEnv, npm_config_userconfig: join(f.project, 'cfg'), NPM_CONFIG_SCRIPT_SHELL: '/bin/sh', NODE_OPTIONS: '--require=/nonexistent/steer.js' }
         expect((await f.cli(['upgrade', '9.9.9', '--config', f.config, '--json'], steered)).status).toBe(0)
         expect(f.calls()).toEqual(['npm install --save-dev --save-exact @b00dea/cockpit@9.9.9 exempt=', `cockpit sync --config ${f.config} exempt=`])
     })
@@ -370,15 +392,8 @@ describe('cockpit upgrade for an agent and a person', () => {
         // A consumer commits its generated guard files there; the fixture's directory is empty, so Git did not carry it.
         mkdirSync(join(worktree, '.cockpit'))
         const config = join(worktree, 'cockpit.toml')
-        const upgrade = () => f.cli(['upgrade', '9.9.9', '--config', config, '--json'], { ...f.env, CLAUDECODE: '1' })
-        const recordMain = (synced: string) => {
-            mkdirSync(join(f.project, GUARD_LOCAL_PATHS.directory), { recursive: true })
-            const identity = Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'module', 'moduleSha256']
-                .map(key => [key, 'synthetic']))
-            writeFileSync(join(f.project, GUARD_LOCAL_PATHS.identity),
-                encodeGuardLocalIdentity({ ...identity, root: f.project, configPath: f.config, configSha256: sha256Hex(synced) } as never))
-            writeFileSync(join(f.project, GUARD_LOCAL_PATHS.generatedConfig), synced)
-        }
+        const upgrade = () => f.cli(['upgrade', '9.9.9', '--config', config, '--json'], f.agentEnv)
+        const recordMain = (synced: string) => f.recordSync(f.project, f.config, synced)
         // Nothing synced anywhere: the allow is only on disk.
         expect((await upgrade()).json().diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED' })])
         // The main checkout synced without the allow, so the worktree's allow widens what a person approved.
@@ -387,6 +402,16 @@ describe('cockpit upgrade for an agent and a person', () => {
         expect(widening.diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED',
             message: expect.stringContaining('guards.rules.cockpit-install') })])
         expect(f.calls()).toEqual([])
+        // A record the worktree's revision carries, or an agent wrote there, names the allow as synced, but no sync recorded
+        // it, so the main checkout's record still governs.
+        mkdirSync(join(worktree, GUARD_LOCAL_PATHS.directory), { recursive: true })
+        writeFileSync(join(worktree, GUARD_LOCAL_PATHS.identity), readFileSync(join(f.project, GUARD_LOCAL_PATHS.identity), 'utf8')
+            .replaceAll(f.project, worktree).replaceAll(sha256Hex(base), sha256Hex(allowing)))
+        writeFileSync(join(worktree, GUARD_LOCAL_PATHS.generatedConfig), allowing)
+        expect((await upgrade()).json().diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED',
+            message: expect.stringContaining('guards.rules.cockpit-install') })])
+        expect(f.calls()).toEqual([])
+        rmSync(join(worktree, GUARD_LOCAL_PATHS.directory), { recursive: true })
         recordMain(allowing)
         // A protected branch added in the worktree widens nothing, yet the install is compared only with branches a person
         // approved: the agent's own branch on origin, which holds its lockfile, is not one, whatever the file on disk names.

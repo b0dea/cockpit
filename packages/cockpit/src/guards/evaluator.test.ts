@@ -1970,11 +1970,19 @@ git status -s | rg -v "^\?\?"`
             ['git merge --abort', [{ revision: 'HEAD', ...disk }]],
             ['git stash apply', [{ revision: 'stash@{0}', from: 'stash@{0}^1' }, { revision: 'stash@{0}^3', from: ':empty', optional: true }]],
             ['git worktree add -b x pkg/wt', []],
+            // A new worktree checks out a revision, the branch named as its directory or HEAD, listed whole: no commit holds
+            // machine-local guard state.
+            ['git worktree add pkg/wt evil', [{ revision: 'evil', from: ':empty', fallback: 'remote' }]], ['git worktree add -b x pkg/wt evil', [{ revision: 'evil', from: ':empty' }]],
+            ['git worktree add pkg/wt', [{ revision: 'wt', from: ':empty', fallback: 'head', remote: 'config' }]],
             ['git merge --quit', []], ['git rebase --quit', []],
         ] as const) expect(targets(command), command).toEqual(expected)
         expect(run('git checkout -f', { changed: ['.claude/settings.local.json'] }).decision).toBe('deny')
         // A new worktree is its own checkout, so controls that differ from this checkout's run; HEAD moved off the files on disk asks.
         expect(run('git worktree add -b x pkg/wt', { changed: ['api/.claude/settings.json'] }).decision).toBe('allow')
+        expect(run('git worktree add pkg/wt evil', { changed: ['api/.claude/settings.json'] }).decision).toBe('allow')
+        for (const command of ['git worktree add pkg/wt evil', 'git worktree add pkg/evil']) {
+            expect(run(command, { changed: ['.cockpit/local/guard-config'] }), command).toMatchObject({ decision: 'deny', rule: 'guard-integrity', reason: expect.stringContaining('.cockpit/local') })
+        }
         expect(run('git merge main', { unsettled: ['.claude/settings.json'] }).decision).toBe('deny')
         // A sequence's control continues what the command that started it set up, which was judged then; plumbing runs too,
         // since what reaches the work tree later meets the checks above.
@@ -4445,14 +4453,17 @@ describe('guard rule overrides', () => {
 
     // The install an agent's cockpit upgrade runs under cockpit-install = "allow" reads the package manager's and Node's
     // configuration from the environment, so the call that runs it carries none of its own.
-    it('refuses cockpit upgrade run with package manager or Node configuration set in the same call', () => {
+    it('refuses cockpit upgrade run with any variable set in the same call', () => {
         const upgrade = ['--no', 'cockpit', 'upgrade', '9.9.9']
         const configured = ruled({ 'cockpit-install': 'allow' }, { cockpitInvocations: [{ executable: 'npx', cwd: root, argv: upgrade }] })
         expect(judge(`npx ${upgrade.join(' ')}`, configured).decision).toBe('allow')
         for (const command of ['npm_config_userconfig=build/cfg npx --no cockpit upgrade 9.9.9', 'NPM_CONFIG_SCRIPT_SHELL=build/sh npx --no cockpit upgrade 9.9.9',
             'NODE_OPTIONS=--require=./build/x.js npx --no cockpit upgrade 9.9.9', 'env PNPM_HOME=build npx --no cockpit upgrade 9.9.9',
             'export YARN_RC_FILENAME=build/rc.yml && npx --no cockpit upgrade 9.9.9', 'BUN_CONFIG_REGISTRY=x; npx --no cockpit upgrade 9.9.9',
-            'export COREPACK_HOME=build; npx --no cockpit upgrade 9.9.9']) {
+            'export COREPACK_HOME=build; npx --no cockpit upgrade 9.9.9',
+            // Any variable can steer Git or the package manager: the home holding their settings, the search path, a proxy.
+            'HOME=build npx --no cockpit upgrade 9.9.9', 'PATH=build/bin:/usr/bin npx --no cockpit upgrade 9.9.9', 'env XDG_CONFIG_HOME=build npx --no cockpit upgrade 9.9.9',
+            'export HOME=build; npx --no cockpit upgrade 9.9.9', 'HTTPS_PROXY=http://127.0.0.1:9 npx --no cockpit upgrade 9.9.9']) {
             expect(judge(command, configured), command).toMatchObject({ decision: 'deny', rule: 'guard-integrity', reason: expect.stringContaining('cockpit upgrade') })
         }
         // Other commands in the call keep their own environment.

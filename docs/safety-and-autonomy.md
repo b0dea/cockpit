@@ -550,7 +550,8 @@ when no guard file there would change; naming a guard control itself is refused.
 restores what the entry had staged, as staged too, so an entry holding an environment file or a
 staged guard script is refused. Sequence commands (`rebase`, `cherry-pick`, `revert` and `merge`
 with `--continue`, `--skip` or `--abort`) and `worktree add` run, since the comparison above is
-the check.
+the check; `worktree add` is refused when the revision it checks out holds `.cockpit/local`, the
+machine-local guard state no commit carries.
 
 Two outcomes are refused for want of proof, each naming the narrower command:
 
@@ -614,7 +615,10 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
   the one `origin` reports as its default, else the first of the synced `protected_branches`, `main` and
   `master` that `origin` holds. Cockpit asks `origin` itself, since an agent can move the local
   `refs/remotes`; when `origin` does not answer or holds none of them, the install waits for `approve`
-  too. A call that sets any of those variables for `cockpit upgrade` is refused.
+  too. Git and the package manager run with the account's own home and without `XDG_*` or proxy
+  variables, and the install waits for `approve` while `HOME` names another directory or the Git,
+  package manager or Node it would run lies in a checkout of the cockpit or a sibling, a declared write
+  path or the temporary directory. A call that sets any variable for `cockpit upgrade` is refused.
 - A check the guard could not complete (`unavailable`) is not a rule, so no setting moves it.
 
 | Rule | Default | Covers | Takes |
@@ -1298,7 +1302,10 @@ the exact bytes it publishes, so an edit made while it runs is judged too. An `i
 the same way. The first sync on a machine, before any guard is recorded, runs unattended. A linked
 worktree nobody has synced has no record of its own, so its `cockpit.toml` is compared with the one
 its main checkout last synced: an agent that adds a worktree and widens the file there is held by
-sync, `check`, `reset` and work grading as in the main checkout. Cockpit cannot tell a person from a
+sync, `check`, `reset` and work grading as in the main checkout. A record counts only where sync
+recorded it, below the home directory, for that checkout and file; one a branch carries or an agent
+copied there is passed over for the main checkout's, and where no recorded one governs, a change is
+held as if none loaded. Cockpit cannot tell a person from a
 program driving a terminal.
 
 When `cockpit.toml` is missing, a link, unreadable or does not load, or loads but the guard cannot

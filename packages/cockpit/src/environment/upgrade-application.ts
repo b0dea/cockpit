@@ -16,11 +16,13 @@
  * `--commit` stages by path.
  */
 import { lstat, readFile, readlink, realpath, stat, writeFile } from 'node:fs/promises'
+import { userInfo } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parse as parseToml, TomlError } from 'smol-toml'
 import { readBoundedInput } from '../config/load.js'
-import { Guards } from '../schema.js'
+import { Guards, type CockpitConfig } from '../schema.js'
 import { guardRuleAction, PACKAGE_MANAGER_ENVIRONMENT } from '../guards/rules.js'
+import { checkoutOf, otherCheckoutsOfRepository } from '../guards/linked-worktree.js'
 import { readApprovedGuardConfig } from '../guards/policy-change.js'
 import type { ExecuteProbeOutcome, ForegroundProcessInput, ForegroundProcessOutcome } from '../environment-exec/execute.js'
 import { authenticatedExecutionOutcome } from '../environment-exec/execute.js'
@@ -113,6 +115,29 @@ async function lockfilesAt(root: string): Promise<string[]> {
 // code it runs during an install: a settings file can name a script shell, a pnpmfile is code, a lockfile names the
 // tarballs whose install scripts run.
 const PACKAGE_MANAGER_FILES = new Set(['.npmrc', '.pnpmfile.cjs', 'pnpm-workspace.yaml', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'package.json', ...LOCKFILES])
+
+// Variables beyond a tool's own that choose what Git and the package manager read: the XDG directories hold their user
+// configuration, where a URL rewrite makes another repository answer for origin, and a proxy can answer for origin or
+// the registry. The home directory is the person's own, whatever the agent's environment names.
+const AGENT_STEERING_ENVIRONMENT = /^(?:XDG_\w+|(?:https?|all|no|ftp)_proxy)$/i
+
+/**
+ * Where an agent may write, as the guard lets it: every checkout of the cockpit's repository and of each sibling's, the
+ * declared write paths and the temporary directory. A program found there may be one an agent put there.
+ */
+async function agentWritableDirectories(root: string, config: CockpitConfig, env: Readonly<Record<string, string>>): Promise<readonly string[]> {
+    const real = async (path: string) => {
+        try { return [await realpath(path)] } catch (error) { if (hasErrorCode(error, 'ENOENT', 'ENOTDIR')) return []; throw error }
+    }
+    const siblings = resolve(root, config.cockpit.siblings_root)
+    const roots = (await Promise.all([root, ...config.sibling.map(sibling => resolve(siblings, sibling.dir))].map(real))).flat()
+    const checkouts = roots.flatMap(path => {
+        const top = checkoutOf(path)?.top
+        return top === undefined ? [path] : [path, top, ...otherCheckoutsOfRepository(top)]
+    })
+    const outside = await Promise.all([env.TMPDIR || '/tmp', ...config.guards.write_paths.map(({ path }) => path.startsWith('~/') ? join(userInfo().homedir, path.slice(2)) : path)].map(real))
+    return [...new Set([...checkouts, ...outside.flat()])]
+}
 
 /**
  * The commit a person reviews, as origin reports it now: its default branch, else the first of the protected branches the
@@ -409,7 +434,15 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
     if (input.dryRun) return { status: 0, diagnostics: [],
         result: { ...result, next: 'nothing was run; drop --dry-run to install and sync' } }
 
-    const before = await observeTree(root, input.env, dependencies.execute)
+    // A person who set cockpit-install to allow lets an agent install a release unprompted. The rule, and the branches
+    // the install is compared with, are read from the configuration a person approved, the one last synced: the file
+    // on disk may hold an edit made in the same call.
+    const approved = input.agent ? await readApprovedGuardConfig(configPath) : undefined
+    const approvedConfig = typeof approved === 'string' ? undefined : approved
+    const agentInstalls = input.agent === true && guardRuleAction('cockpit-install', approvedConfig?.guards.rules) === 'allow'
+    // Unattended, Git and the package manager run with the person's home and without variables that steer what they read.
+    const env = agentInstalls ? { ...Object.fromEntries(Object.entries(input.env).filter(([name]) => !AGENT_STEERING_ENVIRONMENT.test(name))), HOME: userInfo().homedir } : input.env
+    const before = await observeTree(root, env, dependencies.execute)
     const message = `chore: upgrade cockpit to ${target}`
     if (input.commit && typeof before === 'string') return refused({ severity: 'error' as const, code: 'UPGRADE_COMMIT_REFUSED' as const satisfies typeof ENVIRONMENT_CODES.UPGRADE_COMMIT_REFUSED,
         message: `--commit needs the cockpit root's Git state, and ${before}; nothing was installed`,
@@ -439,21 +472,22 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
             message: `upgrading cockpit from ${installed} to ${target} installs a new package version, which ${why}; nothing was installed${branch ? `; ${branch}` : ''}; `
                 + 'the approval installs it and syncs, which binds this checkout\'s guard to it, a linked worktree\'s included, so no other sync or --bind-worktree follows',
             fix: 'in a terminal outside the agent, run `cd <the cockpit root> && npx --no cockpit approve`' }] })
-    // A person who set cockpit-install to allow lets an agent install a release unprompted. The rule, and the branches
-    // the install is compared with, are read from the configuration a person approved, the one last synced: the file
-    // on disk may hold an edit made in the same call.
-    const approved = input.agent ? await readApprovedGuardConfig(configPath) : undefined
-    const approvedConfig = typeof approved === 'string' ? undefined : approved
-    const agentInstalls = input.agent === true && guardRuleAction('cockpit-install', approvedConfig?.guards.rules) === 'allow'
     if (input.agent && !agentInstalls) return personRequired(typeof approved === 'string' ? `a person approves, since ${approved}` : 'a person approves')
     // Unattended, the install reads only package manager files the remote default branch holds: an agent's edit to
     // them, or to the lockfile, would run in an install no person saw, and a commit on its own branch, or an ignored
     // file, is still its edit.
     if (agentInstalls) {
         const unattended = 'a person approves here, since an agent\'s install reads only package manager files the remote default branch holds'
+        // An agent that names another home would run the sync after the install, and the guard it binds, under it.
+        if (input.env.HOME !== userInfo().homedir) return personRequired(`${unattended}, and HOME names ${input.env.HOME ?? 'nothing'}, not ${userInfo().homedir}, the home its settings come from`)
         if (typeof before === 'string') return personRequired(`${unattended} and ${before}`)
+        // The search path is the agent's, and the install, the sync and the guard it binds run what it finds.
+        const writable = await agentWritableDirectories(root, approvedConfig!, input.env)
+        const planted = [manager.value.canonicalPath, before.git.canonicalPath, await realpath(process.execPath)]
+            .find(path => writable.some(directory => { const below = relative(directory, path); return below !== '..' && !below.startsWith('../') }))
+        if (planted) return personRequired(`${unattended}, and it would run ${planted}, which lies where an agent may write`)
         // Git's own variables can point it at another repository, configuration or transport, which would answer for origin.
-        const gitEnv = Object.fromEntries(Object.entries(input.env).filter(([name]) => !/^GIT_/i.test(name)))
+        const gitEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !/^GIT_/i.test(name)))
         const reviewed = await reviewedCommit(before, root, gitEnv, dependencies.execute, approvedConfig?.guards.protected_branches ?? [])
         if (typeof reviewed === 'string') return personRequired(`${unattended}, and ${reviewed}`)
         const differing = await packageManagerFilesDiffering(before, root, gitEnv, dependencies.execute, reviewed.commit)
@@ -461,7 +495,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
         if (differing.length) return personRequired(`${unattended}, and ${differing.join(', ')} ${differing.length === 1 ? 'differs' : 'differ'} from origin/${reviewed.name}`)
     }
     // Nor does it take the package manager's or Node's settings from the agent's environment.
-    const installEnv = agentInstalls ? Object.fromEntries(Object.entries(input.env).filter(([name]) => !PACKAGE_MANAGER_ENVIRONMENT.test(name))) : input.env
+    const installEnv = agentInstalls ? Object.fromEntries(Object.entries(env).filter(([name]) => !PACKAGE_MANAGER_ENVIRONMENT.test(name))) : input.env
     // A person at approve installs past Safe Chain's minimum package age for cockpit alone, and only in
     // the install's own environment: the sync after it and every later command run without it.
     const exemption = { [AGE_EXEMPTION]: name }
@@ -509,7 +543,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
         return refused({ severity: 'error' as const, code: 'UPGRADE_INSTALL_FAILED' as const satisfies typeof ENVIRONMENT_CODES.UPGRADE_INSTALL_FAILED,
             message: `${result.install} failed (${installOutcome ? `${installOutcome.code}, exit ${installOutcome.execution.exitCode}: ${installCause.join(' | ').slice(0, 512)}` : 'the outcome could not be authenticated'})`
                 + (TARBALL_NOT_SERVED.test(installOutput) ? `; npm has not served this version yet; retry in a few minutes` : '') + restored
-                + (safeChain && ageRefused ? `; Safe Chain's minimum package age check refused ${spec}, a release younger than its minimum age. It reads the exemption only from the command it wraps, so ${input.confirm ? 'the step still waits; ' : ''}run it again as: ${rerun}`
+                + (safeChain && ageRefused ? `; Safe Chain's minimum package age check refused ${spec}, a release younger than its minimum age. It reads the exemption only from the command it wraps, so ${input.confirm ? 'the step still waits; ' : ''}${input.agent ? 'a person runs it again in a terminal outside the agent' : 'run it again'} as: ${rerun}`
                     : ageRefused ? `; the package manager's package-age filter refused ${spec}, a release that is too new: wait until it is older than the filter's minimum age, or exempt ${name} in your package manager's age-filter settings` : ''),
             fix: 'fix what the package manager reported (is the version published?), then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config <your cockpit.toml> <version>' })
     }
@@ -533,7 +567,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
 
     // The files the upgrade wrote are those whose content differs from before it ran. One that already
     // held edits would carry them into the upgrade's commit, so it is named for review instead.
-    const after = typeof before === 'string' ? before : await observeTree(root, input.env, dependencies.execute)
+    const after = typeof before === 'string' ? before : await observeTree(root, env, dependencies.execute)
     const changed = typeof before === 'string' || typeof after === 'string' ? undefined
         : [...after.files].filter(([path, digest]) => before.files.get(path) !== digest).map(([path]) => path).sort()
     const held = changed?.filter(path => typeof before !== 'string' && before.files.has(path)) ?? []

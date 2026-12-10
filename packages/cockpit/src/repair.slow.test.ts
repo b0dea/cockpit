@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { observeConfigSource } from './config/load.js'
 import { GUARD_LOCAL_PATHS, parseGuardLocalIdentity, writeGuardLocalIdentity } from './guards/local-identity.js'
+import { writeGuardRecord } from './guards/guard-record.js'
 import { executeProbe } from './environment-exec/execute.js'
 import { checkGeneratedEnvironment, prepareGeneratedEnvironmentCurrentness } from './environment/generated-application/check.js'
 import { applyGeneratedEnvironmentRepair, syncGeneratedEnvironment } from './environment/generated-application/sync.js'
@@ -63,6 +64,7 @@ async function consumer() {
         configPath, configSha256: createHash('sha256').update(configBytes).digest('hex'),
         configInode: String(configStatus.ino) }, configBytes.toString('utf8'))).toEqual({ kind: 'complete' })
     expect(parseGuardLocalIdentity(await readFile(identityPath, 'utf8'))).toMatchObject({ root, rootInode: String(rootStatus.ino), configPath })
+    expect(await writeGuardRecord(root)).toEqual({ kind: 'complete' })
     // What Compose reports for compose.yml, for a check run against stubComposeTopology.
     const services = { first: { image, volumes: [{ type: 'bind', source: join(root, 'app'), target: '/app' }] } }
     return { root, configPath, paths: [...template.paths, ledgerPath], services }

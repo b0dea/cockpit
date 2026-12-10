@@ -10,6 +10,7 @@ import { ObservationProducerRefusal } from './application/health.js'
 import { cockpitPackageVersion } from '../test-support/package-version.js'
 import { observeMcpStartup } from './mcp-observation.js'
 import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from '../guards/local-identity.js'
+import { GUARD_SCRIPT_PATH, writeGuardRecord } from '../guards/guard-record.js'
 const applicationOwners = vi.hoisted(() => ({
     logs: {} as Partial<Pick<typeof import('./logs.js'), 'collectLogs' | 'planLogs'>>,
     observations: {} as Partial<Pick<typeof import('./observations.js'), 'aggregateObservations' | 'projectDoctor'>>,
@@ -242,9 +243,13 @@ describe('observation application runners', () => {
             // The guards on this machine were generated from `synced`, which sync recorded beside their identity.
             mkdirSync(join(directory, GUARD_LOCAL_PATHS.directory), { recursive: true })
             writeFileSync(join(directory, GUARD_LOCAL_PATHS.generatedConfig), synced)
-            const identity = Object.fromEntries(['root', 'rootInode', 'configPath', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'module', 'moduleSha256']
+            const identity = Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'module', 'moduleSha256']
                 .map(key => [key, 'synthetic']))
-            writeFileSync(join(directory, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, configSha256: createHash('sha256').update(synced).digest('hex') } as never))
+            writeFileSync(join(directory, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root: directory, configPath,
+                configSha256: createHash('sha256').update(synced).digest('hex') } as never))
+            mkdirSync(join(directory, '.cockpit/guards'))
+            writeFileSync(join(directory, GUARD_SCRIPT_PATH), '#!/bin/sh\n')
+            expect(await writeGuardRecord(directory)).toEqual({ kind: 'complete' })
             const widened = async () => (await runDoctor({ configPath }, { load: async () => undefined, execute: vi.fn() })).diagnostics
                 .filter(row => row.code === 'GUARD_CONFIG_WIDENED')
             writeFileSync(configPath, synced)

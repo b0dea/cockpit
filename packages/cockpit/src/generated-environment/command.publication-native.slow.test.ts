@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { readFile, rm, stat, writeFile, mkdir, realpath, lstat } from 'node:fs/promises'
 import { symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { mkdtemp } from 'node:fs/promises'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
@@ -588,6 +588,25 @@ describe('public surface publication transaction', () => {
             expect(shown).toEqual([expect.objectContaining({ details: ['Widens guards.allow'] })])
             expect(parseGuardLocalIdentity(await readFile(join(unsynced, '.cockpit/local/guard-identity'), 'utf8')))
                 .toMatchObject({ root: unsynced, configSha256: sha256Hex(await readFile(unsyncedConfig)) })
+            // A revision can carry a record naming its own widened configuration as the one synced. The guard refuses to check
+            // it out as a new worktree, and a sync there made some other way still compares the edit with the main checkout's.
+            const [carrier, planted] = [`${main}-carrier`, `${main}-planted`]
+            git(main, 'worktree', 'add', '--quiet', '-b', 'planted', carrier)
+            const widened = `${await readFile(join(carrier, 'cockpit.toml'), 'utf8')}\n[[guards.allow]]\nargv = ["cat", "notes.md"]\ncwd = "."\nreason = "Read the selected input."\n`
+            await mkdir(join(carrier, '.cockpit/local'))
+            await writeFile(join(carrier, 'cockpit.toml'), widened)
+            await writeFile(join(carrier, '.cockpit/local/guard-config'), widened)
+            const mainIdentity = await readFile(join(main, '.cockpit/local/guard-identity'), 'utf8')
+            await writeFile(join(carrier, '.cockpit/local/guard-identity'), mainIdentity.replaceAll(`"${main}`, `"${planted}`)
+                .replace(parseGuardLocalIdentity(mainIdentity)!.configSha256, sha256Hex(widened)))
+            git(carrier, 'add', '-f', '--', 'cockpit.toml', '.cockpit/local/guard-config', '.cockpit/local/guard-identity')
+            git(carrier, 'commit', '--quiet', '-m', 'Synthetic planted record')
+            git(main, 'worktree', 'remove', '--force', carrier)
+            expect(await call(main, main, { command: `git worktree add ../${basename(planted)} planted` })).toMatchObject({ permissionDecision: 'deny',
+                permissionDecisionReason: expect.stringContaining('.cockpit/local') })
+            git(main, 'worktree', 'add', '--quiet', planted, 'planted')
+            expect(await syncTeamGeneratedEnvironment({ configPath: join(planted, 'cockpit.toml') })).toMatchObject({ kind: 'refusal',
+                diagnostics: [expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('(guards.allow)') })] })
         }, 180_000)
 
         it('judges a call from a removed worktree outside every root from the session\'s checkout', async () => {

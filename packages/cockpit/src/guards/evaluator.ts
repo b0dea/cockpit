@@ -9,7 +9,7 @@ import { installedSyncLine } from '../fix-catalogue.js'
 import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, type ReadOnlyAccess } from './read-only.js'
 import { SURFACE_EXECUTION_CONTROL_PATHS } from '../surfaces/harness-registry.js'
 import { AGENT_HOME_TOOLS, classifyAgentHomeEntry, type AgentHomeTool } from './agent-homes.js'
-import { GUARD_RULES, guardRuleAction, guardRuleActions, isGuardRuleName, PACKAGE_MANAGER_ENVIRONMENT, type GuardRuleName, type GuardRuleOverrides } from './rules.js'
+import { GUARD_RULES, guardRuleAction, guardRuleActions, isGuardRuleName, type GuardRuleName, type GuardRuleOverrides } from './rules.js'
 
 /**
  * The cockpit commands that run the words after their `--` as a command of their own, and where it
@@ -829,6 +829,21 @@ export function gitTreeTargets(git: GitInvocation, stashed = false): GitContentW
     if (git.verb === 'bisect' && !['log', 'visualize', 'view', 'help', 'terms'].includes(subcommand ?? '')) return unmodelled('checks out commits the bisection chooses as it runs')
     if (git.verb === 'read-tree') return unmodelled('replaces the index with a tree that a later checkout writes')
     return undefined
+}
+
+/**
+ * The revision `git worktree add` checks out into its new directory, compared with no commit so that every protected
+ * path it holds is listed; undefined where it starts at HEAD, as `-b`, `-B` or `--detach` with no revision do. With
+ * neither a revision nor those options, Git checks out the branch named as the new directory, creating it at HEAD when
+ * there is none; a revision that names no branch is the one remote branch of its name.
+ */
+export function worktreeAddTarget(git: GitInvocation): GitTreeTarget | undefined {
+    if (git.verb !== 'worktree' || gitOperands(git.args, [])[0] !== 'add') return undefined
+    const args = git.args.slice(git.args.indexOf('add') + 1)
+    const [path, revision] = gitOperands(args, ['-b', '-B', '--reason', ...args.filter(arg => /^-[a-zA-Z]+[bB]$/.test(arg))])
+    const starting = args.some(arg => arg === '--detach' || /^-[a-zA-Z]*[bBd]/.test(arg) && !arg.startsWith('--'))
+    if (revision !== undefined) return { revision, from: ':empty', ...starting ? {} : { fallback: 'remote' as const } }
+    return starting || path === undefined ? undefined : { revision: posix.basename(path), from: ':empty', fallback: 'head', remote: 'config' }
 }
 
 /** Whether `word` spells the long option `option`, whole or by a prefix at least `shortest` long: Git takes any unambiguous one. */
@@ -4055,16 +4070,17 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const steered = steers(assignment, reachesGit, reachesFetcher)
             if (steered) hold(deny(`Refusing ${named(invocation)}: ${steered.why}.`, steered.rule))
         }
-        // An agent's cockpit upgrade installs and syncs with the environment it runs in, which a package manager and Node
-        // read as configuration: a settings file, a script shell, code to preload. None reaches it from the call.
+        // An agent's cockpit upgrade installs and syncs with the environment it runs in, which Git, a package manager and
+        // Node read as configuration: a settings file, a script shell, code to preload, the home directory holding their
+        // settings, the search path naming them. None reaches it from the call.
         const upgrades = (item: ParsedInvocation) => {
             const at = cockpitLaunch(item)
             return at !== undefined && item.argv.slice(at).find(word => !word.startsWith('-')) === 'upgrade'
         }
         if (upgrades(invocation) || persists && invocations.slice(invocations.indexOf(invocation) + 1).some(upgrades)) {
-            const configuring = assigned.find(({ name }) => name !== undefined && PACKAGE_MANAGER_ENVIRONMENT.test(name))
-            if (configuring) hold(deny(`Refusing ${named(invocation)}: ${configuring.name} configures the package manager or Node that cockpit upgrade installs and syncs with, `
-                + 'so the install would read settings no person reviewed. Run cockpit upgrade without it.', 'guard-integrity'))
+            const configuring = assigned[0]
+            if (configuring) hold(deny(`Refusing ${named(invocation)}: ${configuring.name ?? 'a variable it sets'} reaches the Git, package manager and Node that cockpit upgrade installs and syncs with, `
+                + 'so the install could read settings or run programs no person reviewed. Run cockpit upgrade without it.', 'guard-integrity'))
         }
         // Removing a session marker, or every variable with `env -i`, hides that an agent runs what follows.
         const marker = (word: string) => /^(?:CLAUDECODE|CODEX_THREAD_ID|OPENCODE)$/.test(word)
@@ -4338,6 +4354,15 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (moved && positional.some(arg => protectedName(arg))) hold(deny('Refusing to move, reset or delete a declared protected branch.', 'protected-rewrite'))
         // `worktree add -B` resets the branch it names to the new worktree's start point.
         else if (git.verb === 'worktree' && git.args.some((arg, at) => arg === '-B' && protectedName(git.args[at + 1]))) hold(deny('Refusing to move, reset or delete a declared protected branch.', 'protected-rewrite'))
+        // A commit never holds the machine-local guard state sync writes, which ignores itself: one that does carries an
+        // identity and configuration that a sync in the new worktree would read as what it last synced there.
+        const added = worktreeAddTarget(git)
+        const checkedOut = added && treeFacts(git.cwd, added)
+        const localState = fold(`/${GUARD_LOCAL_PATHS.directory}`)
+        if (added && !checkedOut) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: the guard could not tell whether the revision it checks out holds ${GUARD_LOCAL_PATHS.directory}, since the revision does not resolve or Git did not answer. Name a revision that exists, or fetch it first.`, 'guard-integrity'))
+        else if (checkedOut && checkedOut.changed.some(path => fold(path).endsWith(localState) || fold(path).includes(`${localState}/`))) {
+            hold(deny(`Refusing ${named(invocation)}: the revision it checks out holds ${GUARD_LOCAL_PATHS.directory}, the machine-local guard state only sync writes, which no commit carries. Add the worktree from a revision without it.`, 'guard-integrity'))
+        }
         // Merges, checkouts, resets, picks, rebases and stashes write another revision's files into the
         // working tree, where they overwrite a guard control as surely as a write would: a commit made in a
         // second worktree and merged back replaced the guard with every step allowed.

@@ -3,7 +3,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { parseNpmPackJson, type NpmPackArtifact } from './test-support/npm-pack-json.js'
 import { cockpitPackageVersion } from './test-support/package-version.js'
 import { expectedPackageFiles } from '../../../scripts/supply-chain-check.ts'
@@ -892,13 +892,15 @@ it('finishes init across three runs without a terminal and lets a teammate clone
     const maintainerEnv: NodeJS.ProcessEnv = { ...env }
     for (const name of ['CI', 'CLAUDECODE', 'CODEX_THREAD_ID', 'OPENCODE']) delete maintainerEnv[name]
     let prepared = ''
+    // The approve runs in this process, under the home the maintainer's earlier runs recorded the guard in.
+    vi.stubEnv('HOME', env.HOME)
     const preparedTeam = await installedCli(['approve', '--config', join(portable, 'cockpit.toml')], {
         stdout: { write: (text: string) => { prepared += text; return true } }, stderr: { write: (text: string) => { prepared += text; return true } },
         confirm: async (approval: { why: string }) => {
             expect(approval.why).toBe('these changes widen what agents may do: sibling.library.dir')
             return true
         },
-    }, {}, { env: maintainerEnv })
+    }, {}, { env: maintainerEnv }).finally(() => vi.unstubAllEnvs())
     expect(preparedTeam, prepared).toBe(0)
     execFileSync('git', ['init', '--quiet', portable])
     execFileSync('git', ['-C', portable, 'add', '.'])

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runCli, type CliIo } from '../cli.js'
 import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from '../guards/local-identity.js'
+import { guardRecordPath } from '../guards/guard-record.js'
 import { sha256Hex } from '../sha256.js'
 
 // The filesystem is the boundary: a case swaps a directory for a link around one open, as a concurrent writer could.
@@ -358,9 +359,13 @@ describe('work-order lifecycle', () => {
         // generated: here the guards were generated from a configuration that graded with checks.
         const checksToml = offToml.replace('grading = "off"', 'grading = "checks"')
         mkdirSync(join(root, GUARD_LOCAL_PATHS.directory), { recursive: true })
-        const identity = Object.fromEntries(['root', 'rootInode', 'configPath', 'configInode', 'node', 'nodeSha256',
+        const identity = Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256',
             'nodeFingerprint', 'module', 'moduleSha256'].map(key => [key, 'synthetic']))
-        writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, configSha256: sha256Hex(checksToml) } as never))
+        const identityText = encodeGuardLocalIdentity({ ...identity, root, configPath: join(root, 'cockpit.toml'), configSha256: sha256Hex(checksToml) } as never)
+        writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), identityText)
+        // Sync records the identity it writes below the home directory.
+        mkdirSync(join(guardRecordPath(root), '..'), { recursive: true })
+        writeFileSync(guardRecordPath(root), `${'0'.repeat(64)}\n${sha256Hex(identityText)}\n`)
         writeFileSync(join(root, GUARD_LOCAL_PATHS.generatedConfig), checksToml)
         expect((await work(root, ['work', 'status'])).diagnostics[0]?.message)
             .toMatch(/cockpit\.toml changes work\.grading since the guards were generated, which widens what agents may do; this needs a person: they run `cd .+ && npx --no cockpit approve` in a terminal outside the agent/)

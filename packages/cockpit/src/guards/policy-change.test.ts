@@ -10,6 +10,7 @@ import { stringify } from 'smol-toml'
 
 import { CockpitConfig } from '../schema.js'
 import { sha256Hex } from '../sha256.js'
+import { GUARD_SCRIPT_PATH, writeGuardRecord } from './guard-record.js'
 import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from './local-identity.js'
 import { inspectGuardConfigChange, POLICY_CHANGE_RULE_PATHS, policyChange } from './policy-change.js'
 
@@ -204,7 +205,8 @@ describe('inspectGuardConfigChange', () => {
     }
 
     // A linked worktree nobody has synced has no record of its own; an agent may add one at will, so its edit is judged
-    // against what the main checkout synced, never reported as nothing to compare.
+    // against what the main checkout synced, never reported as nothing to compare. A record the agent committed to the
+    // worktree's revision is none sync recorded, so it changes nothing.
     it('reports a widening edit as waiting for a person and any other as waiting only for a sync, in a fresh worktree too', async () => {
         const base = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         const root = join(base, 'main')
@@ -215,11 +217,19 @@ describe('inspectGuardConfigChange', () => {
             writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root, configPath: join(root, 'cockpit.toml'),
                 configSha256: sha256Hex(generated) } as never))
             writeFileSync(join(root, GUARD_LOCAL_PATHS.generatedConfig), generated)
+            mkdirSync(join(root, '.cockpit/guards'))
+            writeFileSync(join(root, GUARD_SCRIPT_PATH), '#!/bin/sh\n')
+            expect(await writeGuardRecord(root)).toEqual({ kind: 'complete' })
             const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: root, stdio: 'ignore' })
             git('init', '--quiet')
             git('commit', '--quiet', '--allow-empty', '-m', 'Synthetic cockpit')
-            git('worktree', 'add', '--quiet', '--detach', join(base, 'worktree'))
-            for (const checkout of [root, join(base, 'worktree')]) {
+            const worktree = join(base, 'worktree')
+            git('worktree', 'add', '--quiet', '--detach', worktree)
+            // The planted record names the worktree and the edited configuration as the one last synced there.
+            mkdirSync(join(worktree, GUARD_LOCAL_PATHS.directory), { recursive: true })
+            writeFileSync(join(worktree, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root: worktree, configPath: join(worktree, 'cockpit.toml'),
+                configSha256: 'f'.repeat(64) } as never))
+            for (const checkout of [root, worktree]) {
                 const reports = async (config: CockpitConfig) => inspectGuardConfigChange(join(checkout, 'cockpit.toml'), { sha256: 'f'.repeat(64), config })
                 // Neither edit holds calls: a widening one is judged under the configuration last synced, any other under itself.
                 expect(await reports(edited(config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }))), checkout)

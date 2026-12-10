@@ -9,6 +9,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { readBoundedFile } from '../bounded-read.js'
+import { hasErrorCode } from '../environment/contract.js'
 import { GUARD_LOCAL_FORMAT, GUARD_LOCAL_PATHS } from './local-identity.js'
 
 export const GUARD_SCRIPT_PATH = '.cockpit/guards/bash-guard.sh'
@@ -220,6 +221,20 @@ async function replaceFile(path: string, text: string): Promise<void> {
     } finally {
         await rm(temporary, { force: true })
     }
+}
+
+/**
+ * Whether `identity` holds the bytes of the identity file sync last recorded for the cockpit at canonical `root`. Only the
+ * identity is compared: a guard script a pull replaced since leaves the identity, and the configuration it names, as
+ * sync recorded them.
+ */
+export function guardIdentityRecorded(root: string, identity: Uint8Array, home = homedir()): boolean {
+    let recorded
+    try { recorded = readBoundedFile(guardRecordPath(root, home), 4096) } catch (error) {
+        if (hasErrorCode(error, 'ENOENT', 'ENOTDIR')) return false
+        throw error
+    }
+    return recorded.kind === 'complete' && recorded.bytes.toString('utf8').split('\n')[1] === createHash('sha256').update(identity).digest('hex')
 }
 
 /** Whether the recorded digest matches the guard the cockpit at `root` holds now. */

@@ -15,6 +15,7 @@ import { readState, selectBootstrapStateRoot } from './state.js'
 import { syncTeamGeneratedEnvironment } from './generated-application/sync.js'
 import { inspectInitReadiness } from './readiness-composition.js'
 import { executeProbe } from '../environment-exec/execute.js'
+import { writeGuardRecord } from '../guards/guard-record.js'
 import { digest, fixture, removeInitApplicationFixtures } from '../../test-support/init-application-fixture.js'
 import { stubComposeTopology } from '../../test-support/compose-topology-docker.js'
 
@@ -242,6 +243,8 @@ it.each([
     await writeFile(join(f.root, setupSkill), setupBytes)
     const plainSync = await syncTeamGeneratedEnvironment({ configPath: f.destination }).finally(() => vi.unstubAllEnvs())
     expect(plainSync, JSON.stringify(plainSync.diagnostics)).toMatchObject({ kind: 'complete', status: 0 })
+    // That sync recorded its guard below the home it ran with; the runs below use the test's own, which records it too.
+    expect(await writeGuardRecord(f.root)).toEqual({ kind: 'complete' })
     // A run that stops after the draft still names what no person confirmed, and which prerequisites
     // are missing: an agent sees only this last outcome. init ran from a copy of cockpit outside the root.
     const stopped = await runInitApplication(accepted, { ...adapters,
