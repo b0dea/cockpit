@@ -232,27 +232,6 @@ export async function observeGuardConfigChange(configPath: string,
     return guardConfigChange(recorded.configSha256, recorded.config, current, context)
 }
 
-/**
- * The configuration agents act under at the cockpit configured by `configPath`, as a person approved it: the one its
- * guard record holds, never the file on disk, which an agent may have edited in the same call. Where that file widens
- * it, which sync holds for a person, or does not load, which no sync applies, the reason is returned instead. Undefined
- * where no record that loads governs the file.
- */
-export async function readApprovedGuardConfig(configPath: string): Promise<CockpitConfig | string | undefined> {
-    const recorded = await readGuardRecord(configPath)
-    if (recorded && 'unauthenticated' in recorded) return recorded.unauthenticated
-    const approved = recorded?.config && sha256Hex(recorded.config) === recorded.configSha256 ? parseCockpitConfigBytes(recorded.config) : undefined
-    if (!recorded || !approved) return undefined
-    let read
-    try { read = await readBoundedInput(configPath) }
-    catch (error) { if (!hasErrorCode(error, 'ENOENT', 'EISDIR')) throw error }
-    const current = read?.kind === 'complete' ? parseCockpitConfigBytes(read.bytes) : undefined
-    if (read?.kind !== 'complete' || !current) return `${configPath} does not load, so it cannot be shown to widen nothing the last sync recorded`
-    const change = guardConfigChange(recorded.configSha256, recorded.config, { sha256: sha256Hex(read.bytes), config: current },
-        { root: await realpath(dirname(configPath)), home: homedir() })
-    return change.kind === 'widening' ? `${configPath} widens what the last sync recorded (${change.fields.join(', ')}), which sync holds for a person` : approved
-}
-
 type GuardRecord = Readonly<{ configSha256: string; config: Uint8Array | undefined }> | Readonly<{ unauthenticated: string }>
 
 /**

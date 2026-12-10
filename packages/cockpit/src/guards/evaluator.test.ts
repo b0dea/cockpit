@@ -2728,7 +2728,9 @@ git status -s | rg -v "^\?\?"`
         ['protected reset', 'git reset --hard origin/main', 'refs/heads/main'], ['protected reset', 'git reset --soft origin/main', 'refs/heads/main'],
         ['protected reset', 'git reset --keep v1.0', 'refs/heads/main'], ['protected reset', 'git pull --rebase', 'refs/heads/main'],
         ['protected reset', 'git pull', 'refs/heads/main', { facts: { pullRebase: true } }],
-        ...['unset CLAUDECODE', 'env -u CODEX_THREAD_ID npm test', 'OPENCODE= npm test', 'export CLAUDECODE=', 'env -i npm test']
+        ...['unset CLAUDECODE', 'env -u CODEX_THREAD_ID npm test', 'OPENCODE= npm test', 'export CLAUDECODE=', 'env -i npm test',
+            "printf -v CLAUDECODE ''", 'printf -vCLAUDECODE x', 'read CLAUDECODE < /dev/null', 'read -r OPENCODE < /dev/null', 'typeset +x CLAUDECODE',
+            'declare +x CODEX_THREAD_ID', 'export -n CLAUDECODE', 'local CLAUDECODE', 'unset -v CLAUDECODE']
             .map(command => ['agent session marker', command] as const),
         ['hook removal', 'pre-commit uninstall'], ['hook removal', 'husky uninstall'], ['hook removal', 'npx husky uninstall'], ['hook removal', 'lefthook uninstall'],
         ['allowed inline code over a blocked item', "python3 -c 'import sys; print(sys.stdin.read())' < .env", undefined,
@@ -4442,32 +4444,13 @@ describe('guard rule overrides', () => {
         }
         // With every rule that may be allowed set to allow, what the guard cannot see into still refuses.
         const open = ruled(Object.fromEntries(GUARD_RULE_NAMES.filter(name => guardRuleActions(name).includes('allow')).map(name => [name, 'allow'])))
-        // cockpit-install covers only an agent's cockpit upgrade: a package manager run directly reads configuration and
-        // environment the guard does not see, as npm_config_userconfig naming a file that sets script-shell does.
+        // A package manager run directly on the cockpit package reads configuration and environment the guard does not
+        // see, as npm_config_userconfig naming a file that sets script-shell does.
         for (const command of ['curl -K build/curlrc', 'CURL_HOME=build curl https://example.test/', 'git --git-dir=s.git --work-tree=. checkout -f HEAD',
             'npm i -E @b00dea/cockpit@file:./copy', 'npm i -E @b00dea/cockpit@9.9.9 ./copy', 'npm i -D -E @b00dea/cockpit@9.9.9',
             'npm_config_userconfig=build/cfg npm i -D -E @b00dea/cockpit@9.9.9', 'pnpm add -D -E @b00dea/cockpit@9.9.9', 'npm uninstall @b00dea/cockpit']) {
             expect(judge(command, open), command).toMatchObject({ decision: 'deny', rule: 'guard-integrity' })
         }
-    })
-
-    // The install an agent's cockpit upgrade runs under cockpit-install = "allow" reads the package manager's and Node's
-    // configuration from the environment, so the call that runs it carries none of its own.
-    it('refuses cockpit upgrade run with any variable set in the same call', () => {
-        const upgrade = ['--no', 'cockpit', 'upgrade', '9.9.9']
-        const configured = ruled({ 'cockpit-install': 'allow' }, { cockpitInvocations: [{ executable: 'npx', cwd: root, argv: upgrade }] })
-        expect(judge(`npx ${upgrade.join(' ')}`, configured).decision).toBe('allow')
-        for (const command of ['npm_config_userconfig=build/cfg npx --no cockpit upgrade 9.9.9', 'NPM_CONFIG_SCRIPT_SHELL=build/sh npx --no cockpit upgrade 9.9.9',
-            'NODE_OPTIONS=--require=./build/x.js npx --no cockpit upgrade 9.9.9', 'env PNPM_HOME=build npx --no cockpit upgrade 9.9.9',
-            'export YARN_RC_FILENAME=build/rc.yml && npx --no cockpit upgrade 9.9.9', 'BUN_CONFIG_REGISTRY=x; npx --no cockpit upgrade 9.9.9',
-            'export COREPACK_HOME=build; npx --no cockpit upgrade 9.9.9',
-            // Any variable can steer Git or the package manager: the home holding their settings, the search path, a proxy.
-            'HOME=build npx --no cockpit upgrade 9.9.9', 'PATH=build/bin:/usr/bin npx --no cockpit upgrade 9.9.9', 'env XDG_CONFIG_HOME=build npx --no cockpit upgrade 9.9.9',
-            'export HOME=build; npx --no cockpit upgrade 9.9.9', 'HTTPS_PROXY=http://127.0.0.1:9 npx --no cockpit upgrade 9.9.9']) {
-            expect(judge(command, configured), command).toMatchObject({ decision: 'deny', rule: 'guard-integrity', reason: expect.stringContaining('cockpit upgrade') })
-        }
-        // Other commands in the call keep their own environment.
-        expect(judge('npm_config_loglevel=warn npm test', configured).decision).toBe('allow')
     })
 
     it('leaves a [[guards.approve]] command to the agent tool unless a denial also matches, and a [[guards.deny]] beats a rule set to allow', () => {

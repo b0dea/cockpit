@@ -7,23 +7,17 @@
  * child process crosses the supplied `execute` / `executeForeground`, which production binds to
  * `environment-exec/execute.ts`; sync's own refusals and exit code pass through unchanged.
  *
- * Installing a release is a person's step: an agent's run stops before the install and leaves it for
- * `cockpit approve`, unless the configuration last synced sets `[guards.rules] cockpit-install` to "allow" (in a linked
- * worktree nobody has synced, the one its main checkout last synced, while the worktree's file widens nothing in it). Then
- * the agent's run installs only from the package manager files the remote default branch holds, and without the
- * package manager's or Node's settings from its environment.
+ * Installing a release is a person's step: a run without a person's `confirm`, which only `cockpit approve` supplies,
+ * stops before the install and leaves it for approve. Nothing in the environment, such as an agent's session marker,
+ * decides that, since an agent can clear one.
  * Comparing the Git tree before and after names the files the upgrade wrote, which the next steps list and
  * `--commit` stages by path.
  */
 import { lstat, readFile, readlink, realpath, stat, writeFile } from 'node:fs/promises'
-import { userInfo } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { parse as parseToml, TomlError } from 'smol-toml'
 import { readBoundedInput } from '../config/load.js'
-import { Guards, type CockpitConfig } from '../schema.js'
-import { guardRuleAction, PACKAGE_MANAGER_ENVIRONMENT } from '../guards/rules.js'
-import { checkoutOf, otherCheckoutsOfRepository } from '../guards/linked-worktree.js'
-import { readApprovedGuardConfig } from '../guards/policy-change.js'
+import { Guards } from '../schema.js'
 import type { ExecuteProbeOutcome, ForegroundProcessInput, ForegroundProcessOutcome } from '../environment-exec/execute.js'
 import { authenticatedExecutionOutcome } from '../environment-exec/execute.js'
 import { readLatestRelease, type ReleaseMetadataTransport } from '../freshness.js'
@@ -44,9 +38,8 @@ export interface UpgradeInput {
     /** Stage exactly the files the upgrade changed, by path, and commit them. */
     readonly commit?: boolean
     readonly env: Readonly<Record<string, string>>
-    /** An agent tool's run: the install waits for a person, so it is described and left for approve. */
-    readonly agent?: boolean
-    /** The run `cockpit approve` makes for a person: they answer this before anything is installed. */
+    /** The run `cockpit approve` makes for a person: they answer this before anything is installed. Without it the
+     * install is described and left for approve. */
     readonly confirm?: (approval: Approval) => Promise<boolean>
 }
 
@@ -111,127 +104,6 @@ async function lockfilesAt(root: string): Promise<string[]> {
     return found
 }
 
-// What a package manager reads from the cockpit root, and from the directories above it, as configuration or as the
-// code it runs during an install: a settings file can name a script shell, a pnpmfile is code, a lockfile names the
-// tarballs whose install scripts run.
-const PACKAGE_MANAGER_FILES = new Set(['.npmrc', '.pnpmfile.cjs', 'pnpm-workspace.yaml', '.yarnrc', '.yarnrc.yml', 'bunfig.toml', 'package.json', ...LOCKFILES])
-
-// Variables beyond a tool's own that choose what Git and the package manager read: the XDG directories hold their user
-// configuration, where a URL rewrite makes another repository answer for origin, and a proxy can answer for origin or
-// the registry. The home directory is the person's own, whatever the agent's environment names.
-const AGENT_STEERING_ENVIRONMENT = /^(?:XDG_\w+|(?:https?|all|no|ftp)_proxy)$/i
-
-/**
- * Where an agent may write, as the guard lets it: every checkout of the cockpit's repository and of each sibling's, the
- * declared write paths and the temporary directory. A program found there may be one an agent put there.
- */
-async function agentWritableDirectories(root: string, config: CockpitConfig, env: Readonly<Record<string, string>>): Promise<readonly string[]> {
-    const real = async (path: string) => {
-        try { return [await realpath(path)] } catch (error) { if (hasErrorCode(error, 'ENOENT', 'ENOTDIR')) return []; throw error }
-    }
-    const siblings = resolve(root, config.cockpit.siblings_root)
-    const roots = (await Promise.all([root, ...config.sibling.map(sibling => resolve(siblings, sibling.dir))].map(real))).flat()
-    const checkouts = roots.flatMap(path => {
-        const top = checkoutOf(path)?.top
-        return top === undefined ? [path] : [path, top, ...otherCheckoutsOfRepository(top)]
-    })
-    const outside = await Promise.all([env.TMPDIR || '/tmp', ...config.guards.write_paths.map(({ path }) => path.startsWith('~/') ? join(userInfo().homedir, path.slice(2)) : path)].map(real))
-    return [...new Set([...checkouts, ...outside.flat()])]
-}
-
-/**
- * The commit a person reviews, as origin reports it now: its default branch, else the first of the protected branches the
- * approved configuration names, main and master that origin holds. Origin is asked rather than the remote-tracking refs,
- * which an agent moves at will (`git update-ref`, a forced fetch into them, `git remote set-head`), while the guard keeps
- * it from changing where origin points. The commit is fetched without moving any ref when it is not here yet. A string
- * says why none could be read, which no local ref stands in for.
- */
-async function reviewedCommit(tree: Tree, root: string, env: Readonly<Record<string, string>>, execute: UpgradeDependencies['execute'],
-    guardedNames: readonly string[]): Promise<Readonly<{ name: string; commit: string }> | string> {
-    const git = (id: string, args: readonly string[]) => readGit(tree.git, root, env, execute, id, args)
-    const names = [...new Set([...guardedNames, 'main', 'master'].filter(name => PLAIN_REF.test(name)))]
-    const listed = await git('upgrade:git-remote-heads', ['ls-remote', '--symref', 'origin', 'HEAD', ...names.map(name => `refs/heads/${name}`)])
-    if (listed === undefined) return 'origin did not answer git ls-remote, so the branch a person reviews could not be read from it'
-    // A pattern matches any ref ending in it, so only the exact names count.
-    const refs = new Map<string, string>()
-    let head: string | undefined
-    for (const line of listed.split('\n')) {
-        const symbolic = /^ref: refs\/heads\/(\S+)\tHEAD$/.exec(line)
-        if (symbolic) head = symbolic[1]
-        const named = /^([0-9a-f]{40}|[0-9a-f]{64})\t(HEAD|refs\/heads\/\S+)$/.exec(line)
-        if (named) refs.set(named[2]!, named[1]!)
-    }
-    const fallback = names.find(name => refs.has(`refs/heads/${name}`))
-    const reviewed = head !== undefined && PLAIN_REF.test(head) && refs.has('HEAD') ? { name: head, commit: refs.get('HEAD')! }
-        : fallback === undefined ? undefined : { name: fallback, commit: refs.get(`refs/heads/${fallback}`)! }
-    if (reviewed === undefined) return 'origin reports none of a default branch, a protected branch, main or master'
-    const present = () => git('upgrade:git-reviewed-commit', ['cat-file', '-e', `${reviewed.commit}^{commit}`])
-    if (await present() === undefined) {
-        // By name, which every server serves, into no ref; a branch that moved since it was listed leaves the commit missing.
-        await git('upgrade:git-fetch-reviewed', ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--refmap=', 'origin', `refs/heads/${reviewed.name}`])
-        if (await present() === undefined) return `the commit origin reports for ${reviewed.name}, ${reviewed.commit}, could not be fetched`
-    }
-    return reviewed
-}
-
-/**
- * The package manager files at or above `root`, up to the top of the work tree, whose bytes on disk differ from
- * `ref`, named from `root`, or why they could not be compared. A file is judged on disk whether Git tracks, ignores
- * or has never seen it, and one absent both there and on `ref` is no difference. package.json counts only where a
- * field other than the cockpit pin differs, the one change upgrade itself makes there.
- */
-async function packageManagerFilesDiffering(tree: Tree, root: string, env: Readonly<Record<string, string>>,
-    execute: UpgradeDependencies['execute'], ref: string): Promise<readonly string[] | string> {
-    let real: string
-    try { real = await realpath(root) } catch (error) { return `${root} could not be resolved: ${errorCause(error)}` }
-    const fromTop = relative(tree.top, real)
-    if (fromTop.startsWith('..')) return `${root} is not below the work tree's top ${tree.top}`
-    const directories = fromTop === '' ? [''] : fromTop.split('/').map((_, at, parts) => parts.slice(0, parts.length - at).join('/')).concat('')
-    const candidates = directories.flatMap(directory => [...PACKAGE_MANAGER_FILES].map(name => {
-        const path = directory === '' ? name : `${directory}/${name}`
-        return { path, shown: relative(real, join(tree.top, path)) }
-    }))
-    const git = (id: string, args: readonly string[]) => readGit(tree.git, root, env, execute, id, args)
-    const listed = await git('upgrade:git-reviewed-files', ['--literal-pathspecs', 'ls-tree', '-z', '--full-tree', ref, '--', ...candidates.map(item => item.path)])
-    if (listed === undefined) return `git ls-tree did not answer for ${ref}`
-    const onRef = new Map(listed.split('\0').filter(Boolean).map(record => {
-        const [mode, type, oid] = record.slice(0, record.indexOf('\t')).split(' ')
-        return [record.slice(record.indexOf('\t') + 1), type === 'blob' && /^100(?:644|755)$/.test(mode ?? '') ? oid : 'not-a-file'] as const
-    }))
-    const onDisk = new Map<string, string>()
-    const hashed: string[] = []
-    for (const { path } of candidates) {
-        try { onDisk.set(path, (await lstat(join(tree.top, path))).isFile() ? 'file' : 'not-a-file') } catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR')) throw error }
-        if (onDisk.get(path) === 'file') hashed.push(path)
-    }
-    if (hashed.length) {
-        const oids = (await git('upgrade:git-hash-files', ['hash-object', '--no-filters', '--', ...hashed.map(path => join(tree.top, path))]))?.trim().split('\n')
-        if (oids?.length !== hashed.length) return 'git hash-object did not answer for the package manager files'
-        hashed.forEach((path, at) => onDisk.set(path, oids[at]!))
-    }
-    const unpinned = (text: string | undefined) => {
-        const parsed = text === undefined ? undefined : tryParseJson(text)
-        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
-        for (const field of ['dependencies', 'devDependencies']) {
-            const pins = (parsed as Record<string, unknown>)[field]
-            if (pins !== null && typeof pins === 'object' && !Array.isArray(pins)) delete (pins as Record<string, unknown>)[installedPackageMetadata.name]
-        }
-        return JSON.stringify(parsed)
-    }
-    const differing: string[] = []
-    for (const { path, shown } of candidates) {
-        const disk = onDisk.get(path)
-        const reviewed = onRef.get(path)
-        if (disk === reviewed && disk !== 'not-a-file') continue
-        if (shown === 'package.json' && disk !== undefined && disk !== 'not-a-file' && reviewed !== undefined && reviewed !== 'not-a-file') {
-            const before = unpinned(await git('upgrade:git-reviewed-package', ['cat-file', 'blob', reviewed]))
-            if (before !== undefined && before === unpinned(await readFile(join(tree.top, path), 'utf8'))) continue
-        }
-        differing.push(shown)
-    }
-    return differing
-}
-
 /** The `Upgrade:` lines of every changelog entry after `from` up to and including `to`. */
 function upgradeNotes(changelog: string, from: string, to: string): string[] {
     const notes: string[] = []
@@ -272,7 +144,7 @@ function publishedVersion(stdout: string): string | undefined {
  * is staged, and a digest of every changed or untracked file, keyed by its path from the cockpit root.
  * Comparing two of these names exactly the files the upgrade wrote.
  */
-type Tree = Readonly<{ git: ResolvedExecutable; top: string; branch: string | null; defaultRef: string | undefined
+type Tree = Readonly<{ git: ResolvedExecutable; branch: string | null; defaultRef: string | undefined
     staged: readonly string[]; files: ReadonlyMap<string, string> }>
 
 const MAX_HASHED_BYTES = 16_777_216
@@ -334,7 +206,7 @@ async function observeTree(root: string, env: Readonly<Record<string, string>>,
         files.set(relative(real, absolute), digest)
     }
     const origin = (await run('upgrade:git-default', ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], top))?.trim()
-    return { git: git.value, top, branch, defaultRef: origin && PLAIN_REF.test(origin) ? origin : undefined,
+    return { git: git.value, branch, defaultRef: origin && PLAIN_REF.test(origin) ? origin : undefined,
         staged: staged.map(path => relative(real, join(top, path))), files }
 }
 
@@ -434,14 +306,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
     if (input.dryRun) return { status: 0, diagnostics: [],
         result: { ...result, next: 'nothing was run; drop --dry-run to install and sync' } }
 
-    // A person who set cockpit-install to allow lets an agent install a release unprompted. The rule, and the branches
-    // the install is compared with, are read from the configuration a person approved, the one last synced: the file
-    // on disk may hold an edit made in the same call.
-    const approved = input.agent ? await readApprovedGuardConfig(configPath) : undefined
-    const approvedConfig = typeof approved === 'string' ? undefined : approved
-    const agentInstalls = input.agent === true && guardRuleAction('cockpit-install', approvedConfig?.guards.rules) === 'allow'
-    // Unattended, Git and the package manager run with the person's home and without variables that steer what they read.
-    const env = agentInstalls ? { ...Object.fromEntries(Object.entries(input.env).filter(([name]) => !AGENT_STEERING_ENVIRONMENT.test(name))), HOME: userInfo().homedir } : input.env
+    const { env, confirm } = input
     const before = await observeTree(root, env, dependencies.execute)
     const message = `chore: upgrade cockpit to ${target}`
     if (input.commit && typeof before === 'string') return refused({ severity: 'error' as const, code: 'UPGRADE_COMMIT_REFUSED' as const satisfies typeof ENVIRONMENT_CODES.UPGRADE_COMMIT_REFUSED,
@@ -461,7 +326,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
         || guarded === undefined || guarded.includes(before.branch))
         ? `start a branch first: git switch -c cockpit-${target} ${typeof before !== 'string' && before.defaultRef || 'origin/<default branch>'}` : undefined
 
-    // The install and its age exemption are a person's: an agent's run leaves them for approve.
+    // The install and its age exemption are a person's: any run but approve's leaves them for approve.
     const approveCommand = await personApproveCommand(input.env, root)
     const branchCommand = branch && `git switch -c cockpit-${target} ${typeof before !== 'string' && before.defaultRef || 'origin/<default branch>'}`
     const approve = branchCommand
@@ -472,34 +337,11 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
             message: `upgrading cockpit from ${installed} to ${target} installs a new package version, which ${why}; nothing was installed${branch ? `; ${branch}` : ''}; `
                 + 'the approval installs it and syncs, which binds this checkout\'s guard to it, a linked worktree\'s included, so no other sync or --bind-worktree follows',
             fix: 'in a terminal outside the agent, run `cd <the cockpit root> && npx --no cockpit approve`' }] })
-    if (input.agent && !agentInstalls) return personRequired(typeof approved === 'string' ? `a person approves, since ${approved}` : 'a person approves')
-    // Unattended, the install reads only package manager files the remote default branch holds: an agent's edit to
-    // them, or to the lockfile, would run in an install no person saw, and a commit on its own branch, or an ignored
-    // file, is still its edit.
-    if (agentInstalls) {
-        const unattended = 'a person approves here, since an agent\'s install reads only package manager files the remote default branch holds'
-        // An agent that names another home would run the sync after the install, and the guard it binds, under it.
-        if (input.env.HOME !== userInfo().homedir) return personRequired(`${unattended}, and HOME names ${input.env.HOME ?? 'nothing'}, not ${userInfo().homedir}, the home its settings come from`)
-        if (typeof before === 'string') return personRequired(`${unattended} and ${before}`)
-        // The search path is the agent's, and the install, the sync and the guard it binds run what it finds.
-        const writable = await agentWritableDirectories(root, approvedConfig!, input.env)
-        const planted = [manager.value.canonicalPath, before.git.canonicalPath, await realpath(process.execPath)]
-            .find(path => writable.some(directory => { const below = relative(directory, path); return below !== '..' && !below.startsWith('../') }))
-        if (planted) return personRequired(`${unattended}, and it would run ${planted}, which lies where an agent may write`)
-        // Git's own variables can point it at another repository, configuration or transport, which would answer for origin.
-        const gitEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !/^GIT_/i.test(name)))
-        const reviewed = await reviewedCommit(before, root, gitEnv, dependencies.execute, approvedConfig?.guards.protected_branches ?? [])
-        if (typeof reviewed === 'string') return personRequired(`${unattended}, and ${reviewed}`)
-        const differing = await packageManagerFilesDiffering(before, root, gitEnv, dependencies.execute, reviewed.commit)
-        if (typeof differing === 'string') return personRequired(`${unattended} and ${differing}`)
-        if (differing.length) return personRequired(`${unattended}, and ${differing.join(', ')} ${differing.length === 1 ? 'differs' : 'differ'} from origin/${reviewed.name}`)
-    }
-    // Nor does it take the package manager's or Node's settings from the agent's environment.
-    const installEnv = agentInstalls ? Object.fromEntries(Object.entries(env).filter(([name]) => !PACKAGE_MANAGER_ENVIRONMENT.test(name))) : input.env
+    if (!confirm) return personRequired('a person approves')
     // A person at approve installs past Safe Chain's minimum package age for cockpit alone, and only in
     // the install's own environment: the sync after it and every later command run without it.
     const exemption = { [AGE_EXEMPTION]: name }
-    if (input.confirm && !await input.confirm({ title: `Upgrade cockpit from ${installed} to ${target}`,
+    if (!await confirm({ title: `Upgrade cockpit from ${installed} to ${target}`,
         why: `this installs a new package version, with Safe Chain's minimum package age check waived for ${name} only`,
         details: [`runs ${formatShellCommand([`${AGE_EXEMPTION}=${name}`, ...installArgv])}`, `then ${result.sync}`,
             ...input.commit && typeof before !== 'string' ? [`then commits the files it changed on ${before.branch ?? 'a detached HEAD'} as "${message}"`] : []] })) {
@@ -512,7 +354,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
         try { return { path: join(root, file), bytes: await readFile(join(root, file)) } }
         catch (error) { if (hasErrorCode(error, 'ENOENT')) return undefined; throw error }
     }))
-    const install = step(manager.value, root, input.confirm ? { ...input.env, ...exemption } : installEnv, 'upgrade:install', installArgv.slice(1), INSTALL_TIMEOUT_MS)
+    const install = step(manager.value, root, { ...env, ...exemption }, 'upgrade:install', installArgv.slice(1), INSTALL_TIMEOUT_MS)
     const installOutcome = authenticatedExecutionOutcome(await dependencies.execute(install), install)
     const installOutput = installOutcome?.kind === 'complete' ? '' : installOutcome ? `${installOutcome.stdout.toString('utf8')}\n${installOutcome.stderr.toString('utf8')}` : ''
     const installLines = installOutput.split('\n').map(line => line.trim()).filter(line => line !== '' && !INSTALL_NOISE.test(line))
@@ -524,7 +366,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
         const ageRefused = AGE_FILTER_NOTICE.test(installOutput) || safeChain && NO_MATCHING_VERSION.test(installOutput)
         // Approve keeps the step after a failed install, so its rerun carries the exemption to the wrapper's filter.
         const rerun = `cd ${formatShellCommand([root])} && ${AGE_EXEMPTION}=${name} `
-            + (input.confirm ? 'npx --no cockpit approve' : formatShellCommand([`./node_modules/${name}/bin/cockpit.mjs`, 'upgrade', target, '--config', configPath]))
+            + 'npx --no cockpit approve'
         const restoreCommand = `cd ${formatShellCommand([root])} && ${formatShellCommand([lockfile.manager, ...FROZEN_INSTALL[lockfile.manager]!])}`
         let restored: string
         try {
@@ -532,7 +374,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
             const present = await stat(join(root, 'node_modules', name, 'bin', 'cockpit.mjs')).then(() => true, error => { if (hasErrorCode(error, 'ENOENT')) return false; throw error })
             if (present) restored = `; package.json, ${found[0]} and the installed ${installed} are as they were`
             else {
-                const reinstall = step(manager.value, root, installEnv, 'upgrade:restore', FROZEN_INSTALL[lockfile.manager]!, INSTALL_TIMEOUT_MS)
+                const reinstall = step(manager.value, root, env, 'upgrade:restore', FROZEN_INSTALL[lockfile.manager]!, INSTALL_TIMEOUT_MS)
                 const done = authenticatedExecutionOutcome(await dependencies.execute(reinstall), reinstall)
                 restored = done?.kind === 'complete' ? `; package.json, ${found[0]} and the installed ${installed} were restored`
                     : `; restoring the installed ${installed} failed too, so run: ${restoreCommand}`
@@ -543,7 +385,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
         return refused({ severity: 'error' as const, code: 'UPGRADE_INSTALL_FAILED' as const satisfies typeof ENVIRONMENT_CODES.UPGRADE_INSTALL_FAILED,
             message: `${result.install} failed (${installOutcome ? `${installOutcome.code}, exit ${installOutcome.execution.exitCode}: ${installCause.join(' | ').slice(0, 512)}` : 'the outcome could not be authenticated'})`
                 + (TARBALL_NOT_SERVED.test(installOutput) ? `; npm has not served this version yet; retry in a few minutes` : '') + restored
-                + (safeChain && ageRefused ? `; Safe Chain's minimum package age check refused ${spec}, a release younger than its minimum age. It reads the exemption only from the command it wraps, so ${input.confirm ? 'the step still waits; ' : ''}${input.agent ? 'a person runs it again in a terminal outside the agent' : 'run it again'} as: ${rerun}`
+                + (safeChain && ageRefused ? `; Safe Chain's minimum package age check refused ${spec}, a release younger than its minimum age. It reads the exemption only from the command it wraps, so the step still waits; run it again as: ${rerun}`
                     : ageRefused ? `; the package manager's package-age filter refused ${spec}, a release that is too new: wait until it is older than the filter's minimum age, or exempt ${name} in your package manager's age-filter settings` : ''),
             fix: 'fix what the package manager reported (is the version published?), then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config <your cockpit.toml> <version>' })
     }
@@ -552,7 +394,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
     if (node.state !== 'available') return refused({ severity: 'error' as const, code: 'UPGRADE_SYNC_FAILED' as const satisfies typeof ENVIRONMENT_CODES.UPGRADE_SYNC_FAILED,
         message: `${spec} is installed but the running Node could not be resolved: ${node.reason}`, fix: 'act on what sync reported above, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>' })
     const synced = await dependencies.executeForeground({ executable: node.value,
-        argv: [join(root, 'node_modules', name, 'bin', 'cockpit.mjs'), ...syncArgv.slice(1)], cwd: root, env: installEnv })
+        argv: [join(root, 'node_modules', name, 'bin', 'cockpit.mjs'), ...syncArgv.slice(1)], cwd: root, env })
     if (synced.kind !== 'complete' || synced.exitCode !== 0) return refused({ severity: 'error' as const, code: 'UPGRADE_SYNC_FAILED' as const satisfies typeof ENVIRONMENT_CODES.UPGRADE_SYNC_FAILED,
         message: `${spec} is installed but sync did not finish (${synced.kind === 'refusal' ? synced.code : `exit ${synced.exitCode}`}); the generated files are still those of ${installed}`,
         fix: 'act on what sync reported above, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>' }, synced.exitCode === 0 ? 1 : synced.exitCode)
@@ -575,7 +417,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
     const commitCommand = changed && `${formatShellCommand(['git', 'add', '--', ...changed])} && ${formatShellCommand(['git', 'commit', '-m', message, '--', ...changed])}`
     const checks = `run \`${oneCommandLine([cockpitCommand('check', { config: configPath }), cockpitCommand('doctor', { config: configPath })])}\``
     // Safe Chain's wrapper prints its own summary once approve exits, which reads like a failure of the install.
-    const safeChainNote = input.confirm && (await locateExecutable('safe-chain', input.env, root)).state === 'present'
+    const safeChainNote = (await locateExecutable('safe-chain', env, root)).state === 'present'
         ? 'Safe Chain may print "Some package versions were suppressed" after this: that is its notice about other versions its age check hid; this install finished' : undefined
     const next = (committed: boolean) => [
         safeChainNote,
@@ -599,7 +441,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
     if (held.length) return uncommitted(`${held.join(', ')} held changes before the upgrade, so nothing was committed`)
     // Anything else that wrote while the install ran would ride along, so the person at approve sees the
     // exact list before it is staged.
-    if (input.confirm && !await input.confirm({ title: `Commit the upgrade to ${target} as "${message}"`,
+    if (!await confirm({ title: `Commit the upgrade to ${target} as "${message}"`,
         why: 'these files changed while the upgrade ran; one that something else changed meanwhile would be committed with it',
         details: changed })) return uncommitted('the person declined the commit, so nothing was committed')
     // Staged by explicit literal path, never by directory, glob or `-A`, and committed with the repository's own hooks.

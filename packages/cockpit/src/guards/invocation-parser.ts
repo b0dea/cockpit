@@ -1037,7 +1037,9 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
             }
         }
         if (wrapper === 'timeout' && !/^\d+(?:\.\d+)?[smhd]?$/.test(take().value)) refuse('Invalid timeout duration.')
-        if (wrapper === 'env') assignments()
+        // The time reserved word (bash, zsh) and zsh's nocorrect read assignments before the command as env does;
+        // measured: every other wrapper here runs `X=1` as the program.
+        if (wrapper === 'env' || wrapper === 'time' || wrapper === 'nocorrect') assignments()
         if (cursor >= args.length) {
             if (wrapper === 'env') forbid('env without a command prints the whole environment, which can hold credentials. Print one named variable that holds no secret instead, such as printenv PATH.')
             refuse(`Missing ${wrapper} executable.`)

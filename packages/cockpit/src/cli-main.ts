@@ -1,4 +1,4 @@
-import { agentSessionVariable, askApproval, askNote, personAbsence, shown, type Approval } from './operator-confirmation.js'
+import { askApproval, askNote, personAbsence, shown, type Approval } from './operator-confirmation.js'
 import { readPendingApprovals, recordPendingApproval, removePendingApproval, type PendingApproval } from './pending-approvals.js'
 import { randomUUID } from 'node:crypto'
 import { ComposeProfileName, EVALUATOR_COMMANDS, runningEvaluatorTool, type EvaluatorTool } from './schema.js'
@@ -1403,9 +1403,9 @@ async function dispatchHandler(
     if (request.handler === 'adopt') return handlers.adopt?.(request.input) ?? unavailable()
     if (request.handler === 'guard-prove') return handlers['guard-prove']?.(request.input) ?? unavailable()
     if (request.handler === 'env-schema') return handlers['env-schema']?.(request.input) ?? unavailable()
-    // A person at approve answers the install; an agent's run leaves it for them.
+    // A person at approve answers the install; every other run, a person's or an agent's, leaves it for them.
     if (request.handler === 'upgrade') {
-        const outcome = await handlers.upgrade?.({ ...request.input, ...confirm ? { confirm } : agentSessionVariable(options.env) ? { agent: true } : {} })
+        const outcome = await handlers.upgrade?.({ ...request.input, ...confirm ? { confirm } : {} })
         // Past the install, a rerun finds the release current and reruns nothing, so only a failed install is worth retrying.
         if (approving && outcome && !outcome.diagnostics.some(row => row.code === ENVIRONMENT_CODES.UPGRADE_INSTALL_FAILED)) approving.applied = true
         return outcome ?? unavailable()

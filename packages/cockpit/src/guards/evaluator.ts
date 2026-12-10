@@ -4070,21 +4070,10 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const steered = steers(assignment, reachesGit, reachesFetcher)
             if (steered) hold(deny(`Refusing ${named(invocation)}: ${steered.why}.`, steered.rule))
         }
-        // An agent's cockpit upgrade installs and syncs with the environment it runs in, which Git, a package manager and
-        // Node read as configuration: a settings file, a script shell, code to preload, the home directory holding their
-        // settings, the search path naming them. None reaches it from the call.
-        const upgrades = (item: ParsedInvocation) => {
-            const at = cockpitLaunch(item)
-            return at !== undefined && item.argv.slice(at).find(word => !word.startsWith('-')) === 'upgrade'
-        }
-        if (upgrades(invocation) || persists && invocations.slice(invocations.indexOf(invocation) + 1).some(upgrades)) {
-            const configuring = assigned[0]
-            if (configuring) hold(deny(`Refusing ${named(invocation)}: ${configuring.name ?? 'a variable it sets'} reaches the Git, package manager and Node that cockpit upgrade installs and syncs with, `
-                + 'so the install could read settings or run programs no person reviewed. Run cockpit upgrade without it.', 'guard-integrity'))
-        }
-        // Removing a session marker, or every variable with `env -i`, hides that an agent runs what follows.
+        // Removing a session marker, or every variable with `env -i`, hides that an agent runs what follows: so does a
+        // builtin that empties or unexports one by name (`printf -v`, `read`, `typeset +x`, `export -n`).
         const marker = (word: string) => /^(?:CLAUDECODE|CODEX_THREAD_ID|OPENCODE)$/.test(word)
-        if (program === 'unset' && invocation.argv.some(marker)
+        if ((program === 'unset' || VARIABLE_SETTERS.has(program)) && invocation.argv.some(word => /^(?:-v)?(?:CLAUDECODE|CODEX_THREAD_ID|OPENCODE)(?:[=[+]|$)/.test(word))
             || invocation.words.some(word => word.role === 'wrapper-option-value' && (/^(?:-i|--ignore-environment)$/.test(word.value) || marker(word.value)))) {
             holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it removes the variable that marks the agent's session, or the whole environment. Run it without removing it.`, 'guard-integrity'))
         }
@@ -4228,7 +4217,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             } else if (launches) {
                 // A command only a person runs on this configuration is theirs to approve. A package manager installing or
                 // removing cockpit changes the code the guard runs, and reads configuration and environment the guard does
-                // not see, so it stays guard-integrity's whatever cockpit-install says; anything else, such as a command on
+                // not see, so it stays guard-integrity's; anything else, such as a command on
                 // another configuration, could publish guards from a file an agent wrote.
                 const person = (resolved.personInvocations ?? []).some(profile => foldGuardProgram(profile.executable) === invocation.executable
                     && profile.cwd === invocation.cwd && profile.argv.length === invocation.argv.length && profile.argv.every((word, at) => word === invocation.argv[at]))

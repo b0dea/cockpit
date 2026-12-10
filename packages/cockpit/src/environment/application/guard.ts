@@ -3,7 +3,7 @@ import { lstatIfPresentSync } from '../presence.js'
 import { accessSync, constants, lstatSync, realpathSync, statSync, type Stats } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { executeProbe, type ExecuteProbeOutcome } from '../../environment-exec/execute.js'
 import {
@@ -23,6 +23,7 @@ import { readBoundedFile } from '../../bounded-read.js'
 import { policyChange } from '../../guards/policy-change.js'
 import { guardRuleAction } from '../../guards/rules.js'
 import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from '../../guards/related-checkouts.js'
+import { guardTemporaryDirectories } from '../../guards/agent-writable.js'
 import {
     evaluateGuard,
     settleGuardDecision,
@@ -37,6 +38,7 @@ import {
     GIT_GLOB,
     GUARD_BRANCH_VERBS,
     gitTreeTargets,
+    worktreeAddTarget,
     foldGuardSpelling,
     GUARD_LOCATION_LIMITS,
     GUARD_ROOT_PROTECTIONS,
@@ -653,8 +655,11 @@ export async function runGuardEvaluationApplication(
         const treeKey = (cwd: string, target: GitTreeTarget) => `${cwd}\0${JSON.stringify([target.revision, target.from ?? null, target.paths ?? null, target.fallback ?? null, target.remote ?? null, target.optional ?? null, target.keepsLocal ?? null])}`
         for (const [at, invocation] of parsed.invocations.entries()) {
             const command = gitInvocation(invocation)
-            const written = command && !command.uncertain && allowed(command.cwd) ? gitTreeTargets(command, stashedBefore(parsed.invocations, at, command.cwd)) : undefined
-            for (const target of written && 'targets' in written ? written.targets : []) {
+            const asked = command && !command.uncertain && allowed(command.cwd)
+            const written = asked ? gitTreeTargets(command, stashedBefore(parsed.invocations, at, command.cwd)) : undefined
+            // What `git worktree add` checks out into its new directory is asked as a tree too.
+            const added = asked ? worktreeAddTarget(command) : undefined
+            for (const target of [...written && 'targets' in written ? written.targets : [], ...added ? [added] : []]) {
                 const key = treeKey(command!.cwd, target)
                 if (trees.has(key)) continue
                 trees.set(key, null)
@@ -969,7 +974,10 @@ export async function runGuardEvaluationApplication(
         const personInvocations: GuardInvocationProfile[] = ownCockpit.filter(entry => !agentMayRun(entry.argv.slice(entry.prefix), authority))
             .map(({ executable, cwd, argv }) => ({ executable, cwd, argv }))
         if (cockpitInvocations.length + prepared.result.policy.projectCommands.length > GUARD_INPUT_LIMITS.invocations) return unavailable('Guard candidates exceed the invocation bound.')
+        // The Node the hook runs is guard code wherever it lies: inside the roots too, where a sync older than its refusal may have bound it.
+        const boundNode = [identity.node, node.canonicalPath].filter(path => prepared.result.policy.allowedRoots.some(root => confinedPath(root, path)))
         const decision = evaluateGuard(parsed, { ...prepared.result.policy, cockpitInvocations, ...personInvocations.length ? { personInvocations } : {},
+            executionDirectories: [...new Set([...prepared.result.policy.executionDirectories, ...boundNode])],
             mcpAllowedTools: config.mcp.allowed_tools,
             searchDirectories: guardSearchDirectories(searchPath, prepared.result.policy.allowedRoots),
             // A write path still never takes a program planted in a search path directory, nor the Node the guard runs.
@@ -1302,7 +1310,7 @@ export async function prepareGuardEvaluationPolicy(
                 }))],
                 // One holding the home directory would admit every shell startup file below it.
                 // The system temporary directories are scratch space every agent tool's own sandbox already lets it write.
-                writePaths: [...new Set(canonicalOutsidePaths([...config.guards.write_paths.map(({ path }) => path), tmpdir(), '/tmp']))]
+                writePaths: [...new Set(canonicalOutsidePaths([...config.guards.write_paths.map(({ path }) => path), ...guardTemporaryDirectories()]))]
                     .filter(path => !confinedPath(path, realpathSync(homedir()))),
                 readPaths: canonicalOutsidePaths(config.guards.read_paths.map(({ path }) => path)),
                 secretPaths,

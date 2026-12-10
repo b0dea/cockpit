@@ -36,6 +36,7 @@ import { renderConsumerInstructions } from '../../surfaces/consumer-instructions
 import { expandRestrictions } from '../../surfaces/restrictions.js'
 import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, installedGuardHandler, parseGuardLocalIdentity, type GuardHandlerIdentity } from '../../guards/local-identity.js'
 import { mainCheckoutGuardIdentity, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { agentWritablePath, agentWritablePlaces } from '../../guards/agent-writable.js'
 import { formatShellCommand, installedSyncLine, oneCommandLine } from '../../fix-catalogue.js'
 import { fileFingerprint, verifiedDigest } from '../../environment-exec/verified-digest.js'
 import { SHIPPED_SETUP_SKILL, extendInspectedSkillStandingCosts, inspectRenderedSkillSet } from '../../surfaces/skill-contract.js'
@@ -484,6 +485,13 @@ export async function prepareSurfaces(
         if (resolved === node) node = candidate
         break
     }
+    // The hook runs this Node before any check of its own, so a Node an agent may write, or reach through a link or
+    // hard link it may replace, would become the guard: sync binds none that lies where the guard lets an agent write.
+    // The handler module needs no such check: it lies in the running cockpit package, which the guard keeps every write from.
+    const writable = agentWritablePath([node, prepared.node.canonicalPath], agentWritablePlaces(
+        [prepared.root, ...[...prepared.siblingRoots.siblings.values()].map(row => row.root)], config.guards.write_paths.map(({ path }) => path)))
+    if (writable) return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', `the Node running sync, ${writable}, lies where an agent may write, and the guard would run whatever is written there`,
+        'guard', 'run sync with a Node installed outside the cockpit, its siblings, every checkout of their repositories, the [guards] write_paths and the temporary directories')
     const guardHandler: GuardHandlerIdentity = { root: prepared.root,
         rootInode: String(rootStat.ino),
         configPath: prepared.configPath, configSha256: prepared.sourceSha256,

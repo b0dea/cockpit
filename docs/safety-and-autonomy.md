@@ -385,8 +385,8 @@ state in the cockpit and every sibling that chooses programs Git runs outside an
 hooks and configuration in `.git`, every `config.worktree` below it, and each submodule's hooks and
 configuration under `.git/modules`. `cockpit.toml` is not one of them: agents edit it, and the guard judges
 whether an edit [widens what agents may do](#edits-the-guard-has-not-applied). These denials apply
-to the agent tool only; `sync` and `upgrade` run by a person in a terminal rewrite the files as
-before. They are narrower than the guard's own rule, which refuses any write below a `.git` directory.
+to the agent tool only; `sync` run by a person in a terminal, and `upgrade` through `approve`, rewrite
+the files as before. They are narrower than the guard's own rule, which refuses any write below a `.git` directory.
 What each tool enforced is dated in the [capability matrix](capability-matrix.md):
 
 | Tool | What `sync` writes | Edit and write tools | Shell |
@@ -603,22 +603,6 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
   Moving a rule toward `deny`, or adding an approval, applies at once.
 - `secrets` and `guard-integrity` are fixed at `deny`. `approve` would leave the call to the agent tool,
   and OpenCode, a bypass mode or an approval policy that never asks runs it unprompted.
-- `cockpit-install = "allow"`, once a sync recorded it, lets an agent's `cockpit upgrade <version>` install
-  and sync without waiting for `approve`. In a linked worktree nobody has synced, the main checkout's sync
-  is the one that counts. The upgrade waits for `approve` while `cockpit.toml` on disk widens what that
-  sync recorded or does not load. It covers nothing else: the package manager run directly to install
-  or remove `@b00dea/cockpit` stays refused under `guard-integrity`. The unattended install runs without
-  `npm_config_*`, `YARN_*`, `BUN_*`, `PNPM_*`, `COREPACK_*` and `NODE_OPTIONS` from the agent's environment,
-  and waits for `approve` while `.npmrc`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`, `.yarnrc`, `.yarnrc.yml`,
-  `bunfig.toml`, a lockfile or a `package.json` field other than the cockpit pin differs on disk, tracked,
-  ignored or untracked, from the remote default branch, at the cockpit root or above it. That branch is
-  the one `origin` reports as its default, else the first of the synced `protected_branches`, `main` and
-  `master` that `origin` holds. Cockpit asks `origin` itself, since an agent can move the local
-  `refs/remotes`; when `origin` does not answer or holds none of them, the install waits for `approve`
-  too. Git and the package manager run with the account's own home and without `XDG_*` or proxy
-  variables, and the install waits for `approve` while `HOME` names another directory or the Git,
-  package manager or Node it would run lies in a checkout of the cockpit or a sibling, a declared write
-  path or the temporary directory. A call that sets any variable for `cockpit upgrade` is refused.
 - A check the guard could not complete (`unavailable`) is not a rule, so no setting moves it.
 
 | Rule | Default | Covers | Takes |
@@ -646,7 +630,6 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 | `unread-shell` | approve | shell the guard does not read whose words name nothing it refuses | allow, approve, deny |
 | `mcp-tools` | approve | an MCP tool call `[mcp] allowed_tools` permits | allow, approve, deny |
 | `cockpit-person-commands` | deny | `approve`, `adopt`, `tool remove`, init's interview, an unseeded reset, an ungranted profile | allow, approve, deny |
-| `cockpit-install` | deny | an agent's `cockpit upgrade <version>` installing and syncing, which otherwise waits for `approve` | allow, deny |
 | `guard-integrity` | deny | the guard, hook registrations, agent settings, `.cockpit`, the installed cockpit and the command search path, and any command whose effect on them the guard cannot see, such as Git pointed at another repository or `curl -K` | fixed: deny |
 
 `outside-write` set to `allow` or `approve` treats every location outside the roots as if a `write_paths`
@@ -663,14 +646,12 @@ prefix = ["terraform", "apply"]
 reason = "A person reads the plan before it applies."
 ```
 
-Refuse what the guard otherwise leaves to the agent tool, and let agents install cockpit releases with
-`cockpit upgrade`:
+Refuse what the guard otherwise leaves to the agent tool:
 
 ```toml
 [guards.rules]
 unread-shell = "deny"
 outside-reach = "deny"
-cockpit-install = "allow"
 ```
 
 ### Read-only commands
@@ -1071,8 +1052,9 @@ spelling, such as `pnpm exec cockpit check` or `npm run cockpit:sync`, is refuse
 use: the launcher takes options of its own, so its words do not say which command runs. A command
 that changes the installed package, such as an install of another version, is refused.
 
-An agent's `sync` regenerates the files the configuration declares; an agent's `upgrade` installs
-nothing and leaves the install, and the sync after it, for a person at `npx --no cockpit approve`.
+An agent's `sync` regenerates the files the configuration declares. `upgrade` installs nothing outside
+`npx --no cockpit approve`: any other run, an agent's or a person's, leaves the install, and the sync
+after it, for a person there, so clearing the variable that marks an agent's session gains nothing.
 After `cockpit.toml` changes, sync applies the edit only when it [does not
 widen](#edits-the-guard-has-not-applied) what agents may do, so an agent's sync never publishes a
 widening of its own. `setup --write-instruction-files` and `--write-instruction-pointers` write the
@@ -1088,6 +1070,11 @@ and `upgrade` from a copy of cockpit inside the roots. Once the installed packag
 path than the bound one, as after a pnpm upgrade, which keeps the earlier version in place, the guard
 keeps judging calls with the earlier version; where that version meets generated files another version
 made, its hold names both versions and sync as the fix, and `doctor` reports `GUARD_HANDLER_SUPERSEDED`.
+
+The hook runs the Node sync binds before any check of its own, so sync refuses a Node that lies, or is
+reached through a link or hard link, where the guard lets an agent write: a checkout of the cockpit or a
+sibling, a `[guards] write_paths` entry or the temporary directory. The guard refuses every write to the
+bound Node, inside the roots as outside them.
 
 "Allowed" means the guard does not object. Claude Code also needs its own allow rule, which the
 generated settings carry for the commands the shipped skills use
@@ -1258,7 +1245,7 @@ inside an agent tool's session, in CI, with `--json` and without a terminal.
 | --- | --- | --- |
 | A change to `cockpit.toml` that widens what agents may do (`GUARD_CONFIG_WIDENED`), including a new or changed MCP server, and the first sync after an upgrade that widens | a person, at `npx --no cockpit approve` | It widens what the agent may run, read or write; [Edits the guard has not applied](#edits-the-guard-has-not-applied). |
 | Any other `cockpit.toml` edit, and `sync` | the agent | The edit does not widen; the agent's plain `sync` applies it. |
-| `upgrade`, which installs a new cockpit release | a person, at `npx --no cockpit approve`; the agent's run records it (`UPGRADE_PERSON_REQUIRED`). With `[guards.rules] cockpit-install = "allow"`, the agent, while the package manager's files match the remote default branch ([Rule overrides](#rule-overrides)) | It installs a new package version, with Safe Chain's minimum package age check waived for `@b00dea/cockpit` for that install only. |
+| `upgrade`, which installs a new cockpit release | a person, at `npx --no cockpit approve`; any other run records it (`UPGRADE_PERSON_REQUIRED`), whatever marks it as an agent's or a person's | It installs a new package version, with Safe Chain's minimum package age check waived for `@b00dea/cockpit` for that install only. |
 | `reset --apply`, and a `stacks prune --apply` that deletes volumes | the agent where `[environment] seed` is declared and no widening is unsynced; otherwise a person, at `npx --no cockpit approve` | A seed brings the data back. Without one the refusal is `RESET_CONFIRMATION_REQUIRED`. |
 | `setup --write-instruction-files` and `--write-instruction-pointers`, and `sync` removing a file it generated before and no longer generates | the agent | They write or remove cockpit's own output and sibling instruction files the agent may already edit. |
 | Accepting, amending, answering and signing off a work order | the agent | The grade still judges the work. |

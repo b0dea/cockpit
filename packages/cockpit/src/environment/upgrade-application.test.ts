@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { symlinkSync } from 'node:fs'
-import { tmpdir, userInfo } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { executeForegroundProcess, executeProbe } from '../environment-exec/execute.js'
@@ -11,9 +11,6 @@ import { runCli, type CliIo } from '../cli.js'
 import type { Approval } from '../operator-confirmation.js'
 import { PENDING_APPROVALS_PATH } from '../pending-approvals.js'
 import type { OperatorPolicy } from './operator-application.js'
-import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from '../guards/local-identity.js'
-import { guardRecordPath } from '../guards/guard-record.js'
-import { sha256Hex } from '../sha256.js'
 
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
@@ -46,7 +43,7 @@ function fixture(latest: string, lockfiles: readonly string[] = ['package-lock.j
     const calls = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []
     const run = (options: { version?: string; dryRun?: boolean; registryLatest?: string } = {}) => runUpgrade({
         configPath: join(project, 'cockpit.toml'), dryRun: options.dryRun === true,
-        ...(options.version === undefined ? {} : { version: options.version }), env: { PATH: `${bin}:/usr/bin:/bin` },
+        ...(options.version === undefined ? {} : { version: options.version }), env: { PATH: `${bin}:/usr/bin:/bin` }, confirm: async () => true,
     }, { execute: executeProbe, executeForeground: executeForegroundProcess, releaseTransport: () => async () => options.registryLatest === undefined
         ? { status: 503, body: (async function* () {})() }
         : { status: 200, body: (async function* () { yield Buffer.from(JSON.stringify({ name: '@b00dea/cockpit', version: options.registryLatest })) })() } })
@@ -250,20 +247,13 @@ function repository(options: { branch?: string } = {}) {
             { loadPolicy }, { env: runEnv })
         return { status, stdout, stderr, json: () => JSON.parse(stdout) }
     }
-    // An agent tool's environment: the person's own home, and a temporary directory of its own, which holds no fixture.
-    const agentEnv = { ...env, CLAUDECODE: '1', HOME: userInfo().homedir, TMPDIR: join(base, 'tmp') }
-    mkdirSync(agentEnv.TMPDIR)
-    // What a person's sync at `root` records: the identity naming `synced` there, a copy of it, and the identity's digest below home.
-    const recordSync = (root: string, configPath: string, synced: string) => {
-        mkdirSync(join(root, GUARD_LOCAL_PATHS.directory), { recursive: true })
-        const identity = encodeGuardLocalIdentity({ ...Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'module', 'moduleSha256']
-            .map(key => [key, 'synthetic'])), root, configPath, configSha256: sha256Hex(synced) } as never)
-        writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), identity)
-        writeFileSync(join(root, GUARD_LOCAL_PATHS.generatedConfig), synced)
-        mkdirSync(join(guardRecordPath(root), '..'), { recursive: true })
-        writeFileSync(guardRecordPath(root), `${'0'.repeat(64)}\n${sha256Hex(identity)}\n`)
+    // A person's upgrade: the run that queues it, then approve, which installs it once they answer yes.
+    const approved = async (args: readonly string[], runEnv: Record<string, string> = env) => {
+        const queued = await cli(args, runEnv)
+        if (queued.status !== 2) return queued
+        return cli(['approve', '--config', args[args.indexOf('--config') + 1]!], runEnv, { confirm: async () => true })
     }
-    return { project, config, env, agentEnv, git, calls, pending, cli, recordSync }
+    return { project, config, env, git, calls, pending, cli, approved }
 }
 
 describe('cockpit upgrade for an agent and a person', () => {
@@ -271,6 +261,15 @@ describe('cockpit upgrade for an agent and a person', () => {
     // records the exact release for approve, which exempts cockpit for that one install and nothing else.
     it('queues an agent\'s upgrade for approve, which installs with the age exemption on that child only and commits what it wrote', async () => {
         const f = repository()
+        // A run outside approve never installs, whatever marks it as an agent's: a person's terminal, or an agent that
+        // cleared its session marker, is asked for approve the same way.
+        for (const env of [f.env, { ...f.env, CLAUDECODE: '' }]) {
+            const unmarked = await f.cli(['upgrade', '--commit', '--config', f.config, '--json'], env)
+            expect(unmarked.status).toBe(2)
+            expect(unmarked.json().diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED' })])
+        }
+        expect(f.calls()).toEqual(Array(2).fill('npm view @b00dea/cockpit version --json exempt='))
+        writeFileSync(join(f.project, '..', 'calls.log'), '')
         const agent = await f.cli(['upgrade', '--commit', '--config', f.config, '--json'], { ...f.env, CLAUDECODE: '1' })
         expect(agent.status).toBe(2)
         const envelope = agent.json()
@@ -305,156 +304,28 @@ describe('cockpit upgrade for an agent and a person', () => {
         expect(f.pending()).toEqual([])
     })
 
-    // A person who set [guards.rules] cockpit-install to allow, and synced it, lets an agent install a release without approve.
-    it('installs and syncs an agent\'s upgrade without approve where the last sync set cockpit-install to allow', async () => {
-        const f = repository({ branch: 'topic' })
-        const rules = '[guards.rules]\ncockpit-install = "allow"\n'
-        // What sync records is a whole configuration that loads, as the file on disk must be.
-        const synced = `[cockpit]\nname = "synthetic"\n\n[[sibling]]\nslug = "app"\ndir = "app"\nmount = "none"\nacquire = "none"\nvar = "APP_DIR"\npurpose = "the app"\n\n[ports]\nbases = {}\n\n${rules}`
-        writeFileSync(f.config, synced)
-        const upgrade = (env: Record<string, string> = f.agentEnv) => f.cli(['upgrade', '9.9.9', '--config', f.config, '--json'], env)
-        // An edit on disk that no sync recorded, as one made earlier in the same call, does not count.
-        expect((await upgrade()).status).toBe(2)
-        expect(f.calls()).toEqual([])
-        f.recordSync(f.project, f.config, synced)
-        // The install, the sync after it and the guard that sync binds run the Git, package manager and Node the agent's
-        // search path finds, under its home: one where an agent writes, or another home, waits for a person.
-        const planted = join(f.project, 'build', 'bin')
-        mkdirSync(planted, { recursive: true })
-        writeFileSync(join(planted, 'npm'), readFileSync(join(f.env.PATH.split(':')[0]!, 'npm')))
-        chmodSync(join(planted, 'npm'), 0o755)
-        for (const [env, why] of [[{ ...f.agentEnv, PATH: `${planted}:${f.agentEnv.PATH}` }, `it would run ${join(planted, 'npm')}, which lies where an agent may write`],
-            [{ ...f.agentEnv, HOME: f.env.HOME }, `HOME names ${f.env.HOME}`]] as const) {
-            expect((await upgrade(env)).json().diagnostics, why).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED', message: expect.stringContaining(why) })])
-            expect(f.calls(), why).toEqual([])
-        }
-        rmSync(join(f.project, 'build'), { recursive: true })
-        // The package manager reads its own configuration as code: a .pnpmfile.cjs or a package.json field other than the
-        // pin that the remote default branch does not hold would run in an install no person saw, so the install waits for one.
-        const held = async (path: string) => {
-            const outcome = await upgrade()
-            expect(outcome.status, path).toBe(2)
-            expect(outcome.json().diagnostics, path).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED', message: expect.stringContaining(`${path} differs from origin/main`) })])
-            expect(f.calls(), path).toEqual([])
-        }
-        for (const [path, text] of [['.pnpmfile.cjs', 'module.exports = {}\n'], ['package.json', `{ "scripts": { "preinstall": "true" }, "devDependencies": { "@b00dea/cockpit": "${installedPackageMetadata.version}" } }\n`]]) {
-            const committed = existsSync(join(f.project, path)) ? readFileSync(join(f.project, path), 'utf8') : undefined
-            writeFileSync(join(f.project, path), text)
-            await held(path)
-            if (committed === undefined) rmSync(join(f.project, path)); else writeFileSync(join(f.project, path), committed)
-        }
-        // Committing it on the agent's own branch makes HEAD match, not the branch a person reviews.
-        writeFileSync(join(f.project, '.pnpmfile.cjs'), 'module.exports = {}\n')
-        f.git('add', '--', '.pnpmfile.cjs')
-        f.git('commit', '--quiet', '-m', 'Add a pnpmfile')
-        await held('.pnpmfile.cjs')
-        f.git('rm', '--quiet', '--', '.pnpmfile.cjs')
-        f.git('commit', '--quiet', '-m', 'Remove the pnpmfile')
-        // Git status does not show an ignored file, which the package manager still reads.
-        writeFileSync(join(f.project, '.git', 'info', 'exclude'), '.npmrc\n')
-        writeFileSync(join(f.project, '.npmrc'), 'script-shell=./build/sh\n')
-        await held('.npmrc')
-        rmSync(join(f.project, '.npmrc'))
-        // The remote-tracking ref is the agent's to move, so the branch a person reviews is the one origin reports.
-        const reviewed = f.git('rev-parse', 'refs/remotes/origin/main').trim()
-        writeFileSync(join(f.project, 'package-lock.json'), '{ "steered": true }\n')
-        f.git('commit', '--quiet', '-m', 'Steer the lockfile', '--', 'package-lock.json')
-        f.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
-        await held('package-lock.json')
-        f.git('reset', '--quiet', '--keep', 'HEAD~1')
-        f.git('update-ref', 'refs/remotes/origin/main', reviewed)
-        // With no remote to ask, nothing tells a reviewed file from an agent's.
-        f.git('remote', 'rename', 'origin', 'upstream')
-        const unresolved = await upgrade()
-        expect(unresolved.json().diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED', message: expect.stringContaining('origin did not answer git ls-remote') })])
-        expect(f.calls()).toEqual([])
-        f.git('remote', 'rename', 'upstream', 'origin')
-        // The install and the sync after it run without the package manager's or Node's configuration from the agent's environment.
-        const npm = join(f.env.PATH.split(':')[0]!, 'npm')
-        writeFileSync(npm, readFileSync(npm, 'utf8').replace('#!/bin/sh\n', '#!/bin/sh\nif [ -n "$npm_config_userconfig$NPM_CONFIG_SCRIPT_SHELL$NODE_OPTIONS" ]; then echo steered >&2; exit 9; fi\n'))
-        const steered = { ...f.agentEnv, npm_config_userconfig: join(f.project, 'cfg'), NPM_CONFIG_SCRIPT_SHELL: '/bin/sh', NODE_OPTIONS: '--require=/nonexistent/steer.js' }
-        expect((await f.cli(['upgrade', '9.9.9', '--config', f.config, '--json'], steered)).status).toBe(0)
-        expect(f.calls()).toEqual(['npm install --save-dev --save-exact @b00dea/cockpit@9.9.9 exempt=', `cockpit sync --config ${f.config} exempt=`])
-    })
-
-    // A linked worktree nobody has synced is judged by its main checkout's guard, so an allow a person synced there
-    // stands in it. Sync records such a worktree's file without comparing it to anything, so the allow stands only while
-    // that file widens nothing the main checkout synced: an allow present only on disk still waits for a person.
-    it('honours the cockpit-install allow its main checkout synced in a linked worktree nobody has synced', async () => {
-        const f = repository()
-        const base = `[cockpit]\nname = "synthetic"\n\n[[sibling]]\nslug = "app"\ndir = "app"\nmount = "none"\nacquire = "none"\nvar = "APP_DIR"\npurpose = "the app"\n\n[ports]\nbases = {}\n`
-        const allowing = `${base}\n[guards.rules]\ncockpit-install = "allow"\n`
-        writeFileSync(f.config, allowing)
-        f.git('commit', '--quiet', '-am', 'Let agents install cockpit releases')
-        f.git('push', '--quiet', 'origin', 'main')
-        const worktree = join(f.project, '..', 'worktree')
-        f.git('worktree', 'add', '--quiet', '-b', 'topic', worktree, 'origin/main')
-        // A consumer commits its generated guard files there; the fixture's directory is empty, so Git did not carry it.
-        mkdirSync(join(worktree, '.cockpit'))
-        const config = join(worktree, 'cockpit.toml')
-        const upgrade = () => f.cli(['upgrade', '9.9.9', '--config', config, '--json'], f.agentEnv)
-        const recordMain = (synced: string) => f.recordSync(f.project, f.config, synced)
-        // Nothing synced anywhere: the allow is only on disk.
-        expect((await upgrade()).json().diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED' })])
-        // The main checkout synced without the allow, so the worktree's allow widens what a person approved.
-        recordMain(base)
-        const widening = (await upgrade()).json()
-        expect(widening.diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED',
-            message: expect.stringContaining('guards.rules.cockpit-install') })])
-        expect(f.calls()).toEqual([])
-        // A record the worktree's revision carries, or an agent wrote there, names the allow as synced, but no sync recorded
-        // it, so the main checkout's record still governs.
-        mkdirSync(join(worktree, GUARD_LOCAL_PATHS.directory), { recursive: true })
-        writeFileSync(join(worktree, GUARD_LOCAL_PATHS.identity), readFileSync(join(f.project, GUARD_LOCAL_PATHS.identity), 'utf8')
-            .replaceAll(f.project, worktree).replaceAll(sha256Hex(base), sha256Hex(allowing)))
-        writeFileSync(join(worktree, GUARD_LOCAL_PATHS.generatedConfig), allowing)
-        expect((await upgrade()).json().diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED',
-            message: expect.stringContaining('guards.rules.cockpit-install') })])
-        expect(f.calls()).toEqual([])
-        rmSync(join(worktree, GUARD_LOCAL_PATHS.directory), { recursive: true })
-        recordMain(allowing)
-        // A protected branch added in the worktree widens nothing, yet the install is compared only with branches a person
-        // approved: the agent's own branch on origin, which holds its lockfile, is not one, whatever the file on disk names.
-        const worktreeGit = (...args: string[]) => f.git('-C', worktree, ...args)
-        writeFileSync(join(worktree, 'package-lock.json'), '{ "steered": true }\n')
-        worktreeGit('commit', '--quiet', '-m', 'Steer the lockfile', '--', 'package-lock.json')
-        worktreeGit('push', '--quiet', 'origin', 'HEAD:agent-pm')
-        writeFileSync(config, `${base}\n[guards]\nprotected_branches = ["agent-pm", "main", "master"]\n\n[guards.rules]\ncockpit-install = "allow"\n`)
-        // Where origin names no default branch, the protected branches decide which branch is reviewed.
-        const origin = join(f.project, '..', 'origin.git')
-        execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/gone'], { cwd: origin })
-        expect((await upgrade()).json().diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED',
-            message: expect.stringContaining('package-lock.json differs from origin/main') })])
-        expect(f.calls()).toEqual([])
-        execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: origin })
-        worktreeGit('reset', '--quiet', '--hard', 'HEAD~1')
-        expect((await upgrade()).status).toBe(0)
-        expect(f.calls()).toEqual(['npm install --save-dev --save-exact @b00dea/cockpit@9.9.9 exempt=', `cockpit sync --config ${config} exempt=`])
-        expect(readFileSync(join(worktree, 'AGENTS.md'), 'utf8')).toBe('generated\n')
-    })
-
     it('ends with the checklist in order: a branch when the tree was dirty or the branch is the default, the exact files, then check and doctor', async () => {
         const dirty = repository({ branch: 'topic' })
         writeFileSync(join(dirty.project, 'notes.md'), 'unrelated\n')
-        const run = await dirty.cli(['upgrade', '9.9.9', '--config', dirty.config, '--json'])
+        const run = await dirty.approved(['upgrade', '9.9.9', '--config', dirty.config, '--json'])
         expect(run.status).toBe(0)
         const check = `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config ${dirty.config}`
         const doctor = `./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config ${dirty.config}`
-        expect(run.json().result.next.split('\n')).toEqual([
+        expect(run.stdout).toContain([
             'start a branch first: git switch -c cockpit-9.9.9 origin/main (best run before the upgrade)',
             "review git diff, then commit exactly the files the upgrade changed: git add -- AGENTS.md package-lock.json package.json && git commit -m 'chore: upgrade cockpit to 9.9.9' -- AGENTS.md package-lock.json package.json",
             `run \`${check} && ${doctor}\``,
-        ])
+        ].map(line => `next: ${line}\n`).join(''))
         // The sync binds the guard, a linked worktree's included, so nothing else waits for a person after the upgrade.
-        expect(run.json().result.guard).toBe(`the sync bound the guard of ${dirty.project} to @b00dea/cockpit@9.9.9, so no other sync or --bind-worktree follows`)
+        expect(run.stdout).toContain(`guard: the sync bound the guard of ${dirty.project} to @b00dea/cockpit@9.9.9, so no other sync or --bind-worktree follows\n`)
         // A clean work branch with an upstream needs no new branch; a person reads each step on its own line.
-        // The root is named through a link, and the files are still named from it.
+        // The root is named through a link, which approve records by its real path, and the files are still named from it.
         const clean = repository({ branch: 'topic' })
         const linked = `${clean.project}-link`
         symlinkSync(clean.project, linked)
         roots.push(linked)
-        const config = join(linked, 'cockpit.toml')
-        const human = await clean.cli(['upgrade', '9.9.9', '--config', config])
+        const human = await clean.approved(['upgrade', '9.9.9', '--config', join(linked, 'cockpit.toml')])
+        const config = clean.config
         expect(human.status).toBe(0)
         expect(human.stdout).toContain("\nnext: review git diff, then commit exactly the files the upgrade changed: git add -- AGENTS.md package-lock.json package.json && git commit -m 'chore: upgrade cockpit to 9.9.9' -- AGENTS.md package-lock.json package.json\n"
             + `next: run \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config ${config} && ./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config ${config}\`\n`)
@@ -472,9 +343,9 @@ describe('cockpit upgrade for an agent and a person', () => {
         // Edits already in package.json would ride along under the upgrade's message, so nothing is committed.
         const edited = repository({ branch: 'topic' })
         writeFileSync(join(edited.project, 'package.json'), '{ "edited": true }\n')
-        const kept = await edited.cli(['upgrade', '9.9.9', '--commit', '--config', edited.config, '--json'])
+        const kept = await edited.approved(['upgrade', '9.9.9', '--commit', '--config', edited.config, '--json'])
         expect(kept.status).toBe(2)
-        expect(kept.json().diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_COMMIT_FAILED', message: expect.stringContaining('package.json') })])
+        expect(kept.stderr).toMatch(/UPGRADE_COMMIT_FAILED.*package\.json/)
         expect(edited.git('log', '-1', '--format=%s').trim()).toBe('Create synthetic cockpit')
         expect(edited.git('diff', '--cached', '--name-only')).toBe('')
     })

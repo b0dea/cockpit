@@ -436,14 +436,18 @@ const GuardApprove = z.union([
 // Unknown names are refused with the list of known ones, and a rule set to an action it does not take is refused.
 // A rule that protects the guard itself or keeps secrets from agents takes only deny: allow would let an agent
 // remove its own guard or read a secret, and approve defers, which a tool set never to ask runs unprompted.
+// A removed rule names what replaced it, so a configuration written for an older cockpit says which line to delete.
+// For a refused key zod hands the key itself as the issue's input, which its types call the record.
 const GuardRules = z.record(z.string().regex(new RegExp(`^(?:${GUARD_RULE_NAMES.join('|')})$`)), z.enum(GUARD_RULE_ACTIONS),
-    { error: issue => issue.code === 'invalid_key' ? `not a guard rule; the rules are ${GUARD_RULE_NAMES.join(', ')}` : undefined })
+    { error: issue => issue.code !== 'invalid_key' ? undefined
+        : (issue.input as unknown) === 'cockpit-install' ? 'cockpit-install was removed: agents no longer install cockpit releases, and a person installs one with `npx --no cockpit approve`. Delete the line'
+        : `not a guard rule; the rules are ${GUARD_RULE_NAMES.join(', ')}` })
     .superRefine((rules, ctx) => {
         for (const [name, action] of Object.entries(rules)) {
             if (!isGuardRuleName(name) || guardRuleActions(name).includes(action)) continue
             const actions = guardRuleActions(name)
             ctx.addIssue({ code: 'custom', path: [name], message: `${name} may only be ${actions.map(item => `"${item}"`).join(' or ')}`
-                + (actions.length === 1 ? ': it protects the guard or keeps secrets from agents, and "approve" leaves a call to an agent tool that may run it without asking' : ': an agent\'s cockpit upgrade either installs or waits for a person at approve') })
+                + ': it protects the guard or keeps secrets from agents, and "approve" leaves a call to an agent tool that may run it without asking' })
         }
     })
     .transform(rules => rules as GuardRuleOverrides)
@@ -456,7 +460,7 @@ export const Guards = z
         allow: z.array(GuardAllow).max(64).default([]).describe('Exceptions that admit a command the guard would otherwise refuse for want of proof, such as a program it does not know or inline interpreter code; an entry never admits a blocked command, such as a secret read, a write outside the cockpit, a protected-branch or force push, or a change to the guard.'),
         deny: z.array(GuardDeny).max(64).default([]).describe('Commands refused in addition to the built-in rules, whatever [guards.rules] says.'),
         approve: z.array(GuardApprove).max(64).default([]).describe('Commands the guard leaves to the agent tool\'s own approval, so Claude Code prompts and Codex asks through its approval policy; a built-in or declared denial still refuses them.'),
-        rules: GuardRules.default({}).describe(`The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are ${GUARD_RULE_NAMES.join(', ')}; ${GUARD_RULE_NAMES.filter(name => guardRuleActions(name).length === 1).join(' and ')} are fixed at "deny", and cockpit-install is "allow" or "deny". Moving a rule toward allow waits for a person at approve.`),
+        rules: GuardRules.default({}).describe(`The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are ${GUARD_RULE_NAMES.join(', ')}; ${GUARD_RULE_NAMES.filter(name => guardRuleActions(name).length === 1).join(' and ')} are fixed at "deny". Moving a rule toward allow waits for a person at approve.`),
         read_paths: z.array(GuardReadPath).max(64).default([]).describe('Files and directories outside the cockpit whose named files agents may read, list and search; never written, searched recursively or used as a working directory.'),
         secret_paths: z.array(GuardSecretPath).max(64).default([]).describe('Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code\'s own file tools are denied them too.'),
         related_checkouts: z.array(GuardRelatedCheckout).max(16).default([]).describe('Other checkouts agents may read, search and inspect with read-only Git, such as the upstream of a tool this cockpit installs: an absolute path, a ~/ path or a path relative to the cockpit. Writes there, Git commands that change them, and secret names stay refused.'),
