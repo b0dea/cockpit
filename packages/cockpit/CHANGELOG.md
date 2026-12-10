@@ -13,6 +13,14 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.51
+
+### Patch Changes
+
+- 86dc76f: The guard now judges the local command `ssh`, `scp` and `sftp` run from `-o ProxyCommand=…` or `-o LocalCommand=…` as it judges `sh -c` text, so `scp` and `sftp` no longer run such a command unjudged; one holding an ssh `%` token, a `-F` configuration file, or an `-o` value built from an expansion is left to the agent tool's own permissions.
+- 86dc76f: Upgrading from 0.1.49 or earlier through `cockpit approve` finishes in one approve again: the new release's sync reads the guard identity an older sync wrote, where it held the unchanged `cockpit.toml` as an edit it could not compare and queued a second approve.
+  A new linked worktree whose main checkout last synced a `cockpit.toml` naming the removed `cockpit-install` rule is compared with that record again, instead of `check` reporting GUARD_CONFIG_WIDENED; a `cockpit.toml` that still names the rule is refused as before, with the line to delete.
+
 ## 0.1.50
 
 ### Patch Changes
