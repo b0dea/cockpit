@@ -41,8 +41,6 @@ const DEFINITIONS = {
     'unread-shell': { default: 'approve', covers: 'shell the guard does not read, such as eval, case or an expanding heredoc, whose words name nothing it refuses' },
     'mcp-tools': { default: 'approve', covers: 'an MCP tool call that [mcp] allowed_tools permits' },
     'cockpit-person-commands': { default: 'deny', covers: 'cockpit commands only a person runs: approve, adopt, tool remove, init\'s interview, an unseeded reset and an ungranted profile' },
-    // An agent's cockpit upgrade either installs or waits for a person at approve; no agent tool can be asked in between.
-    'cockpit-install': { default: 'deny', actions: ['allow', 'deny'], covers: 'an agent\'s cockpit upgrade <version> installing the release and syncing, which otherwise waits for a person at approve; a package manager installing or removing the cockpit package stays under guard-integrity' },
     'guard-integrity': { default: 'deny', actions: FIXED, covers: 'writing, moving or removing the guard, its hook registrations, agent settings, .cockpit, the installed cockpit or a command search path, and any command whose effect on them the guard cannot see, such as Git pointed at another repository or curl reading its options from a file' },
 } as const satisfies Readonly<Record<string, GuardRuleDefinition>>
 
@@ -66,12 +64,6 @@ export function guardRuleAction(rule: GuardRuleName, overrides: GuardRuleOverrid
     const set = overrides?.[rule]
     return set !== undefined && guardRuleActions(rule).includes(set) ? set : GUARD_RULES[rule].default
 }
-
-/**
- * Environment variables a package manager or Node reads as configuration, which can name a configuration file,
- * a script shell, a registry or code to preload. An agent's unattended `cockpit upgrade` installs without them.
- */
-export const PACKAGE_MANAGER_ENVIRONMENT = /^(?:npm_config_|yarn_|bun_|pnpm_|corepack_)|^node_options$/i
 
 /** Moving a rule to a higher rank lets agents do more. */
 export const GUARD_RULE_RANK: Readonly<Record<GuardRuleAction, number>> = Object.freeze({ deny: 0, approve: 1, allow: 2 })

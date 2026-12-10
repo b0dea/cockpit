@@ -9,7 +9,7 @@ import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS } from './harness-registry.js'
 import { encodeOwnershipManifest } from './ownership.js'
 import { publicationCockpitId } from '../environment/identity.js'
 import { spawn, spawnSync } from 'node:child_process'
-import { encodeGuardLocalIdentity, type GuardHandlerIdentity } from '../guards/local-identity.js'
+import { encodeGuardLocalIdentity, nodeStatLine, type GuardHandlerIdentity } from '../guards/local-identity.js'
 import { fileFingerprint } from '../environment-exec/verified-digest.js'
 import { GUARD_RECOVERY_SHELL } from './guard-recovery.js'
 import { recordTestGuard } from '../test-support/guard-record.js'
@@ -132,7 +132,7 @@ async function input(overrides: Partial<RestrictionExpansionInput> = {}): Promis
     const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
     const handler = { root: canonical, rootInode: String(rootStat.ino), configPath,
         configInode: String(configStat.ino), configSha256: hash(configPath),
-        node, nodeSha256: hash(node), nodeFingerprint: fileFingerprint(node, lstatSync(node)), module, moduleSha256: hash(module) }
+        node, nodeSha256: hash(node), nodeFingerprint: fileFingerprint(node, lstatSync(node)), nodeStat: nodeStatLine(node), module, moduleSha256: hash(module) }
     pendingContext = { root: canonical, alias, api, source, configPath, handler }
     return { ...value, canonicalProjectRoot: canonical, allowedProjectRoots: roots, instances }
 }

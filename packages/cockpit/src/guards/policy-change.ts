@@ -13,19 +13,22 @@
 // The rules read the configuration rather than compare the guard policy each side would build: most
 // of what they judge (Compose files and profiles, resettable volumes, the tools guarded, a sibling's
 // operator gate) never reaches that policy, and building it observes the checkouts on disk.
+import { realpathSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { parseCockpitConfigBytes, readBoundedInput } from '../config/load.js'
 import type { ENVIRONMENT_CODES, EnvironmentDiagnostic } from '../environment/contract.js'
 import { hasErrorCode } from '../environment/contract.js'
-import { cockpitCommand } from '../fix-catalogue.js'
+import { cockpitCommand, formatShellCommand, oneCommandLine } from '../fix-catalogue.js'
 import { McpAllowedTools, type CockpitConfig } from '../schema.js'
 import { sha256Hex } from '../sha256.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS } from '../surfaces/harness-registry.js'
-import { GUARD_LOCAL_PATHS, parseGuardLocalIdentity } from './local-identity.js'
+import { guardIdentityRecorded } from './guard-record.js'
+import { boundApproveArgv, checkoutOf, unboundLinkedWorktree, unboundWorktreeBindArgv } from './linked-worktree.js'
+import { GUARD_LOCAL_PATHS, parseGuardLocalIdentity, type GuardHandlerIdentity } from './local-identity.js'
 import { GUARD_RULE_NAMES, GUARD_RULE_RANK, guardRuleAction, type GuardRuleOverrides } from './rules.js'
 import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from './related-checkouts.js'
 
@@ -212,33 +215,34 @@ export function guardConfigChange(generatedSha256: string, recorded: Uint8Array 
 export function guardConfigHeldReason(change: Exclude<GuardConfigChange, Readonly<{ kind: 'unchanged' | 'non-widening' }>>): string {
     return change.kind === 'widening'
         ? `it widens what agents may do (${change.fields.join(', ')})`
-        : `the configuration they were generated from is missing from ${GUARD_LOCAL_PATHS.generatedConfig} or no longer loads there, so the edit cannot be shown not to widen what agents may do`
+        : `the configuration they were generated from is missing from ${GUARD_LOCAL_PATHS.generatedConfig}, no longer loads there or is not one sync recorded, so the edit cannot be shown not to widen what agents may do`
 }
 
 
 /**
- * How the configuration on disk differs from the one the guards on this machine were generated from,
- * or undefined where no guard was generated here: nothing holds an agent there, as on a first sync.
+ * How the configuration at `configPath` differs from the one its guard record holds (see `readGuardRecord`), or
+ * undefined where no guard was generated for it: nothing holds an agent there, as on a first sync.
  */
-export async function observeGuardConfigChange(root: string,
+export async function observeGuardConfigChange(configPath: string,
     current: Readonly<{ sha256: string; config: CockpitConfig }>): Promise<GuardConfigChange | undefined> {
-    const recorded = await readGuardRecord(root)
+    const recorded = await readGuardRecord(configPath)
     if (!recorded) return undefined
+    if ('unauthenticated' in recorded) return { kind: 'unrecorded' }
     // The guard resolves related checkouts from the real cockpit root and the home directory.
-    const context = { root: await realpath(root), home: homedir() }
+    const context = { root: await realpath(dirname(configPath)), home: homedir() }
     return guardConfigChange(recorded.configSha256, recorded.config, current, context)
 }
 
-/**
- * The configuration the guards on this machine were generated from, as sync recorded it and a person approved
- * any widening in it, or undefined where no guard was generated here or the record does not load.
- */
-export async function readSyncedGuardConfig(root: string): Promise<CockpitConfig | undefined> {
-    const recorded = await readGuardRecord(root)
-    return recorded?.config && sha256Hex(recorded.config) === recorded.configSha256 ? parseCockpitConfigBytes(recorded.config) : undefined
-}
+type GuardRecord = Readonly<{ configSha256: string; config: Uint8Array | undefined }> | Readonly<{ unauthenticated: string }>
 
-async function readGuardRecord(root: string): Promise<Readonly<{ configSha256: string; config: Uint8Array | undefined }> | undefined> {
+/**
+ * The record sync kept at the canonical `root` for the configuration at canonical `configPath`, with the identity it
+ * names; a reason where an identity file is there but is not one sync recorded for that root and file; undefined where
+ * there is none. Sync records each identity it writes below the home directory, which no agent writes: an identity
+ * committed to a branch and checked out with a new worktree, or copied into one, would otherwise name a configuration
+ * of the agent's choosing as the one last synced.
+ */
+async function readOwnGuardRecord(root: string, configPath: string): Promise<Readonly<{ identity: GuardHandlerIdentity; config: Uint8Array | undefined }> | string | undefined> {
     const local = async (path: string) => {
         try {
             const read = await readBoundedInput(join(root, path))
@@ -248,9 +252,58 @@ async function readGuardRecord(root: string): Promise<Readonly<{ configSha256: s
             throw error
         }
     }
-    const identityBytes = await local(GUARD_LOCAL_PATHS.identity)
-    const identity = identityBytes && parseGuardLocalIdentity(identityBytes.toString('utf8'))
-    return identity ? { configSha256: identity.configSha256, config: await local(GUARD_LOCAL_PATHS.generatedConfig) } : undefined
+    let identityBytes
+    try { identityBytes = await readBoundedInput(join(root, GUARD_LOCAL_PATHS.identity)) }
+    catch (error) { if (hasErrorCode(error, 'ENOENT')) return undefined; throw error }
+    const identity = identityBytes.kind === 'complete' ? parseGuardLocalIdentity(identityBytes.bytes.toString('utf8')) : undefined
+    if (identityBytes.kind !== 'complete' || identity?.root !== root || identity.configPath !== configPath || !guardIdentityRecorded(root, identityBytes.bytes)) {
+        return `${join(root, GUARD_LOCAL_PATHS.identity)} is not the guard identity sync recorded for ${configPath}`
+    }
+    return { identity, config: await local(GUARD_LOCAL_PATHS.generatedConfig) }
+}
+
+/**
+ * The record of the configuration last synced that governs the cockpit configured at `configPath`: the one sync kept
+ * there, or, in a linked worktree whose own record is missing or not one sync recorded there, the one its main
+ * checkout's sync kept at the same place. That checkout's guard judges calls in such a worktree, and an agent may add the
+ * worktree at will, so its first sync is compared with what the main checkout synced: compared with nothing, it would
+ * record a widening as on a first sync. A reason, which holds a change as unrecorded, where a record is there that sync
+ * did not record for this file and none that it did governs; undefined where neither checkout holds one.
+ */
+async function readGuardRecord(configPath: string): Promise<GuardRecord | undefined> {
+    const real = await realpath(dirname(configPath))
+    let file: string
+    try { file = await realpath(configPath) }
+    catch (error) { if (!hasErrorCode(error, 'ENOENT')) throw error; file = join(real, basename(configPath)) }
+    const own = await readOwnGuardRecord(real, file)
+    if (own !== undefined && typeof own !== 'string') return { configSha256: own.identity.configSha256, config: own.config }
+    const checkout = checkoutOf(real)
+    const mainRoot = checkout === undefined || checkout.top === checkout.main ? undefined : join(checkout.main, relative(checkout.top, real))
+    const main = mainRoot === undefined ? undefined : await readOwnGuardRecord(mainRoot, join(mainRoot, basename(configPath)))
+    if (main !== undefined && typeof main !== 'string') return { configSha256: main.identity.configSha256, config: main.config }
+    const unauthenticated = own ?? main
+    return unauthenticated === undefined ? undefined : { unauthenticated }
+}
+
+function configuredRoot(configPath: string): string {
+    const root = dirname(resolve(configPath))
+    try { return realpathSync(root) } catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR')) throw error; return root }
+}
+
+/** How an agent binds the guard of the unbound linked worktree at canonical `root`, after a comma, or nothing where its main checkout has no guard. */
+function bindLine(root: string): string {
+    const bind = unboundWorktreeBindArgv(root)
+    return bind ? `, and an agent binds the worktree's guard to what its main checkout synced: \`${formatShellCommand(bind)}\`` : ''
+}
+
+/**
+ * The approve line for the cockpit configured at `configPath`: in a linked worktree, the cockpit its guard is bound to,
+ * when npx would run one installed there that an agent may have written.
+ */
+function approveLine(configPath: string): string {
+    const root = configuredRoot(configPath)
+    const bound = boundApproveArgv(root)
+    return `\`${bound ? oneCommandLine([formatShellCommand(bound)], root) : 'cd <the cockpit root> && npx --no cockpit approve'}\``
 }
 
 /**
@@ -262,24 +315,29 @@ export function guardWideningUnconfirmedDiagnostic(fields: readonly string[] | '
     return { severity: 'error' as const, target: 'guard',
         code: 'GUARD_CONFIG_WIDENED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED,
         message: `cockpit.toml changed since the guards were generated and ${reason}; nothing was written, as sync applies it only once a person confirms it`,
-        fix: 'this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, or the change is reverted' }
+        fix: `this needs a person: they run ${approveLine(configPath)} in a terminal outside the agent, or the change is reverted` }
 }
 
 /** What `check` reports about an edit the guards were not regenerated for, or nothing. */
-export async function inspectGuardConfigChange(root: string, configPath: string,
+export async function inspectGuardConfigChange(configPath: string,
     current: Readonly<{ sha256: string; config: CockpitConfig }>): Promise<readonly EnvironmentDiagnostic[]> {
-    const change = await observeGuardConfigChange(root, current)
+    const change = await observeGuardConfigChange(configPath, current)
     if (!change || change.kind === 'unchanged') return []
     if (change.kind === 'non-widening') return [{ severity: 'warning' as const, target: 'guard',
         code: 'GUARD_CONFIG_UNSYNCED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_UNSYNCED,
         message: 'cockpit.toml changed since the guards were generated without widening what agents may do; the guard judges agent calls under it, while the generated files still follow the configuration last synced until it is synced',
-        fix: `run ${cockpitCommand('sync', { config: configPath })}; an agent may run it while the guard can build its policy from the edit. Where it cannot, calls are judged under the configuration last synced and an agent's sync is refused: correct or revert the edit, or a person runs \`cd <the cockpit root> && npx --no cockpit approve\` in a terminal outside the agent` }]
+        // The guard refuses an agent's sync in a linked worktree no sync has bound; there the agent's route is the bind,
+        // which copies only the configuration its main checkout synced.
+        fix: unboundLinkedWorktree(configuredRoot(configPath))
+            ? `a person runs ${cockpitCommand('sync', { config: configPath })} in a terminal outside the agent, since the guard refuses an agent's sync in a linked worktree no sync has bound; or correct or revert the edit${
+                bindLine(configuredRoot(configPath))}`
+            : `run ${cockpitCommand('sync', { config: configPath })}; an agent may run it while the guard can build its policy from the edit. Where it cannot, calls are judged under the configuration last synced and an agent's sync is refused: correct or revert the edit, or a person runs ${approveLine(configPath)} in a terminal outside the agent` }]
     return [{ severity: 'error' as const, target: 'guard',
         code: 'GUARD_CONFIG_WIDENED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED,
         message: `cockpit.toml changed since the guards were generated and ${guardConfigHeldReason(change)}; ${change.kind === 'widening'
             ? 'the guard judges agent calls under the configuration last synced, and refuses an agent\'s sync or upgrade, until a person syncs'
             : `the guard holds ${GUARD_HELD_CALLS} until a person syncs, while ${GUARD_UNHELD_CALLS} continue`}`,
         fix: change.kind === 'widening'
-            ? 'this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, or the change is reverted'
+            ? `this needs a person: they run ${approveLine(configPath)} in a terminal outside the agent, or the change is reverted`
             : `a person reads the change and runs ${cockpitCommand('sync', { config: configPath })} in a terminal outside the agent, or the change is reverted` }]
 }

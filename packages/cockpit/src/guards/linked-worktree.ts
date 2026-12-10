@@ -6,7 +6,8 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { readBoundedFile } from '../bounded-read.js'
 import { hasErrorCode } from '../environment/contract.js'
 import { lstatIfPresentSync } from '../environment/presence.js'
-import { GUARD_LOCAL_PATHS, parseGuardLocalIdentity, type GuardHandlerIdentity } from './local-identity.js'
+import { guardIdentityRecorded } from './guard-record.js'
+import { GUARD_LOCAL_PATHS, installedGuardHandler, parseGuardLocalIdentity, type GuardHandlerIdentity } from './local-identity.js'
 
 /**
  * The canonical main checkout of the linked worktree at `worktree`, or undefined when its `.git` file, the worktree's
@@ -84,10 +85,56 @@ export function mainCheckoutGuardIdentity(worktree: string): GuardHandlerIdentit
     return identity?.root === main ? identity : undefined
 }
 
+/**
+ * The guard identity of the linked worktree at canonical `root` that says which cockpit is its guard: its own, where a
+ * person's sync recorded it, or else its main checkout's, which judges it until then. Undefined for any other checkout.
+ */
+export function linkedWorktreeBinding(root: string): GuardHandlerIdentity | undefined {
+    const main = linkedWorktreeMainCheckout(root)
+    if (main === undefined || main === root) return undefined
+    return recordedOwnIdentity(root) ?? mainCheckoutGuardIdentity(root)
+}
+
+/** The guard identity at canonical `root` that names `root` and that sync recorded below the home directory, or undefined. */
+function recordedOwnIdentity(root: string): GuardHandlerIdentity | undefined {
+    let read
+    try { read = readBoundedFile(join(root, GUARD_LOCAL_PATHS.identity), 65_536) }
+    catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR', 'ELOOP', 'EISDIR')) throw error }
+    const bytes = read?.kind === 'complete' ? read.bytes : undefined
+    const own = bytes && parseGuardLocalIdentity(bytes.toString('utf8'))
+    return own && own.root === root && guardIdentityRecorded(root, bytes) ? own : undefined
+}
+
+/**
+ * Whether the canonical `root` is a linked worktree with no guard identity sync recorded there, so another checkout's
+ * guard judges it and the cockpit installed in it is no guard's package.
+ */
+export function unboundLinkedWorktree(root: string): boolean {
+    const main = linkedWorktreeMainCheckout(root)
+    return main !== undefined && main !== root && recordedOwnIdentity(root) === undefined
+}
+
+/**
+ * The approve a person runs in the linked worktree at canonical `root`, as argv, when `npx --no cockpit approve` there
+ * would run a cockpit other than the one its guard is bound to: the one installed in the worktree, which an agent can
+ * write before anything binds it, so a person's approve ran what the agent put there. Undefined where npx runs the bound one.
+ */
+export function boundApproveArgv(root: string): readonly string[] | undefined {
+    const bound = linkedWorktreeBinding(root)
+    if (bound === undefined || installedGuardHandler(root) === bound.module) return undefined
+    return [bound.node, join(dirname(dirname(bound.module)), 'bin/cockpit.mjs'), 'approve', '--config', join(root, relative(bound.root, bound.configPath))]
+}
+
 /** The command, as argv, that binds the guard of the worktree at `root` through the Node and cockpit package the main checkout's `identity` names. */
 export function worktreeBindArgv(root: string, identity: GuardHandlerIdentity): readonly string[] {
     // The launcher of the package the guard's own handler belongs to; the handler path is canonical already.
     return [identity.node, join(dirname(dirname(identity.module)), 'bin/cockpit.mjs'), 'sync', '--config', join(root, relative(identity.root, identity.configPath)), '--bind-worktree']
+}
+
+/** The bind of the canonical `root` an agent may run, as argv, while it is a linked worktree no sync has bound and its main checkout has a guard identity. */
+export function unboundWorktreeBindArgv(root: string): readonly string[] | undefined {
+    const main = unboundLinkedWorktree(root) ? mainCheckoutGuardIdentity(root) : undefined
+    return main && worktreeBindArgv(root, main)
 }
 
 /**

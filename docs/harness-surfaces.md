@@ -449,7 +449,8 @@ An upgrade replaces the generated files that guard and instruct every agent, so 
 ./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml --commit   # also commit exactly the files it changed
 ```
 
-`upgrade` resolves the target, refuses one that is older than the installed version, detects the
+`upgrade` resolves the target, refuses one that is older than the installed version, and records the
+install for `npx --no cockpit approve`, which a person runs in a terminal. On their yes, approve detects the
 package manager from the one lockfile at the cockpit root, installs the exact version as a dev
 dependency, then runs the new package's `sync` in a new process so the new version renders. That sync
 binds the guard to the cockpit just installed, in a linked worktree too, so no further sync or
@@ -477,10 +478,10 @@ latest lookup with an older version. `upgrade` then refuses with `UPGRADE_LATEST
 instead of calling the install current, names the registry's real latest when it can read it, and
 asks you to name that version.
 
-Installing a new release is a person's step. An agent's `upgrade` resolves the version, installs
-nothing, and records the step for approve (`UPGRADE_PERSON_REQUIRED`); its output says to run `npx
+Installing a new release is a person's step. `upgrade` resolves the version, installs nothing, and
+records the step for approve (`UPGRADE_PERSON_REQUIRED`), whoever runs it; its output says to run `npx
 --no cockpit approve` in the cockpit root, in a terminal outside the agent, after any branch to start
-first. The person's screen names both versions and the install command. On `y`, approve installs with
+first. Only approve installs. The person's screen names both versions and the install command. On `y`, approve installs with
 `SAFE_CHAIN_MINIMUM_PACKAGE_AGE_EXCLUSIONS=@b00dea/cockpit` set for that install alone, so
 Safe Chain's minimum package age check skips cockpit and
 nothing else; the sync after it, the agent and every later command run without it. Safe Chain's
@@ -499,8 +500,9 @@ ride along. The guard
 refuses an agent's `upgrade` (`GUARD_CONFIG_WIDENED`) while an unsynced widening waits. `--dry-run`
 is never gated. Until
 `sync` finishes, the guard holds every guarded agent tool call, because it trusts only the cockpit
-and `cockpit.toml` it was generated for. A Node upgrade or a second Node install does not hold
-calls: the hook runs Node by the path sync found on the search path. A built-in that one of your overlays replaces and the
+and `cockpit.toml` it was generated for. A second Node install does not hold calls, since the hook
+runs Node by the path sync found on the search path, but a change to that Node file does, a Node
+upgrade included, until a person runs sync. A built-in that one of your overlays replaces and the
 release changed is reported as `OVERRIDDEN_CORE_CHANGED`. Then follow the `next:` lines.
 
 Dependabot and Renovate can bump the pin on their own; the `cockpit-check` action then reports drift

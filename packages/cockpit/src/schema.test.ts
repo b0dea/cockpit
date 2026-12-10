@@ -69,19 +69,21 @@ describe('declared guard hosts', () => {
     })
 
     // The guard must not be able to switch itself off, and secrets never reach an agent's context: an approve there defers,
-    // which a tool set never to ask runs unprompted. cockpit-install has no approve: an agent's upgrade either installs or waits.
+    // which a tool set never to ask runs unprompted. A removed rule says to delete its line.
     it('accepts guard rule actions and approvals, and refuses an unknown rule or an action the rule does not take', () => {
-        expect(Guards.parse({ rules: { 'force-push': 'approve', 'gh-merge-admin': 'allow', 'guard-integrity': 'deny', secrets: 'deny', 'cockpit-install': 'allow' },
+        expect(Guards.parse({ rules: { 'force-push': 'approve', 'gh-merge-admin': 'allow', 'guard-integrity': 'deny', secrets: 'deny' },
             approve: [{ prefix: ['terraform', 'apply'], reason: 'A person reads the plan.' }] })).toMatchObject({
-            rules: { 'force-push': 'approve', 'gh-merge-admin': 'allow', 'guard-integrity': 'deny', secrets: 'deny', 'cockpit-install': 'allow' } })
+            rules: { 'force-push': 'approve', 'gh-merge-admin': 'allow', 'guard-integrity': 'deny', secrets: 'deny' } })
         for (const rule of ['guard-integrity', 'secrets']) {
             for (const action of ['allow', 'approve']) {
                 expect(Guards.safeParse({ rules: { [rule]: action } }).error?.issues, `${rule} ${action}`).toEqual([expect.objectContaining({ path: ['rules', rule],
                     message: expect.stringContaining(`${rule} may only be "deny"`) })])
             }
         }
-        expect(Guards.safeParse({ rules: { 'cockpit-install': 'approve' } }).error?.issues).toEqual([expect.objectContaining({ path: ['rules', 'cockpit-install'],
-            message: expect.stringContaining('cockpit-install may only be "allow" or "deny"') })])
+        for (const action of ['allow', 'deny']) {
+            expect(Guards.safeParse({ rules: { 'cockpit-install': action } }).error?.issues).toEqual([expect.objectContaining({ path: ['rules', 'cockpit-install'],
+                message: expect.stringMatching(/^cockpit-install was removed: .*npx --no cockpit approve.*Delete the line$/) })])
+        }
         expect(Guards.safeParse({ rules: { 'force-pushes': 'allow' } }).error?.issues[0]?.message).toContain('the rules are secrets, credential-stores,')
         expect(Guards.safeParse({ rules: { 'force-push': 'ask' } }).success).toBe(false)
         expect(Guards.safeParse({ approve: [{ prefix: ['make'], reason: 'ok', fix: 'no fix for an approval' }] }).success).toBe(false)

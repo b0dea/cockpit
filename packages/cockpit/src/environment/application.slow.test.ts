@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, renameSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs'
+import { chmodSync, constants, copyFileSync, existsSync, renameSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { basename } from 'node:path'
@@ -14,6 +14,7 @@ import { evaluateGuard, GUARD_ROOT_PROTECTIONS, guardIdentity } from '../guards/
 import { parseGuardInput } from '../guards/invocation-parser.js'
 import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS, parseGuardLocalIdentity, type GuardHandlerIdentity } from '../guards/local-identity.js'
 import { shellPayload } from '../guards/fixtures/invocation-corpus.js'
+import { writeGuardRecord } from '../guards/guard-record.js'
 import { parseOwnershipManifest } from '../surfaces/ownership.js'
 import type { ExecutionStep } from './contract.js'
 import { loadCockpitConfig } from '../config/load.js'
@@ -99,7 +100,7 @@ describe('guard policy construction', () => {
         const identity = {
             root, rootInode: '0', configPath, configSha256: digest,
             configInode: '0', node: process.execPath, nodeSha256: digest,
-            nodeFingerprint: 'synthetic', module: join(base, 'other-cli.js'), moduleSha256: digest,
+            nodeFingerprint: 'synthetic', nodeStat: '1 1 1 1 1', module: join(base, 'other-cli.js'), moduleSha256: digest,
         }
         const result = await runGuardEvaluationApplication({ identity, guardRoot: root, payload: {}, harness: 'claudecode', cwd: root }, {
             loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
@@ -124,7 +125,7 @@ describe('guard policy construction', () => {
         const identity = {
             root, rootInode: String(rootStatus.ino), configPath, configSha256: digest,
             configInode: '0', node: process.execPath, nodeSha256: digest,
-            nodeFingerprint: 'synthetic', module: realpathSync(fileURLToPath(new URL('../../dist/cli.js', import.meta.url))), moduleSha256: digest,
+            nodeFingerprint: 'synthetic', nodeStat: '1 1 1 1 1', module: realpathSync(fileURLToPath(new URL('../../dist/cli.js', import.meta.url))), moduleSha256: digest,
         }
         const result = await runGuardEvaluationApplication({ identity, guardRoot: root, payload: {}, harness: 'claudecode', cwd: root }, {
             loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
@@ -558,6 +559,46 @@ describe('guard policy construction', () => {
         expect(await decide('git merge main')).toMatchObject({ decision: 'allow' })
     }, 120_000)
 
+    it('asks Git what `git worktree add` checks out, admitting a revision without .cockpit/local and refusing one with it', async () => {
+        const { root, configPath } = await observedPolicy()
+        const remote = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-worktree-remote-')))
+        scratch.push(remote)
+        const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { encoding: 'utf8' }).trim()
+        execFileSync('git', ['init', '-q', '--bare', remote])
+        git('commit', '-q', '--allow-empty', '-m', 'Synthetic history')
+        git('branch', '-M', 'main')
+        git('remote', 'add', 'origin', remote)
+        git('push', '-q', '-u', 'origin', 'HEAD:refs/heads/main')
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+            resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
+        writeFileSync(configPath, stringify(CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))))
+        expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        const decide = async (command: string) => {
+            const identity = parseGuardLocalIdentity(readFileSync(join(root, GUARD_LOCAL_PATHS.identity), 'utf8'))!
+            return (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
+                payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
+        }
+        const copy = `../${basename(root)}-copy`
+        // Beside the checkout, outside the roots, the guard admits it and leaves the write to the agent tool's own permissions.
+        for (const command of [`git worktree add ${copy} HEAD`, `git worktree add -b x ${copy} origin/main`, `git worktree add ${copy}`]) {
+            expect(await decide(command), command).toMatchObject({ decision: 'defer' })
+        }
+        // A branch whose commit carries the machine-local guard state, made without touching this work tree.
+        const index = join(remote, 'held.index')
+        const plumbing = (args: string[], input?: string) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args],
+            { env: { ...process.env, GIT_INDEX_FILE: index }, input, encoding: 'utf8' }).trim()
+        plumbing(['read-tree', 'HEAD'])
+        const blob = plumbing(['hash-object', '-w', '--stdin'], 'planted\n')
+        plumbing(['update-index', '--add', '--cacheinfo', `100644,${blob},${GUARD_LOCAL_PATHS.identity}`])
+        const held = `${basename(root)}-held`
+        git('branch', held, plumbing(['commit-tree', plumbing(['write-tree']), '-p', 'HEAD', '-m', 'Carry guard state']))
+        git('push', '-q', 'origin', `${held}:refs/heads/main`, '--force')
+        git('fetch', '-q', 'origin')
+        for (const command of [`git worktree add ${copy} ${held}`, `git worktree add -b x ${copy} origin/main`, `git worktree add ../${held}`]) {
+            expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining(`holds ${GUARD_LOCAL_PATHS.directory}`) })
+        }
+    }, 120_000)
+
     it('asks Git which environment files history holds before a command prints a commit, through the installed guard', async () => {
         const { root, configPath } = await observedPolicy()
         const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
@@ -613,6 +654,55 @@ describe('guard policy construction', () => {
         symlinkSync(fileURLToPath(new URL('../../', import.meta.url)), join(root, 'node_modules/@b00dea/cockpit'))
         expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
     })
+
+    // The hook runs the Node sync bound before any check of its own, so a Node an agent may replace would become the guard:
+    // a hard link to the real one in the cockpit, swapped for a script that prints allow, once let every call through.
+    // A copy stands in for that link: a second name for the Node running the tests would change it under every guard
+    // bound to it on this machine, which the guard script refuses.
+    it('binds the guard to no Node where an agent may write or that has another name, and keeps every write from one bound there', async () => {
+        const { root, configPath } = await observedPolicy()
+        mkdirSync(join(root, 'node_modules/@b00dea'), { recursive: true })
+        symlinkSync(fileURLToPath(new URL('../../', import.meta.url)), join(root, 'node_modules/@b00dea/cockpit'))
+        const realNode = realpathSync(process.execPath)
+        const planted = join(root, 'app/node')
+        copyFileSync(realNode, planted, constants.COPYFILE_FICLONE)
+        // A Node outside every place an agent writes, with a second name inside the cockpit to write it through.
+        const outside = join(fileURLToPath(new URL('../../../../node_modules/.cache/', import.meta.url)), basename(root))
+        mkdirSync(outside, { recursive: true })
+        scratch.push(outside)
+        copyFileSync(realNode, join(outside, 'node'), constants.COPYFILE_FICLONE)
+        linkSync(join(outside, 'node'), join(root, 'app/n'))
+        const linked = spawnSync(join(outside, 'node'), [join(root, 'node_modules/@b00dea/cockpit/bin/cockpit.mjs'), 'sync', '--config', join(root, basename(configPath)), '--json'],
+            { cwd: root, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME! } })
+        expect(linked.status).not.toBe(0)
+        expect(`${linked.stdout}${linked.stderr}`).toContain('has 2 hard links')
+        expect(existsSync(join(root, GUARD_LOCAL_PATHS.identity))).toBe(false)
+        mkdirSync(join(root, 'app/bin'))
+        symlinkSync(realNode, join(root, 'app/bin/node'))
+        const launcher = join(root, 'node_modules/@b00dea/cockpit/bin/cockpit.mjs')
+        // Run as the planted Node, or found first on the search path through a link the agent may replace.
+        for (const [node, path] of [[planted, process.env.PATH!], [realNode, `${join(root, 'app/bin')}:${process.env.PATH!}`]] as const) {
+            const run = spawnSync(node, [launcher, 'sync', '--config', join(root, basename(configPath)), '--json'], { cwd: root, encoding: 'utf8', env: { PATH: path, HOME: process.env.HOME! } })
+            expect(run.status, node).not.toBe(0)
+            expect(`${run.stdout}${run.stderr}`, node).toContain('lies where an agent may write')
+            expect(existsSync(join(root, GUARD_LOCAL_PATHS.identity)), node).toBe(false)
+        }
+        expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        // A guard bound before sync refused such a Node keeps it, as it keeps one outside the roots, from every write; here a
+        // file of its own, so no hard link refuses the write first.
+        rmSync(planted)
+        writeFileSync(planted, '#!/bin/sh\n', { mode: 0o755 })
+        const identity = { ...parseGuardLocalIdentity(readFileSync(join(root, GUARD_LOCAL_PATHS.identity), 'utf8'))!, node: planted }
+        writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity(identity))
+        expect(await writeGuardRecord(root)).toEqual({ kind: 'complete' })
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout, resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
+        const decide = async (command: string) => (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
+            payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
+        expect(await decide('printf x > app/notes.md')).toMatchObject({ decision: 'allow' })
+        for (const command of ['rm app/node', 'ln -f /bin/sh app/node', 'chmod +x app/node', 'cp /bin/sh app/node', 'mv app/notes.md app/node', 'printf x > app/node']) {
+            expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('runs as the guard') })
+        }
+    }, 120_000)
 
     it('leaves Git in another repository to native permissions, and refuses its secrets', async () => {
         const { root, configPath } = await observedPolicy()

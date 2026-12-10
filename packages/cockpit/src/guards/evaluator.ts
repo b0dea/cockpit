@@ -1,6 +1,6 @@
 import { posix } from 'node:path'
 import { DOTENV_DOCUMENTATION, errorCause, snapshotJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
-import { foldGuardProgram, foldGuardSpelling, GUARD_INPUT_LIMITS, isParsedGuardInput, shownGuardWord, unreadInner, XARGS_INPUT, type ParsedInvocation } from './invocation-parser.js'
+import { foldGuardProgram, foldGuardSpelling, GUARD_INPUT_LIMITS, isParsedGuardInput, setsShellState, shownGuardWord, unreadInner, XARGS_INPUT, type ParsedInvocation } from './invocation-parser.js'
 import { GUARD_HOST_LIMITS, isGuardHost, normalizeGuardHost } from './host.js'
 import { GuardCommandArgv, McpAllowedTools } from '../schema.js'
 import { renderGuardProjectCommand } from '../environment/install-policy.js'
@@ -9,7 +9,7 @@ import { installedSyncLine } from '../fix-catalogue.js'
 import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, type ReadOnlyAccess } from './read-only.js'
 import { SURFACE_EXECUTION_CONTROL_PATHS } from '../surfaces/harness-registry.js'
 import { AGENT_HOME_TOOLS, classifyAgentHomeEntry, type AgentHomeTool } from './agent-homes.js'
-import { GUARD_RULES, guardRuleAction, guardRuleActions, isGuardRuleName, PACKAGE_MANAGER_ENVIRONMENT, type GuardRuleName, type GuardRuleOverrides } from './rules.js'
+import { GUARD_RULES, guardRuleAction, guardRuleActions, isGuardRuleName, type GuardRuleName, type GuardRuleOverrides } from './rules.js'
 
 /**
  * The cockpit commands that run the words after their `--` as a command of their own, and where it
@@ -829,6 +829,21 @@ export function gitTreeTargets(git: GitInvocation, stashed = false): GitContentW
     if (git.verb === 'bisect' && !['log', 'visualize', 'view', 'help', 'terms'].includes(subcommand ?? '')) return unmodelled('checks out commits the bisection chooses as it runs')
     if (git.verb === 'read-tree') return unmodelled('replaces the index with a tree that a later checkout writes')
     return undefined
+}
+
+/**
+ * The revision `git worktree add` checks out into its new directory, compared with no commit so that every protected
+ * path it holds is listed; undefined where it starts at HEAD, as `-b`, `-B` or `--detach` with no revision do. With
+ * neither a revision nor those options, Git checks out the branch named as the new directory, creating it at HEAD when
+ * there is none; a revision that names no branch is the one remote branch of its name.
+ */
+export function worktreeAddTarget(git: GitInvocation): GitTreeTarget | undefined {
+    if (git.verb !== 'worktree' || gitOperands(git.args, [])[0] !== 'add') return undefined
+    const args = git.args.slice(git.args.indexOf('add') + 1)
+    const [path, revision] = gitOperands(args, ['-b', '-B', '--reason', ...args.filter(arg => /^-[a-zA-Z]+[bB]$/.test(arg))])
+    const starting = args.some(arg => arg === '--detach' || /^-[a-zA-Z]*[bBd]/.test(arg) && !arg.startsWith('--'))
+    if (revision !== undefined) return { revision, from: ':empty', ...starting ? {} : { fallback: 'remote' as const } }
+    return starting || path === undefined ? undefined : { revision: posix.basename(path), from: ':empty', fallback: 'head', remote: 'config' }
 }
 
 /** Whether `word` spells the long option `option`, whole or by a prefix at least `shortest` long: Git takes any unambiguous one. */
@@ -2365,8 +2380,27 @@ function steers({ name, value }: { readonly name?: string; readonly value: strin
     return undefined
 }
 
-// Builtins that set a variable they are handed by name.
-const VARIABLE_SETTERS = new Set(['export', 'declare', 'typeset', 'local', 'readonly', 'read', 'printf', 'mapfile', 'readarray', 'getopts'])
+// The variables that mark that an agent runs a command.
+const SESSION_MARKERS = 'CLAUDECODE|CODEX_THREAD_ID|OPENCODE'
+/**
+ * Whether a word hands a builtin or wrapper one of `names` to set or remove: bare (`read X`, `env -u X`), attached to an
+ * option (`printf -vX`, `env -uX`) or after an option's `=` (`env --unset=X`, any abbreviation getopt takes).
+ */
+const handsVariable = (names: string) => new RegExp(`^(?:-[A-Za-z]*|--?[\\w-]+=)?(?:${names})(?:[=[+]|$)`)
+/**
+ * Whether an invocation may set one of `names` in the calling shell: a builtin of bash or zsh handed it, whichever
+ * builtin (`read`, `vared`, `print -v`, `zstyle -s`, `sysread` …), since an external program changes none of the shell's
+ * variables, or a loop that takes it as its variable.
+ */
+function assignsVariable(invocation: ParsedInvocation, names: string): boolean {
+    const handed = handsVariable(names)
+    return setsShellState(invocation) && invocation.argv.some(word => handed.test(word))
+        || invocation.words.some(word => word.role === 'definition' && new RegExp(`^(?:${names})$`).test(word.value))
+}
+// A `${NAME=…}`, `${NAME:=…}` or zsh `${NAME::=…}` expansion assigns a marker.
+const SESSION_MARKER_ASSIGNED = new RegExp(`\\$\\{[^}]*(?:${SESSION_MARKERS})(?:\\[[^\\]]*\\])?:{0,2}=`)
+// A marker named in text the guard does not read other than read as `$NAME` or `${NAME}`, or assigned by an expansion.
+const SESSION_MARKER_NAMED = new RegExp(`(?<![\\w$])(?<!\\$\\{)(?:${SESSION_MARKERS})(?!\\w)|${SESSION_MARKER_ASSIGNED.source}`)
 
 /** The patch files `git apply` or `git am` applies, none for a mode that writes nothing, or null when the targets cannot be read from them. */
 function appliedPatches(git: GitInvocation): readonly string[] | null {
@@ -2653,7 +2687,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const structural = [manifestPath]
     const structuralDenial = deny(`Refusing to delete, rename, truncate, relink or make unreadable ${GUARD_CONTROL_FILES[1]}: every later guarded call reads it, so losing it stops every later call.`, 'guard-integrity')
     const executionDenial = deny('Refusing to change the installed cockpit, a node_modules/.bin directory or a command search path directory: code there runs as the guard or in place of a permitted command. To refresh dependencies, reinstall with your package manager\'s clean install instead of removing node_modules.', 'guard-integrity')
-    const linkDenial = deny('Refusing to link to a secrets directory, a declared environment instance, a guard control or the installed cockpit: the link would reach it under a name the guard does not protect.', 'guard-integrity')
+    const linkDenial = deny('Refusing to link to a secrets directory, a declared environment instance, a guard control, the installed cockpit or the Node the guard runs: the link would reach it under a name the guard does not protect.', 'guard-integrity')
     // The guard admits `npx --no cockpit` only from a root without an .npmrc, but checks that before
     // the command runs: `printf … > .npmrc && npx --no cockpit …` planted one in between.
     const npmrcDenial = deny('Refusing to write an .npmrc inside the configured roots: npm applies it to `npx --no cockpit`, and its script-shell or node-options would run other code as the cockpit launcher the guard trusts. Pass the setting on the command line instead.', 'guard-integrity')
@@ -2799,6 +2833,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (runs.some(run => namesCredential(fold(posix.resolve(home, run))))) found.push(credentialDenial)
         }
         if (fold(text).split(/[^\w./@~+-]+/).some(token => /^(?:sudo|doas|pkexec)$/.test(posix.basename(token)))) found.push(deny('Refusing privilege escalation: sudo, doas and pkexec run as another user. Work without it.', 'privilege-escalation'))
+        // Text the guard does not read can clear a session marker in more ways than any list of spellings holds.
+        if (SESSION_MARKER_NAMED.test(text)) found.push(deny('Refusing text the guard does not read that names the variable marking the agent\'s session other than to read it: it may remove it, which hides that an agent runs what follows. Run it without naming that variable.', 'guard-integrity'))
         if (/\b(?:curl|wget)\b[^|;&]*\|\s*\(?\s*(?:\S*\/)?(?:sh|bash|zsh|dash|source|\.|python[\d.]*|node|perl|ruby)(?![\w.-])/.test(fold(text))) found.push(deny('Refusing to run downloaded text as code. Download the file into the cockpit, read it, then run it by path.', 'fetched-code'))
         // Words keep `:` and `-`, so `HEAD:main`, `:topic` and `-uf` reach Git's push rules; an assignment's value, `cmd=git`, is a word.
         // Code splits a push across lines, list items and appended flags, so the whole text is one list of words.
@@ -3362,7 +3398,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const inspectLinkSource = (invocation: ParsedInvocation, source: string, cwd: string, destinations: readonly string[], symbolic: boolean) => {
         const malformed = malformedPath(source)
         if (malformed) { hold(unavailable(malformed)); return }
-        const protectedTargets = [secretRoot, ...resolved.instances.map((item) => item.path), ...resolved.secretPaths ?? [], ...controlFiles, ...controlDirectories].map(fold)
+        const protectedTargets = [secretRoot, ...resolved.instances.map((item) => item.path), ...resolved.secretPaths ?? [], ...controlFiles, ...controlDirectories,
+            ...resolved.guardRuntime ?? []].map(fold)
         const bases = new Set([cwd, ...destinations.flatMap((path) => { const target = posix.resolve(cwd, path); return [target, posix.dirname(target)] })])
         for (const base of bases) {
             const folded = fold(posix.resolve(base, source))
@@ -3643,7 +3680,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const redefines = invocations.some(invocation => ['enable', 'disable', 'hash', 'builtin', 'alias', 'unalias', 'autoload', 'functions', 'zmodload',
         'unfunction'].includes(posix.basename(invocation.executable ?? ''))
         || invocation.words.some(word => word.role === 'environment-assignment-value' && /^(?:PATH|path|FPATH|fpath)$/.test(word.name ?? ''))
-        || VARIABLE_SETTERS.has(posix.basename(invocation.executable ?? '')) && invocation.argv.some(arg => /^(?:PATH|path|FPATH|fpath)(?:=|$)/.test(arg)))
+        || assignsVariable(invocation, 'PATH|path|FPATH|fpath'))
     const acting = invocations.filter(invocation => invocation.redirects.length || invocation.executable !== null
         && (redefines || !(['true', ':', 'wait'].includes(invocation.executable) && !invocation.argv.length)))
     const last = linkMakers.length === 1 && acting.at(-1) === linkMakers[0] && !linkMakers[0]!.piped && !input.loop
@@ -3986,9 +4023,10 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         else if (printsRemoteUrl(git) && remoteCredentials(git!.cwd)) {
             hold(deny(`Refusing ${named(invocation)}: a remote URL or http header this repository configures carries a credential, which it would print. Read one key with \`git config --get <key>\` instead.`, 'credential-stores'))
         }
-        // A copy of cockpit run by node is cockpit under another path: its sync would bind the guard to that
-        // copy, which the agent can edit, so sync and upgrade run only from the installed package.
-        const nodeScript = ['node', 'nodejs'].includes(executableName) ? invocation.argv.find(arg => !arg.startsWith('-')) : undefined
+        // A copy of cockpit run by node, or by deno or bun, which run Node's modules as well, is cockpit under another path:
+        // its sync would bind the guard to that copy, which the agent can edit, so sync and upgrade run only from the installed package.
+        const scriptOperands = ['node', 'nodejs', 'deno', 'bun'].includes(executableName) ? invocation.argv.filter(arg => !arg.startsWith('-')) : []
+        const nodeScript = ['deno', 'bun'].includes(executableName) && scriptOperands[0] === 'run' ? scriptOperands[1] : scriptOperands[0]
         const copied = nodeScript !== undefined && inRoots(posix.resolve(invocation.cwd, nodeScript)) && !cockpitCommand(invocation)
             && manifestFacts(nodeScript, invocation.cwd)?.name === '@b00dea/cockpit'
         if (copied && /^(?:sync|upgrade)$/.test(invocation.argv[invocation.argv.indexOf(nodeScript!) + 1] ?? '')) {
@@ -4055,21 +4093,11 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const steered = steers(assignment, reachesGit, reachesFetcher)
             if (steered) hold(deny(`Refusing ${named(invocation)}: ${steered.why}.`, steered.rule))
         }
-        // An agent's cockpit upgrade installs and syncs with the environment it runs in, which a package manager and Node
-        // read as configuration: a settings file, a script shell, code to preload. None reaches it from the call.
-        const upgrades = (item: ParsedInvocation) => {
-            const at = cockpitLaunch(item)
-            return at !== undefined && item.argv.slice(at).find(word => !word.startsWith('-')) === 'upgrade'
-        }
-        if (upgrades(invocation) || persists && invocations.slice(invocations.indexOf(invocation) + 1).some(upgrades)) {
-            const configuring = assigned.find(({ name }) => name !== undefined && PACKAGE_MANAGER_ENVIRONMENT.test(name))
-            if (configuring) hold(deny(`Refusing ${named(invocation)}: ${configuring.name} configures the package manager or Node that cockpit upgrade installs and syncs with, `
-                + 'so the install would read settings no person reviewed. Run cockpit upgrade without it.', 'guard-integrity'))
-        }
-        // Removing a session marker, or every variable with `env -i`, hides that an agent runs what follows.
-        const marker = (word: string) => /^(?:CLAUDECODE|CODEX_THREAD_ID|OPENCODE)$/.test(word)
-        if (program === 'unset' && invocation.argv.some(marker)
-            || invocation.words.some(word => word.role === 'wrapper-option-value' && (/^(?:-i|--ignore-environment)$/.test(word.value) || marker(word.value)))) {
+        // Removing a session marker, or every variable with `env -i`, hides that an agent runs what follows: so does any
+        // builtin handed one by name (`printf -v`, `read`, `typeset +x`, `export -n`, `vared`, a loop's variable), a wrapper
+        // option that removes one (`env -u`, `arch -d`) and an expansion that assigns one (`${CLAUDECODE::=}`).
+        if (assignsVariable(invocation, SESSION_MARKERS) || invocation.clearsEnvironment
+            || invocation.words.some(word => word.role === 'wrapper-option-value' && handsVariable(SESSION_MARKERS).test(word.value) || SESSION_MARKER_ASSIGNED.test(word.value))) {
             holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it removes the variable that marks the agent's session, or the whole environment. Run it without removing it.`, 'guard-integrity'))
         }
         // Assignment values and loop items are visible even where the words that use them are not:
@@ -4200,7 +4228,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // A word reaching into the installed package without running it reads or copies the guard's own code.
             // A package manager reading the registry about the package, as `npm view @b00dea/cockpit versions`, runs nothing.
             const registryRead = ['npm', 'pnpm', 'yarn', 'bun'].includes(executableName) && /^(?:view|v|info|show|outdated|ls|list|why|explain|search)$/.test(invocation.argv.find(arg => !arg.startsWith('-')) ?? '')
-            const launches = !registryRead && ['cockpit', 'cockpit.mjs', 'node', 'nodejs', 'npx', 'npm', 'pnpm', 'pnpx', 'yarn', 'bun', 'bunx', 'tsx'].includes(executableName)
+            const launches = !registryRead && ['cockpit', 'cockpit.mjs', 'node', 'nodejs', 'npx', 'npm', 'pnpm', 'pnpx', 'yarn', 'bun', 'bunx', 'deno', 'tsx'].includes(executableName)
                 || cockpitShaped({ ...invocation, argv: [] }, [...resolved.cockpitPackageDirectories ?? [], ...resolved.executionDirectories])
             // A package manager's spelling, as `pnpm exec cockpit check` or `npm run cockpit:check`, is refused with the
             // spelling to use: the launcher takes options of its own, so its words do not say which command runs, and
@@ -4212,7 +4240,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             } else if (launches) {
                 // A command only a person runs on this configuration is theirs to approve. A package manager installing or
                 // removing cockpit changes the code the guard runs, and reads configuration and environment the guard does
-                // not see, so it stays guard-integrity's whatever cockpit-install says; anything else, such as a command on
+                // not see, so it stays guard-integrity's; anything else, such as a command on
                 // another configuration, could publish guards from a file an agent wrote.
                 const person = (resolved.personInvocations ?? []).some(profile => foldGuardProgram(profile.executable) === invocation.executable
                     && profile.cwd === invocation.cwd && profile.argv.length === invocation.argv.length && profile.argv.every((word, at) => word === invocation.argv[at]))
@@ -4338,6 +4366,15 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (moved && positional.some(arg => protectedName(arg))) hold(deny('Refusing to move, reset or delete a declared protected branch.', 'protected-rewrite'))
         // `worktree add -B` resets the branch it names to the new worktree's start point.
         else if (git.verb === 'worktree' && git.args.some((arg, at) => arg === '-B' && protectedName(git.args[at + 1]))) hold(deny('Refusing to move, reset or delete a declared protected branch.', 'protected-rewrite'))
+        // A commit never holds the machine-local guard state sync writes, which ignores itself: one that does carries an
+        // identity and configuration that a sync in the new worktree would read as what it last synced there.
+        const added = worktreeAddTarget(git)
+        const checkedOut = added && treeFacts(git.cwd, added)
+        const localState = fold(`/${GUARD_LOCAL_PATHS.directory}`)
+        if (added && !checkedOut) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: the guard could not tell whether the revision it checks out holds ${GUARD_LOCAL_PATHS.directory}, since the revision does not resolve or Git did not answer. Name a revision that exists, or fetch it first.`, 'guard-integrity'))
+        else if (checkedOut && checkedOut.changed.some(path => fold(path).endsWith(localState) || fold(path).includes(`${localState}/`))) {
+            hold(deny(`Refusing ${named(invocation)}: the revision it checks out holds ${GUARD_LOCAL_PATHS.directory}, the machine-local guard state only sync writes, which no commit carries. Add the worktree from a revision without it.`, 'guard-integrity'))
+        }
         // Merges, checkouts, resets, picks, rebases and stashes write another revision's files into the
         // working tree, where they overwrite a guard control as surely as a write would: a commit made in a
         // second worktree and merged back replaced the guard with every step allowed.

@@ -9,6 +9,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { readBoundedFile } from '../bounded-read.js'
+import { hasErrorCode } from '../environment/contract.js'
 import { GUARD_LOCAL_FORMAT, GUARD_LOCAL_PATHS } from './local-identity.js'
 
 export const GUARD_SCRIPT_PATH = '.cockpit/guards/bash-guard.sh'
@@ -45,10 +46,10 @@ export const GUARD_CHECK_PATH = '.cockpit/guards/check.sh'
 // The guard script refuses a check whose protocol is not the one it was written for; raise it when what the check
 // hands the script changes.
 export const GUARD_CHECK_PROTOCOL = '1'
-// What the check hands instead when a linked worktree nobody has synced is judged by its main checkout, whose policy
-// does not cover the worktree's own hook registrations, MCP wrappers, instances or secret paths; the guard then admits
-// only `cd`, `pwd` and the sync that binds the worktree's own guard to its cockpit. A guard script from before this
-// fallback refuses it as another release's, as it refused the call before.
+// What the check hands instead when a linked worktree nobody has synced, or whose binding names a Node or handler that
+// is gone, is judged by its main checkout's guard. That guard judges it as one more checkout of its repository, under
+// the policy its own sync recorded; nothing reads the marker beyond the guard script's protocol check, which accepts
+// both values, and it stays so that check scripts and guard scripts from neighbouring releases keep agreeing.
 export const GUARD_CHECK_UNSYNCED_PROTOCOL = '2'
 export const GUARD_CHECK_SCRIPT = `# Written by cockpit sync: finds the cockpit at or above a session's directory and runs its guard script once it and the identity match the digests sync recorded.
 refuse() {
@@ -220,6 +221,20 @@ async function replaceFile(path: string, text: string): Promise<void> {
     } finally {
         await rm(temporary, { force: true })
     }
+}
+
+/**
+ * Whether `identity` holds the bytes of the identity file sync last recorded for the cockpit at canonical `root`. Only the
+ * identity is compared: a guard script a pull replaced since leaves the identity, and the configuration it names, as
+ * sync recorded them.
+ */
+export function guardIdentityRecorded(root: string, identity: Uint8Array, home = homedir()): boolean {
+    let recorded
+    try { recorded = readBoundedFile(guardRecordPath(root, home), 4096) } catch (error) {
+        if (hasErrorCode(error, 'ENOENT', 'ENOTDIR')) return false
+        throw error
+    }
+    return recorded.kind === 'complete' && recorded.bytes.toString('utf8').split('\n')[1] === createHash('sha256').update(identity).digest('hex')
 }
 
 /** Whether the recorded digest matches the guard the cockpit at `root` holds now. */

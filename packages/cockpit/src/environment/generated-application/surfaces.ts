@@ -34,8 +34,9 @@ import { renderSurfaceSet, type SurfaceInputEvidence } from '../../surfaces/rend
 import { stripDevelopmentMarkers } from '../../surfaces/development-markers.js'
 import { renderConsumerInstructions } from '../../surfaces/consumer-instructions.js'
 import { expandRestrictions } from '../../surfaces/restrictions.js'
-import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, installedGuardHandler, parseGuardLocalIdentity, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { mainCheckoutGuardIdentity, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, installedGuardHandler, nodeStatLine, parseGuardLocalIdentity, type GuardHandlerIdentity } from '../../guards/local-identity.js'
+import { mainCheckoutGuardIdentity, unboundWorktreeBindArgv, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { agentWritablePath, agentWritablePlaces } from '../../guards/agent-writable.js'
 import { formatShellCommand, installedSyncLine, oneCommandLine } from '../../fix-catalogue.js'
 import { fileFingerprint, verifiedDigest } from '../../environment-exec/verified-digest.js'
 import { SHIPPED_SETUP_SKILL, extendInspectedSkillStandingCosts, inspectRenderedSkillSet } from '../../surfaces/skill-contract.js'
@@ -456,20 +457,29 @@ export async function prepareSurfaces(
         return `\`${installedSyncLine(prepared.configPath)}\`${guardRuns ? '' : ' in a terminal'}`
     }
     if (!bindWorktree && (installed !== undefined ? installed !== modulePath : boundModule !== undefined && boundModule !== modulePath)) {
-        // A linked worktree whose main checkout synced can instead bind its guard to that checkout's cockpit.
+        // A linked worktree whose main checkout synced can instead bind its guard to that checkout's cockpit. Until a sync
+        // binds it, that bind is the agent's only route: the guard refuses an agent's sync from the worktree's own install.
+        const unbound = unboundWorktreeBindArgv(prepared.root)
+        const reason = `this cockpit runs from ${modulePath}, not the ${installed !== undefined ? `installed cockpit at ${installed}` : `module the guard is bound to, ${boundModule}`}, `
+            + 'and the guard would run whichever copy sync binds'
+        if (unbound) return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', reason, 'guard', `bind the worktree's guard to the cockpit and configuration its main checkout synced, `
+            + `which an agent may run: \`${formatShellCommand(unbound)}\`; or a person reviews the worktree and runs \`${installedSyncLine(prepared.configPath)}\` in a terminal outside the agent`)
         const main = mainCheckoutGuardIdentity(prepared.root)
         const bind = main && `; or, alone in a call from the worktree root ${prepared.root}, bind its guard to the cockpit and configuration its main checkout `
             + `synced: \`${formatShellCommand(worktreeBindArgv(prepared.root, main))}\``
-        return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', `this cockpit runs from ${modulePath}, not the ${installed !== undefined ? `installed cockpit at ${installed}` : `module the guard is bound to, ${boundModule}`}, `
-            + 'and the guard would run whichever copy sync binds', 'guard', `run ${syncLine()}${bind ?? ''}`)
+        return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', reason, 'guard', `run ${syncLine()}${bind ?? ''}`)
     }
     const moduleRead = await readAnchoredFile(dirname(modulePath), basename(modulePath), MAX_GENERATED_BYTES, prepared.node, adapters)
     if (moduleRead.kind !== 'complete') return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', 'the installed guard handler is unavailable', 'guard')
     const rootStat = await lstat(prepared.root)
     const configStat = await lstat(prepared.configPath)
     // Only a fingerprint this process hashed to the authenticated digest may stand in for a re-hash.
-    const nodeFingerprint = fileFingerprint(prepared.node.canonicalPath, await lstat(prepared.node.canonicalPath))
+    const nodeStatus = await lstat(prepared.node.canonicalPath)
+    const nodeFingerprint = fileFingerprint(prepared.node.canonicalPath, nodeStatus)
     if (verifiedDigest(nodeFingerprint) !== prepared.node.sha256) return refuse('GENERATED_EXECUTABLE_UNAVAILABLE',
+        'the Node executable changed while sync was running', 'guard', `run ${syncLine()} again`)
+    const nodeStat = nodeStatLine(prepared.node.canonicalPath)
+    if (fileFingerprint(prepared.node.canonicalPath, await lstat(prepared.node.canonicalPath)) !== nodeFingerprint) return refuse('GENERATED_EXECUTABLE_UNAVAILABLE',
         'the Node executable changed while sync was running', 'guard', `run ${syncLine()} again`)
     // The hook runs this Node by the path the search path names it, so a package manager's link that an
     // upgrade re-points keeps the guard working; a Node the search path does not name first runs by its own path.
@@ -484,11 +494,21 @@ export async function prepareSurfaces(
         if (resolved === node) node = candidate
         break
     }
+    // The hook runs this Node before any check of its own, so a Node an agent may write, or reach through a link it may
+    // replace, would become the guard: sync binds none that lies where the guard lets an agent write.
+    // The handler module needs no such check: it lies in the running cockpit package, which the guard keeps every write from.
+    const writable = agentWritablePath([node, prepared.node.canonicalPath], agentWritablePlaces(
+        [prepared.root, ...[...prepared.siblingRoots.siblings.values()].map(row => row.root)], config.guards.write_paths.map(({ path }) => path)))
+    if (writable) return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', `the Node running sync, ${writable}, lies where an agent may write, and the guard would run whatever is written there`,
+        'guard', 'run sync with a Node installed outside the cockpit, its siblings, every checkout of their repositories, the [guards] write_paths and the temporary directories')
+    // Another name for the Node file is another path it can be written through, wherever that name lies.
+    if (nodeStatus.nlink > 1) return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', `the Node running sync, ${prepared.node.canonicalPath}, has ${nodeStatus.nlink} hard links, `
+        + 'and the guard would run whatever is written through any of them', 'guard', 'run sync with a Node whose file has one name, such as a fresh install of Node')
     const guardHandler: GuardHandlerIdentity = { root: prepared.root,
         rootInode: String(rootStat.ino),
         configPath: prepared.configPath, configSha256: prepared.sourceSha256,
         configInode: String(configStat.ino),
-        node, nodeSha256: prepared.node.sha256, nodeFingerprint, module: modulePath, moduleSha256: moduleRead.sha256 }
+        node, nodeSha256: prepared.node.sha256, nodeFingerprint, nodeStat, module: modulePath, moduleSha256: moduleRead.sha256 }
     const restrictions = expandRestrictions({
         canonicalProjectRoot: prepared.root,
         restrictedMcpServers: Object.keys(config.mcp.allowed_tools).sort(compareCodeUnits),

@@ -143,12 +143,11 @@ person reviews what changed the script and runs sync; a linked `.cockpit`, `.coc
 `.cockpit/local` holds it too, naming the link. `GUARD_WORKTREE_UNGUARDED`
 names a worktree kept below the root that holds no guard script, or one sync did not record there.
 
-A refusal saying a directory `is in a linked worktree where nobody has installed dependencies and
-synced cockpit` comes from the worktree's main checkout, which judges calls there until the
-worktree's own guard is bound. The message prints the one command that binds it: `cockpit sync
---bind-worktree`, run alone from the worktree root through the main checkout's Node and cockpit by
-absolute path. The agent runs it, then installs the worktree's dependencies under the worktree's own
-guard. A worktree's own guard held because its binding went stale, after a rebase or an install that
+A refusal of `cockpit sync` or `cockpit upgrade` in a linked worktree whose guard is not yet bound
+comes from the worktree's main checkout, which judges calls there until the worktree's own guard is
+bound, and refuses a sync or upgrade run from the worktree's own install, which an agent can write. The
+message prints the one command that binds it: `cockpit sync --bind-worktree`, run through the main
+checkout's Node and cockpit by absolute path. The agent runs it itself. A worktree's own guard held because its binding went stale, after a rebase or an install that
 changed cockpit, prints and admits the same command, unless the worktree pins another cockpit release
 than its main checkout runs: that bind would refuse, so the hold names the worktree's own sync, and a
 worktree nobody has synced is not admitted the bind either. A bind of a worktree whose guard is already
@@ -156,8 +155,14 @@ bound and current prints `Nothing to bind` and writes nothing. `GUARD_WORKTREE_B
 grant: another configuration, siblings that resolve elsewhere, a tracked input or generated file with
 other bytes than the main checkout's (the message names the first), a worktree that pins another
 cockpit release, or another running cockpit or Node. Its fix names the one step a person takes:
-`npx --no cockpit approve` in the worktree when an upgrade or sync waits there, since that sync binds
-the worktree's guard, otherwise the worktree's own sync in a terminal.
+approve in the worktree when an upgrade or sync waits there, since that sync binds the worktree's
+guard, otherwise a clean install of the worktree's dependencies and its own sync in a terminal.
+
+In a linked worktree, approve runs from the cockpit the worktree's guard is bound to, its main
+checkout's until a person syncs the worktree: `npx --no cockpit approve` there would run the cockpit
+installed in the worktree, which an agent can write before anything binds it. So the approve line an
+agent hands over names that cockpit and its Node by absolute path, and an approve run from any other
+copy refuses with `APPROVE_COCKPIT_UNBOUND`, printing the line to run.
 
 An upgrade approved in a linked worktree needs nothing after the approval: its sync binds the
 worktree's guard to the cockpit it installed there. A sync that changes no generated file but binds
@@ -355,6 +360,7 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `AGENT_NESTED_REPOSITORY` | declare the repository as a [[sibling]], move it outside the cockpit root, or remove its .git entry; a person makes this change; [see above](#codex-hooks-in-linked-worktrees) |
 | `AGENT_SETTINGS_NESTED` | review each file a person did not intend, and remove it, or move what it holds into the cockpit root's settings and run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>; [see above](#codex-hooks-in-linked-worktrees) |
 | `APPROVAL_NOT_RECORDED` | make .cockpit/local in the cockpit root a plain directory you can write and the command's words shorter, then run it again |
+| `APPROVE_COCKPIT_UNBOUND` | [see above](#codex-hooks-in-linked-worktrees) |
 | `APPROVE_TERMINAL_REQUIRED` | run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, not with `!` in this session, which can't take your answer; [see above](#common-refusal-guidance) |
 | `BROWSER_ROUTE_FINDINGS` | this run asked for a clean route (--fail-on-findings). Read result.receipt.surfaces[].diagnostics, including excerpt.messages where present: fix the product for each console error, uncaught page error and failed request that matters, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs browser drive --config <your cockpit.toml> --route <name> --fail-on-findings; third-party traffic never counts |
 | `CLAIM_CO_TENANT` | [see above](#common-refusal-guidance) |
@@ -394,7 +400,7 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `GENERATED_STALE_APPROVAL_REQUIRED` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>, which removes the stale entries it lists; [see above](#merge-ownership-and-generation) |
 | `GENERATED_STALE_ARTIFACT` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>, which removes it |
 | `GUARD_AUTHORITY_UNAVAILABLE` | [see above](#common-refusal-guidance) |
-| `GUARD_CONFIG_WIDENED` | this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, or the change is reverted; [see above](#guard-refusals) |
+| `GUARD_CONFIG_WIDENED` | [see above](#guard-refusals) |
 | `GUARD_HANDLER_SUPERSEDED` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> in a terminal, which binds the guard to the installed cockpit; [see above](#codex-hooks-in-linked-worktrees) |
 | `GUARD_HOSTS_UNDECLARED` | list the database and live vendor API hosts of every non-local environment (production, staging, shared) under [guards] in cockpit.toml, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>; if no such environment exists, record that by writing hosted_db_hosts = [] and vendor_endpoint_hosts = [] under [guards] |
 | `GUARD_PROVE_CASES_INVALID` | write the case file as a JSON list of {"id", "command", "cwd"?, "expect"?} entries, with expect one of allow or refuse, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs guard prove --config <your cockpit.toml> |

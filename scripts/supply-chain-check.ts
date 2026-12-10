@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse, YAMLParseError } from 'yaml'
-import { packagedDocumentationPages } from './build-cockpit.ts'
+import { packagedDocumentationPages, vendoredPackageFiles } from './build-cockpit.ts'
 
 // Action pins, injection and permission hygiene in general are zizmor's (.github/workflows/zizmor.yml).
 // This detector holds what zizmor cannot know: exact dependency and lock policy, the package
@@ -128,7 +128,7 @@ export function expectedPackageFiles(root: string): readonly string[] {
         const stem = path.slice(0, -'.ts'.length)
         return [`dist/${stem}.d.ts`, `dist/${stem}.js`]
     })
-    return [...STATIC_PACKAGE_FILES, ...packagedDocumentationPages(root), ...generated].sort(compareCodeUnits)
+    return [...STATIC_PACKAGE_FILES, ...packagedDocumentationPages(root), ...generated, ...vendoredPackageFiles(join(root, 'packages/cockpit'))].sort(compareCodeUnits)
 }
 
 function executableLockNodes(lock: Json): LockNode[] {

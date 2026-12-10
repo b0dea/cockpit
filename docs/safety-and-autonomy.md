@@ -39,7 +39,10 @@ the spelling that works, so an agent continues another way instead of waiting fo
   refuses. Their words are checked first: each run of words that can be a command is judged as one,
   and the call is refused when they name a secret, a credential store, a guard file or agent
   setting, a declared host, a forbidden push, downloaded code piped into an interpreter, privilege
-  escalation or a `[[guards.deny]]` command. Rules that need a command's shape, such as environment
+  escalation, the variable that marks an agent's session other than read as `$NAME`, or a
+  `[[guards.deny]]` command. `arch` and `xcrun` run the command after their options, which the guard
+  reads as it reads `env`'s; `launchctl asuser`, `bsexec` and `submit`, `sandbox-exec`, and `ssh`
+  given a remote command or a local one in its options are shell it does not read. Rules that need a command's shape, such as environment
   dumps and removals or writes outside the roots, apply only to shell the guard reads: write plain
   commands joined with `&&`, or put the logic in a script file.
 - **A person is needed only for the cockpit's own controls**: `approve`, `adopt`, `tool remove`, the
@@ -79,7 +82,7 @@ moves a whole rule with [`[guards.rules]`](#rule-overrides):
 | Writes and removals outside the cockpit | Redirects, writer destinations (`cp`, `mv`, `tee`, `touch`, `mkdir`, `ln`, `dd`, `tar -x`, removers), write options (`--output`, `curl -o`, `wget -O`, `sort -o`, `sed -i`), `rsync`, `ditto`, `scp`, `unzip`, `patch` and similar writers, the new repository or bundle of `git clone`, `init` and `bundle create`. Refused unless the write lands in a root, the temporary directories or below a [`[guards] write_paths`](#writes-outside-the-roots) entry. `/dev/null`, `/dev/stdout` and `/dev/stderr` are exempt. A command whose working directory is outside every root, including the directory `git -C` or `make -C` names, is left to the agent tool's own permissions. |
 | Branches and history | Force pushes of any branch (`--force`, `--force-with-lease`, a `+` refspec, bundled or abbreviated flags), pushes to a protected branch, remote branch deletion (`--delete`, `:branch`, `--prune`, `--mirror`), a push that names the program to run (`--receive-pack`, `--exec`) or skips hooks (`--no-verify`), and rewriting, moving, resetting or deleting a protected branch (`commit --amend`, `rebase`, `reset`, `update-ref`, `filter-branch`, a fetch refspec into it). A push that names no destination goes where the repository's `@{push}` points; one whose branch Git cannot tell is refused with `git push origin <branch>:<branch>` as the spelling that works. |
 | Declared hosts | Any spelled use of a `hosted_db_hosts` or `vendor_endpoint_hosts` name. The match is lexical: a CLI with a built-in endpoint, such as `gh`, reaches its host without naming it. So `curl` and `wget` are refused where they take options or URLs from somewhere the guard does not read, which can name hosts, uploads and output files: `curl -K` or `--config`, `wget -i` or `--input-file`, `--config`, and `-e` or `--execute` (a wgetrc command), standard input included, and `CURL_HOME`, `WGETRC`, `HOME` or `XDG_CONFIG_HOME` set for them (curl given `-q` first reads no configuration file). |
-| The guard itself | Writes to an agent tool's settings, hooks or MCP configuration at any depth, since a session started in that directory loads them (`.claude/settings.json`, `.claude/hooks/`, `.mcp.json`, `.codex/config.toml`, `.codex/hooks.json`, `opencode.json(c)`, `.opencode/plugin(s)/`; `doctor` reports existing ones as `AGENT_SETTINGS_NESTED`, and `disableAllHooks` as `AGENT_HOOKS_DISABLED`); a skill, command or agent file whose frontmatter sets `hooks` or `mcpServers`, grants the shell in `allowed-tools` or does not parse, or whose text runs a shell command as it loads, since Claude Code runs what that frontmatter registers outside the guard; writes to hook registrations, `.cockpit/guards`, `.cockpit/local`, the installed cockpit, `node_modules/.bin` and `.npmrc`; widening edits to `cockpit.toml`, which wait for a person's `sync`; `node <copy>/dist/cli.js sync` or `upgrade` from a copy of cockpit inside the roots; cockpit commands its own table does not admit, however spelled (`npm run cockpit:sync`, `pnpm exec cockpit`, a path to `cockpit.mjs`); direct `.git` writes; `git config` keys that choose a program (hooks, fsmonitor, pagers, editors, helpers, aliases, filters, drivers, includes, remotes, templates, submodules); `--no-verify`; `pre-commit`, `husky` and `lefthook` `uninstall`; `git init` and `clone` with `--template`; transfer options that name a program (`--upload-pack`, `--receive-pack`, `--exec`); Git pointed elsewhere (`--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_CONFIG*`, `GIT_EXEC_PATH`); removing the variable that marks an agent's session or the whole environment (`env -i`); and a hook manager's skip variable (`HUSKY=0`, `SKIP`, `LEFTHOOK=0`). |
+| The guard itself | Writes to an agent tool's settings, hooks or MCP configuration at any depth, since a session started in that directory loads them (`.claude/settings.json`, `.claude/hooks/`, `.mcp.json`, `.codex/config.toml`, `.codex/hooks.json`, `opencode.json(c)`, `.opencode/plugin(s)/`; `doctor` reports existing ones as `AGENT_SETTINGS_NESTED`, and `disableAllHooks` as `AGENT_HOOKS_DISABLED`); a skill, command or agent file whose frontmatter sets `hooks` or `mcpServers`, grants the shell in `allowed-tools` or does not parse, or whose text runs a shell command as it loads, since Claude Code runs what that frontmatter registers outside the guard; writes to hook registrations, `.cockpit/guards`, `.cockpit/local`, the installed cockpit, `node_modules/.bin` and `.npmrc`; widening edits to `cockpit.toml`, which wait for a person's `sync`; `node <copy>/dist/cli.js sync` or `upgrade` from a copy of cockpit inside the roots; cockpit commands its own table does not admit, however spelled (`npm run cockpit:sync`, `pnpm exec cockpit`, a path to `cockpit.mjs`); direct `.git` writes; `git config` keys that choose a program (hooks, fsmonitor, pagers, editors, helpers, aliases, filters, drivers, includes, remotes, templates, submodules); `--no-verify`; `pre-commit`, `husky` and `lefthook` `uninstall`; `git init` and `clone` with `--template`; transfer options that name a program (`--upload-pack`, `--receive-pack`, `--exec`); Git pointed elsewhere (`--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_CONFIG*`, `GIT_EXEC_PATH`); removing the variable that marks an agent's session or the whole environment (`env -i`, `env -u`, `exec -c`, `arch -c` or `-d`, any shell builtin or loop handed its name, a `${…:=}` expansion); and a hook manager's skip variable (`HUSKY=0`, `SKIP`, `LEFTHOOK=0`). |
 | Privilege and fetched code | `sudo`, `doas`, `su` and `pkexec`, and a download piped into a shell or interpreter, such as `curl … \| sh` or `bash <(curl …)`. A program a launcher runs (`npx`, `pnpm exec`, `bun run`, `uvx`, `bundle exec`) is judged as if it ran on its own. Programs that run a command the guard cannot see (`script`, `flock`, `parallel`, `entr`, `eval`, `source`, `git rebase -x`, `git bisect run`) are judged by the names their text spells. `xargs` is judged as the command it runs, with the words it reads from standard input appended. |
 | Git updates to guard files | A Git verb that would write a guard control, an agent tool's settings, hooks or MCP configuration, a `.cockpit/guards` path, an environment file or an `.npmrc` from another revision, at any depth: `merge`, `checkout` or `switch` to a revision, `reset --hard`, `cherry-pick`, `revert`, `rebase`, `stash pop` or `apply`, `pull --ff-only`, `checkout-index`, `read-tree -u`, `git am` and `git apply` (see [Git updates to guard files](#git-updates-to-guard-files)). Ordinary checkouts, resets and pulls that change none of them run. |
 | Work loss | `git clean -f` or `-d`, and with `-x` or `-X`, which also delete ignored files, whatever a `[[guards.allow]]` rule says (`-n` runs). A branch deleted or overwritten while neither `HEAD`, its upstream nor the default branch holds its commits: `git branch -D`, `-d -f`, `-f`, `-M` and `-C` (or `-m` and `-c` with `-f`), `git update-ref -d`, and `checkout -B`, `switch -C` and `worktree add -B` onto an existing branch. `git reset --hard`, a forced `checkout` or `switch`, and a `checkout` or `restore` of the whole tree, where Git lists local changes they overwrite. `git stash clear` and `git worktree remove --force`. Expiring reflog entries or pruning unreachable objects sooner than Git's defaults (`reflog expire`, `gc --prune`, `prune`, a `gc.*expire` key), and `git repack -a -d` without `-A`, `--cruft` or `-k`, which drops the unreachable objects in the packs it replaces. Each is refused with the command that works: removing named paths, `git branch -d` after a push or merge, committing or stashing first, `git stash drop`, `-A` or `--cruft` for a repack. |
@@ -168,6 +171,10 @@ Limits, stated plainly:
   and one more command, run alone from the worktree root: `cockpit sync --bind-worktree` through the
   Node and the cockpit package the main checkout's guard runs, each by absolute path, which the refusal
   prints. No install comes first, since an install runs the worktree's own package scripts and settings.
+  Until the worktree is bound, a `cockpit sync` or `cockpit upgrade` that runs in it, configures it or
+  is launched from its own install is refused, however it is spelled, unless it runs the cockpit the
+  main checkout's guard runs: an agent can install and write the worktree's copy, and a sync from it
+  would bind the worktree's guard to that code. The refusal prints the bind.
   The bind writes no tracked file. It checks for itself that the worktree is a linked worktree of the
   checkout whose cockpit is running, that the configuration it read has the bytes that checkout synced,
   that each sibling resolves to the same directory or to the same place inside each checkout, and that
@@ -185,7 +192,8 @@ Limits, stated plainly:
   whose working directory lies outside the session's roots and inside such a checkout is handed, with
   the same input, to the hook's check for that checkout, and its answer stands as given. That
   checkout's guard judges the call as it would for a session started there: its own guard once synced,
-  else the main checkout's, admitting only `cd`, `pwd` and the bind. The checkout must be one whose Git
+  else the main checkout's, which treats the worktree as one of its roots and refuses a sync or upgrade
+  run from the worktree's own install, naming the bind. The checkout must be one whose Git
   files name this repository back, the bound the check applies; a checkout of another repository, or a
   `.git` file Git's record does not name, is outside the roots. A handed-over call is never handed on,
   and it shares the guard's deadline. A call from the session's own checkout that names a path in
@@ -385,8 +393,8 @@ state in the cockpit and every sibling that chooses programs Git runs outside an
 hooks and configuration in `.git`, every `config.worktree` below it, and each submodule's hooks and
 configuration under `.git/modules`. `cockpit.toml` is not one of them: agents edit it, and the guard judges
 whether an edit [widens what agents may do](#edits-the-guard-has-not-applied). These denials apply
-to the agent tool only; `sync` and `upgrade` run by a person in a terminal rewrite the files as
-before. They are narrower than the guard's own rule, which refuses any write below a `.git` directory.
+to the agent tool only; `sync` run by a person in a terminal, and `upgrade` through `approve`, rewrite
+the files as before. They are narrower than the guard's own rule, which refuses any write below a `.git` directory.
 What each tool enforced is dated in the [capability matrix](capability-matrix.md):
 
 | Tool | What `sync` writes | Edit and write tools | Shell |
@@ -550,7 +558,8 @@ when no guard file there would change; naming a guard control itself is refused.
 restores what the entry had staged, as staged too, so an entry holding an environment file or a
 staged guard script is refused. Sequence commands (`rebase`, `cherry-pick`, `revert` and `merge`
 with `--continue`, `--skip` or `--abort`) and `worktree add` run, since the comparison above is
-the check.
+the check; `worktree add` is refused when the revision it checks out holds `.cockpit/local`, the
+machine-local guard state no commit carries.
 
 Two outcomes are refused for want of proof, each naming the narrower command:
 
@@ -602,16 +611,6 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
   Moving a rule toward `deny`, or adding an approval, applies at once.
 - `secrets` and `guard-integrity` are fixed at `deny`. `approve` would leave the call to the agent tool,
   and OpenCode, a bypass mode or an approval policy that never asks runs it unprompted.
-- `cockpit-install = "allow"`, once a sync recorded it, lets an agent's `cockpit upgrade <version>` install
-  and sync without waiting for `approve`. It covers nothing else: the package manager run directly to install
-  or remove `@b00dea/cockpit` stays refused under `guard-integrity`. The unattended install runs without
-  `npm_config_*`, `YARN_*`, `BUN_*`, `PNPM_*`, `COREPACK_*` and `NODE_OPTIONS` from the agent's environment,
-  and waits for `approve` while `.npmrc`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`, `.yarnrc`, `.yarnrc.yml`,
-  `bunfig.toml`, a lockfile or a `package.json` field other than the cockpit pin differs on disk, tracked,
-  ignored or untracked, from the remote default branch, at the cockpit root or above it. That branch is
-  `origin/HEAD`, else the first `protected_branches` entry on `origin`, else `origin/main` or
-  `origin/master`; with none of them, the install waits for `approve` too. A call that sets any of those
-  variables for `cockpit upgrade` is refused.
 - A check the guard could not complete (`unavailable`) is not a rule, so no setting moves it.
 
 | Rule | Default | Covers | Takes |
@@ -639,7 +638,6 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 | `unread-shell` | approve | shell the guard does not read whose words name nothing it refuses | allow, approve, deny |
 | `mcp-tools` | approve | an MCP tool call `[mcp] allowed_tools` permits | allow, approve, deny |
 | `cockpit-person-commands` | deny | `approve`, `adopt`, `tool remove`, init's interview, an unseeded reset, an ungranted profile | allow, approve, deny |
-| `cockpit-install` | deny | an agent's `cockpit upgrade <version>` installing and syncing, which otherwise waits for `approve` | allow, deny |
 | `guard-integrity` | deny | the guard, hook registrations, agent settings, `.cockpit`, the installed cockpit and the command search path, and any command whose effect on them the guard cannot see, such as Git pointed at another repository or `curl -K` | fixed: deny |
 
 `outside-write` set to `allow` or `approve` treats every location outside the roots as if a `write_paths`
@@ -656,14 +654,12 @@ prefix = ["terraform", "apply"]
 reason = "A person reads the plan before it applies."
 ```
 
-Refuse what the guard otherwise leaves to the agent tool, and let agents install cockpit releases with
-`cockpit upgrade`:
+Refuse what the guard otherwise leaves to the agent tool:
 
 ```toml
 [guards.rules]
 unread-shell = "deny"
 outside-reach = "deny"
-cockpit-install = "allow"
 ```
 
 ### Read-only commands
@@ -1064,8 +1060,9 @@ spelling, such as `pnpm exec cockpit check` or `npm run cockpit:sync`, is refuse
 use: the launcher takes options of its own, so its words do not say which command runs. A command
 that changes the installed package, such as an install of another version, is refused.
 
-An agent's `sync` regenerates the files the configuration declares; an agent's `upgrade` installs
-nothing and leaves the install, and the sync after it, for a person at `npx --no cockpit approve`.
+An agent's `sync` regenerates the files the configuration declares. `upgrade` installs nothing outside
+`npx --no cockpit approve`: any other run, an agent's or a person's, leaves the install, and the sync
+after it, for a person there, so clearing the variable that marks an agent's session gains nothing.
 After `cockpit.toml` changes, sync applies the edit only when it [does not
 widen](#edits-the-guard-has-not-applied) what agents may do, so an agent's sync never publishes a
 widening of its own. `setup --write-instruction-files` and `--write-instruction-pointers` write the
@@ -1081,6 +1078,16 @@ and `upgrade` from a copy of cockpit inside the roots. Once the installed packag
 path than the bound one, as after a pnpm upgrade, which keeps the earlier version in place, the guard
 keeps judging calls with the earlier version; where that version meets generated files another version
 made, its hold names both versions and sync as the fix, and `doctor` reports `GUARD_HANDLER_SUPERSEDED`.
+
+The hook runs the Node sync binds before any check of its own, so sync refuses a Node that lies, or is
+reached through a link, where the guard lets an agent write: a checkout of the cockpit or a sibling, a
+`[guards] write_paths` entry or the temporary directory. It also refuses a Node file with a second hard
+link, wherever that lies. The guard refuses every write to the bound Node, and every link to it, inside
+the roots as outside them. Before it runs Node, the guard script compares the file with the one sync
+recorded: its inode, size, link count, and modification and change times. Any difference, a Node
+upgraded in place or a link a package manager re-pointed included, holds every guarded call until a
+person runs sync. The guard's handler loads only the cockpit package's own files: its runtime
+dependencies are bundled into it, so nothing an agent writes to a `node_modules` directory runs as the guard.
 
 "Allowed" means the guard does not object. Claude Code also needs its own allow rule, which the
 generated settings carry for the commands the shipped skills use
@@ -1251,7 +1258,7 @@ inside an agent tool's session, in CI, with `--json` and without a terminal.
 | --- | --- | --- |
 | A change to `cockpit.toml` that widens what agents may do (`GUARD_CONFIG_WIDENED`), including a new or changed MCP server, and the first sync after an upgrade that widens | a person, at `npx --no cockpit approve` | It widens what the agent may run, read or write; [Edits the guard has not applied](#edits-the-guard-has-not-applied). |
 | Any other `cockpit.toml` edit, and `sync` | the agent | The edit does not widen; the agent's plain `sync` applies it. |
-| `upgrade`, which installs a new cockpit release | a person, at `npx --no cockpit approve`; the agent's run records it (`UPGRADE_PERSON_REQUIRED`). With `[guards.rules] cockpit-install = "allow"`, the agent, while the package manager's files match the remote default branch ([Rule overrides](#rule-overrides)) | It installs a new package version, with Safe Chain's minimum package age check waived for `@b00dea/cockpit` for that install only. |
+| `upgrade`, which installs a new cockpit release | a person, at `npx --no cockpit approve`; any other run records it (`UPGRADE_PERSON_REQUIRED`), whatever marks it as an agent's or a person's | It installs a new package version, with Safe Chain's minimum package age check waived for `@b00dea/cockpit` for that install only. |
 | `reset --apply`, and a `stacks prune --apply` that deletes volumes | the agent where `[environment] seed` is declared and no widening is unsynced; otherwise a person, at `npx --no cockpit approve` | A seed brings the data back. Without one the refusal is `RESET_CONFIRMATION_REQUIRED`. |
 | `setup --write-instruction-files` and `--write-instruction-pointers`, and `sync` removing a file it generated before and no longer generates | the agent | They write or remove cockpit's own output and sibling instruction files the agent may already edit. |
 | Accepting, amending, answering and signing off a work order | the agent | The grade still judges the work. |
@@ -1292,8 +1299,14 @@ and the browser commands refuse while a `[work]`, `[testing]` or `[browser]` fie
 Sync itself refuses to publish a widening that nobody confirmed (`GUARD_CONFIG_WIDENED`), whoever
 runs it: a person runs `npx --no cockpit approve`, reads the screen and answers `y`. Sync judges
 the exact bytes it publishes, so an edit made while it runs is judged too. An `init` rerun is gated
-the same way. The first sync on a machine, before any guard is recorded, runs unattended. Cockpit
-cannot tell a person from a program driving a terminal.
+the same way. The first sync on a machine, before any guard is recorded, runs unattended. A linked
+worktree nobody has synced has no record of its own, so its `cockpit.toml` is compared with the one
+its main checkout last synced: an agent that adds a worktree and widens the file there is held by
+sync, `check`, `reset` and work grading as in the main checkout. A record counts only where sync
+recorded it, below the home directory, for that checkout and file; one a branch carries or an agent
+copied there is passed over for the main checkout's, and where no recorded one governs, a change is
+held as if none loaded. Cockpit cannot tell a person from a
+program driving a terminal.
 
 When `cockpit.toml` is missing, a link, unreadable or does not load, or loads but the guard cannot
 build its policy from it, every call is judged under the configuration last synced, as with a
@@ -1351,7 +1364,7 @@ generated Claude Code and Codex commands are one line that runs the committed gu
 holds the recovery text. Each takes the outermost directory at or above the session's that holds the
 guard script, starting for Claude Code from `CLAUDE_PROJECT_DIR`, else the working directory, and
 stopping at the nearest directory with a `.git` entry, so a linked worktree kept below its main checkout
-runs its own guard once synced there, and until then the main checkout's, found from the worktree's Git files for a worktree kept beside it, admitting only `cd`, `pwd` and the sync that binds the worktree's guard; it blocks the call when more than one directory within that bound holds one, since
+runs its own guard once synced there, and until then the main checkout's, found from the worktree's Git files for a worktree kept beside it, which refuses a sync or upgrade run from the worktree's own install and names the bind; it blocks the call when more than one directory within that bound holds one, since
 it cannot tell which is the cockpit's; a script that is missing or exits with any status but 0 or 2 blocks
 the call with `cockpit guard failed (<status>); a person runs cockpit sync in a terminal`. The generated Claude Code and Codex registrations give the guard hook a
 `timeout` of 30 seconds; a guard call spawns several Node and Git processes and was seen to exceed

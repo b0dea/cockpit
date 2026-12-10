@@ -1,9 +1,11 @@
 import { execFileSync, spawnSync } from 'node:child_process'
+import { builtinModules } from 'node:module'
+import { build } from 'esbuild'
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { parseNpmPackJson, type NpmPackArtifact } from './test-support/npm-pack-json.js'
 import { cockpitPackageVersion } from './test-support/package-version.js'
 import { expectedPackageFiles } from '../../../scripts/supply-chain-check.ts'
@@ -410,6 +412,34 @@ describe('the published tarball carries only the consumer surface', { timeout: 4
                 result: null,
                 diagnostics: [expect.objectContaining({ code: 'CLI_USAGE_INVALID', severity: 'error' })],
             })
+        }
+    })
+
+    // The guard runs dist/cli.js, and a bare import there resolves through node_modules directories above the package,
+    // which an agent can write: a planted `node_modules/@b00dea/node_modules/zod` once ran as the guard on every call.
+    it('loads nothing from outside the package: every import of the installed entry is the package\'s own or a Node builtin', async () => {
+        const installed = packedPackageRoot()
+        const { metafile } = await build({ entryPoints: [join(installed, 'dist/cli.js')], bundle: true, write: false, metafile: true,
+            platform: 'node', format: 'esm', packages: 'external', logLevel: 'silent' })
+        const inputs = Object.keys(metafile.inputs).map(path => join(process.cwd(), path))
+        expect(inputs.filter(path => !path.startsWith(`${installed}/`))).toEqual([])
+        const bare = Object.values(metafile.inputs).flatMap(input => input.imports).filter(item => item.external && !item.path.startsWith('node:'))
+        expect(bare.map(item => item.path)).toEqual([])
+        // A bundled CommonJS module requires what it needs at run time, which only a builtin may be.
+        const required = inputs.flatMap(path => [...readFileSync(path, 'utf8').matchAll(/\b(?:__)?require\("([^"]+)"\)/g)].map(match => match[1]!))
+        expect(required.filter(name => !builtinModules.includes(name.replace(/^node:/, '')))).toEqual([])
+        // So a dependency planted where Node would look first is never loaded.
+        const planted = join(dirname(installed), 'node_modules')
+        for (const name of ['zod', 'yaml', 'smol-toml']) {
+            mkdirSync(join(planted, name), { recursive: true })
+            writeFileSync(join(planted, name, 'package.json'), JSON.stringify({ name, version: '0.0.0', main: 'index.js' }))
+            writeFileSync(join(planted, name, 'index.js'), `require('node:fs').writeFileSync(${JSON.stringify(join(packScratch, `planted-${name}`))}, 'ran')\n`)
+        }
+        try {
+            execFileSync(process.execPath, [join(installed, 'bin/cockpit.mjs'), '--help'], { cwd: tmpdir(), encoding: 'utf8' })
+            expect(['zod', 'yaml', 'smol-toml'].filter(name => existsSync(join(packScratch, `planted-${name}`)))).toEqual([])
+        } finally {
+            rmSync(planted, { recursive: true, force: true })
         }
     })
 
@@ -892,13 +922,15 @@ it('finishes init across three runs without a terminal and lets a teammate clone
     const maintainerEnv: NodeJS.ProcessEnv = { ...env }
     for (const name of ['CI', 'CLAUDECODE', 'CODEX_THREAD_ID', 'OPENCODE']) delete maintainerEnv[name]
     let prepared = ''
+    // The approve runs in this process, under the home the maintainer's earlier runs recorded the guard in.
+    vi.stubEnv('HOME', env.HOME)
     const preparedTeam = await installedCli(['approve', '--config', join(portable, 'cockpit.toml')], {
         stdout: { write: (text: string) => { prepared += text; return true } }, stderr: { write: (text: string) => { prepared += text; return true } },
         confirm: async (approval: { why: string }) => {
             expect(approval.why).toBe('these changes widen what agents may do: sibling.library.dir')
             return true
         },
-    }, {}, { env: maintainerEnv })
+    }, {}, { env: maintainerEnv }).finally(() => vi.unstubAllEnvs())
     expect(preparedTeam, prepared).toBe(0)
     execFileSync('git', ['init', '--quiet', portable])
     execFileSync('git', ['-C', portable, 'add', '.'])

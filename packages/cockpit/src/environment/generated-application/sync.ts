@@ -129,10 +129,11 @@ async function personBindRoute(configPath: string): Promise<string> {
     const config = await realpath(configPath)
     const waiting = pending.kind === 'complete' ? pending.items.filter(item => item.config === config).map(item => item.argv[0]) : []
     if (waiting.includes('upgrade') || waiting.includes('sync')) {
-        return `a person runs \`cd ${formatShellCommand([root])} && ${await personApproveCommand(process.env, root)}\` in a terminal outside the agent: `
+        return `a person runs \`cd ${formatShellCommand([root])} && ${await personApproveCommand(process.env, dirname(config))}\` in a terminal outside the agent: `
             + `the ${waiting.includes('upgrade') ? 'upgrade waiting there installs and syncs' : 'sync waiting there runs'}, which binds the worktree's guard to the cockpit installed there, and no bind follows it`
     }
-    return `a person reviews the worktree${installedGuardHandler(root) === undefined ? ', installs its dependencies' : ''}, then runs `
+    // An agent can write the worktree's node_modules before anything binds its guard, so the install it syncs from is the person's own.
+    return `a person reviews the worktree, ${installedGuardHandler(root) === undefined ? 'installs its dependencies' : 'reinstalls its dependencies with a clean install, since an agent may have written them'}, then runs `
         + `\`${installedSyncLine(configPath)}\` in a terminal outside the agent, which binds the worktree's guard to the cockpit installed there`
 }
 
@@ -290,7 +291,7 @@ async function unapprovedGuardWidening(prepared: PreparedEnvironment, approval: 
     const read = await readBoundedInput(prepared.configPath)
     const config = read.kind === 'complete' && sha256(read.bytes) === prepared.sourceSha256 ? parseCockpitConfigBytes(read.bytes) : undefined
     if (!config) return refuse('GENERATED_SOURCE_CHANGED', 'the configuration changed before generated files could be published', prepared.configSource.path)
-    const change = await observeGuardConfigChange(prepared.root, { sha256: prepared.sourceSha256, config })
+    const change = await observeGuardConfigChange(prepared.configPath, { sha256: prepared.sourceSha256, config })
     if (change?.kind !== 'widening' && change?.kind !== 'unrecorded') return undefined
     if (approval?.configSha256 === prepared.sourceSha256) return undefined
     const refusal = guardWideningUnconfirmedDiagnostic(change.kind === 'widening' ? change.fields : 'unrecorded', prepared.configPath)

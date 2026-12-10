@@ -169,7 +169,7 @@ purpose = "Synthetic local repository"
         await mkdir(join(root, '.cockpit'))
         // The guard was installed under the Node running this command unless a case says otherwise.
         const identity = { ...Object.fromEntries(['root', 'rootInode', 'configPath', 'configSha256', 'configInode',
-            'nodeSha256', 'nodeFingerprint', 'moduleSha256'].map(key => [key, 'synthetic'])), node: await realpath(process.execPath) }
+            'nodeSha256', 'nodeFingerprint', 'nodeStat', 'moduleSha256'].map(key => [key, 'synthetic'])), node: await realpath(process.execPath) }
         const bind = (module: string, nodePath = identity.node) => writeCockpitLocalFiles(root, [{ name: 'guard-identity',
             bytes: encodeGuardLocalIdentity({ ...identity, module, node: nodePath } as never) }])
         expect(await bind('/synthetic/bootstrap/node_modules/cockpit/dist/cli.js')).toEqual({ kind: 'complete' })

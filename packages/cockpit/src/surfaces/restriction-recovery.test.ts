@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { appendFile, link, mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, expect, it } from 'vitest'
 import { expandRestrictions } from './restrictions.js'
 import { recordTestGuard } from '../test-support/guard-record.js'
+import { GUARD_LOCAL_FORMAT, GUARD_LOCAL_PATHS, nodeStatLine } from '../guards/local-identity.js'
 
 const scratch: string[] = []
 afterAll(async () => { await Promise.all(scratch.map(path => rm(path, { recursive: true, force: true }))) })
@@ -198,4 +199,40 @@ it('names no invented path and asks for the cockpit root when the hook finds no 
     expect(refused.stderr).not.toContain(' /.cockpit/')
     expect(refused.stderr).not.toContain(` /${configFile}`)
     expect(existsSync(join(root, 'injected'))).toBe(false)
+})
+
+// The script runs Node before any check of the application's, so a Node rewritten since sync ran agent code as the guard:
+// through a hard link made inside the roots, or a link a package manager re-pointed.
+it('runs only the Node file sync recorded, and refuses one written, linked or re-pointed since', async () => {
+    const { root, configPath, guard } = await fixture()
+    await writeFile(configPath, '[cockpit]\n')
+    const outside = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-guard-node-')))
+    scratch.push(outside)
+    const [node, other, handler, named] = ['node', 'other-node', 'cli.js', 'bin-node'].map(name => join(outside, name))
+    for (const path of [node!, other!]) await writeFile(path, '#!/bin/sh\nprintf "ran %s" "$2"\n', { mode: 0o755 })
+    await writeFile(handler!, '')
+    await symlink(node!, named!)
+    const bind = async (stat = nodeStatLine(node!)) => {
+        await mkdir(join(root, GUARD_LOCAL_PATHS.directory), { recursive: true })
+        await writeFile(join(root, GUARD_LOCAL_PATHS.identity), `${GUARD_LOCAL_FORMAT}\n${named}\n${handler}\n${JSON.stringify({ nodeStat: stat })}\n`)
+    }
+    const run = () => spawnSync('/bin/bash', [guard, '--harness', 'claudecode'], { cwd: root, encoding: 'utf8', input: '{}' })
+    const refused = { status: 2, stdout: '', stderr: expect.stringContaining('changed since sync recorded it') }
+    await bind()
+    expect(run()).toMatchObject({ status: 0, stdout: 'ran guard-evaluate' })
+    // Another name inside the cockpit, then a write through it.
+    await link(node!, join(root, 'n'))
+    expect(run()).toMatchObject(refused)
+    await appendFile(join(root, 'n'), 'printf evil\n')
+    await unlink(join(root, 'n'))
+    expect(run()).toMatchObject(refused)
+    // The link sync named, re-pointed at another Node, as a package manager relinking it does.
+    await bind()
+    expect(run()).toMatchObject({ status: 0 })
+    await unlink(named!)
+    await symlink(other!, named!)
+    expect(run()).toMatchObject(refused)
+    // An identity without the record refuses too.
+    await bind('')
+    expect(run()).toMatchObject({ status: 2, stdout: '', stderr: expect.stringContaining('records no fingerprint of the Node it runs') })
 })

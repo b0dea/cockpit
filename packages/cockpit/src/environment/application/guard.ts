@@ -3,7 +3,7 @@ import { lstatIfPresentSync } from '../presence.js'
 import { accessSync, constants, lstatSync, realpathSync, statSync, type Stats } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { executeProbe, type ExecuteProbeOutcome } from '../../environment-exec/execute.js'
 import {
@@ -23,6 +23,7 @@ import { readBoundedFile } from '../../bounded-read.js'
 import { policyChange } from '../../guards/policy-change.js'
 import { guardRuleAction } from '../../guards/rules.js'
 import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from '../../guards/related-checkouts.js'
+import { guardTemporaryDirectories } from '../../guards/agent-writable.js'
 import {
     evaluateGuard,
     settleGuardDecision,
@@ -37,6 +38,7 @@ import {
     GIT_GLOB,
     GUARD_BRANCH_VERBS,
     gitTreeTargets,
+    worktreeAddTarget,
     foldGuardSpelling,
     GUARD_LOCATION_LIMITS,
     GUARD_ROOT_PROTECTIONS,
@@ -58,7 +60,7 @@ import { readAnchoredFile, readAnchoredBatches, nodeAuthority } from '../../gene
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
 import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, handlerVersion, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { checkoutOf, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, recordedWorktreeHolds, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { checkoutOf, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, recordedWorktreeHolds, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
 import { inspectGuardRecord } from '../../guards/guard-record.js'
 import {
     guardInstalledDirectories,
@@ -107,8 +109,6 @@ export interface GuardEvaluationApplicationInput {
     readonly payload: unknown
     readonly harness: GuardSurfaceTarget
     readonly cwd: string
-    /** The call is made in a linked worktree nobody has synced, which this checkout's guard judges for it. */
-    readonly unsyncedWorktree?: boolean
     /** Another checkout's guard handed this call over; it is judged here and never handed on. */
     readonly delegated?: boolean
     readonly ripgrepConfigActive?: boolean
@@ -288,6 +288,46 @@ function bootstrapAdmits(parsed: Extract<ReturnType<typeof parseGuardInput>, { s
     return spelled.length === bootstrap.bind.length && spelled.every((word, index) => word === bootstrap.bind[index])
 }
 
+/** `path` with its longest existing leading part resolved, as the system resolves it, and the missing rest kept as spelled. */
+function canonicalAsFarAsExists(path: string): string {
+    const rest: string[] = []
+    for (let at = path; ; at = dirname(at)) {
+        try { return join(realpathSync(at), ...rest) }
+        catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR') || at === dirname(at)) throw error; rest.unshift(basename(at)) }
+    }
+}
+
+/**
+ * The refusal of a sync or upgrade, launched as `entry` spells it, that could bind the guard of a linked worktree no sync
+ * has recorded a guard for to code an agent can write; undefined for any other call. Such a worktree is judged by another
+ * checkout's guard, so the cockpit installed in it is no guard's package: an agent may install it and write into it, and
+ * a sync run from it would bind the worktree's guard there, so every later call in the worktree ran the agent's code. The
+ * copy that runs cannot be trusted to refuse itself. The worktree counts when the call runs in it, configures it or
+ * launches cockpit from it, and only a launcher inside the package its main checkout's guard runs is admitted.
+ */
+function unboundWorktreeBind(entry: Readonly<{ executable: string; cwd: string; argv: readonly string[]; prefix: number }>, identity: GuardHandlerIdentity): string | undefined {
+    const command = commandSpelling(entry.argv.slice(entry.prefix)).name
+    if (command !== 'sync' && command !== 'upgrade') return undefined
+    const word = entry.prefix === 0 ? entry.executable : entry.argv[entry.prefix - 1]!
+    // A bare name runs whatever npx or the search path finds, which may be the worktree's own install.
+    const launcher = word.includes('/') ? canonicalAsFarAsExists(resolve(entry.cwd, word)) : undefined
+    const target = commandConfiguration(entry.argv.slice(entry.prefix), entry.cwd)
+    // The package the running guard runs is guard code wherever it lies, as in a cockpit developed in a linked worktree.
+    const launchedFrom = launcher !== undefined && !confinedPath(dirname(dirname(identity.module)), launcher) ? launcher : undefined
+    for (const place of [entry.cwd, launchedFrom, target === undefined || target === 'unclear' ? undefined : dirname(target)]) {
+        const top = place === undefined ? undefined : checkoutOf(canonicalAsFarAsExists(place))?.top
+        if (top === undefined || !unboundLinkedWorktree(top)) continue
+        const main = mainCheckoutGuardIdentity(top)
+        if (main !== undefined && launcher !== undefined && confinedPath(dirname(dirname(main.module)), launcher)) continue
+        const bind = main && worktreeBind(top, main)
+        const fix = bind && bind.refused === undefined && !pinsOtherCockpit(top, main)
+            ? `Bind its guard to the cockpit and configuration its main checkout synced instead, which an agent may run: \`${formatShellCommand(bind.bind)}\`.`
+            : `A person reviews the worktree, reinstalls its dependencies with a clean install, and runs \`${installedSyncCommand(top, join(top, relative(identity.root, identity.configPath)))}\` in a terminal outside the agent.`
+        return `Refusing cockpit ${command} in the linked worktree ${top}: no sync has recorded a guard there, so another checkout's guard judges it and the cockpit installed in it is code an agent can write; ${command} run from that copy would bind the worktree's guard to it. ${fix}`
+    }
+    return undefined
+}
+
 // A guard message reaches the agent and the harness's log: text it forwards from a failure stays one
 // bounded line with credential-shaped values removed.
 function forwardedReason(reason: string): string {
@@ -311,13 +351,12 @@ export async function runGuardEvaluationApplication(
         return { decision: { ...decision, reason }, diagnostics: [{ severity: 'error', code: 'GUARD_REFUSED', message: reason, target: 'guard' }] }
     }
     try {
-        const data = ownDataValues(snapshotJson(input), ['cwd', 'guardRoot', 'harness', 'identity', 'payload'], ['unsyncedWorktree', 'delegated', 'ripgrepConfigActive', 'searchPath', 'home', 'cdpath', 'xdgConfigHome', 'agentSession', 'agentEnvironment'])
+        const data = ownDataValues(snapshotJson(input), ['cwd', 'guardRoot', 'harness', 'identity', 'payload'], ['delegated', 'ripgrepConfigActive', 'searchPath', 'home', 'cdpath', 'xdgConfigHome', 'agentSession', 'agentEnvironment'])
         const directory = (value: unknown) => value === undefined || typeof value === 'string' && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value)
             && Buffer.byteLength(value) <= GUARD_INPUT_LIMITS.pathBytes
         if (!data || !directory(data.home) || !directory(data.xdgConfigHome)
             || data.searchPath !== undefined && (typeof data.searchPath !== 'string' || /[\x00-\x1f\x7f]/.test(data.searchPath) || Buffer.byteLength(data.searchPath) > GUARD_INPUT_LIMITS.inputBytes)
             || data.cdpath !== undefined && typeof data.cdpath !== 'string'
-            || data.unsyncedWorktree !== undefined && typeof data.unsyncedWorktree !== 'boolean'
             || data.delegated !== undefined && typeof data.delegated !== 'boolean'
             || data.ripgrepConfigActive !== undefined && typeof data.ripgrepConfigActive !== 'boolean'
             || !isGuardSurfaceTarget(data.harness)) return unavailable('Guard request is malformed.')
@@ -343,10 +382,11 @@ export async function runGuardEvaluationApplication(
             return knownEmpty && parsed.status === 'parsed' && (parsed.unreadable || !parsed.invocations.every(leavesCdpathAlone))
                 ? parseGuardInput(payload, { home: homedir() }) : parsed
         }
-        const captured = ownDataValues(snapshotJson(data.identity), ['root', 'rootInode', 'configPath', 'configSha256', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'module', 'moduleSha256'])
+        const captured = ownDataValues(snapshotJson(data.identity), ['root', 'rootInode', 'configPath', 'configSha256', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'])
         if (!captured
             || !Object.values(captured).every(value => typeof value === 'string')
-            || !['configSha256', 'nodeSha256', 'moduleSha256'].every(key => /^[a-f0-9]{64}$/.test(String(captured[key])))) return unavailable('Installed guard identity is missing or malformed.')
+            || !['configSha256', 'nodeSha256', 'moduleSha256'].every(key => /^[a-f0-9]{64}$/.test(String(captured[key])))
+            || !/^[0-9]+(?: [0-9]+){4}$/.test(String(captured.nodeStat))) return unavailable('Installed guard identity is missing or malformed.')
         const identity = captured as unknown as GuardHandlerIdentity
         if ([identity.root, identity.configPath, identity.node, identity.module].some(path => !isAbsolute(path) || resolve(path) !== path || /[\x00-\x1f\x7f-\x9f]/.test(path))
             || dirname(identity.configPath) !== identity.root || typeof data.cwd !== 'string' || realpathSync(data.cwd) !== data.cwd
@@ -656,8 +696,11 @@ export async function runGuardEvaluationApplication(
         const treeKey = (cwd: string, target: GitTreeTarget) => `${cwd}\0${JSON.stringify([target.revision, target.from ?? null, target.paths ?? null, target.fallback ?? null, target.remote ?? null, target.optional ?? null, target.keepsLocal ?? null])}`
         for (const [at, invocation] of parsed.invocations.entries()) {
             const command = gitInvocation(invocation)
-            const written = command && !command.uncertain && allowed(command.cwd) ? gitTreeTargets(command, stashedBefore(parsed.invocations, at, command.cwd)) : undefined
-            for (const target of written && 'targets' in written ? written.targets : []) {
+            const asked = command && !command.uncertain && allowed(command.cwd)
+            const written = asked ? gitTreeTargets(command, stashedBefore(parsed.invocations, at, command.cwd)) : undefined
+            // What `git worktree add` checks out into its new directory is asked as a tree too.
+            const added = asked ? worktreeAddTarget(command) : undefined
+            for (const target of [...written && 'targets' in written ? written.targets : [], ...added ? [added] : []]) {
                 const key = treeKey(command!.cwd, target)
                 if (trees.has(key)) continue
                 trees.set(key, null)
@@ -949,6 +992,8 @@ export async function runGuardEvaluationApplication(
         const unproven = widening ? parsed.invocations.find(invocation => cockpitShaped(invocation, packages)
             && [invocation.executable ?? '', ...invocation.argv].some(word => /(?:^|:)(?:sync|upgrade)$/.test(word))) : undefined
         if (unproven) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${[unproven.executable ?? '', ...unproven.argv].find(word => /(?:^|:)upgrade$/.test(word)) ? 'upgrade' : 'sync'} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
+        const unbound = launched.map(entry => unboundWorktreeBind(entry, identity)).find(reason => reason !== undefined)
+        if (unbound) return refused({ decision: 'deny', rule: 'guard-integrity', reason: unbound })
         const authority = { grants: ordinaryGrants(config), profiles: agentProfiles(config) }
         // A cockpit command acts on the configuration it loads, so an agent's runs only on this guard's own,
         // resolved as the CLI resolves it, links included. Another has no guard of this one's to judge an
@@ -972,13 +1017,17 @@ export async function runGuardEvaluationApplication(
         const personInvocations: GuardInvocationProfile[] = ownCockpit.filter(entry => !agentMayRun(entry.argv.slice(entry.prefix), authority))
             .map(({ executable, cwd, argv }) => ({ executable, cwd, argv }))
         if (cockpitInvocations.length + prepared.result.policy.projectCommands.length > GUARD_INPUT_LIMITS.invocations) return unavailable('Guard candidates exceed the invocation bound.')
+        // The Node the hook runs is guard code wherever it lies: inside the roots too, where a sync older than its refusal may have bound it.
+        const boundNode = [identity.node, node.canonicalPath].filter(path => prepared.result.policy.allowedRoots.some(root => confinedPath(root, path)))
         const decision = evaluateGuard(parsed, { ...prepared.result.policy, cockpitInvocations, ...personInvocations.length ? { personInvocations } : {},
+            executionDirectories: [...new Set([...prepared.result.policy.executionDirectories, ...boundNode])],
             mcpAllowedTools: config.mcp.allowed_tools,
             searchDirectories: guardSearchDirectories(searchPath, prepared.result.policy.allowedRoots),
             // A write path still never takes a program planted in a search path directory, nor the Node the guard runs.
             ...agentAreas,
-            ...policy.writePaths?.length || agentRoots.length || guardRuleAction('outside-write', config.guards.rules) !== 'deny' ? { externalSearchDirectories: externalSearchDirectories(searchPath, policy.allowedRoots),
-                guardRuntime: [...new Set([identity.node, node.canonicalPath, dirname(dirname(node.canonicalPath))])].filter(path => path !== '/') } : {},
+            ...policy.writePaths?.length || agentRoots.length || guardRuleAction('outside-write', config.guards.rules) !== 'deny' ? { externalSearchDirectories: externalSearchDirectories(searchPath, policy.allowedRoots) } : {},
+            // Wherever it lies: a hard link to it made inside the roots is another name to write it through.
+            guardRuntime: [...new Set([identity.node, node.canonicalPath, dirname(dirname(node.canonicalPath))])].filter(path => path !== '/'),
             // The guard script on disk is the one the person's sync recorded, so staging it stages what a person ran sync for.
             ...inspectGuardRecord(identity.root) === 'match' ? { recordedGuardScript: true } : {},
             ripgrepConfigActive: data.ripgrepConfigActive === true }, inspect)
@@ -1305,7 +1354,7 @@ export async function prepareGuardEvaluationPolicy(
                 }))],
                 // One holding the home directory would admit every shell startup file below it.
                 // The system temporary directories are scratch space every agent tool's own sandbox already lets it write.
-                writePaths: [...new Set(canonicalOutsidePaths([...config.guards.write_paths.map(({ path }) => path), tmpdir(), '/tmp']))]
+                writePaths: [...new Set(canonicalOutsidePaths([...config.guards.write_paths.map(({ path }) => path), ...guardTemporaryDirectories()]))]
                     .filter(path => !confinedPath(path, realpathSync(homedir()))),
                 readPaths: canonicalOutsidePaths(config.guards.read_paths.map(({ path }) => path)),
                 secretPaths,

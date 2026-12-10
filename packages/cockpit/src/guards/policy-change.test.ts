@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -9,6 +10,7 @@ import { stringify } from 'smol-toml'
 
 import { CockpitConfig } from '../schema.js'
 import { sha256Hex } from '../sha256.js'
+import { GUARD_SCRIPT_PATH, writeGuardRecord } from './guard-record.js'
 import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from './local-identity.js'
 import { inspectGuardConfigChange, POLICY_CHANGE_RULE_PATHS, policyChange } from './policy-change.js'
 
@@ -202,22 +204,43 @@ describe('inspectGuardConfigChange', () => {
         return CockpitConfig.parse(after)
     }
 
-    it('reports a widening edit as waiting for a person and any other as waiting only for a sync', async () => {
-        const root = mkdtempSync(join(tmpdir(), 'cockpit-policy-change-'))
+    // A linked worktree nobody has synced has no record of its own; an agent may add one at will, so its edit is judged
+    // against what the main checkout synced, never reported as nothing to compare. A record the agent committed to the
+    // worktree's revision is none sync recorded, so it changes nothing.
+    it('reports a widening edit as waiting for a person and any other as waiting only for a sync, in a fresh worktree too', async () => {
+        const base = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
+        const root = join(base, 'main')
         try {
             mkdirSync(join(root, GUARD_LOCAL_PATHS.directory), { recursive: true })
-            const identity = Object.fromEntries(['root', 'rootInode', 'configPath', 'configInode', 'node', 'nodeSha256',
-                'nodeFingerprint', 'module', 'moduleSha256'].map(key => [key, 'synthetic']))
-            writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, configSha256: sha256Hex(generated) } as never))
+            const identity = Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256',
+                'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'].map(key => [key, 'synthetic']))
+            writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root, configPath: join(root, 'cockpit.toml'),
+                configSha256: sha256Hex(generated) } as never))
             writeFileSync(join(root, GUARD_LOCAL_PATHS.generatedConfig), generated)
-            const reports = async (config: CockpitConfig) => inspectGuardConfigChange(root, join(root, 'cockpit.toml'), { sha256: 'f'.repeat(64), config })
-            // Neither edit holds calls: a widening one is judged under the configuration last synced, any other under itself.
-            expect(await reports(edited(config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }))))
-                .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED',
-                    message: expect.stringMatching(/the guard judges agent calls under the configuration last synced, and refuses an agent's sync or upgrade, until a person syncs$/) })])
-            expect(await reports(edited(config => { config.sibling[0].purpose = 'the storefront' }))).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED',
-                message: expect.stringMatching(/the guard judges agent calls under it, while the generated files still follow the configuration last synced until it is synced$/),
-                fix: expect.stringContaining('correct or revert the edit') })])
-        } finally { rmSync(root, { recursive: true, force: true }) }
+            mkdirSync(join(root, '.cockpit/guards'))
+            writeFileSync(join(root, GUARD_SCRIPT_PATH), '#!/bin/sh\n')
+            expect(await writeGuardRecord(root)).toEqual({ kind: 'complete' })
+            const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: root, stdio: 'ignore' })
+            git('init', '--quiet')
+            git('commit', '--quiet', '--allow-empty', '-m', 'Synthetic cockpit')
+            const worktree = join(base, 'worktree')
+            git('worktree', 'add', '--quiet', '--detach', worktree)
+            // The planted record names the worktree and the edited configuration as the one last synced there.
+            mkdirSync(join(worktree, GUARD_LOCAL_PATHS.directory), { recursive: true })
+            writeFileSync(join(worktree, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root: worktree, configPath: join(worktree, 'cockpit.toml'),
+                configSha256: 'f'.repeat(64) } as never))
+            for (const checkout of [root, worktree]) {
+                const reports = async (config: CockpitConfig) => inspectGuardConfigChange(join(checkout, 'cockpit.toml'), { sha256: 'f'.repeat(64), config })
+                // Neither edit holds calls: a widening one is judged under the configuration last synced, any other under itself.
+                expect(await reports(edited(config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }))), checkout)
+                    .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED',
+                        message: expect.stringMatching(/the guard judges agent calls under the configuration last synced, and refuses an agent's sync or upgrade, until a person syncs$/) })])
+                // The guard refuses an agent's sync in the worktree no sync has bound, so there the sync is a person's and the bind the agent's.
+                expect(await reports(edited(config => { config.sibling[0].purpose = 'the storefront' })), checkout).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED',
+                    message: expect.stringMatching(/the guard judges agent calls under it, while the generated files still follow the configuration last synced until it is synced$/),
+                    fix: checkout === root ? expect.stringMatching(/an agent may run it[\s\S]*correct or revert the edit/)
+                        : expect.stringMatching(/in a terminal outside the agent[\s\S]*correct or revert the edit, and an agent binds the worktree's guard[\s\S]*--bind-worktree`$/) })])
+            }
+        } finally { rmSync(base, { recursive: true, force: true }) }
     })
 })

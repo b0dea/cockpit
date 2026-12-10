@@ -13,7 +13,7 @@ esac
 # The hook's check passes the root it verified, which a linked directory cannot move.
 if [ -n "${COCKPIT_GUARD_CHECKED_ROOT:-}" ]; then
     # One check serves every cockpit on the machine; one from another release may hand this script other values.
-    # 2 marks a linked worktree nobody has synced, judged by its main checkout; the handler then admits only cd, pwd and the sync that binds its own guard.
+    # 2 marks a linked worktree judged by its main checkout's guard, which judges it as it judges every checkout of its repository.
     if [ "${COCKPIT_GUARD_CHECK_PROTOCOL:-}" != 1 ] && [ "${COCKPIT_GUARD_CHECK_PROTOCOL:-}" != 2 ]; then
         printf 'cockpit guard: the check below ~/.cockpit/guards is from another cockpit release than this guard script, so shell commands, file edits and writes, and restricted MCP tools under Claude Code are refused. A person runs cockpit sync in this cockpit in a terminal.\n' >&2
         exit 2
@@ -39,6 +39,28 @@ if ! { IFS= read -r format && IFS= read -r node && IFS= read -r handler && IFS= 
 fi
 if [ ! -x "$node" ] || [ ! -r "$handler" ]; then
     printf 'cockpit guard: the Node executable %s or cockpit handler %s recorded in %s is gone (Node or cockpit was moved or reinstalled), so shell commands, file edits and writes, and restricted MCP tools under Claude Code are refused. ' "$node" "$handler" "$local_file" >&2
+    cockpit_guard_recovery "$root" "$config"
+    exit 2
+fi
+# Node runs before any check of the application's, so code written into it runs as the guard: an agent rewrote the
+# Node sync bound through a hard link it made inside the roots, and a package manager can re-point the link sync named.
+# The file must still be the one sync recorded: same inode, size and link count, and the same modification and change
+# times, which a write, a new name or a replacement moves. stat comes from the system's own directories, not the session's
+# search path.
+pattern='"nodeStat":"([0-9]+( [0-9]+){4})"'
+recorded=''
+[[ $identity =~ $pattern ]] && recorded=${BASH_REMATCH[1]}
+case ${OSTYPE:-} in
+    darwin*) current=$(/usr/bin/stat -L -f '%i %z %l %m %c' -- "$node" 2>/dev/null) || current='' ;;
+    *) current=$(command -p stat -L -c '%i %s %h %Y %Z' -- "$node" 2>/dev/null) || current='' ;;
+esac
+if [ -z "$recorded" ]; then
+    printf 'cockpit guard: %s records no fingerprint of the Node it runs, as one another cockpit version wrote does not, so shell commands, file edits and writes, and restricted MCP tools under Claude Code are refused. ' "$local_file" >&2
+    cockpit_guard_recovery "$root" "$config"
+    exit 2
+fi
+if [ "$current" != "$recorded" ]; then
+    printf 'cockpit guard: the Node the guard runs, %s, changed since sync recorded it (rewritten, replaced, upgraded or given another name), so shell commands, file edits and writes, and restricted MCP tools under Claude Code are refused. ' "$node" >&2
     cockpit_guard_recovery "$root" "$config"
     exit 2
 fi

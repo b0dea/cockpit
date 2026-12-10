@@ -1534,7 +1534,7 @@ describe('allow by default', () => {
         'gh pr checks 12 --watch', 'gh pr create --title Fix --body Done', "sed -i '' 's/old/new/' src/a.ts", 'git worktree add build/worktrees/topic -b topic',
         'git worktree remove build/worktrees/topic', 
         // Programs the guard does not know, and inline code, run as a project script does.
-        'xcrun simctl list', 'arch -x86_64 make', 'ssh host true', 'kubectl get pods', 'osascript notes.scpt', 'launchctl list', 'crontab -l', 'perl script.pl',
+        'xcrun simctl list', 'xcrun --show-sdk-path', 'arch', 'arch -x86_64 make', 'ssh host true', 'ssh -T git@github.com', 'kubectl get pods', 'osascript notes.scpt', 'launchctl list', 'crontab -l', 'perl script.pl',
         'python3 -c "print(1)"', "node -e 'console.log(1)'", "ruby -e 'puts 1'", 'deno eval "1"', 'find src -exec touch {} ;', "awk '{system($0)}' notes.md",
         "sed -e '1e date' notes.md", 'npx some-unknown-tool src', "python3 - <<'EOF'\nprint(1)\nEOF", 'docker run alpine true', 'docker exec web sh',
         `git commit -m "$(cat <<'EOF'\nFix the parser\n\nCo-Authored-By: Agent <agent@example.test>\nEOF\n)"`,
@@ -1970,11 +1970,19 @@ git status -s | rg -v "^\?\?"`
             ['git merge --abort', [{ revision: 'HEAD', ...disk }]],
             ['git stash apply', [{ revision: 'stash@{0}', from: 'stash@{0}^1' }, { revision: 'stash@{0}^3', from: ':empty', optional: true }]],
             ['git worktree add -b x pkg/wt', []],
+            // A new worktree checks out a revision, the branch named as its directory or HEAD, listed whole: no commit holds
+            // machine-local guard state.
+            ['git worktree add pkg/wt evil', [{ revision: 'evil', from: ':empty', fallback: 'remote' }]], ['git worktree add -b x pkg/wt evil', [{ revision: 'evil', from: ':empty' }]],
+            ['git worktree add pkg/wt', [{ revision: 'wt', from: ':empty', fallback: 'head', remote: 'config' }]],
             ['git merge --quit', []], ['git rebase --quit', []],
         ] as const) expect(targets(command), command).toEqual(expected)
         expect(run('git checkout -f', { changed: ['.claude/settings.local.json'] }).decision).toBe('deny')
         // A new worktree is its own checkout, so controls that differ from this checkout's run; HEAD moved off the files on disk asks.
         expect(run('git worktree add -b x pkg/wt', { changed: ['api/.claude/settings.json'] }).decision).toBe('allow')
+        expect(run('git worktree add pkg/wt evil', { changed: ['api/.claude/settings.json'] }).decision).toBe('allow')
+        for (const command of ['git worktree add pkg/wt evil', 'git worktree add pkg/evil']) {
+            expect(run(command, { changed: ['.cockpit/local/guard-config'] }), command).toMatchObject({ decision: 'deny', rule: 'guard-integrity', reason: expect.stringContaining('.cockpit/local') })
+        }
         expect(run('git merge main', { unsettled: ['.claude/settings.json'] }).decision).toBe('deny')
         // A sequence's control continues what the command that started it set up, which was judged then; plumbing runs too,
         // since what reaches the work tree later meets the checks above.
@@ -2720,8 +2728,24 @@ git status -s | rg -v "^\?\?"`
         ['protected reset', 'git reset --hard origin/main', 'refs/heads/main'], ['protected reset', 'git reset --soft origin/main', 'refs/heads/main'],
         ['protected reset', 'git reset --keep v1.0', 'refs/heads/main'], ['protected reset', 'git pull --rebase', 'refs/heads/main'],
         ['protected reset', 'git pull', 'refs/heads/main', { facts: { pullRebase: true } }],
-        ...['unset CLAUDECODE', 'env -u CODEX_THREAD_ID npm test', 'OPENCODE= npm test', 'export CLAUDECODE=', 'env -i npm test']
+        ...['unset CLAUDECODE', 'env -u CODEX_THREAD_ID npm test', 'OPENCODE= npm test', 'export CLAUDECODE=', 'env -i npm test',
+            "printf -v CLAUDECODE ''", 'printf -vCLAUDECODE x', 'read CLAUDECODE < /dev/null', 'read -r OPENCODE < /dev/null', 'typeset +x CLAUDECODE',
+            'declare +x CODEX_THREAD_ID', 'export -n CLAUDECODE', 'local CLAUDECODE', 'unset -v CLAUDECODE',
+            "for CLAUDECODE in ''; do npm test; done", 'select CLAUDECODE in a; do npm test; done', "print -v CLAUDECODE ''", 'zstyle -s a b CLAUDECODE',
+            'sysread CLAUDECODE', 'vared CLAUDECODE', 'env -uCLAUDECODE npm test', 'env --u=CLAUDECODE npm test', 'env --unset=CLAUDECODE npm test',
+            ': ${CLAUDECODE::=}', 'echo ${CLAUDECODE:=}', 'env - npm test', 'exec -c npm test', 'arch -d CLAUDECODE npm test', 'arch -c npm test',
+            'arch -e CLAUDECODE= npm test']
             .map(command => ['agent session marker', command] as const),
+        // Each runs the rest of its command line, which the guard judges as the command it is or as shell it does not read.
+        // A wrapper's command is parsed, so privilege escalation is refused as unavailable; the rest are shell the guard does not read.
+        ...['arch -arm64 sudo true', 'arch -arch x86_64 -e X=1 sudo true', 'xcrun sudo true', 'xcrun -sdk macosx sudo true']
+            .map(command => ['command run by a launcher', command, undefined, { decision: 'unavailable' }] as const),
+        ...['launchctl asuser 501 sudo true', 'launchctl bsexec 1 sudo true', 'launchctl submit -l x -- sudo true', "sandbox-exec -p '(version 1)' sudo true",
+            'ssh localhost sudo true', 'ssh -p 22 -l me localhost sudo true', "ssh -o 'ProxyCommand=sudo true' localhost", 'unshare -r sudo true',
+            'strace -f sudo true', 'faketime 2020-01-01 sudo true', 'xvfb-run -a sudo true']
+            .map(command => ['command run by a launcher', command] as const),
+        ...['deno run node_modules/@b00dea/cockpit/bin/cockpit.mjs approve', 'deno run -A node_modules/@b00dea/cockpit/bin/cockpit.mjs check']
+            .map(command => ['cockpit through deno', command] as const),
         ['hook removal', 'pre-commit uninstall'], ['hook removal', 'husky uninstall'], ['hook removal', 'npx husky uninstall'], ['hook removal', 'lefthook uninstall'],
         ['allowed inline code over a blocked item', "python3 -c 'import sys; print(sys.stdin.read())' < .env", undefined,
             { declaredAllows: [{ argv: ['python3', '-c'], cwd: root, reason: 'Run inline Python.' }] }],
@@ -3333,7 +3357,7 @@ describe('cockpit structure protection', () => {
 describe('installed code, search path and secret links', () => {
     const installed = `${root}/node_modules/@b00dea/cockpit`
     const execution = 'Refusing to change the installed cockpit, a node_modules/.bin directory or a command search path directory: code there runs as the guard or in place of a permitted command. To refresh dependencies, reinstall with your package manager\'s clean install instead of removing node_modules.'
-    const link = 'Refusing to link to a secrets directory, a declared environment instance, a guard control or the installed cockpit: the link would reach it under a name the guard does not protect.'
+    const link = 'Refusing to link to a secrets directory, a declared environment instance, a guard control, the installed cockpit or the Node the guard runs: the link would reach it under a name the guard does not protect.'
     const payload = (tool_name: string, tool_input: object) => ({ hook_event_name: 'PreToolUse', tool_name, cwd: root, tool_input })
     const configured = () => {
         const value = policy()
@@ -3645,11 +3669,14 @@ describe('installed code, search path and secret links', () => {
         }
     })
 
-    it('denies links to secrets, instances, guard controls and installed code', () => {
+    it('denies links to secrets, instances, guard controls, installed code and the guard\'s Node wherever it lies', () => {
+        // A hard link to the Node the guard runs, made inside the roots, was a name to rewrite it through.
+        const runtime = { ...configured(), guardRuntime: ['/opt/sdk/node/bin/node', '/opt/sdk/node'] }
         for (const command of ['ln env/.secrets/token notes/token', 'ln -s ../env/.secrets/token notes/token', 'ln -s env/.SECRETS notes/secrets',
             'ln config/active.instance notes/copy', 'ln -s ../config/active.instance notes/copy', 'ln -s config notes/config', 'ln -s ../other/.secrets/key notes/key',
-            'ln .claude/settings.json notes/settings.json', `ln ${installed}/dist/cli.js notes/cli.js`, 'ln -st notes ../node_modules/@b00dea/cockpit']) {
-            expect(evaluateGuard(parseGuardInput(shellPayload(command)), configured(), inspect), command).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: link })
+            'ln .claude/settings.json notes/settings.json', `ln ${installed}/dist/cli.js notes/cli.js`, 'ln -st notes ../node_modules/@b00dea/cockpit',
+            'ln /opt/sdk/node/bin/node notes/n', 'ln -s /opt/sdk/node notes/sdk']) {
+            expect(evaluateGuard(parseGuardInput(shellPayload(command)), runtime, inspect), command).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: link })
         }
         expect(evaluateGuard(parseGuardInput(shellPayload('ln -s ../README.md notes/readme.md')), configured(), inspect).decision).toBe('allow')
         expect(evaluateGuard(parseGuardInput(shellPayload('ln --unknown notes/a notes/b')), configured(), inspect)).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: expect.stringContaining('uses a form of this writer the guard does not model') })
@@ -4434,29 +4461,13 @@ describe('guard rule overrides', () => {
         }
         // With every rule that may be allowed set to allow, what the guard cannot see into still refuses.
         const open = ruled(Object.fromEntries(GUARD_RULE_NAMES.filter(name => guardRuleActions(name).includes('allow')).map(name => [name, 'allow'])))
-        // cockpit-install covers only an agent's cockpit upgrade: a package manager run directly reads configuration and
-        // environment the guard does not see, as npm_config_userconfig naming a file that sets script-shell does.
+        // A package manager run directly on the cockpit package reads configuration and environment the guard does not
+        // see, as npm_config_userconfig naming a file that sets script-shell does.
         for (const command of ['curl -K build/curlrc', 'CURL_HOME=build curl https://example.test/', 'git --git-dir=s.git --work-tree=. checkout -f HEAD',
             'npm i -E @b00dea/cockpit@file:./copy', 'npm i -E @b00dea/cockpit@9.9.9 ./copy', 'npm i -D -E @b00dea/cockpit@9.9.9',
             'npm_config_userconfig=build/cfg npm i -D -E @b00dea/cockpit@9.9.9', 'pnpm add -D -E @b00dea/cockpit@9.9.9', 'npm uninstall @b00dea/cockpit']) {
             expect(judge(command, open), command).toMatchObject({ decision: 'deny', rule: 'guard-integrity' })
         }
-    })
-
-    // The install an agent's cockpit upgrade runs under cockpit-install = "allow" reads the package manager's and Node's
-    // configuration from the environment, so the call that runs it carries none of its own.
-    it('refuses cockpit upgrade run with package manager or Node configuration set in the same call', () => {
-        const upgrade = ['--no', 'cockpit', 'upgrade', '9.9.9']
-        const configured = ruled({ 'cockpit-install': 'allow' }, { cockpitInvocations: [{ executable: 'npx', cwd: root, argv: upgrade }] })
-        expect(judge(`npx ${upgrade.join(' ')}`, configured).decision).toBe('allow')
-        for (const command of ['npm_config_userconfig=build/cfg npx --no cockpit upgrade 9.9.9', 'NPM_CONFIG_SCRIPT_SHELL=build/sh npx --no cockpit upgrade 9.9.9',
-            'NODE_OPTIONS=--require=./build/x.js npx --no cockpit upgrade 9.9.9', 'env PNPM_HOME=build npx --no cockpit upgrade 9.9.9',
-            'export YARN_RC_FILENAME=build/rc.yml && npx --no cockpit upgrade 9.9.9', 'BUN_CONFIG_REGISTRY=x; npx --no cockpit upgrade 9.9.9',
-            'export COREPACK_HOME=build; npx --no cockpit upgrade 9.9.9']) {
-            expect(judge(command, configured), command).toMatchObject({ decision: 'deny', rule: 'guard-integrity', reason: expect.stringContaining('cockpit upgrade') })
-        }
-        // Other commands in the call keep their own environment.
-        expect(judge('npm_config_loglevel=warn npm test', configured).decision).toBe('allow')
     })
 
     it('leaves a [[guards.approve]] command to the agent tool unless a denial also matches, and a [[guards.deny]] beats a rule set to allow', () => {
