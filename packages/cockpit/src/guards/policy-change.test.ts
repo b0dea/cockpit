@@ -243,4 +243,28 @@ describe('inspectGuardConfigChange', () => {
             }
         } finally { rmSync(base, { recursive: true, force: true }) }
     })
+
+    // An identity a release before the Node file check wrote still names the configuration last synced, as long as sync
+    // recorded its bytes below home; with no such record it is any file an agent could write, and shows nothing.
+    it('reads the configuration an older release\'s identity names only where sync recorded that identity', async () => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
+        try {
+            mkdirSync(join(root, GUARD_LOCAL_PATHS.directory), { recursive: true })
+            const fields = { root, rootInode: '1', configPath: join(root, 'cockpit.toml'), configSha256: sha256Hex(generated), configInode: '2',
+                node: '/usr/bin/node', nodeSha256: 'b'.repeat(64), nodeFingerprint: 'synthetic', module: '/synthetic/dist/cli.js', moduleSha256: 'c'.repeat(64) }
+            const previous = `cockpit-guard-local/v1\n${fields.node}\n${fields.module}\n${JSON.stringify(fields)}\n`
+            writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), previous)
+            writeFileSync(join(root, GUARD_LOCAL_PATHS.generatedConfig), generated)
+            mkdirSync(join(root, '.cockpit/guards'))
+            writeFileSync(join(root, GUARD_SCRIPT_PATH), '#!/bin/sh\n')
+            const reports = () => inspectGuardConfigChange(join(root, 'cockpit.toml'), { sha256: 'f'.repeat(64),
+                config: edited(config => { config.sibling[0].purpose = 'the storefront' }) })
+            expect(await reports()).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('is not one sync recorded') })])
+            expect(await writeGuardRecord(root)).toEqual({ kind: 'complete' })
+            expect(await reports()).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED' })])
+            // Bytes the record does not hold, though in the same format and naming the same configuration, show nothing.
+            writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), previous.replace('"rootInode":"1"', '"rootInode":"3"'))
+            expect(await reports()).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('is not one sync recorded') })])
+        } finally { rmSync(root, { recursive: true, force: true }) }
+    })
 })

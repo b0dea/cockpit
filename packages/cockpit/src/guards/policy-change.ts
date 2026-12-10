@@ -19,7 +19,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
-import { parseCockpitConfigBytes, readBoundedInput } from '../config/load.js'
+import { parseRecordedCockpitConfigBytes, readBoundedInput } from '../config/load.js'
 import type { ENVIRONMENT_CODES, EnvironmentDiagnostic } from '../environment/contract.js'
 import { hasErrorCode } from '../environment/contract.js'
 import { cockpitCommand, formatShellCommand, oneCommandLine } from '../fix-catalogue.js'
@@ -28,7 +28,7 @@ import { sha256Hex } from '../sha256.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS } from '../surfaces/harness-registry.js'
 import { guardIdentityRecorded } from './guard-record.js'
 import { boundApproveArgv, checkoutOf, unboundLinkedWorktree, unboundWorktreeBindArgv } from './linked-worktree.js'
-import { GUARD_LOCAL_PATHS, parseGuardLocalIdentity, type GuardHandlerIdentity } from './local-identity.js'
+import { GUARD_LOCAL_PATHS, parseGuardIdentityConfig, type GuardIdentityConfig } from './local-identity.js'
 import { GUARD_RULE_NAMES, GUARD_RULE_RANK, guardRuleAction, type GuardRuleOverrides } from './rules.js'
 import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from './related-checkouts.js'
 
@@ -207,7 +207,7 @@ type GuardConfigChange = Readonly<{ kind: 'unchanged' | 'unrecorded' }> | Policy
 export function guardConfigChange(generatedSha256: string, recorded: Uint8Array | undefined,
     current: Readonly<{ sha256: string; config: CockpitConfig }>, context?: PolicyChangeContext): GuardConfigChange {
     if (current.sha256 === generatedSha256) return { kind: 'unchanged' }
-    const before = recorded && sha256Hex(recorded) === generatedSha256 ? parseCockpitConfigBytes(recorded) : undefined
+    const before = recorded && sha256Hex(recorded) === generatedSha256 ? parseRecordedCockpitConfigBytes(recorded) : undefined
     return before ? policyChange(before, current.config, context) : { kind: 'unrecorded' }
 }
 
@@ -242,7 +242,7 @@ type GuardRecord = Readonly<{ configSha256: string; config: Uint8Array | undefin
  * committed to a branch and checked out with a new worktree, or copied into one, would otherwise name a configuration
  * of the agent's choosing as the one last synced.
  */
-async function readOwnGuardRecord(root: string, configPath: string): Promise<Readonly<{ identity: GuardHandlerIdentity; config: Uint8Array | undefined }> | string | undefined> {
+async function readOwnGuardRecord(root: string, configPath: string): Promise<Readonly<{ identity: GuardIdentityConfig; config: Uint8Array | undefined }> | string | undefined> {
     const local = async (path: string) => {
         try {
             const read = await readBoundedInput(join(root, path))
@@ -255,7 +255,7 @@ async function readOwnGuardRecord(root: string, configPath: string): Promise<Rea
     let identityBytes
     try { identityBytes = await readBoundedInput(join(root, GUARD_LOCAL_PATHS.identity)) }
     catch (error) { if (hasErrorCode(error, 'ENOENT')) return undefined; throw error }
-    const identity = identityBytes.kind === 'complete' ? parseGuardLocalIdentity(identityBytes.bytes.toString('utf8')) : undefined
+    const identity = identityBytes.kind === 'complete' ? parseGuardIdentityConfig(identityBytes.bytes.toString('utf8')) : undefined
     if (identityBytes.kind !== 'complete' || identity?.root !== root || identity.configPath !== configPath || !guardIdentityRecorded(root, identityBytes.bytes)) {
         return `${join(root, GUARD_LOCAL_PATHS.identity)} is not the guard identity sync recorded for ${configPath}`
     }

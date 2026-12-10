@@ -55,6 +55,10 @@ const FORMAT = GUARD_LOCAL_FORMAT
 const LOCAL_FILE_MAX_BYTES = 65_536
 const KEYS = ['root', 'rootInode', 'configPath', 'configSha256', 'configInode',
     'node', 'nodeSha256', 'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'] as const satisfies readonly (keyof GuardHandlerIdentity)[]
+// The keys a sync wrote before the guard script checked its Node file. An upgrade from such a release first runs the new
+// release's sync against that identity, which read it as one no sync recorded and held the unchanged configuration for a
+// person; only the configuration it names is read from it (see {@link parseGuardIdentityConfig}).
+const PREVIOUS_KEYS = KEYS.filter(key => key !== 'nodeStat')
 const IGNORE_BYTES = '# cockpit-owned: machine-local files, written by `cockpit sync`, never committed\n*\n'
 const INSTALLED_HANDLER = 'node_modules/@b00dea/cockpit/dist/cli.js'
 
@@ -132,26 +136,49 @@ export function guardHandlerSuperseded(root: string, bound: string): string | un
     return `the installed cockpit changed since the guards were generated: sync bound the guard to ${describeHandler(bound)}, and ${describeHandler(installed)} is installed now`
 }
 
-export function encodeGuardLocalIdentity(identity: GuardHandlerIdentity): string {
-    const ordered = Object.fromEntries(KEYS.map(key => [key, identity[key]]))
-    return `${FORMAT}\n${identity.node}\n${identity.module}\n${JSON.stringify(ordered)}\n`
+function encodeIdentity(identity: object, keys: readonly string[]): string {
+    const fields = identity as Readonly<Record<string, string>>
+    const ordered = Object.fromEntries(keys.map(key => [key, fields[key]]))
+    return `${FORMAT}\n${fields.node}\n${fields.module}\n${JSON.stringify(ordered)}\n`
 }
 
-/** The exact identity the bytes carry, or undefined when they are not a complete current-format file. */
-export function parseGuardLocalIdentity(bytes: string): GuardHandlerIdentity | undefined {
+export function encodeGuardLocalIdentity(identity: GuardHandlerIdentity): string {
+    return encodeIdentity(identity, KEYS)
+}
+
+/** The fields the bytes carry when they are a complete file of exactly `keys`, written as sync writes it, else undefined. */
+function parseIdentity(bytes: string, keys: readonly string[]): Readonly<Record<string, string>> | undefined {
     const lines = bytes.split('\n')
     if (lines.length !== 5 || lines[0] !== FORMAT || lines[4] !== '') return undefined
     let value: unknown
     try { value = JSON.parse(lines[3]!) }
     catch (error) {
-        if (error instanceof SyntaxError) return undefined // not the current format
+        if (error instanceof SyntaxError) return undefined // not the format
         throw error
     }
     if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
     const record = value as Record<string, unknown>
-    if (!exactKeys(record, KEYS) || !KEYS.every(key => typeof record[key] === 'string')) return undefined
-    const identity = record as unknown as GuardHandlerIdentity
-    return identity.node === lines[1] && identity.module === lines[2] && encodeGuardLocalIdentity(identity) === bytes ? identity : undefined
+    if (!exactKeys(record, keys) || !keys.every(key => typeof record[key] === 'string')) return undefined
+    const fields = record as Record<string, string>
+    return fields.node === lines[1] && fields.module === lines[2] && encodeIdentity(fields, keys) === bytes ? fields : undefined
+}
+
+/** The exact identity the bytes carry, or undefined when they are not a complete current-format file. */
+export function parseGuardLocalIdentity(bytes: string): GuardHandlerIdentity | undefined {
+    return parseIdentity(bytes, KEYS) as GuardHandlerIdentity | undefined
+}
+
+/** Which configuration, at which root, a guard identity says was last synced. */
+export type GuardIdentityConfig = Pick<GuardHandlerIdentity, 'root' | 'configPath' | 'configSha256'>
+
+/**
+ * The configuration the bytes name, from a current-format file or one a release before the Node file check wrote, or
+ * undefined. It says only which configuration was last synced: nothing here binds or runs the Node or handler the file
+ * names, which only a current-format file may do. The caller authenticates the bytes against the record sync kept.
+ */
+export function parseGuardIdentityConfig(bytes: string): GuardIdentityConfig | undefined {
+    const identity = parseIdentity(bytes, KEYS) ?? parseIdentity(bytes, PREVIOUS_KEYS)
+    return identity && { root: identity.root!, configPath: identity.configPath!, configSha256: identity.configSha256! }
 }
 
 type LocalFileObservation = Readonly<{ kind: 'complete'; status: Awaited<ReturnType<typeof lstat>>; bytes: Buffer }>

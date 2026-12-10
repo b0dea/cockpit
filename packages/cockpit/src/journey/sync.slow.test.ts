@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterAll, expect, it } from 'vitest'
-import { createMachine, createProduct, JOURNEY_TIMEOUT, linkedWorktree, ok, removeScratch } from '../test-support/journey/harness.js'
+import { createMachine, createProduct, explain, JOURNEY_TIMEOUT, linkedWorktree, ok, removeScratch, type Machine, type Product } from '../test-support/journey/harness.js'
 
 afterAll(removeScratch)
 
@@ -39,6 +40,72 @@ reason = "Deploys a throwaway preview"
     expect(confirmed.stdout.match(/Approve\? \[y\/N/g)).toHaveLength(1)
     // check failed with GUARD_CONFIG_WIDENED before the yes; it passes once the edit is applied.
     ok(shop, ['check'])
+}, JOURNEY_TIMEOUT)
+
+// What a release before the guard checked its Node file left in `product`: the identity without the Node file's stat,
+// naming `config` as the configuration last synced (by default the one sync recorded), recorded below home as that
+// sync recorded it.
+function olderGuardRecord(product: Product, machine: Machine, config = product.read('.cockpit/local/guard-config')): void {
+    const [format, node, module, fields] = product.read('.cockpit/local/guard-identity').split('\n') as [string, string, string, string]
+    const { nodeStat, ...previous } = JSON.parse(fields) as Record<string, string>
+    expect(nodeStat).toEqual(expect.any(String))
+    product.write('.cockpit/local/guard-config', config)
+    const identity = `${format}\n${node}\n${module}\n${JSON.stringify({ ...previous, configSha256: createHash('sha256').update(config).digest('hex') })}\n`
+    product.write('.cockpit/local/guard-identity', identity)
+    const record = join(machine.home, '.cockpit/guards/roots', product.root, 'bash-guard.sha256')
+    writeFileSync(record, `${readFileSync(record, 'utf8').split('\n')[0]}\n${createHash('sha256').update(identity).digest('hex')}\n`)
+}
+
+// A release that adds a field to the guard identity cannot read the identity an older sync wrote as the current format.
+// The sync an approved upgrade runs read it as one no sync recorded, so it held the unchanged configuration as an edit it
+// could not compare, the approve failed, and the person had to approve again.
+it('upgrades through one approve a checkout whose guard identity an older release wrote', () => {
+    const machine = createMachine('legacy-identity')
+    const shop = createProduct('legacy-identity', { machine })
+    ok(shop, ['sync'])
+    shop.write('package-lock.json', '{}\n')
+    shop.git('add', '--all')
+    shop.git('commit', '--quiet', '--message', 'Adopt cockpit')
+    olderGuardRecord(shop, machine)
+
+    // An agent's upgrade waits for the person; the npm on the person's PATH installs the new release in place.
+    const queued = shop.cockpit(['upgrade', '9.9.9'], { env: { CLAUDECODE: '1' } })
+    expect(queued.errors).toEqual(['UPGRADE_PERSON_REQUIRED'])
+    const bin = join(machine.home, '..', 'registry-bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'install.cjs'), `const fs = require('node:fs')
+const edit = (file, change) => fs.writeFileSync(file, JSON.stringify(change(JSON.parse(fs.readFileSync(file, 'utf8'))), null, 2) + '\\n')
+edit('package.json', manifest => ({ ...manifest, devDependencies: { ...manifest.devDependencies, '@b00dea/cockpit': '9.9.9' } }))
+edit('node_modules/@b00dea/cockpit/package.json', manifest => ({ ...manifest, version: '9.9.9' }))
+`)
+    writeFileSync(join(bin, 'npm'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(bin, 'install.cjs'))}\n`, { mode: 0o755 })
+    const approved = shop.cockpit(['approve'], { json: false, answer: 'y', env: { PATH: `${bin}:${shop.env.PATH}` } })
+    expect(approved.status, `${approved.stdout}${approved.stderr}`).toBe(0)
+    expect(approved.stdout).toContain('Approved 1, declined 0, failed 0.')
+    expect(approved.stdout).not.toContain('GUARD_CONFIG_WIDENED')
+    // The upgrade's sync rewrote the identity in the current format, and nothing waits for a second approve.
+    expect(JSON.parse(shop.read('.cockpit/local/guard-identity').split('\n')[3]!)).toHaveProperty('nodeStat')
+    expect(shop.cockpit(['approve'], { json: false, answer: 'y' }).stdout).toContain('Nothing waits for a person.')
+}, JOURNEY_TIMEOUT)
+
+// A main checkout an older release synced, with a guard rule a later release removed in the configuration a person
+// approved there, and the line since deleted from cockpit.toml. A new linked worktree is judged against that record, which
+// no longer loaded, so check there reported every edit as one it could not compare.
+it('compares a new worktree with a main checkout\'s record that an older release wrote and that names a removed rule', () => {
+    const machine = createMachine('legacy-record')
+    const shop = createProduct('legacy-record', { machine })
+    ok(shop, ['sync'])
+    shop.git('add', '--all')
+    shop.git('commit', '--quiet', '--message', 'Adopt cockpit')
+    olderGuardRecord(shop, machine, `${shop.read('cockpit.toml')}\n[guards.rules]\ncockpit-install = "allow"\n`)
+    const feature = linkedWorktree(shop, 'legacy-record-feature', machine)
+    feature.install()
+    const check = feature.cockpit(['check'])
+    expect(check.errors, explain(check)).not.toContain('GUARD_CONFIG_WIDENED')
+    expect(check.json?.diagnostics?.map(row => row.code), explain(check)).toContain('GUARD_CONFIG_UNSYNCED')
+    // cockpit.toml itself is still refused while it names the rule, with the line to delete.
+    feature.write('cockpit.toml', `${feature.read('cockpit.toml')}\n[guards.rules]\ncockpit-install = "allow"\n`)
+    expect(feature.cockpit(['check']).stdout).toMatch(/cockpit-install was removed: .*Delete the line/)
 }, JOURNEY_TIMEOUT)
 
 // An upgrade approved in a linked worktree installs the new cockpit there and runs its sync, which binds the worktree's

@@ -354,13 +354,22 @@ async function syncedConfigName(directory: string): Promise<string | undefined> 
     return typeof name === 'string' && name !== '' && basename(name) === name ? name : undefined
 }
 
-function parseConfigBytes(bytes: Uint8Array): Readonly<{ parsed: unknown; config: CockpitConfig }> | undefined {
+// A guard rule a release removed. A person approved the configuration a guard record holds, and a record written before the
+// removal still names it; without the rule the record grants less, never more, so dropping it keeps the record comparable.
+// A cockpit.toml that still names it is refused with the line to delete.
+const REMOVED_GUARD_RULE = 'cockpit-install'
+
+function parseConfigBytes(bytes: Uint8Array, recorded = false): Readonly<{ parsed: unknown; config: CockpitConfig }> | undefined {
     let parsed: unknown
     try { parsed = parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
     catch (error) {
         // Invalid UTF-8 or TOML is the answer; anything else is a fault to surface.
         if (error instanceof TypeError || error instanceof TomlError) return undefined
         throw error
+    }
+    if (recorded) {
+        const rules = (parsed as { guards?: { rules?: unknown } }).guards?.rules
+        if (rules !== null && typeof rules === 'object') delete (rules as Record<string, unknown>)[REMOVED_GUARD_RULE]
     }
     const validated = CockpitConfig.safeParse(parsed)
     return validated.success ? { parsed, config: validated.data } : undefined
@@ -369,6 +378,14 @@ function parseConfigBytes(bytes: Uint8Array): Readonly<{ parsed: unknown; config
 /** The configuration `bytes` declare, or undefined when they are not UTF-8 TOML the schema accepts. */
 export function parseCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | undefined {
     return parseConfigBytes(bytes)?.config
+}
+
+/**
+ * The configuration a guard record sync kept holds, read as {@link parseCockpitConfigBytes} reads cockpit.toml but
+ * without a guard rule a later release removed, or undefined when it does not load.
+ */
+export function parseRecordedCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | undefined {
+    return parseConfigBytes(bytes, true)?.config
 }
 
 function issueLoadedConfig(parsed: unknown, config: CockpitConfig, provenance: SourceProvenance): LoadedCockpitConfig | undefined {

@@ -1802,7 +1802,9 @@ describe('init command admission', () => {
             cwd: root,
             encoding: 'utf8',
             env: process.env,
-            timeout: 2_000,
+            // Opening a FIFO with no writer blocks forever, so any bound tells a refusal from a wait; 2 s
+            // also had to cover starting the CLI under tsx, which a loaded CI runner overran.
+            timeout: 30_000,
         })
 
         expect(result.error).toBeUndefined()
