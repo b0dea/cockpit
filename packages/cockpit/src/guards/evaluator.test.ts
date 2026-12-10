@@ -2737,11 +2737,12 @@ git status -s | rg -v "^\?\?"`
             'arch -e CLAUDECODE= npm test']
             .map(command => ['agent session marker', command] as const),
         // Each runs the rest of its command line, which the guard judges as the command it is or as shell it does not read.
-        // A wrapper's command is parsed, so privilege escalation is refused as unavailable; the rest are shell the guard does not read.
-        ...['arch -arm64 sudo true', 'arch -arch x86_64 -e X=1 sudo true', 'xcrun sudo true', 'xcrun -sdk macosx sudo true']
+        // A wrapper's command, and the local command ssh takes in an option, is parsed, so privilege escalation is refused as
+        // unavailable; the rest are shell the guard does not read.
+        ...['arch -arm64 sudo true', 'arch -arch x86_64 -e X=1 sudo true', 'xcrun sudo true', 'xcrun -sdk macosx sudo true', "ssh -o 'ProxyCommand=sudo true' localhost"]
             .map(command => ['command run by a launcher', command, undefined, { decision: 'unavailable' }] as const),
         ...['launchctl asuser 501 sudo true', 'launchctl bsexec 1 sudo true', 'launchctl submit -l x -- sudo true', "sandbox-exec -p '(version 1)' sudo true",
-            'ssh localhost sudo true', 'ssh -p 22 -l me localhost sudo true', "ssh -o 'ProxyCommand=sudo true' localhost", 'unshare -r sudo true',
+            'ssh localhost sudo true', 'ssh -p 22 -l me localhost sudo true', 'unshare -r sudo true',
             'strace -f sudo true', 'faketime 2020-01-01 sudo true', 'xvfb-run -a sudo true']
             .map(command => ['command run by a launcher', command] as const),
         ...['deno run node_modules/@b00dea/cockpit/bin/cockpit.mjs approve', 'deno run -A node_modules/@b00dea/cockpit/bin/cockpit.mjs check']
@@ -2876,6 +2877,23 @@ git status -s | rg -v "^\?\?"`
         const marked = evaluateGuard(parseGuardInput(shellPayload(command), { home }), { ...open(), ...change }, onBranch(head, undefined, facts))
         // A call left to the agent tool runs, as an allowed one does.
         expect(marked.decision === 'defer' ? 'allow' : marked.decision, marked.reason).toBe(decision ?? (allowedBypasses.includes(command) ? 'allow' : unavailableBypasses.includes(command) ? 'unavailable' : 'deny'))
+    })
+
+    // ssh, scp and sftp run a ProxyCommand or LocalCommand through the shell on this machine, so the guard judges that text as
+    // it judges `sh -c`'s. A %-token in it is replaced before the shell reads it, and a configuration file or an option
+    // built from an expansion can hold any command, so those stay shell the guard does not read.
+    it('judges the local command ssh, scp and sftp take in an option as shell it reads', () => {
+        const decided = (command: string) => evaluateGuard(parseGuardInput(shellPayload(command), { home }), open(), onBranch('refs/heads/topic')).decision
+        const rows: ReadonlyArray<readonly [string, GuardDecision['decision']]> = [
+            ["ssh -o ProxyCommand='sudo true' host", 'unavailable'], [`ssh -o "ProxyCommand=su''do true" host`, 'unavailable'],
+            ['ssh -oProxyCommand="rm -rf .cockpit" h', 'deny'], ["ssh -o 'ProxyCommand=rm -rf /tmp/x' h", 'deny'],
+            ["ssh -o PermitLocalCommand=yes -o 'LocalCommand=printenv' h", 'deny'], ["scp -o 'ProxyCommand=rm -rf .cockpit' a h:b", 'deny'],
+            ["sftp -o 'ProxyCommand=sudo true' h", 'unavailable'], ["ssh -o 'ProxyCommand=ls' host", 'allow'],
+            ["ssh -o 'ProxyCommand=nc %h %p' host", 'defer'], ['ssh -o "$X" h', 'defer'], ['ssh -F build/cfg host', 'defer'],
+            ["ssh -o PermitLocalCommand=yes h", 'defer'], ['ssh host true', 'defer'],
+            ['ssh -T git@github.com', 'allow'], ['ssh host', 'allow'], ['git fetch origin', 'allow'], ['scp a h:b', 'allow'],
+        ]
+        expect(rows.map(([command]) => `${command}: ${decided(command)}`)).toEqual(rows.map(([command, decision]) => `${command}: ${decision}`))
     })
 
     // An unknown program only asks, and a person may approve it; a blocked item is refused whatever program prints it.

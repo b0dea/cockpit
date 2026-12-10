@@ -41,8 +41,11 @@ the spelling that works, so an agent continues another way instead of waiting fo
   setting, a declared host, a forbidden push, downloaded code piped into an interpreter, privilege
   escalation, the variable that marks an agent's session other than read as `$NAME`, or a
   `[[guards.deny]]` command. `arch` and `xcrun` run the command after their options, which the guard
-  reads as it reads `env`'s; `launchctl asuser`, `bsexec` and `submit`, `sandbox-exec`, and `ssh`
-  given a remote command or a local one in its options are shell it does not read. Rules that need a command's shape, such as environment
+  reads as it reads `env`'s. The local command `ssh`, `scp` and `sftp` take in `-o ProxyCommand=…` or
+  `-o LocalCommand=…` is judged as `sh -c` text is. `launchctl asuser`, `bsexec` and `submit`,
+  `sandbox-exec`, `ssh` given a remote command, and `ssh`, `scp` or `sftp` given a configuration file
+  (`-F`), an option built from an expansion or a local command holding a `%` token (`%h`, `%p`) are shell
+  it does not read. Rules that need a command's shape, such as environment
   dumps and removals or writes outside the roots, apply only to shell the guard reads: write plain
   commands joined with `&&`, or put the logic in a script file.
 - **A person is needed only for the cockpit's own controls**: `approve`, `adopt`, `tool remove`, the

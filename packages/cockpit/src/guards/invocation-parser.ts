@@ -563,30 +563,63 @@ function launchesShellText(name: string, args: readonly string[]): boolean {
     if (name === 'launchctl') return args[0] === 'submit'
     return false
 }
-// ssh's options that take the next word.
-const SSH_VALUES = new Set(['-B', '-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-P', '-p', '-Q', '-R', '-S', '-W', '-w'])
+// The options of ssh, scp and sftp that take the next word.
+const SSH_VALUES: Readonly<Record<string, ReadonlySet<string>>> = {
+    ssh: new Set(['-B', '-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-P', '-p', '-Q', '-R', '-S', '-W', '-w']),
+    scp: new Set(['-c', '-D', '-F', '-i', '-J', '-l', '-o', '-P', '-S', '-X']),
+    sftp: new Set(['-B', '-b', '-c', '-D', '-F', '-i', '-J', '-l', '-o', '-P', '-R', '-S', '-X']),
+}
+// An option ssh reads as a command it runs on this machine through the user's shell: the rest of the value after the
+// keyword and any spaces or `=`, as ssh's own configuration reader takes it.
+const SSH_LOCAL_COMMAND = /^(proxycommand|localcommand)[\s=]+([\s\S]*)$/i
+// Options that run a command the guard cannot read from the call, or that let a configuration file's LocalCommand run.
+const SSH_UNREAD_OPTION = /^(?:proxycommand|localcommand|permitlocalcommand|knownhostscommand|remotecommand|match)/i
+/**
+ * The shell text ssh, scp or sftp runs on this machine from `-o ProxyCommand=…` and `-o LocalCommand=…`, which the guard
+ * judges as it judges `sh -c` text, or undefined where it runs a command the guard does not read: ssh given a command
+ * after its destination (a shell on the far side runs it, localhost included), a configuration file (`-F`), another
+ * option that runs a command, PermitLocalCommand with no LocalCommand on the line, an option built from an expansion,
+ * or a command holding a %-token other than `%%`. ssh replaces each such token, `%h` with the destination for one,
+ * before the shell reads the text, so what the shell runs is not what the call spells.
+ */
+function sshLocalCommands(name: string, args: readonly Token[]): string[] | undefined {
+    const values = SSH_VALUES[name]!
+    const commands: string[] = []
+    let operands = 0
+    let local = false
+    let permitsLocal = false
+    for (let at = 0; at < args.length; at++) {
+        const arg = args[at]!.value
+        if (operands || !arg.startsWith('-') || arg === '-') { operands++; continue }
+        if (arg === '--') { operands += args.length - at - 1; break }
+        // As getopt reads a group: flags until one that takes a value, which is the rest of the word or the next word.
+        const taking = [...arg.slice(1)].findIndex(letter => values.has(`-${letter}`))
+        if (taking < 0) continue
+        const letter = arg[taking + 1]
+        const token = taking + 2 < arg.length ? args[at]! : args[++at]
+        const value = taking + 2 < arg.length ? arg.slice(taking + 2) : token?.value ?? ''
+        if (letter === 'F') return undefined
+        if (letter !== 'o') continue
+        // An expansion can spell any option, a command one included.
+        if (token?.dynamic || token?.status) return undefined
+        const command = SSH_LOCAL_COMMAND.exec(value)
+        if (command) {
+            const text = command[2]!.replaceAll('%%', '\0')
+            if (text.includes('%')) return undefined
+            if (command[1]!.toLowerCase() === 'localcommand') local = true
+            if (!/^\s*none\s*$/i.test(text)) commands.push(text.replaceAll('\0', '%'))
+        } else if (/^permitlocalcommand[\s=]/i.test(value)) permitsLocal = true
+        else if (SSH_UNREAD_OPTION.test(value)) return undefined
+    }
+    return name === 'ssh' && operands > 1 || permitsLocal && !local ? undefined : commands
+}
 /**
  * Whether a program runs a command from its arguments in a form the guard does not read as a wrapper: launchctl's
- * `asuser` and `bsexec`, sandbox-exec, and ssh given a command after its destination (a shell on the far side runs it,
- * localhost included) or a configuration that runs a local command (`-o ProxyCommand=…`, `-F <file>`).
+ * `asuser` and `bsexec`, and sandbox-exec. ssh's are {@link sshLocalCommands}.
  */
 function runsUnreadCommand(name: string, args: readonly string[]): boolean {
     if (name === 'launchctl') return ['asuser', 'bsexec'].includes(args[0] ?? '')
-    if (name === 'sandbox-exec') return true
-    if (name !== 'ssh') return false
-    const operands: string[] = []
-    for (let at = 0; at < args.length; at++) {
-        const arg = args[at]!
-        if (operands.length || !arg.startsWith('-') || arg === '-') { operands.push(arg); continue }
-        if (arg === '--') { operands.push(...args.slice(at + 1)); break }
-        // As getopt reads a group: flags until one that takes a value, which is the rest of the word or the next word.
-        const taking = [...arg.slice(1)].findIndex(letter => SSH_VALUES.has(`-${letter}`))
-        if (taking < 0) continue
-        const letter = arg[taking + 1]
-        const value = taking + 2 < arg.length ? arg.slice(taking + 2) : args[++at] ?? ''
-        if (letter === 'F' || letter === 'o' && /^(?:proxycommand|localcommand|permitlocalcommand|knownhostscommand|remotecommand|match)/i.test(value)) return true
-    }
-    return operands.length > 1
+    return name === 'sandbox-exec'
 }
 /**
  * Whether unread shell text may start something that outlives the call: the parser stops at the first construct it
@@ -1131,14 +1164,15 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
         // A child shell reads its own start-up files, and a tmux one the server's environment, so the hook's CDPATH is not its.
         const childShell = (text: string, directory: string) => parseShell(text, directory, { ...context, options: { ...context.options, cdpath: undefined }, depth: context.depth + 1 })
             .map((item) => ({ ...item, wrapped: true }))
+        // An assignment on the program is in the environment of every command its string runs, as one on a launcher is in its program's.
+        const inherited = words.filter((item) => item.role === 'environment-assignment-value')
+        const inheriting = (items: ParsedInvocation[]) => items.map((item) => item.executable === null || !inherited.length ? item
+            : { ...item, words: [...inherited, ...item.words], ...inherited.some((assignment) => assignment.dynamic) ? { dynamic: true as const } : {} })
         if (scriptShells.has(name)) {
             const [first, script, ...rest] = args.slice(cursor + 1)
             if (first?.value === '-c') {
                 if (!script || rest.length || script.dynamic || script.status) refuse(`${shown(executable)} -c is parsed only with one literal command string and nothing after it. Write the string in single quotes, or run the command itself.`)
-                // An assignment on the shell is in the environment of every command its string runs, as one on a launcher is in its program's.
-                const inherited = words.filter((item) => item.role === 'environment-assignment-value')
-                nested = childShell(script.value, cwd).map((item) => item.executable === null || !inherited.length ? item
-                    : { ...item, words: [...inherited, ...item.words], ...inherited.some((assignment) => assignment.dynamic) ? { dynamic: true as const } : {} })
+                nested = inheriting(childShell(script.value, cwd))
             } else if (!first || /^[-+]/.test(first.value) || first.dynamic) {
                 refuse(`${shown(executable)} is parsed only as \`${name} SCRIPT [ARGUMENTS]\` or \`${name} -c '<command>'\` with a literal command string: with no script it runs whatever it reads. Run the command itself.`)
             }
@@ -1164,7 +1198,9 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
         }
         const built = `${shown(executable)} runs a command or script built from its arguments, which the guard does not parse. Run the command itself.`
         if (!session && launchesShellText(name, args.slice(cursor + 1).map((token) => token.value))) throw new OutlivingShell(built)
-        if (dynamicExecutables.has(name) || runsUnreadCommand(name, args.slice(cursor + 1).map((token) => token.value))) refuse(built)
+        const sshCommands = Object.hasOwn(SSH_VALUES, name) ? sshLocalCommands(name, args.slice(cursor + 1)) : []
+        if (dynamicExecutables.has(name) || runsUnreadCommand(name, args.slice(cursor + 1).map((token) => token.value)) || !sshCommands) refuse(built)
+        if (sshCommands.length) nested = inheriting(sshCommands.flatMap((text) => childShell(text, cwd)))
         if (reserved.has(executable)) refuse(`Shell control flow (${executable}) is not parsed by the guard. Run each command on its own.`)
         words.push({ role: 'executable', value: executable })
         cursor++
