@@ -603,7 +603,9 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 - `secrets` and `guard-integrity` are fixed at `deny`. `approve` would leave the call to the agent tool,
   and OpenCode, a bypass mode or an approval policy that never asks runs it unprompted.
 - `cockpit-install = "allow"`, once a sync recorded it, lets an agent's `cockpit upgrade <version>` install
-  and sync without waiting for `approve`. It covers nothing else: the package manager run directly to install
+  and sync without waiting for `approve`. In a linked worktree nobody has synced, the main checkout's sync
+  counts, while the worktree's own `cockpit.toml` widens nothing that sync recorded; otherwise the upgrade
+  waits for `approve`. It covers nothing else: the package manager run directly to install
   or remove `@b00dea/cockpit` stays refused under `guard-integrity`. The unattended install runs without
   `npm_config_*`, `YARN_*`, `BUN_*`, `PNPM_*`, `COREPACK_*` and `NODE_OPTIONS` from the agent's environment,
   and waits for `approve` while `.npmrc`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`, `.yarnrc`, `.yarnrc.yml`,

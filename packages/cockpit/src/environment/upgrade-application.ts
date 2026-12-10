@@ -8,7 +8,8 @@
  * `environment-exec/execute.ts`; sync's own refusals and exit code pass through unchanged.
  *
  * Installing a release is a person's step: an agent's run stops before the install and leaves it for
- * `cockpit approve`, unless the configuration last synced sets `[guards.rules] cockpit-install` to "allow". Then
+ * `cockpit approve`, unless the configuration last synced sets `[guards.rules] cockpit-install` to "allow" (in a linked
+ * worktree nobody has synced, the one its main checkout last synced, while the worktree's file widens nothing in it). Then
  * the agent's run installs only from the package manager files the remote default branch holds, and without the
  * package manager's or Node's settings from its environment.
  * Comparing the Git tree before and after names the files the upgrade wrote, which the next steps list and
@@ -20,7 +21,7 @@ import { parse as parseToml, TomlError } from 'smol-toml'
 import { readBoundedInput } from '../config/load.js'
 import { Guards } from '../schema.js'
 import { guardRuleAction, PACKAGE_MANAGER_ENVIRONMENT } from '../guards/rules.js'
-import { readSyncedGuardConfig } from '../guards/policy-change.js'
+import { readApprovedGuardConfig } from '../guards/policy-change.js'
 import type { ExecuteProbeOutcome, ForegroundProcessInput, ForegroundProcessOutcome } from '../environment-exec/execute.js'
 import { authenticatedExecutionOutcome } from '../environment-exec/execute.js'
 import { readLatestRelease, type ReleaseMetadataTransport } from '../freshness.js'
@@ -417,10 +418,11 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
                 + 'the approval installs it and syncs, which binds this checkout\'s guard to it, a linked worktree\'s included, so no other sync or --bind-worktree follows',
             fix: 'in a terminal outside the agent, run `cd <the cockpit root> && npx --no cockpit approve`' }] })
     // A person who set cockpit-install to allow lets an agent install a release unprompted. The rule is read from the
-    // configuration last synced, which a person approved: the file on disk may hold an edit made in the same call.
-    const lastSynced = input.agent ? await readSyncedGuardConfig(root) : undefined
+    // configuration a person approved, the one last synced: the file on disk may hold an edit made in the same call.
+    const approved = input.agent ? await readApprovedGuardConfig(configPath) : undefined
+    const lastSynced = typeof approved === 'string' ? undefined : approved
     const agentInstalls = input.agent === true && guardRuleAction('cockpit-install', lastSynced?.guards.rules) === 'allow'
-    if (input.agent && !agentInstalls) return personRequired('a person approves')
+    if (input.agent && !agentInstalls) return personRequired(typeof approved === 'string' ? `a person approves, since ${approved}` : 'a person approves')
     // Unattended, the install reads only package manager files the remote default branch holds: an agent's edit to
     // them, or to the lockfile, would run in an install no person saw, and a commit on its own branch, or an ignored
     // file, is still its edit.

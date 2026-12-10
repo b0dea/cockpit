@@ -203,7 +203,7 @@ const EXEMPTION = 'SAFE_CHAIN_MINIMUM_PACKAGE_AGE_EXCLUSIONS'
 
 // A cockpit root that is a clone with a pushed default branch. The fake `npm` records the age-filter
 // exemption each install ran with; the installed entrypoint records the one sync ran with and writes a
-// generated file, as a real sync would.
+// generated file, as a real sync would. Both write where they run, so a linked worktree installs into itself.
 function repository(options: { branch?: string } = {}) {
     const base = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-upgrade-flow-')))
     roots.push(base)
@@ -230,7 +230,7 @@ function repository(options: { branch?: string } = {}) {
         git('switch', '--quiet', '-c', options.branch)
         git('push', '--quiet', '-u', 'origin', options.branch)
     }
-    const installed = join(project, 'node_modules', '@b00dea', 'cockpit')
+    const installed = join('node_modules', '@b00dea', 'cockpit')
     const entrypoint = `import { appendFileSync, writeFileSync } from 'node:fs'\nappendFileSync('${log}', 'cockpit ' + process.argv.slice(2).join(' ') + ' exempt=' + (process.env.${EXEMPTION} ?? '') + '\\n')\nwriteFileSync('AGENTS.md', 'generated\\n')\n`
     writeFileSync(join(bin, 'npm'), `#!/bin/sh\necho "npm $* exempt=$${EXEMPTION}" >> '${log}'\n`
         + `if [ "$1" = view ]; then echo '"9.9.9"'; exit 0; fi\n`
@@ -345,6 +345,44 @@ describe('cockpit upgrade for an agent and a person', () => {
         const steered = { ...f.env, CLAUDECODE: '1', npm_config_userconfig: join(f.project, 'cfg'), NPM_CONFIG_SCRIPT_SHELL: '/bin/sh', NODE_OPTIONS: '--require=/nonexistent/steer.js' }
         expect((await f.cli(['upgrade', '9.9.9', '--config', f.config, '--json'], steered)).status).toBe(0)
         expect(f.calls()).toEqual(['npm install --save-dev --save-exact @b00dea/cockpit@9.9.9 exempt=', `cockpit sync --config ${f.config} exempt=`])
+    })
+
+    // A linked worktree nobody has synced is judged by its main checkout's guard, so an allow a person synced there
+    // stands in it. Sync records such a worktree's file without comparing it to anything, so the allow stands only while
+    // that file widens nothing the main checkout synced: an allow present only on disk still waits for a person.
+    it('honours the cockpit-install allow its main checkout synced in a linked worktree nobody has synced', async () => {
+        const f = repository()
+        const base = `[cockpit]\nname = "synthetic"\n\n[[sibling]]\nslug = "app"\ndir = "app"\nmount = "none"\nacquire = "none"\nvar = "APP_DIR"\npurpose = "the app"\n\n[ports]\nbases = {}\n`
+        const allowing = `${base}\n[guards.rules]\ncockpit-install = "allow"\n`
+        writeFileSync(f.config, allowing)
+        f.git('commit', '--quiet', '-am', 'Let agents install cockpit releases')
+        f.git('push', '--quiet', 'origin', 'main')
+        const worktree = join(f.project, '..', 'worktree')
+        f.git('worktree', 'add', '--quiet', '-b', 'topic', worktree, 'origin/main')
+        // A consumer commits its generated guard files there; the fixture's directory is empty, so Git did not carry it.
+        mkdirSync(join(worktree, '.cockpit'))
+        const config = join(worktree, 'cockpit.toml')
+        const upgrade = () => f.cli(['upgrade', '9.9.9', '--config', config, '--json'], { ...f.env, CLAUDECODE: '1' })
+        const recordMain = (synced: string) => {
+            mkdirSync(join(f.project, GUARD_LOCAL_PATHS.directory), { recursive: true })
+            const identity = Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'module', 'moduleSha256']
+                .map(key => [key, 'synthetic']))
+            writeFileSync(join(f.project, GUARD_LOCAL_PATHS.identity),
+                encodeGuardLocalIdentity({ ...identity, root: f.project, configPath: f.config, configSha256: sha256Hex(synced) } as never))
+            writeFileSync(join(f.project, GUARD_LOCAL_PATHS.generatedConfig), synced)
+        }
+        // Nothing synced anywhere: the allow is only on disk.
+        expect((await upgrade()).json().diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED' })])
+        // The main checkout synced without the allow, so the worktree's allow widens what a person approved.
+        recordMain(base)
+        const widening = (await upgrade()).json()
+        expect(widening.diagnostics).toEqual([expect.objectContaining({ code: 'UPGRADE_PERSON_REQUIRED',
+            message: expect.stringContaining('guards.rules.cockpit-install') })])
+        expect(f.calls()).toEqual([])
+        recordMain(allowing)
+        expect((await upgrade()).status).toBe(0)
+        expect(f.calls()).toEqual(['npm install --save-dev --save-exact @b00dea/cockpit@9.9.9 exempt=', `cockpit sync --config ${config} exempt=`])
+        expect(readFileSync(join(worktree, 'AGENTS.md'), 'utf8')).toBe('generated\n')
     })
 
     it('ends with the checklist in order: a branch when the tree was dirty or the branch is the default, the exact files, then check and doctor', async () => {
