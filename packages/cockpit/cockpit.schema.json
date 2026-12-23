@@ -99,7 +99,7 @@
           },
           "toolchain": {
             "default": "none",
-            "description": "Toolchain whose install_policies rows name the lockfiles watched in the sibling; none watches the common lockfile names.",
+            "description": "Toolchain whose install_policies rows name more lockfiles to watch in the sibling, beside the common lockfile names.",
             "type": "string",
             "enum": [
               "node",
@@ -1582,7 +1582,7 @@
         },
         "install_policies": {
           "default": [],
-          "description": "Lockfiles watched for each toolchain, in place of the common lockfile names, to warn when a running stack is stale.",
+          "description": "Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale.",
           "type": "array",
           "items": {
             "type": "object",
