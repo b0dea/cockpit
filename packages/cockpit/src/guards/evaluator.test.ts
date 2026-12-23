@@ -4273,6 +4273,11 @@ describe('everyday directory changes and held paths', () => {
             'cd Documents/x && cd .. && cat ../.netrc']) {
             expect(judge(command).decision, command).toBe('deny')
         }
+        // The name of one of the agent's own checkouts is such a name too.
+        const checkouts = [root, `${root}/.worktrees/topic`]
+        const entering = (command: string) => evaluateGuard(parseGuardInput(shellPayload(command), { home, checkouts }), { ...configured(), allowedRoots: [other, ...checkouts] }, local).decision
+        for (const command of ['cd .worktrees/topic && cat ../../.aws/credentials', `cd .worktrees/topic && echo x >> ../../${startup}`]) expect(entering(command), command).toBe('deny')
+        for (const command of ['cd .worktrees/topic && npm test', 'cd .worktrees/topic && cat src/a.ts', 'cd ./.worktrees/topic && cat ../../package.json', 'cd .worktrees/topic && cat ../../package.json']) expect(entering(command), command).toBe('allow')
         for (const command of ['cd Library/Caches && curl -o../../x http://example.invalid', 'cd Documents/x && cd .. && cat ../notes.txt']) expect(judge(command).decision, command).toBe('allow')
         // An expansion can build the climb out of short runs, and a value held in the environment reaches a program that
         // reads it, from a session started deeper in the cockpit, where that value names a directory inside it. The

@@ -1289,12 +1289,12 @@ function changedDirectory(tokens: readonly Token[], context: Context, directorie
     // starts with no dot is judged as the directory below; the evaluator holds it to one that exists there and whose
     // names reach no credential store from the home directory, which is where a CDPATH entry could send it instead.
     // What it reads after the cd holds a single name to the same climb, expansion and trailing-run checks as several.
-    const byName = context.options.cdpath === undefined && !context.cdSteered && !target.startsWith('.')
-    // A name such as `.worktrees/topic` that enters another of the agent's checkouts from here is taken as that checkout: a
-    // CDPATH entry would have to hold the same path to send it elsewhere.
+    // A name such as `.worktrees/topic` that enters another of the agent's checkouts from here is read the same way, since a
+    // CDPATH entry holding the same path would send it elsewhere.
     const inside = (path: string, root: string) => path === root || path.startsWith(`${root}/`)
     const enters = !context.cdSteered && directories.length > 0 && directories.every((from) => context.options.checkouts?.some((checkout) => !inside(from, checkout) && inside(posix.resolve(from, target), checkout)))
-    const explicit = enters || /^(?:\/|\.\.?(?:\/|$))/.test(target)
+    const byName = context.options.cdpath === undefined && !context.cdSteered && (enters || !target.startsWith('.'))
+    const explicit = /^(?:\/|\.\.?(?:\/|$))/.test(target)
     if (context.options.cdpath !== '' && !explicit && !byName) refuse(CD_REFUSAL)
     // Both shells resolve `cd` by spelling unless set to follow links (`set -P`, zsh's chase_links),
     // which the guard cannot see, as it cannot see CDPATH.
