@@ -4640,7 +4640,10 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (git.verb === 'stash' && stashVerb === 'clear') hold(deny(`Refusing ${named(invocation)}: it deletes every stashed entry nobody committed. Drop the entries you mean one at a time with \`git stash drop\`, or apply them with \`git stash pop\`.`, 'work-loss'))
         const removedWorktree = gitForcedWorktreeRemoval(git)
         const uncommitted = removedWorktree === undefined ? [] : pathspecMatches(removedWorktree, ':/', false, 'status')
-        if (uncommitted === undefined) {
+        // Git listed the changes before the call runs, and a command beside this one can write more.
+        if (removedWorktree !== undefined && invocations.length > 1) {
+            hold(deny(`Refusing ${named(invocation)} beside another command, which may write in the worktree after the guard listed its changes. Run \`git worktree remove --force ${shellWord(removedWorktree)}\` alone.`, 'work-loss'))
+        } else if (uncommitted === undefined) {
             hold(deny(`Refusing ${named(invocation)}: the guard could not list the uncommitted changes --force would remove. Name one worktree of this repository by its path, as \`git worktree list\` prints it.`, 'work-loss'))
         } else if (uncommitted.length) {
             const files = uncommitted.slice(0, 3).map(path => shownGuardWord(posix.relative(removedWorktree!, path))).join(', ')

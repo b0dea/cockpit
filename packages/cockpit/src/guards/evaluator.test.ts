@@ -4478,6 +4478,11 @@ describe('work that runs and work that is lost', () => {
             expect(run(command, policy(), worktree()), command).toMatchObject({ decision: 'deny', rule: 'work-loss', reason: expect.stringContaining('git worktree list') })
         }
         expect(run('git worktree remove --force worktrees/other', policy(), worktree([]))).toMatchObject({ decision: 'deny' })
+        // The listing is made before the call, so what a command beside the removal writes there would go unseen.
+        for (const command of ['printf x > worktrees/wt/draft.md; git worktree remove --force worktrees/wt', 'git -C worktrees/wt stash pop && git worktree remove --force worktrees/wt',
+            'git worktree remove --force worktrees/wt & cp notes.md worktrees/wt/', 'cd worktrees && git worktree remove --force wt']) {
+            expect(run(command, policy(), worktree([])), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining(`git worktree remove --force ${root}/worktrees/wt`) })
+        }
         for (const command of ['git stash list', 'git stash pop', 'git stash drop', 'git stash drop stash@{1}', 'git worktree remove ../project-wt']) expect(run(command).decision, command).not.toBe('deny')
     })
 
