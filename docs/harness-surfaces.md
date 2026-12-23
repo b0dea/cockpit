@@ -35,7 +35,7 @@ it generated before ([Check and sync](environment.md#check-and-sync)). A team's 
 **Root instructions** are written once, in the region of **AGENTS.md** cockpit owns; Claude's region
 contains only `@AGENTS.md`. When a team's **CLAUDE.md** already has that exact import, cockpit
 leaves it alone; removing the import makes `check` report drift. Because which file imports which
-decides what every agent session loads, a person approves those changes and runs `sync`.
+decides what every agent session loads, review those changes in the diff `sync` leaves.
 
 **Overlays.** Core declarations and `[surfaces].overlays` merge by name;
 [Extending cockpit](extending.md) lists every extension point. An overlay reusing a core name must
@@ -182,8 +182,8 @@ Claude Code's default mode runs no shell command without an allow rule, so the g
 `.claude/settings.json` allows, by prefix, the cockpit commands the shipped skills tell an agent to
 run and the [guard admits](safety-and-autonomy.md#cockpit-commands-an-agent-can-run), spelled as
 `./node_modules/@b00dea/cockpit/bin/cockpit.mjs <command>`, `npx --no cockpit <command>` or
-`./node_modules/.bin/cockpit <command>`. Commands that are
-always a person's, such as `init` and `sibling add`, have no rule. A command the policy decides,
+`./node_modules/.bin/cockpit <command>`. A command with no rule, such as `init`, `adopt` or
+`tool remove`, makes Claude Code ask first. A command the policy decides,
 such as `sync`, has one: the guard hook still runs first, and its deny wins. Claude Code
 ignores a project's allow rules until a person has trusted the workspace by starting Claude Code
 there once. Measured with Claude Code 2.1.316 on 2026-11-02 beside a command with no rule. The same
@@ -374,12 +374,12 @@ refuses a guide that changes while it is read, resolves outside its root, or con
 instruction region or owner markers.
 
 A copy goes stale when the guide changes: `check` and `preflight` report `GENERATED_ARTIFACT_DRIFT`
-naming each `<sibling>/<guide>`, and a person runs `sync` and commits **AGENTS.md**. That is
-deliberate: an agent editing a sibling's guide cannot change what every later agent loads until a
-person has reviewed the new text. A Claude Code `@` import inside a copied guide would resolve from
-the cockpit root, and no other tool follows one, so when it names a file the sibling holds, the copy
-names that file by its plain path from the cockpit root instead, in backticks, which every agent can
-read and none imports. Other `@` tokens, such as package names and handles, are copied as written.
+naming each `<sibling>/<guide>`, until `sync` copies it, which an agent may run. Commit **AGENTS.md**
+with the guide change, so the new text every later agent loads is reviewed in the diff. A Claude Code
+`@` import inside a copied guide would resolve from the cockpit root, and no other tool follows one, so
+when it names a file the sibling holds, the copy names that file by its plain path from the cockpit root
+instead, in backticks, which every agent can read and none imports. Other `@` tokens, such as package
+names and handles, are copied as written.
 
 **Codex grants** are `sandbox_workspace_write.writable_roots` entries under
 `sandbox_mode = "workspace-write"`, written relative to `.codex/` (`../../api` for a sibling at

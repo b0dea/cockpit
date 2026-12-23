@@ -20,7 +20,7 @@ Compose files cockpit reads but never edits.
 
 Once `sync` has installed cockpit's guard, replay the old guard's cases through both:
 
-```sh human-only: runs the named hook program
+```sh
 ./node_modules/@b00dea/cockpit/bin/cockpit.mjs adopt --config cockpit.toml \
   --import-guard .claude/hooks/guard.sh --cases guard-cases.json
 ```
@@ -29,8 +29,8 @@ The cases file is a JSON array of `{"id", "command", "cwd"?, "expect"?}`, with `
 the cockpit root. Convert shell-driven cases to it once.
 Each case goes to both hooks as the PreToolUse payload Claude Code sends for a Bash call, so each
 hook judges the command and runs none of it. The old hook is still a program: it runs once per case
-with only `PATH`, `HOME` and `CLAUDE_PROJECT_DIR` set and a 30-second timeout, so it is a person's
-command and the guard refuses an agent running it.
+with only `PATH`, `HOME`, `CLAUDE_PROJECT_DIR` and any variable that marks an agent's session set, and a
+30-second timeout. An agent may run this command.
 
 The report sorts the cases into refused by both, refused only by the old guard, and refused only by
 cockpit, each with the reason. For each old-only refusal of a single command it prints the narrowest

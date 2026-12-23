@@ -235,12 +235,14 @@ choice is recorded in `.cockpit/local/sibling-checkouts`, never in `cockpit.toml
 orders and `docs check` all use the recorded checkout, and each refuses with
 `SIBLING_CHECKOUT_UNAVAILABLE` once it is gone. `doctor` and `preflight` name each one
 (`SIBLING_CHECKOUT_OVERRIDDEN`) and warn with `SIBLING_ENVIRONMENT_FILE_MISSING` for every declared
-environment file the worktree lacks: cockpit never copies ignored files from another checkout.
+environment file the worktree lacks: cockpit never copies ignored files from another checkout. An agent
+may copy one to the same place in the worktree: `cp <declared checkout>/.env <worktree>/.env`, alone in
+its call.
 
-A running stack keeps the checkout it mounted: run `down` and `up` after `use`. An agent may run
-`use` for a checkout inside a directory it may already write; any other path is a person's call. A
-worktree inside the declared checkout stays reachable through the committed grants. For one outside
-it, `use` grants the tools that read a machine-local setting, and `--clear` takes that back:
+A running stack keeps the checkout it mounted: run `down` and `up` after `use`. An agent may run `use`
+for any checkout it accepts. A worktree inside the declared checkout stays reachable through the
+committed grants. For one outside it, `use` grants the tools that read a machine-local setting, and
+`--clear` takes that back:
 
 - **Claude Code**: `use` adds the checkout to `permissions.additionalDirectories` in
   `.claude/settings.local.json` and removes only that entry later. It refuses a file it cannot
@@ -260,7 +262,10 @@ records what was measured.
 
 `cockpit pull --config cockpit.toml` fetches and fast-forwards the cockpit and every sibling
 checkout, including one `use` recorded, to the upstream of its branch. It never merges, rebases,
-stashes or switches branch, and runs no Git hooks, so an agent may run it without asking.
+stashes or switches branch, and runs no Git hooks, so an agent may run it without asking, and uses it in
+the cockpit's own checkout, where the guard refuses `git pull`. It leaves that checkout as it is when the
+update would change a guard file, an agent setting or a declared secret path, and says what a person
+runs instead.
 
 A checkout with modified tracked files, a diverged branch, a missing upstream or a failed fetch is
 left as it was and reported with `PULL_SKIPPED` and the command that resolves it; a detached HEAD or
@@ -296,13 +301,14 @@ CLAUDE.md imports it with `@AGENTS.md`. `doctor` warns for every sibling laid ou
 | `SIBLING_INSTRUCTIONS_MISSING` | neither |
 | `SIBLING_INSTRUCTIONS_TOOL_ONLY` | files such as **.cursorrules** or **GEMINI.md**, which none of those tools load |
 
-Setup proposes the two changes that need no judgement, and makes them only when a person runs
-`cockpit setup --config cockpit.toml --write-instruction-files` after reviewing them: a sibling with
-only AGENTS.md gets a CLAUDE.md holding `@AGENTS.md`, and one with only CLAUDE.md has it copied byte
-for byte to AGENTS.md and replaced by `@AGENTS.md`. It proposes no move when CLAUDE.md imports other
-files with `@`, because only Claude Code would follow those imports from AGENTS.md. It writes only
-ordinary files, never through a link, and refuses a file that changed after it was read. Merging two
-diverging files, or writing a first AGENTS.md, stays a person's.
+Setup proposes the two changes that need no judgement, and makes them only with
+`cockpit setup --config cockpit.toml --write-instruction-files`, which an agent may run once the team
+has agreed to them: a sibling with only AGENTS.md gets a CLAUDE.md holding `@AGENTS.md`, and one with
+only CLAUDE.md has it copied byte for byte to AGENTS.md and replaced by `@AGENTS.md`. It proposes no
+move when CLAUDE.md imports other files with `@`, because only Claude Code would follow those imports
+from AGENTS.md. It writes only ordinary files, never through a link, and refuses a file that changed
+after it was read. Merging two diverging files, or writing a first AGENTS.md, needs judgement, so setup
+leaves it.
 
 ### Start or resume the stack
 
@@ -633,13 +639,15 @@ with `ENV_SCHEMA_UNDECLARED` when an immediate cockpit or sibling root contains 
 Varlock a prerequisite. The shipped setup procedure explains adoption through the product's pinned
 dependency and an existing declared command or script.
 
-Use agent-mode validation for status and `run --inject vars --redact-stdout` inside that declared
-command for a trusted product process, keeping resolved credentials out of the agent's environment.
-Varlock refuses `--redact-stdout` on an interactive terminal, so a person in a terminal runs the
-same `run` without the flag. Give both paths as absolute repeated `--path`: the component schema
-root first, then its central resolver directory; the later path wins. Installation, initialization,
-provider login, encryption and migration need explicit permission from whoever owns the product and
-the provider. See the [Varlock CLI reference](https://varlock.dev/reference/cli/load-and-run/) and
+An agent runs what needs secrets with `varlock run --path <file or directory> -- <command>`, or with the
+product's declared command that wraps it, and never sees the values ([what the guard
+allows](safety-and-autonomy.md#instances-secrets-and-hosted-endpoints)). Give both paths as absolute
+repeated `--path`: the component schema root first, then its central resolver directory, ending in `/`;
+the later path wins. `varlock load --path <schema directory>` checks a schema with its values masked.
+Varlock refuses the explicit `--redact-stdout` flag on an interactive terminal, so a person leaves it
+out there. Installation, initialization, provider login, encryption and migration need explicit
+permission from whoever owns the product and the provider. See the
+[Varlock CLI reference](https://varlock.dev/reference/cli/load-and-run/) and
 [AI tools guide](https://varlock.dev/guides/ai-tools/).
 
 `--redact-stdout` redacts the spawned process's output, not Varlock's own diagnostics. With that flag
@@ -683,12 +691,12 @@ product's environment is the product's to fix, so a finding warns and never fail
 | An error at the root of the report, such as a bad plugin | `schema could not be loaded` |
 | A timeout, or an exit without a readable report | the cause |
 
-A key that could not be resolved is not called invalid: the provider may be signed out or
-unreachable. Sign in and rerun. To diagnose, a person runs
-`VARLOCK_TELEMETRY_DISABLED=true varlock load --path <schema directory> --path <central directory>`,
-leaving out the second path where it does not exist. `ENV_SCHEMA_OVERRIDDEN` warns without failing
-the row when a key is satisfied by the shell that ran the command rather than the schema's own
-sources; unset it and rerun.
+A key that could not be resolved is not called invalid: the provider may be signed out or unreachable.
+Sign in and rerun. To diagnose, run
+`VARLOCK_TELEMETRY_DISABLED=true varlock load --path <schema directory>`. Where a central directory
+exists, a person adds `--path <central directory>`, which the guard refuses an agent.
+`ENV_SCHEMA_OVERRIDDEN` warns without failing the row when a key is satisfied by the shell that ran the
+command rather than the schema's own sources; unset it and rerun.
 
 ### A schema runs only once committed
 

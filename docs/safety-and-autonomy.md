@@ -27,7 +27,7 @@ the spelling that works, so an agent continues another way instead of waiting fo
 - **The agent's own work is the agent's.** The checkout, its declared siblings, every linked worktree of
   those repositories (and the main checkout from one) are roots; the system temporary directories and
   the session's scratchpad are its workspaces, to fill and clear ([Agent workspaces](#agent-workspaces)).
-  Git, including `worktree add`, plumbing, `submodule`, `pull --ff-only`, `rebase --continue` and
+  Git, including `worktree add`, plumbing, `submodule`, `rebase --continue` and
   `--abort`, background jobs, `gh run rerun` and `gh workflow run`, runs like any other program,
   and is refused only where a blocked item below applies.
 - **Outside the roots, the agent tool decides.** A read, or a read-only Git command, that reaches outside
@@ -51,7 +51,8 @@ the spelling that works, so an agent continues another way instead of waiting fo
   dumps and removals or writes outside the roots, apply only to shell the guard reads: write plain
   commands joined with `&&`, or put the logic in a script file.
 - **A person is needed only for the cockpit's own controls**: `approve`, widening edits to
-  `cockpit.toml`, `upgrade`'s install and an operator-gated profile ([Who decides](#who-decides)).
+  `cockpit.toml`, `upgrade`'s install, deleting data no seed refills and an operator-gated profile
+  ([Who decides](#who-decides)).
 
 A program the guard does not know, a word it cannot expand, a variable, a glob that cannot match a
 secret name, and a read whose form it cannot prove all run. A word whose value decides which file is
@@ -73,9 +74,9 @@ with one that reaches the environment, is refused as an environment dump.
 
 Integrity holds through the record `sync` writes: the hook runs the guard script only while it matches
 the digest recorded below `~/.cockpit/guards`, so a guard changed by any route holds every later call
-until a person syncs. Staging or committing the guard script as that sync recorded it is allowed, by `git add` or by
-`git commit <paths>`; any other guard file is refused with the `! git add -- <paths>` command a person
-runs.
+until a person syncs. Staging or committing the guard script as that sync recorded it is allowed, by
+`git add` or by `git commit <paths>`, so an agent commits a new cockpit itself; a guard script that
+differs is refused with the `! git add -- <paths>` command a person runs.
 
 The blocked list below is refused by default, and no `[[guards.allow]]` rule overrides it; a person
 moves a whole rule with [`[guards.rules]`](#rule-overrides):
@@ -88,7 +89,7 @@ moves a whole rule with [`[guards.rules]`](#rule-overrides):
 | Declared hosts | Any spelled use of a `hosted_db_hosts` or `vendor_endpoint_hosts` name. The match is lexical: a CLI with a built-in endpoint, such as `gh`, reaches its host without naming it. So `curl` and `wget` are refused where they take options or URLs from somewhere the guard does not read, which can name hosts, uploads and output files: `curl -K` or `--config`, `wget -i` or `--input-file`, `--config`, and `-e` or `--execute` (a wgetrc command), standard input included, and `CURL_HOME`, `WGETRC`, `HOME` or `XDG_CONFIG_HOME` set for them (curl given `-q` first reads no configuration file). |
 | The guard itself | Writes to an agent tool's settings, hooks or MCP configuration at any depth, since a session started in that directory loads them (`.claude/settings.json`, `.claude/hooks/`, `.mcp.json`, `.codex/config.toml`, `.codex/hooks.json`, `opencode.json(c)`, `.opencode/plugin(s)/`; `doctor` reports existing ones as `AGENT_SETTINGS_NESTED`, and `disableAllHooks` as `AGENT_HOOKS_DISABLED`); a skill, command or agent file whose frontmatter sets `hooks` or `mcpServers`, grants the shell in `allowed-tools` or does not parse, or whose text runs a shell command as it loads, since Claude Code runs what that frontmatter registers outside the guard; writes to hook registrations, `.cockpit/guards`, `.cockpit/local`, the installed cockpit, `node_modules/.bin` and `.npmrc`; widening edits to `cockpit.toml`, which wait for a person's `sync`; `node <copy>/dist/cli.js sync` or `upgrade` from a copy of cockpit inside the roots; cockpit commands its own table does not admit, however spelled (`npm run cockpit:sync`, `pnpm exec cockpit`, a path to `cockpit.mjs`); direct `.git` writes; `git config` keys that choose a program (hooks, fsmonitor, pagers, editors, helpers, aliases, filters, drivers, includes, remotes, templates, submodules), and `git -c` with any of them but a pager or editor that is one program with literal arguments, judged by the names it spells; `--no-verify`; `pre-commit`, `husky` and `lefthook` `uninstall`; `git init` and `clone` with `--template`; transfer options that name a program (`--upload-pack`, `--receive-pack`, `--exec`); Git pointed elsewhere (`--git-dir`, other than for `worktree list` or `worktree add` from a repository in an agent workspace, `--work-tree`, `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_CONFIG*`, `GIT_EXEC_PATH`); removing the variable that marks an agent's session or the whole environment (`env -i`, `env -u`, `exec -c`, `arch -c` or `-d`, any shell builtin or loop handed its name, a `${…:=}` expansion); and a hook manager's skip variable (`HUSKY=0`, `SKIP`, `LEFTHOOK=0`). |
 | Privilege and fetched code | `sudo`, `doas`, `su` and `pkexec`, and a download piped into a shell or interpreter, such as `curl … \| sh` or `bash <(curl …)`. A program a launcher runs (`npx`, `pnpm exec`, `bun run`, `uvx`, `bundle exec`) is judged as if it ran on its own. Programs that run a command the guard cannot see (`script`, `flock`, `parallel`, `entr`, `eval`, `source`, `git rebase -x`, `git bisect run`) are judged by the names their text spells. `xargs` is judged as the command it runs, with the words it reads from standard input appended. |
-| Git updates to guard files | A Git verb that would write a guard control, an agent tool's settings, hooks or MCP configuration, a `.cockpit/guards` path, an environment file or an `.npmrc` from another revision, at any depth: `merge`, `checkout` or `switch` to a revision, `reset --hard`, `cherry-pick`, `revert`, `rebase`, `stash pop` or `apply`, `pull --ff-only`, `checkout-index`, `read-tree -u`, `git am` and `git apply` (see [Git updates to guard files](#git-updates-to-guard-files)). Ordinary checkouts, resets and pulls that change none of them run. |
+| Git updates to guard files | A Git verb that would write a guard control, an agent tool's settings, hooks or MCP configuration, a `.cockpit/guards` path, an environment file or an `.npmrc` from another revision, at any depth: `merge`, `checkout` or `switch` to a revision, `reset --hard`, `cherry-pick`, `revert`, `rebase`, `stash pop` or `apply`, `checkout-index`, `read-tree -u`, `git am` and `git apply` (see [Git updates to guard files](#git-updates-to-guard-files)). Ordinary checkouts and resets that change none of them run. `git pull` is refused in a work tree that holds guard files, where `cockpit pull` fast-forwards instead. |
 | Work loss | `git clean -f` or `-d`, and with `-x` or `-X`, which also delete ignored files, whatever a `[[guards.allow]]` rule says (`-n` runs). A branch deleted or overwritten while neither `HEAD`, its upstream nor the default branch holds its commits: `git branch -D`, `-d -f`, `-f`, `-M` and `-C` (or `-m` and `-c` with `-f`), `git update-ref -d`, and `checkout -B`, `switch -C` and `worktree add -B` onto an existing branch. `git reset --hard`, a forced `checkout` or `switch`, and a `checkout` or `restore` of the whole tree, where Git lists local changes they overwrite. `git stash clear`. `git worktree remove --force` beside another command, or where Git lists changes nobody committed in that worktree, untracked files included, which the refusal names; ignored files, such as build output, do not count. Expiring reflog entries or pruning unreachable objects sooner than Git's defaults (`reflog expire`, `gc --prune`, `prune`, a `gc.*expire` key), and `git repack -a -d` without `-A`, `--cruft` or `-k`, which drops the unreachable objects in the packs it replaces. Each is refused with the command that works: removing named paths, `git branch -d` after a push or merge, committing or stashing first, `git stash drop`, `-A` or `--cruft` for a repack. |
 | Tool configuration and installs | Writes to the person's own tool configuration: package-manager configuration writes (`npm`, `pnpm` and `yarn` `config set`, `delete` or `edit`), `go env -w`, `gh config set` and `gh alias set`. Installs outside the cockpit: global installs, `npm link` and `yarn link`, `go install`, `cargo install`, `uv tool install`, `pip install --user`, `pipx install` and `gh extension install`. The [`outside-write`](#rule-overrides) rule covers one of a plain registry package. |
 | `gh` changes | Refused: `gh repo sync --force`, `gh repo delete`, `gh repo edit` of the default branch, visibility or merge settings, `gh repo rename`, `archive` and `unarchive`, `gh release` changes, `gh secret` and `gh variable` `set` and `delete`, deleting an issue, run, gist or label, transferring an issue, and a `gh api` write that moves, forces or deletes a branch, commits or merges into a protected branch, or changes branch protection. `gh pr merge` runs, since the host enforces branch protection, required checks and reviews on every merge. `gh pr merge --admin`, which bypasses that protection, and a `gh api` call that merges a pull request or enables auto-merge (or a GraphQL query the guard does not read) are left to the agent tool's own permissions, where a person approves them. Other `gh` commands, such as `gh run rerun` and `gh workflow run`, run. |
@@ -110,7 +111,7 @@ Limits, stated plainly:
 - Telling whether a Git filter rewrites a skill on checkout needs `git check-attr --source`, which
   Git 2.40 added; with an older Git a checkout that writes a skill, command or agent file is refused.
 - A pull fetches before it merges, so what it brings can be newer than anything the guard can
-  inspect first. A pull is judged against the remote-tracking ref as last fetched, so in a sibling it
+  inspect first. In a sibling a pull is judged against the remote-tracking ref as last fetched, so it
   can still bring in a nested agent setting or skill the guard never saw.
 - The hook runs the guard script through a check sync writes below `~/.cockpit/guards/`, which the
   guard refuses to every agent write. The latest sync on a machine writes the one check every cockpit
@@ -240,18 +241,13 @@ incomplete policy is `unavailable` before that scan can begin.
 
 ## Cockpit and project commands
 
-A cockpit command is allowed only when it matches an exact available public command profile:
-executable, working root, bounded complete argument vector, resolved configuration path, declared
-services, permitted option roles and inspected paths. Internal guard transport and public commands
-marked unavailable are excluded. Declared project build and test commands are allowed only as their
-exact argument vectors in their own checkout. A wildcard over a command family never grants
-permission.
+A cockpit command runs as any program does, apart from the few that
+[wait for a person](#cockpit-commands-an-agent-can-run), and so does a project's build or test command.
 
 The command after `session --` or `exec --` is judged as one more invocation, so neither admits what
-the guard would refuse on its own. `exec` runs it in a product container whose files the guard
-cannot see, so a read-only proof about host paths does not carry over: the name-based denials
-(`.env*` and the rest) still apply, as in `exec --service web -- cat .env`, and it is admitted only
-by a `[guards] allow` rule or as a declared build or test command; otherwise it is refused.
+the guard would refuse on its own: `exec --service web -- cat .env` is refused, and
+`exec --service web -- npm test` runs. `exec` runs it in a product container whose files the guard
+cannot see, so there only the names it spells are judged.
 
 ## Hard controls
 
@@ -563,36 +559,35 @@ tool decides, and a cockpit command its own table does not admit, which is refus
 
 ### Git updates to guard files
 
-A repository's work tree can hold guard controls, the secrets root or a declared instance, and some
-Git verbs write another revision's files into the work tree. A commit made in a second worktree and
-merged back replaces a tracked guard with every step allowed, so the guard asks Git, before the
-command runs, which of those paths the revision would change. The verbs are `merge`, `checkout` and
-`switch` to a revision (not a pathspec form, and not a branch created from `HEAD`), `reset --hard`,
-`--merge` and `--keep`, `cherry-pick`, `revert`, `rebase`, `stash pop`, `apply` and `push`, and
-`pull --ff-only`. An environment file other than a documentation name such as `.env.example`, and an
-`.npmrc`, at any depth, count as such paths too, since the guard refuses writing them directly. A verb
-that would change such a path is refused. A checkout or restore of a directory
-that holds guard files is judged by that comparison too, so `git restore .` and `git checkout -- .` run
-when no guard file there would change; naming a guard control itself is refused. A `stash pop` or
-`apply` is also judged by every path its entry changes, each as a write, and with `--index`, which
-restores what the entry had staged, as staged too, so an entry holding an environment file or a
-staged guard script is refused. Sequence commands (`rebase`, `cherry-pick`, `revert` and `merge`
-with `--continue`, `--skip` or `--abort`) and `worktree add` run, since the comparison above is
-the check; `worktree add` is refused when the revision it checks out holds `.cockpit/local`, the
-machine-local guard state no commit carries.
+A repository's work tree can hold guard controls, the secrets root or a declared instance, and some Git
+verbs write another revision's files into the work tree. A commit made in a second worktree and merged
+back replaces a tracked guard with every step allowed, so the guard asks Git, before the command runs,
+which of those paths the revision would change. The verbs are `merge`, `checkout` and `switch` to a
+revision (not a pathspec form, and not a branch created from `HEAD`), `reset --hard`, `--merge` and
+`--keep`, `cherry-pick`, `revert`, `rebase`, and `stash pop`, `apply` and `push`. An environment file
+other than a documentation name such as `.env.example`, and an `.npmrc`, at any depth, count as such
+paths too, since the guard refuses writing them directly. A verb that would change such a path is
+refused. A checkout or restore of a directory that holds guard files is judged by that comparison too,
+so `git restore .` and `git checkout -- .` run when no guard file there would change; naming a guard
+control itself is refused. A `stash pop` or `apply` is also judged by every path its entry changes, each
+as a write, and with `--index`, which restores what the entry had staged, as staged too, so an entry
+holding an environment file or a staged guard script is refused. Sequence commands (`rebase`,
+`cherry-pick`, `revert` and `merge` with `--continue`, `--skip` or `--abort`) and `worktree add` run,
+since the comparison above is the check; `worktree add` is refused when the revision it checks out holds
+`.cockpit/local`, the machine-local guard state no commit carries.
 
 Two outcomes are refused for want of proof, each naming the narrower command:
 
 - The revision does not resolve, or Git does not answer.
-- The content arrives only as the command runs: a plain `git pull`, `git pull --rebase` or a pull
-  that names another source, in a work tree that holds guard controls. Fetch first, then run
-  `git merge --ff-only <remote>/<branch>`, or let `cockpit pull --config cockpit.toml` fast-forward
-  the cockpit and its siblings; it leaves the cockpit as it was when that would change a guard file.
+- The content arrives only as the command runs: any `git pull`, `--ff-only` and `--rebase` included, in
+  a work tree that holds guard controls. Fetch first, then run `git merge --ff-only <remote>/<branch>`,
+  or let `cockpit pull --config cockpit.toml` fast-forward the cockpit and its siblings; it leaves the
+  cockpit as it was when that would change a guard file.
 
 `git bisect` is refused in every repository, since Git chooses the commits it checks out and one may
 carry an agent's settings; check out a commit you choose with `git worktree add` instead.
 
-`pull --ff-only` is judged against the remote-tracking ref as last fetched, not against what a later
+Elsewhere a pull is judged against the remote-tracking ref as last fetched, not against what a later
 fetch brings. `git checkout-index -a` and `git read-tree -u` are refused, because they write every indexed
 file. `git am` and `git apply` read a patch file's headers to find the paths it writes: a patch that
 names a guard control is refused, and so is one whose targets the guard cannot read, as with an
@@ -715,31 +710,29 @@ because its `GET` returns any file the repository holds), and the cockpit comman
   ignored files.
 - Options whose value is optional, such as `grep --context` on macOS, are accepted only as
   `--option=value`.
-- `printf` is read-only only without options. `sed` only prints: `sed -n '5p'` or `sed -n '1,$p'`
-  with numeric or `$` addresses. `git rev-parse` is read-only except `--git-path`,
-  `--resolve-git-dir`, `--parseopt` and `--sq-quote`. `git branch` is read-only with no argument or
-  with `--list`, `-a`, `-r`, `-v`, `-vv` or `--show-current` (and their long forms), never with a
-  branch name. `git worktree list` accepts its porcelain, NUL and verbose listing flags;
-  worktree creation, removal and pruning remain outside the read-only profile. `git ls-files` lists
-  names, modes and object names, never with `--eol`. `git cat-file` takes one of `-t`, `-s`, `-e` or
-  `-p` and one object; `-p` with a `rev:path` blob name is judged as a read of that path, and with
-  `HEAD` or an ancestor it prints a commit's metadata. Any other object is outside this profile. `git remote` lists names only; `-v`, `show`, `get-url` and
-  `git config --get remote.<name>.url` print URLs, which can carry a
-  credential, so outside this profile they run only while no remote URL or http header that repository
-  configures carries one. `git config --get <key>`, `--get-all` and `git config get` read one key from
-  the `user`, `core`, `init`, `pull`, `push`, `merge`, `rebase`, `commit`, `tag`, `fetch`, `status`,
-  `log`, `diff`, `color`, `advice`, `safe` or `gpg` section, with scope and display flags; a listing,
-  a pattern, `--file` or a key in another section, such as `http.extraHeader`
-  or `credential.helper`, can print a credential, so it is refused. Every configuration write is refused.
-  `shasum` hashes
-  named files, including guard controls, with algorithm and text/binary options. Check mode is
-  excluded because a checksum manifest names additional files. `cmp` and `diff` read guard controls
-  as any other file; `diff` is judged as reading everything below each operand, because a directory
-  operand prints the files inside it, and it is refused when a link lies below one, since it follows links
-  there. The sources of `zip` (unless `-y` stores links as links), `scp`, `rsync -L`, `-k` or
-  `--copy-unsafe-links`, and `cp -L` or `cp -r` are judged the same way, since each follows links
-  below a tree it reads; macOS reads `cp -r` as `cp -RL`.
-  Output redirects remain writes.
+- `printf` is read-only only without options. `sed` only prints: `sed -n '5p'` or `sed -n '1,$p'` with
+  numeric or `$` addresses. `git rev-parse` is read-only except `--git-path`, `--resolve-git-dir`,
+  `--parseopt` and `--sq-quote`. `git branch` is read-only with no argument or with `--list`, `-a`,
+  `-r`, `-v`, `-vv` or `--show-current` (and their long forms), never with a branch name.
+  `git worktree list` accepts its porcelain, NUL and verbose listing flags; worktree creation, removal
+  and pruning remain outside the read-only profile. `git ls-files` lists names, modes and object names,
+  never with `--eol`. `git cat-file` takes one of `-t`, `-s`, `-e` or `-p` and one object; `-p` with a
+  `rev:path` blob name is judged as a read of that path, and with `HEAD` or an ancestor it prints a
+  commit's metadata. Any other object is outside this profile. `git remote` lists names only; `-v`,
+  `show`, `get-url` and `git config --get remote.<name>.url` print URLs, which can carry a credential,
+  so outside this profile they run only while no remote URL or http header that repository configures
+  carries one. `git config --get <key>`, `--get-all` and `git config get` read one key from the `user`,
+  `core`, `init`, `pull`, `push`, `merge`, `rebase`, `commit`, `tag`, `fetch`, `status`, `log`, `diff`,
+  `color`, `advice`, `safe` or `gpg` section, with scope and display flags; a listing, a pattern,
+  `--file` or a key in another section, such as `http.extraHeader` or `credential.helper`, can print a
+  credential, so it is refused. A configuration write is outside this profile. `shasum` hashes named
+  files, including guard controls, with algorithm and text/binary options. Check mode is excluded
+  because a checksum manifest names additional files. `cmp` and `diff` read guard controls as any other
+  file; `diff` is judged as reading everything below each operand, because a directory operand prints
+  the files inside it, and it is refused when a link lies below one, since it follows links there. The
+  sources of `zip` (unless `-y` stores links as links), `scp`, `rsync -L`, `-k` or
+  `--copy-unsafe-links`, and `cp -L` or `cp -r` are judged the same way, since each follows links below
+  a tree it reads; macOS reads `cp -r` as `cp -RL`. Output redirects remain writes.
 - `$?` is allowed as an argument only to a read-only command, and never as the directory of
   `env -C`.
 - A command may follow `cd ./dir`, `cd ../dir`, `cd /abs/dir` or a bare `cd name`, joined by `&&` or
@@ -900,7 +893,7 @@ list a named safe file or a redacted copy rather than a whole agent configuratio
 existing secret, hosted-endpoint, protected-branch and control-write denials take precedence. A
 path approval cannot override them.
 
-Adding or widening a rule is held until person-owned sync activates it. Removing a rule or changing
+Adding or widening a rule is held until a person approves it. Removing a rule or changing
 its scope invalidates the old permission on the next call, before another sync. Re-trusting hooks
 does not repair missing location authority or unsupported command arguments.
 
@@ -1252,7 +1245,8 @@ An agent reads a schema with `env schema`, writes a draft with its normal tools,
 `./node_modules/@b00dea/cockpit/bin/cockpit.mjs env schema --config cockpit.toml --path <schema reference> --replace-from <draft>`.
 The result is
 [not validated until it is committed](environment.md#a-schema-runs-only-once-committed), and
-committing is the guarded checkpoint, so an edit here is not itself a security boundary.
+committing is the guarded checkpoint, so an edit here is not itself a security boundary. The guard
+allows every other way to write a schema too: `apply_patch`, `Edit`, `Write`, `cp`, `mv` and a redirect.
 
 The command refuses a draft whose path has a segment that is `.secrets` or starts with `.env`, under
 any case folding; a declared instance or other location the guard protects; a symbolic or hard link;
@@ -1261,16 +1255,8 @@ anything but a regular file; and a file over the bound. Otherwise `--replace-fro
 atomically, or creates a missing schema in a discovered directory or in a sibling component that
 [adopts its first schema](environment.md#read-variable-names-and-schemas).
 
-| Writing `.env.schema`, cockpit root and sibling | Guard evaluator, 2026-11-05 |
-| --- | --- |
-| `apply_patch`, adding or updating | allow |
-| `Edit`, `Write` | allow; Claude Code's native rules refuse them, as measured above |
-| `env schema --replace-from` with a safe draft, alone | allow |
-| that command compounded with `&&`, `;` or a pipe, or with a redirect | refused |
-| `cp`, `mv` or `printf ... >>` onto that name | refused |
-
-The evaluator's answers do not show that a harness routes its tool through the guard, so these were
-also driven against a synthetic project installed from the package tarball, with a loopback model:
+The guard's answers do not show that a harness routes its tool through the guard, so these were
+driven against a synthetic project installed from the package tarball, with a loopback model:
 
 | Measured | Result |
 | --- | --- |
@@ -1314,7 +1300,7 @@ inside an agent tool's session, in CI, with `--json` and without a terminal.
 | An amendment that removes a criterion or gate, or that no model can judge under `checks` grading, or that follows a grade finding the agent's amendments lowered the bar; a signoff after such a finding or one that would leave another order's changes ungraded; acknowledging test weakening under `checks` grading | a person, at `npx --no cockpit approve` | Each lowers the bar the agent's own work is held to. |
 | `browser drive` and `screenshot` without a person | on exactly where the data is isolated, see `[browser] request_preapproval` | On data that is not isolated, restored or reaches production, preapproval is refused. |
 | Starting a profile that mounts an operator-gated sibling | a person | It touches live data or local hardware (`gate = "operator"` on the sibling). |
-| A command the guard refuses for want of proof | the agent, by respelling it as the refusal says; or a `[[guards.allow]]` rule a person wrote | A boundary the guard cannot resolve, such as a push whose destination Git cannot name. A rule never overrides a blocked item, and a merge is refused outright: it is a person's or CI's decision. |
+| A command the guard refuses for want of proof | the agent, by respelling it as the refusal says; or a `[[guards.allow]]` rule a person wrote | A boundary the guard cannot resolve, such as a push whose destination Git cannot name. A rule never overrides a blocked item. |
 | Reading secrets and declared instances, writing guard controls | nobody | `secrets` and `guard-integrity` are fixed at `deny`. |
 | Every other built-in refusal, such as a protected-branch push | nobody by default; a person moves it in [`[guards.rules]`](#rule-overrides) | A widening setting waits for `approve`. |
 | Trusting Codex's hooks, trusting a workspace in Claude Code, signing in to a secrets provider | the person's own tool | `doctor` and `check` report missing Codex hook trust as `CODEX_HOOK_UNTRUSTED`; cockpit cannot observe the other two. |

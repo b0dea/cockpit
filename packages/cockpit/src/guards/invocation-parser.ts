@@ -996,7 +996,7 @@ function gitShellRefusal(argv: readonly string[]): string | undefined {
         return 'git rebase --exec runs its command with a shell from the top of the working tree after each commit, which the guard does not follow. Rebase without --exec, then run the command yourself.'
     }
     if (verb === 'bisect' && rest[0] === 'run') {
-        return 'git bisect run runs its command from the top of the working tree at each step, which the guard does not follow. Run the command yourself, then mark the step with git bisect good or git bisect bad.'
+        return 'git bisect run runs its command from the top of the working tree at each step, which the guard does not follow. Run the command yourself on a commit you choose: `git worktree add --detach <directory> <commit>`.'
     }
     if (verb === 'submodule' && rest.includes('foreach')) {
         return 'git submodule foreach runs its command with a shell inside each submodule, which the guard does not follow. Run it in each submodule with git -C <path>, or cd ./<path> && <command>.'

@@ -49,9 +49,8 @@ You answer a question about this cockpit from what its commands report now, and 
    names; say which wired repositories, agent tools and gates are involved, and what is still a
    gap. Quote the output for every claim instead of describing the configuration from memory.
    Done when every claim in your answer points at a line of output or a page.
-3. **Give the next command** that changes the state, and who runs it: the agent, or a person in a
-   terminal when the guard or a gate gives the step to a person. Done when the person can act on it
-   without asking you again.
+3. **Give the next command** that changes the state, and who runs it: the agent, or a person where the
+   refusal or the command says so. Done when the person can act on it without asking you again.
 
 When explaining drift, say what each command does: `check` repairs nothing; `sync` rewrites a
 hand-edited generated artifact such as `compose.cockpit.yml`, and refuses a hand-edited skill,

@@ -55,7 +55,7 @@ export function renderConsumerInstructions(input: ConsumerInstructionsInput): st
         '# Rules and why', '',
     )
     lines.push(
-        `- Never touch a non-local environment. The guard denies commands that reach a declared non-local host (${hosts('database hosts', declaredDatabaseHosts)}; ${hosts('vendor endpoints', declaredVendorHosts)}). A local mistake is cheap; a production one is not.${noHosts ? ' With none declared the guard cannot recognise one, so ask before running anything that might reach a hosted service.' : ''}`,
+        `- Never touch a non-local environment. The guard denies commands that reach a declared non-local host (${hosts('database hosts', declaredDatabaseHosts)}; ${hosts('vendor endpoints', declaredVendorHosts)}). A local mistake is cheap; a production one is not.${noHosts ? ` The guard cannot recognise an undeclared host: declare each in ${code(input.configFile)}, and call no non-local endpoint.` : ''}`,
     )
     if (pushRefusedBranches.length > 0) lines.push(
         `- Do not push to ${pushRefusedBranches.map(code).join(' or ')}. The guard refuses it, because those branches are shared and a bad push reaches everyone.`,

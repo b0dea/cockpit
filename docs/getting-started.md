@@ -91,13 +91,11 @@ A clean-looking configuration with invented values in it is the failure cockpit 
 The agent follows these rules for the whole setup:
 
 1. **Ask the human first, and wait for a yes,** before creating a Git remote or hosted repository,
-   running a destructive command (`reset`, deleting files), moving a
-   team's settings file under `cockpit/adopted/`, or changing a product repository in any way
-   the next sentences do not allow (adopting a test framework or a dependency, for example). A
-   person approves or runs staging and the commit of the cockpit: the agent hands them the command.
-   A Dockerfile, Compose file or `.env.schema` the product needs goes on a new branch in that
-   sibling's checkout, started with no uncommitted changes, and the hand-back shows its diff against
-   the branch it started from. Nothing is pushed.
+   running a destructive command (`reset`, deleting files), moving a team's settings file under
+   `cockpit/adopted/`, or changing a product repository in any way the next sentences do not allow
+   (adopting a test framework or a dependency, for example). A Dockerfile, Compose file or `.env.schema`
+   the product needs goes on a new branch in that sibling's checkout, started with no uncommitted
+   changes, and the hand-back shows its diff against the branch it started from. Nothing is pushed.
 2. **Show the exact preview before asking:** the `sync --dry-run` listing, the `init` preview and
    the answers file.
 3. **Never invent a configuration value.** A port, image, command, health check, purpose or name
@@ -116,9 +114,9 @@ The agent follows these rules for the whole setup:
    explicit yes to that exact change, and a product file goes on a branch as rule 1 says. Every
    answer the agent chose itself is marked `"agent-default"` (below), and its report ends with each
    default, its field and its value.
-7. **A person reviews the diff before the commit.** `init` writes only inside the cockpit root. A
-   widening of what agents may do waits for the person's `npx --no cockpit approve` yes
-   ([Safety and autonomy](safety-and-autonomy.md#who-decides)).
+7. **A person reviews the diff before the commit.** Then the agent stages and commits the cockpit
+   itself. `init` writes only inside the cockpit root. A widening of what agents may do waits for the
+   person's `npx --no cockpit approve` yes ([Safety and autonomy](safety-and-autonomy.md#who-decides)).
 
 These rules are instructions, not enforcement. The guard cockpit installs later blocks some
 commands; see [Safety and autonomy](safety-and-autonomy.md).
@@ -192,7 +190,7 @@ break proves nothing about that behaviour, and the report says so. Adopting a ne
 a product repository stays the human's call.
 
 The cockpit directory must be a Git working tree with at least one commit before `preflight` passes; a
-new one reports `GIT_STATE_UNHEALTHY` until a person stages and commits it. Later uncommitted changes
+new one reports `GIT_STATE_UNHEALTHY` until its first commit. Later uncommitted changes
 only warn, with `GIT_WORKING_TREE_DIRTY`.
 
 ## The init interview

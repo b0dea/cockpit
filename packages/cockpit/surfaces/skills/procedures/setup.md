@@ -59,15 +59,15 @@ native trust/authentication steps, failed checks or maintainer gaps, each with i
 follow what it reports rather than redoing any of that by hand. Rerunning the same command, with
 the same root and `--target`, resumes where it stopped; a different target refuses with
 `INIT_TARGET_CHANGED`, and a repository or draft that changed underneath it refuses with a code
-such as `INIT_STATE_STALE` or `INIT_DRAFT_CHANGED` whose fix says what to restore or redo. Inside an
-installed cockpit the guard refuses any `init` that carries `--answers`.
+such as `INIT_STATE_STALE` or `INIT_DRAFT_CHANGED` whose fix says what to restore or redo.
 If cockpit is not installed in the cockpit root yet, rerun `init` with the executable that started
-it until the `cockpit-installed` gap is cleared; use it only where existing permissions allow.
+it until the `cockpit-installed` gap is cleared.
 
 1. **Choose the agent tools.** Ask the person which agent tools the team uses: `claudecode`
    (Claude Code), `codexcli` (Codex CLI), `opencode` (OpenCode), `cursor` (Cursor) or `grokcli`
    (Grok Build). One tool is a complete choice; for several, pass them all, yours first and
-   comma-separated (`--target claudecode,opencode`); the list needs at least one of `claudecode`,
+   comma-separated (`--target claudecode,opencode`). Without `--target`, init sets up `claudecode`,
+   `codexcli` and `opencode`. The list needs at least one of `claudecode`,
    `codexcli` and `opencode`, the tools cockpit can guard. init writes it as `[surfaces] tools`, and
    sync writes instructions, skills and settings for those tools only. Cursor and Grok Build get
    files nobody has tested them loading (see
@@ -122,6 +122,9 @@ it until the `cockpit-installed` gap is cleared; use it only where existing perm
      read it there, so they cannot see why a test failed. Suggest moving output that holds no
      secret, such as screenshots and page snapshots, out of the secret path, while traces that carry
      session cookies stay in it.
+   - **Writes outside the cockpit** for `outside_write`: may agents write outside it, such as in another
+     repository? `true` writes `outside-write = "allow"` under `[guards.rules]`; `false` keeps those
+     writes refused. Temporary directories are open either way.
    - **How grading runs** for `work.grading`. Offer the person the choices in the *How grading can run*
      section of `./node_modules/@b00dea/cockpit/docs/work-and-browser.md`, with init's proposal and
      its reason: `independent` with two or more listed tools on `PATH`, so each grades the other's
@@ -138,41 +141,34 @@ it until the `cockpit-installed` gap is cleared; use it only where existing perm
      and command changes; ask only for missing scope or provider access.
    Done when every outstanding field has the person's answer, a value they confirmed, or a default
    you chose and will mark.
-4. **Write the answers file**, TOML keyed by field. Being told to "use sensible defaults" or
-   "proceed without asking" covers interview answers only. Mark every answer you chose yourself in
-   the file's `[provenance]` table, for example `"environment.machine" = "agent-default"`: init then
-   names the field in a `# Not stated by a person: …; review it in this diff.` comment in
-   `cockpit.toml`. Mark a field with `confirmedBy = "agent"` as `"derived"` instead, with no value
-   needed: init answers it with what it read, refuses one that differs
-   (`DOCUMENT_CONFIGURATION_ANSWER_NOT_DERIVED`), and records the file it came from. An unmarked
-   answer is recorded as the person's, except a trust decision (`sibling`,
-   `environment.install_policies`, `environment.posture`, `testing`, `guards`, `work.grading`): the
-   file cannot show a person made it, so init names it in the same comment. Done when the file
-   holds every answer and marks each one you chose.
+4. **Write the answers file**, TOML keyed by field, with `outside_write` above the first table. Being
+   told to "use sensible defaults" or "proceed without asking" covers interview answers only. Mark every
+   answer you chose yourself in the file's `[provenance]` table, for example
+   `"environment.machine" = "agent-default"`: init then names the field in a
+   `# Not stated by a person: …; review it in this diff.` comment in `cockpit.toml`. Mark a field with
+   `confirmedBy = "agent"` as `"derived"` instead, with no value needed: init answers it with what it
+   read, refuses one that differs (`DOCUMENT_CONFIGURATION_ANSWER_NOT_DERIVED`), and records the file it
+   came from. An unmarked answer is recorded as the person's, except a trust decision (`sibling`,
+   `environment.install_policies`, `environment.posture`, `testing`, `guards`, `outside_write`,
+   `work.grading`): the file cannot show a person made it, so init names it in the same comment. Done
+   when the file holds every answer and marks each one you chose.
 5. **Write.** Show the person the answers file and the preview's `writes`: init writes only inside
    the cockpit root, and the person reviews the diff before committing. Then rerun the
    step 2 command with `--answers <file>` added. A
    run stops at the first field the file leaves out, with `result.interview.outstanding` listing
    only what the file still lacks; add those and rerun. The configuration defaults are written as
    drafted. A different value for an answer already recorded refuses with `INIT_ANSWER_CONFLICT`;
-   `--reset-answer <field>` previews clearing it. A person at a terminal can run `init --interactive`
-   instead, which asks the questions and writes; an agent session has no terminal, so there it
-   refuses with `INIT_TERMINAL_REQUIRED`. Done when the run has written `cockpit.toml`.
+   `--reset-answer <field>` previews clearing it. Done when the run has written `cockpit.toml`.
 6. **Work through the expected stops**, rerunning the same command after each:
    - Where a runtime is declared, preflight needs a completed first bring-up, so the run stops with
      `STATE_UNSEEDED` (exit 2, stage `draft-observed`); the diagnostics beside it name every other
      gap found without a running stack. Bring the stack up as step 7 of **Create a local setup**
      describes.
    - Preflight passes only once the cockpit repository has a commit, so a new one reports
-     `GIT_STATE_UNHEALTHY`, whose guidance is to review `git status --short` and commit; later
-     uncommitted changes are only a `GIT_WORKING_TREE_DIRTY` warning. A cockpit
-     that declares no runtime reaches `surfaces-verified` without it, and `doctor` reports it as the
-     required `cockpit-committed` gap. A person approves or
-     runs the staging and the commit, not you: the guard refuses a broad
-     `git add -A` that covers a secrets directory, and the first commit stages the guard's own
-     files. Show them `git status --short` and hand them that fix to run in a terminal. To read
-     Git state in another directory, use `git -C <dir> status` or `cd ./<dir> && <command>`; a bare
-     `cd <dir>` passes only for a directory that exists there.
+     `GIT_STATE_UNHEALTHY`. Show the person `git status --short` and the diff; once they agree, run the
+     `git add` and `git commit` its guidance prints yourself. Later uncommitted changes are only a
+     `GIT_WORKING_TREE_DIRTY` warning. A cockpit that declares no runtime reaches `surfaces-verified`
+     without a commit, and `doctor` reports it as the required `cockpit-committed` gap.
    Done when the result reports `environment-verified`, or, for a cockpit that declares no runtime,
    reports `surfaces-verified` with `ENVIRONMENT_NOT_DECLARED` as information and no bring-up. That
    stage verifies the surfaces only: step 7's `doctor` is what reports its env schemas.
@@ -191,20 +187,17 @@ it until the `cockpit-installed` gap is cleared; use it only where existing perm
    what you read and let them decide.
    - If `cockpit-installed` is reported, clear it first using the repository's package manager
      and reviewed manifest/lockfile delta within the authorized installation scope. An existing
-     project-local installation needs no reinstall. Then run
-     `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`; hand the person
-     `npx --no cockpit approve` only when the refusal (`GUARD_CONFIG_WIDENED`) says a widening waits. Done when
-     `doctor` no longer reports the installation gap.
+     project-local installation needs no reinstall. Then run `sync`. Done when `doctor` no longer
+     reports the installation gap.
    - If anyone will run Codex in this cockpit, a person must trust its guard hook on each machine,
      and again whenever sync changes the hook: Codex silently skips a project hook nobody has
      trusted, so every tool call would run unguarded. An agent cannot give that trust. Ask the
      person to run `codex -C <cockpit root>` in a terminal (not `codex exec`), trust the folder if
      asked, and choose **Trust all and continue** when Codex shows **Hooks need review**. `doctor`
      reports `CODEX_HOOK_UNTRUSTED` until it is done.
-   - A declared MCP server stays disabled (`MCP_NOT_APPROVED`) until a person approves it: they run
-     `npx --no cockpit approve` in a
-     terminal outside the agent, which shows the servers a yes would enable and the fields that
-     widen, and asks once. List the servers and fields in your report, and hand them the command.
+   - A declared MCP server stays disabled (`MCP_NOT_APPROVED`) until a person approves it at
+     `npx --no cockpit approve`, which shows the servers a yes would enable and the fields that widen.
+     List them in your report with the command.
    - A server whose command runs a script that starts the stack through a cockpit session gets
      `<server name> = true` under `[mcp.starts_stack]`, so Codex waits out the cold start
      instead of giving up after 10 seconds; it needs `[environment.machine]`.
@@ -227,9 +220,9 @@ it until the `cockpit-installed` gap is cleared; use it only where existing perm
    - For a dedicated cockpit, offer an instruction pointer for each product repository. If the
      product has no **AGENTS.md**, show the exact proposed file as a draft; if it has one, show the
      marked block that would be appended without changing the team's text. After approval, set
-     `instruction_pointer = true` on that sibling's table in `cockpit.toml`; the guard then holds
-     every guarded call until a person runs `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml` in
-     a terminal. Then continue from step 4 of **Add or remove a repository** at its `setup` command. An in-repository cockpit already uses the root guide and must not point it at itself.
+     `instruction_pointer = true` on that sibling's table in `cockpit.toml` and run `sync`. Then
+     continue from step 4 of **Add or remove a repository** at its `setup` command. An in-repository
+     cockpit already uses the root guide and must not point it at itself.
    - After accepted initialization, and only with explicit permission to change the product's
      fixtures or auth setup, read `references/test-data-and-personas.md` beside the cockpit-setup
      skill and treat it as a separate product change. Bootstrap does not discover provider
@@ -274,11 +267,8 @@ guesses. So derive each value from what the repository shows, record it as infer
    A `compose.yml` at the cockpit root that reaches the checkout through its sibling variable leaves
    the product untouched. Done when each product file is on its branch with its diff in your report,
    or no product file was written.
-6. Finish the configuration with the init flow in **Bootstrap**. On an existing cockpit, the guard
-   judges calls under an edit to `cockpit.toml` that does not widen what agents may do, so run
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml` yourself. While an edit widens it, calls are judged under the configuration last synced, every
-   refusal names the widened fields, and a person runs `npx --no cockpit approve` in a terminal
-   outside the agent and answers its one yes. Then run
+6. Finish the configuration with the init flow in **Bootstrap**. On an existing cockpit, edit
+   `cockpit.toml` and run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`. Then run
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json`. Done when the check exits 0.
 7. Where a runtime is declared, start the stack with
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config cockpit.toml`. When Docker is missing
@@ -356,56 +346,52 @@ report secure agent secret use as unavailable unless a sandbox that has been tes
 
 ## Add or remove an agent tool
 
-When the team starts or stops using an agent tool, the `tool` command edits only `[surfaces]
-tools` in `cockpit.toml`. Adding a tool does not widen what agents may do, so you may run `tool add`,
-and the guard judges calls under the edit; removing one deletes that tool's guard, so the guard refuses
-`tool remove` for an agent, and until a person syncs, calls are judged under the configuration last synced
-and every refusal names `surfaces.tools`.
+When the team starts or stops using an agent tool, `tool add` and `tool remove` edit only `[surfaces]
+tools` in `cockpit.toml`, and you may run both. Adding a tool does not widen what agents may do.
+Removing one deletes that tool's guard, so its sync waits for the person's approval.
 
 1. Preview with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add <tool> --config cockpit.toml --dry-run` (or
    `tool remove`) and show the person the list it prints. Done when they agree to that list.
-2. Run it without `--dry-run`. Before `tool remove`, tell the person it waits for their `npx --no cockpit approve`. Done
-   when the command exits 0.
-3. Sync: after `tool add`, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml` yourself;
-   after `tool remove`, the person runs `npx --no cockpit approve` in a terminal outside the agent and
-   answers its one yes. An added tool's files are written from the same sources as the others, and a removed tool's
-   files are deleted by that sync. Done when
+2. Run it without `--dry-run`. Done when the command exits 0.
+3. After `tool add`, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`;
+   after `tool remove`, hand the person `npx --no cockpit approve`. That sync writes an added tool's
+   files and deletes a removed tool's. Done when
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json` exits 0.
 
 ## Add or remove a repository
 
 Use this on an installed cockpit when a product gains or drops a repository. The `sibling`
 command edits `cockpit.toml` so the repository is declared once, with its purpose, instead of
-reached by path. You may run `sibling` commands, and because the command writes
-`cockpit.toml` immediately, the guard then judges calls under the configuration last synced until a
-person syncs.
+reached by path. You may run `sibling` commands.
 
 1. **Propose the declaration.** Read the repository and ask the person for its purpose when no
    source states it. Show the human the proposed sibling declaration before invoking the command:
    slug, purpose, source mode, directory and exported variable. Done when the person approves it.
-2. **Run the form that matches where the repository is.** Tell the person first that every tool
-   call is held after it. For a checkout already on disk, which must have an `origin` remote, run
+2. **Run the form that matches where the repository is.** For a checkout already on disk, which must
+   have an `origin` remote, run
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add billing --config cockpit.toml --from ../billing --purpose "<purpose>" --json`;
    for a new one run
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add billing --config cockpit.toml --create --purpose "<purpose>" --json`
-   and hand the person `result.publish.command`, which creates the hosted repository; for a known
-   remote run
+   and hand the person `result.publish.command`, which creates the hosted repository; for a known remote
+   run
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add billing --config cockpit.toml --remote <url> --purpose "<purpose>" --json`.
-   To drop one, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling remove billing --config cockpit.toml --json`,
-   which refuses and lists every reference while anything still uses the repository, and never
-   deletes the checkout. The command writes cockpit.toml immediately; `--json` changes only its
-   output format, so it is neither a preview nor an acceptance gate. While the stack is up, a
-   repository the stack uses is refused until the stack is stopped; you may stop it with
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs down --config cockpit.toml`. Done when the command exits 0.
+   To drop one, run
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling remove billing --config cockpit.toml --json`,
+   which refuses and lists every reference while anything still uses the repository, and never deletes
+   the checkout. The command writes cockpit.toml immediately; `--json` changes only its output format,
+   so it is neither a preview nor an acceptance gate. While the stack is up, a repository the stack uses
+   is refused until the stack is stopped; you may stop it with
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs down --config cockpit.toml`. Done when the command
+   exits 0.
 3. **Sync.** Adding or removing a repository widens what agents may do (a new repository is a new
-   directory they may write), so until a person runs
-   `npx --no cockpit approve` in a terminal outside the agent and confirms it, calls
-   are judged under the configuration last synced and every refusal names the sibling. Then run
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json`. Done when the check exits 0.
+   directory they may write), so hand the person `npx --no cockpit approve`; until they answer, calls
+   are judged under the configuration last synced. Then run
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json`. Done when the
+   check exits 0.
 4. **Instruction pointer, only on request.** When the person wants the repository's **AGENTS.md**
    to link to the cockpit instructions, add `--instruction-pointer` to the step 2 command; it opts
    the sibling in and writes nothing there. A sibling already declared is opted in by setting
-   `instruction_pointer = true` on its table instead, followed by a person's sync. Then run
+   `instruction_pointer = true` on its table instead, followed by your `sync`. Then run
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config cockpit.toml --json`; it reports the proposed
    **AGENTS.md** path (`SETUP_INSTRUCTION_POINTER_OFFERED`) without writing it. If the guide is missing, show the exact new-file draft;
    otherwise show the appended block and the preserved team text. After approval, run
@@ -488,16 +474,17 @@ checkouts it mounts. These commands keep both current; run them yourself, except
 gives one to the person.
 
 1. **Update the checkouts** with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs pull --config cockpit.toml --json`. It
-   only fetches and fast-forwards the cockpit and every sibling. A checkout it skips (`PULL_SKIPPED`:
-   modified files, a diverged branch, a failed fetch) stays as it was; report it with the command
-   the finding names. Done when every checkout is current or reported.
+   only fetches and fast-forwards the cockpit and every sibling. In the cockpit's own checkout use it
+   instead of `git pull`, which the guard refuses there. A checkout it skips (`PULL_SKIPPED`) stays as
+   it was: follow the fix the finding names. An update that changes a guard file or agent setting in the
+   cockpit's checkout is the person's to merge. Done when every checkout is current or reported.
 2. **Serve a sibling from a worktree** with
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs use sibling-slug /absolute/path/to/worktree --config cockpit.toml`,
-   and go back with `use sibling-slug --clear`. The choice holds for this cockpit checkout only, and
-   a checkout outside the directories you may already write is the person's to choose. A running
-   stack keeps the checkout it mounted, so run `down` and `up` after it. A worktree lacks the
-   ignored environment files (`SIBLING_ENVIRONMENT_FILE_MISSING`), and cockpit never copies them:
-   ask the person. Done when `doctor` names the checkout under `SIBLING_CHECKOUT_OVERRIDDEN`.
+   and go back with `use sibling-slug --clear`. The choice holds for this cockpit checkout only. A
+   running stack keeps the checkout it mounted, so run `down` and `up` after it. A worktree lacks the
+   ignored environment files (`SIBLING_ENVIRONMENT_FILE_MISSING`), and cockpit never copies them: copy
+   each yourself to the same place in the worktree, as in `cp <declared checkout>/.env <worktree>/.env`,
+   alone in its call. Done when `doctor` names the checkout under `SIBLING_CHECKOUT_OVERRIDDEN`.
 3. **A stale stack.** `STACK_INPUTS_CHANGED` from `doctor`, `preflight` or `pull` means a mounted
    sibling's lockfile or declared `rebuild_inputs` changed under the running stack. While the stack
    still runs, rebuild each service whose image installs those dependencies with
@@ -507,15 +494,18 @@ gives one to the person.
    holder still uses the stack (`CLAIM_CO_TENANT`), leave it and report who holds it. Done when
    `doctor` no longer warns, or the holder is reported.
 4. **Orphaned stacks.** `STACKS_ORPHANED` from `doctor` means a stack lost its checkout, usually a
-   deleted worktree. `./node_modules/@b00dea/cockpit/bin/cockpit.mjs stacks --config cockpit.toml --json` lists every
-   stack with its checkout and verdict; `./node_modules/@b00dea/cockpit/bin/cockpit.mjs stacks prune --config cockpit.toml`
-   previews what would go, and
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs stacks prune --config cockpit.toml --apply` removes this cockpit's
-   orphans only. A prune that deletes volumes runs only where `[environment] seed` is declared and no widening
-   is unsynced; otherwise its refusal records it, so hand the person `npx --no cockpit approve` for a
-   terminal outside the agent. Another cockpit's orphans are pruned from that cockpit. A stack whose worktree Git still registers, or marks
-   locked, is kept until `git worktree prune` (after `git worktree unlock` for a locked one) runs in
-   its main checkout. Done when `stacks` lists no orphaned stack, or the person has the command.
+   deleted worktree.
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs stacks --config cockpit.toml --json` lists every
+   stack with its checkout and verdict;
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs stacks prune --config cockpit.toml` previews what
+   would go, and
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs stacks prune --config cockpit.toml --apply` removes
+   this cockpit's orphans only. A prune that deletes volumes runs only where `[environment] seed` is
+   declared and no widening is unsynced; otherwise its refusal records it for the person's
+   `npx --no cockpit approve`. Another cockpit's orphans are pruned from that cockpit. A stack whose
+   worktree Git still registers, or marks locked, is kept until `git worktree prune` (after
+   `git worktree unlock` for a locked one) runs in its main checkout. Done when `stacks` lists no
+   orphaned stack, or the person has the command.
 5. **A new worktree of the cockpit** has no guard of its own until it is bound; until then the guard
    admits only `cd`, `pwd` and the bind command its refusal prints, a `sync --bind-worktree` through
    the main checkout's own Node and cockpit by absolute path. Run that command exactly, alone, from the
@@ -524,12 +514,11 @@ gives one to the person.
    kind of command; run it the same way. A session started in the main checkout that moves into the
    worktree gets the same answers there, from the worktree's own guard once it is bound. Under Claude
    Code, move it with the EnterWorktree tool and the worktree's path: a Bash `cd` outside the
-   session's directories does not persist (measured 2026-11-25). Under Codex or OpenCode, start the
+   session's directories does not persist. Under Codex or OpenCode, start the
    session in the worktree.
    `Nothing to bind` means the worktree's guard is already bound, as after an upgrade approved
    there; nothing else is needed. When the bind refuses (`GUARD_WORKTREE_BIND_REFUSED`), hand the
-   person the one step its fix names, `npx --no cockpit approve` or a sync, for a terminal outside
-   the agent. Done when a call in the worktree is judged by its own guard.
+   person the one step its fix names. Done when a call in the worktree is judged by its own guard.
 
 ## Diagnose
 

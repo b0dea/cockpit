@@ -11,10 +11,9 @@ You look at the running product and report what you saw. You do not change code:
 yourself has nobody left to check it, so hand it to whoever owns the repository.
 
 Run cockpit from the cockpit root as `./node_modules/@b00dea/cockpit/bin/cockpit.mjs`, taking flags from each
-command's `--help`. When the guard refuses a command, follow the spelling its reason names; a cockpit command it does
-not admit to an agent is the person's, so hand them the exact command to run in a terminal. In Codex's
-sandbox the browser commands cannot reach the stack: ask the person to approve running them outside
-it.
+command's `--help`. When the guard refuses a command and its reason names a command or spelling, run
+that; when it names none, finish the rest and report it. In Codex's sandbox the browser commands cannot
+reach the stack: ask the person to approve running them outside it.
 
 1. **Orient before driving.** Read `cockpit.toml` for the application entry points (the routes),
    `[browser.authentication]` (its policy and the saved sign-in state of each role) and

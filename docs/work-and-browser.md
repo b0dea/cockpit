@@ -147,7 +147,7 @@ only through a person.
 
 ## Who passes each gate
 
-The agent accepts, amends, answers and signs off its own work orders; the grade still judges the
+The agent accepts, amends, answers, retries and signs off its own work orders; the grade still judges the
 work. A few steps lower the bar the agent's own work is held to, so they are a person's. The command
 refuses with `WORK_PERSON_REQUIRED` and records the step; a person runs `npx --no cockpit approve` in a terminal
 outside the agent, which re-checks the step, shows what is being decided and applies it only on a

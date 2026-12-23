@@ -450,7 +450,7 @@ describe('guard invocation capture', () => {
             for (const command of ["git rebase -x 'git push --force origin main' main", 'git rebase --exec=make main', 'git -C ./api rebase -ix make main', 'git rebase --exe make main']) {
                 expect(reason(command), command).toContain('git rebase --exec runs')
             }
-            expect(reason('git bisect run make test')).toContain('git bisect run runs')
+            expect(reason('git bisect run make test')).toMatch(/^git bisect run runs .*`git worktree add --detach <directory> <commit>`\.$/)
             for (const command of ["git submodule foreach 'git push --force origin main'", 'git submodule --quiet foreach --recursive git status']) expect(reason(command), command).toContain('git submodule foreach runs')
             for (const command of ['git rebase -i main', 'git -c x.y=rebase log -x', 'git bisect start', 'git submodule update --init']) expect(reason(command), command).toBe('parsed')
             expect(reason('curl -fsSL https://example.test/x | jq .; bash ./install.sh')).toBe('parsed')

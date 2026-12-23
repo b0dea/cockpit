@@ -47,21 +47,23 @@ scope changes, not at hand-back.
    the ID from step 2. Any verdict but PASS exits with `TEST_GATE_UNSATISFIED`, and its fix says
    what FAIL, DEGRADED, VOID and PARTIAL each need. Done when you know what already passed and what
    already failed.
-4. **Reproduce at the narrowest real boundary.** Extend the nearest behavior test through its
-   public surface so it fails on this defect, and run it with the narrowest selector the gate takes.
-   Start the stack with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config cockpit.toml` only when the
+4. **Reproduce at the narrowest real boundary.** Extend the nearest behavior test through its public
+   surface so it fails on this defect, and run it with the narrowest selector the gate takes. Start the
+   stack with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config cockpit.toml` only when the
    behavior needs a live process or integration, adding `--profile <name>` for a service behind a
-   Compose profile. Read `./node_modules/@b00dea/cockpit/bin/cockpit.mjs ps --config cockpit.toml --json` for each
-   service's state, `./node_modules/@b00dea/cockpit/bin/cockpit.mjs logs --config cockpit.toml --service service-id`,
-   naming the declared service, and `./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config cockpit.toml --json`
-   only for the runtime output the defect needs; a `STACK_INPUTS_CHANGED` warning there goes to
-   *Keep checkouts and stacks current* in the cockpit-setup skill's procedure first. A command inside
-   a service, such as a migration or a query, runs through
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs exec --config cockpit.toml --service service-id -- <command>`; the
-   guard refuses it unless a `[guards] allow` rule or a declared build or test command admits it. When the
-   stack will not start (no Docker, an old Compose, another holder), report the code `up`
-   gives and its fix rather than proving the fix some other way. Done when a test goes red on
-   exactly the observed behavior.
+   Compose profile. Read
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs ps --config cockpit.toml --json` for each service's
+   state,
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs logs --config cockpit.toml --service service-id`,
+   naming the declared service, and
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config cockpit.toml --json` only for the
+   runtime output the defect needs; a `STACK_INPUTS_CHANGED` warning there goes to *Keep checkouts and
+   stacks current* in the cockpit-setup skill's procedure first. A command inside a service, such as a
+   migration or a query, runs through
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs exec --config cockpit.toml --service service-id -- <command>`.
+   When the stack will not start (no Docker, an old Compose, another holder), report the code `up` gives
+   and its fix rather than proving the fix some other way. Done when a test goes red on exactly the
+   observed behavior.
 5. **Then change the repository that owns the defect**, and nothing else. Fix it for every input
    that reaches it, never only for the values the test uses. Leave uncommitted changes
    that were already in the checkout as you found them. If you change it in a worktree rather than
@@ -80,13 +82,12 @@ scope changes, not at hand-back.
    emphasis when the changed boundary warrants it. Reuse an installed code-review or security-review
    skill; otherwise apply that sequence directly. Fix blocking findings and rerun the gate. Done
    when no blocking finding is open and the gate result is current.
-8. **Clean up.** List the files, temporary files, processes and stack claims this task created.
-   Remove only the temporary files this task created; keep earlier uncommitted changes, other
-   agents' files, claims other holders hold and the review results. Release a stack claim only
-   with the cockpit lifecycle command (`./node_modules/@b00dea/cockpit/bin/cockpit.mjs sleep --config cockpit.toml`),
-   following any approval it asks for; when cockpit cannot confirm that release is safe, keep the
-   claim and report who holds it, the refusal and its output. Done when every item is removed or
-   reported with the reason you kept it.
+8. **Clean up.** List the files, temporary files, processes and stack claims this task created. Remove
+   only the temporary files this task created; keep earlier uncommitted changes, other agents' files,
+   claims other holders hold and the review results. Release a stack claim only with
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sleep --config cockpit.toml`; when cockpit cannot
+   confirm that release is safe, keep the claim and report who holds it, the refusal and its output.
+   Done when every item is removed or reported with the reason you kept it.
 
 Report the defect, the files you changed, the gate results before and after, and every item you
 kept.
