@@ -36,7 +36,10 @@ import {
     gitStagingPathspecs,
     type GitStagedListing,
     GIT_GLOB,
+    globComponents,
+    globDirectory,
     GUARD_BRANCH_VERBS,
+    spelledAccess,
     gitTreeTargets,
     worktreeAddTarget,
     foldGuardSpelling,
@@ -57,7 +60,7 @@ import {
     guardRootHazard,
 } from '../../guards/evaluator.js'
 import { agentMayRun, commandConfiguration, commandSpelling, type OrdinaryGrant } from '../../command-table.js'
-import { GUARD_INPUT_LIMITS, leavesCdpathAlone, parseGuardInput, type ParsedInvocation } from '../../guards/invocation-parser.js'
+import { GUARD_INPUT_LIMITS, leavesCdpathAlone, parseGuardInput, unreadInner, type ParsedInvocation } from '../../guards/invocation-parser.js'
 import { readAnchoredFile, readAnchoredBatches, nodeAuthority } from '../../generated-environment/transaction.js'
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
@@ -719,6 +722,7 @@ export async function runGuardEvaluationApplication(
         }
         // Each entry starts as the answer for Git not answering and is replaced by Git's.
         const unignored = new Map<string, readonly string[] | null | undefined>()
+        const searchKey = (path: string, glob: string) => `${path}\0${glob}`
         const tracked = new Map<string, readonly string[] | null>()
         // What history ever held, asked only for a command that can print a commit: it walks every commit.
         const committed = new Map<string, readonly string[] | null>()
@@ -854,11 +858,18 @@ export async function runGuardEvaluationApplication(
                     walkedRevisions.set(access.cwd, named)
                 }
             }
-            for (const tree of access?.skipsIgnored ? access.trees : []) {
-                const path = resolve(access!.cwd, tree)
-                if (!allowed(path) || unignored.has(path) || !present(path) || realpathSync(path) !== path) continue
-                unignored.set(path, undefined)
-                queries.push(async () => { unignored.set(path, await guardUnignoredSensitivePaths(path, watchedPaths, git.value, adapters.execute ?? executeProbe)) })
+        }
+        // Which files a search reads is Git's to say wherever the search is spelled, inside a shell form the guard does not read too.
+        const inner = parsed.unreadable ? unreadInner(parsed).commands.flatMap(call => call.status === 'parsed' ? call.invocations : []) : []
+        for (const invocation of [...parsed.invocations, ...inner]) {
+            const search = spelledAccess(invocation, { ripgrepConfigActive: data.ripgrepConfigActive === true })
+            for (const tree of search?.skipsIgnored ? search.trees : []) {
+                const path = resolve(search!.cwd, globDirectory(tree))
+                const glob = globComponents(tree)
+                const key = searchKey(path, glob.join('/'))
+                if (!allowed(path) || unignored.has(key) || !present(path) || realpathSync(path) !== path) continue
+                unignored.set(key, undefined)
+                queries.push(async () => { unignored.set(key, await guardUnignoredSensitivePaths(path, watchedPaths, git.value, adapters.execute ?? executeProbe, glob)) })
             }
         }
         for (const [cwd, revisions] of walkedRevisions) {
@@ -872,8 +883,8 @@ export async function runGuardEvaluationApplication(
         }
         await Promise.all([worker(), worker(), worker(), worker()])
         const walks = new Map<string, readonly string[] | null>()
-        const searched = (path: string, unignoredOnly: boolean, followsLinks: boolean): readonly string[] | null => {
-            const listed = unignoredOnly ? unignored.get(path) : undefined
+        const searched = (path: string, unignoredOnly: boolean, followsLinks: boolean, glob: string): readonly string[] | null => {
+            const listed = unignoredOnly ? unignored.get(searchKey(path, glob)) : undefined
             if (listed !== undefined) return listed
             const key = `${followsLinks}\0${path}`
             let walked = walks.get(key)
@@ -1022,7 +1033,7 @@ export async function runGuardEvaluationApplication(
                 && !(request.operation === 'list' && inspected.get(path)!.isDirectory())) return { status: 'unavailable', path, symlink: false }
             const search = request.operation === 'search' || request.operation === 'unignored-search'
             return { status: 'resolved', path, symlink: false, identity: exists ? chain.at(-1)! : null, ancestors: exists ? chain.slice(0, -1) : chain,
-                ...(search ? { sensitive: exists ? searched(path, request.operation === 'unignored-search', request.followsLinks === true) : [] } : {}),
+                ...(search ? { sensitive: exists ? searched(path, request.operation === 'unignored-search', request.followsLinks === true, request.glob ?? '') : [] } : {}),
                 ...(search && request.carries ? { carried: exists ? guardCarriedPathsBelow(path, undefined, request.followsLinks === true) : [] } : {}),
                 ...(request.operation === 'repository' ? { tracked: tracked.get(path) ?? null, ...request.history ? { committed: committed.get(path) ?? null } : {} } : {}),
                 ...(request.operation === 'write' && exists && inspected.get(path)!.isFile() ? { links: inspected.get(path)!.nlink } : {}) }

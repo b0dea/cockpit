@@ -19,6 +19,8 @@ export interface ReadOnlyAccess {
     readonly requires?: readonly string[]
     /** The `trees` are searched as ripgrep searches by default: what Git ignores below them is not read. */
     readonly skipsIgnored?: boolean
+    /** The file globs that choose which files below the `trees` are read. */
+    readonly globs?: SearchGlobs
     /**
      * The command prints the content of files in the repository at `cwd`, its index or history: only
      * below these paths, relative to `cwd`, or anywhere when null. With `history` it can print a commit,
@@ -32,6 +34,15 @@ export interface ReadOnlyAccess {
     readonly followsLinks?: true
     /** The command copies its `trees`, so what they carry to the destination is judged too. */
     readonly carries?: true
+}
+
+/**
+ * The globs of a search as spelled: with any `including`, only a file one matches is read, a hidden or ignored one too
+ * (`rg -g`, `grep --include`); an `excluding` one leaves out the files, directories or both it matches.
+ */
+export interface SearchGlobs {
+    readonly including: readonly string[]
+    readonly excluding: readonly Readonly<{ glob: string; of: 'files' | 'directories' | 'both' }>[]
 }
 
 type Classified = Omit<ReadOnlyAccess, 'cwd'> | undefined
@@ -48,8 +59,8 @@ interface OptionTable {
     readonly attachedOnly?: ReadonlySet<string>
     /** Value options whose operand must be a count, so it cannot smuggle a path or a program. */
     readonly countValues?: ReadonlySet<string>
-    /** Value options admitted only as a `!` exclusion, because any other value can widen what is read. */
-    readonly exclusionValues?: ReadonlySet<string>
+    /** Value options whose operand is a glob that chooses which files are read. */
+    readonly globValues?: ReadonlySet<string>
     /** Short flags that may be clustered, as in `-in`. */
     readonly cluster?: RegExp
     /** A short option whose count is optional and only ever attached, as in `-C3`. */
@@ -59,12 +70,13 @@ interface OptionTable {
 const set = (...values: string[]) => new Set(values)
 
 /** `terminator` is the index of the `--` that ends the options, or -1; a `--` taken as an option's value is not one. */
-interface Options { readonly positionals: string[]; readonly present: Set<string>; readonly files: string[]; readonly terminator: number }
+interface Options { readonly positionals: string[]; readonly present: Set<string>; readonly files: string[]; readonly globs: readonly (readonly [string, string])[]; readonly terminator: number }
 
 function parseOptions(argv: readonly string[], table: OptionTable): Options | undefined {
     const positionals: string[] = []
     const present = new Set<string>()
     const files: string[] = []
+    const globs: Array<readonly [string, string]> = []
     let options = true
     let terminator = -1
     for (let index = 0; index < argv.length; index++) {
@@ -77,9 +89,9 @@ function parseOptions(argv: readonly string[], table: OptionTable): Options | un
         const name = long ? (equals < 0 ? word : word.slice(0, equals)) : table.values.has(word.slice(0, 2)) ? word.slice(0, 2) : word
         if (table.values.has(name)) {
             const value = long ? (equals < 0 ? argv[++index] : word.slice(equals + 1)) : word.length > 2 ? word.slice(2) : argv[++index]
-            if (value === undefined || table.countValues?.has(name) && !/^[+-]?\d+[bkKmMgG]?$/.test(value)
-                || table.exclusionValues?.has(name) && !value.startsWith('!')) return undefined
+            if (value === undefined || table.countValues?.has(name) && !/^[+-]?\d+[bkKmMgG]?$/.test(value)) return undefined
             if (table.fileValues?.has(name)) files.push(value)
+            if (table.globValues?.has(name)) globs.push([name, value])
             present.add(name)
         } else if (long && table.attachedOnly?.has(name)) present.add(name)
         // BSD grep's `-C` takes an optional count, only ever attached, so a bare `-C` never takes the next word.
@@ -88,7 +100,7 @@ function parseOptions(argv: readonly string[], table: OptionTable): Options | un
         else if (equals < 0 && table.cluster?.test(word)) for (const flag of word.slice(1)) present.add(`-${flag}`)
         else return undefined
     }
-    return { positionals, present, files, terminator }
+    return { positionals, present, files, globs, terminator }
 }
 
 const LS: OptionTable = { flags: set('--all', '--almost-all', '--classify', '--human-readable', '--recursive', '--reverse'), values: set(), attachedOnly: set('--color'), cluster: /^-[1aAbBcCdFfghiklLmnopqrRsStTuUvwxX@]+$/ }
@@ -112,6 +124,7 @@ const GREP: OptionTable = {
     values: set('-e', '--regexp', '-f', '--file', '-A', '-B', '--after-context', '--before-context', '-m', '--max-count',
         '--include', '--exclude', '--exclude-dir'),
     fileValues: set('-f', '--file'),
+    globValues: set('--include', '--exclude', '--exclude-dir'),
     countValues: set('-A', '-B', '--after-context', '--before-context', '-m', '--max-count'),
     // A misread optional value would swallow the next word, so a file operand would go uninspected.
     // BSD grep, the macOS default, takes `-C` and `--context` values only attached, unlike GNU grep.
@@ -119,28 +132,20 @@ const GREP: OptionTable = {
     cluster: /^-[iIvwxclLnhHoqsrRFEGPaZz]+$/,
     optionalCount: /^-C\d*$/,
 }
-// Hidden, ignored, compressed and symlink-following searches widen what is read past what the
-// declared protections can see, and `--pre` and `--hostname-bin` run programs, so none is listed.
-// A glob that is not an exclusion overrides the hidden and ignore filters: `rg -g '.env*' KEY`
-// prints a hidden `.env.local`, and `rg -g '*.ts'` an ignored file.
+// Compressed and symlink-following searches read past what the declared protections can see, and `--pre` and
+// `--hostname-bin` run programs, so none is listed. A search that reads what Git ignores (`-u`, `--no-ignore`) has its
+// whole tree walked for secrets instead of only what Git leaves unignored.
 const RG: OptionTable = {
     flags: set('--ignore-case', '--smart-case', '--case-sensitive', '--word-regexp', '--line-regexp', '--invert-match', '--line-number',
         '--no-line-number', '--files-with-matches', '--files-without-match', '--count', '--count-matches', '--fixed-strings', '--with-filename',
-        '--no-filename', '--only-matching', '--quiet', '--files', '--no-heading', '--heading', '--vimgrep', '--json', '--column', '--trim', '--stats'),
+        '--no-filename', '--only-matching', '--quiet', '--files', '--no-heading', '--heading', '--vimgrep', '--json', '--column', '--trim', '--stats',
+        '--hidden', '--no-ignore', '--no-ignore-vcs', '--no-ignore-dot', '--no-ignore-parent', '--no-ignore-global', '--multiline', '--pcre2'),
     values: set('-e', '--regexp', '-f', '--file', '-g', '--glob', '--iglob', '-t', '--type', '-T', '--type-not', '-A', '-B', '-C',
         '--after-context', '--before-context', '--context', '-m', '--max-count', '-d', '--max-depth', '--max-filesize', '-M', '--max-columns',
         '--sort', '--sortr', '--color', '--colors'),
     fileValues: set('-f', '--file'),
     countValues: set('-A', '-B', '-C', '--after-context', '--before-context', '--context', '-m', '--max-count', '-d', '--max-depth'),
-    exclusionValues: set('-g', '--glob', '--iglob'),
-    cluster: /^-[iSswxvnNlcFHIoqp]+$/,
-}
-// Under the allow default a search may also read hidden and ignored files and take any glob: the
-// evaluator then walks the whole tree for secrets instead of only what Git leaves unignored.
-const RG_WIDE: OptionTable = {
-    ...RG,
-    flags: new Set([...RG.flags, '--hidden', '--no-ignore', '--no-ignore-vcs', '--no-ignore-dot', '--no-ignore-parent', '--no-ignore-global', '--multiline', '--pcre2']),
-    exclusionValues: set(),
+    globValues: set('-g', '--glob', '--iglob'),
     cluster: /^-[iSswxvnNlcFHIoqpuU.P]+$/,
 }
 const FD: OptionTable = {
@@ -235,6 +240,15 @@ function find(argv: readonly string[], cwd: string, environment: { readonly ripg
     return access
 }
 
+function searchGlobs(options: Options): SearchGlobs | undefined {
+    if (!options.globs.length) return undefined
+    // grep names what a glob is for in its option; ripgrep marks an exclusion with `!`, and one for directories with a last `/`.
+    const excluded = (name: string, value: string) => name === '--exclude' ? { glob: value, of: 'files' as const } : name === '--exclude-dir' ? { glob: value, of: 'directories' as const }
+        : name !== '--include' && value.startsWith('!') ? { glob: value.slice(1).replace(/^\*\*\//, '').replace(/\/$/, ''), of: value.endsWith('/') ? 'directories' as const : 'both' as const } : undefined
+    return { including: options.globs.flatMap(([name, value]) => excluded(name, value) ? [] : [value]),
+        excluding: options.globs.flatMap(([name, value]) => excluded(name, value) ?? []) }
+}
+
 function search(argv: readonly string[], table: OptionTable, recursiveByDefault: boolean, piped = false): Classified {
     const parsed = parseOptions(argv, table)
     if (!parsed) return undefined
@@ -248,7 +262,11 @@ function search(argv: readonly string[], table: OptionTable, recursiveByDefault:
     // ripgrep given no path searches its standard input when that is a pipe, not the working directory.
     const paths = operands.length ? operands : recursive && !(recursiveByDefault && piped) ? ['.'] : []
     if (listOnly) return { reads: parsed.files, trees: [], listings: paths }
-    return recursive ? { reads: parsed.files, trees: paths, listings: [], ...followsLinks ? { followsLinks: true as const } : {} } : { reads: [...parsed.files, ...paths], trees: [], listings: [] }
+    const globs = searchGlobs(parsed)
+    // ripgrep keeps its ignore rules until an option such as `-u` or `--no-ignore-vcs` drops one.
+    const skipsIgnored = recursiveByDefault && ![...parsed.present].some(name => name === '-u' || name.startsWith('--no-ignore'))
+    return recursive ? { reads: parsed.files, trees: paths, listings: [], ...followsLinks ? { followsLinks: true as const } : {},
+        ...skipsIgnored ? { skipsIgnored } : {}, ...globs ? { globs } : {} } : { reads: [...parsed.files, ...paths], trees: [], listings: [] }
 }
 
 // Only `p` and `d` commands on line-number, last-line or pattern addresses, and `s` substitutions whose
@@ -700,13 +718,7 @@ function classify(invocation: ParsedInvocation, environment: { readonly ripgrepC
             return parsed && shape({ reads: parsed.positionals, trees: [], listings: [] })
         }
         case 'grep': return shape(search(argv, GREP, false))
-        // Every option ripgrep is admitted with keeps its ignore filters, which the trees are then judged by.
-        case 'rg': {
-            if (environment.ripgrepConfigActive) return undefined
-            const narrow = shape(search(argv, RG, true, invocation.piped === true))
-            if (narrow) return { ...narrow, skipsIgnored: true }
-            return shape(search(argv, RG_WIDE, true, invocation.piped === true))
-        }
+        case 'rg': return environment.ripgrepConfigActive ? undefined : shape(search(argv, RG, true, invocation.piped === true))
         case 'fd': {
             const parsed = parseOptions(argv, FD)
             return parsed && shape({ reads: [], trees: [], listings: parsed.positionals.length > 1 ? parsed.positionals.slice(1) : ['.'] })

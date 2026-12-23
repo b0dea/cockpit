@@ -1115,7 +1115,7 @@ describe('built-in read-only profile', () => {
         expect(judged('grep -rn sk_ local/')).toBe('deny')
         for (const command of ['timeout 30 grep -rn sk_ local/', 'nice -n 10 grep -rn sk_ local/', 'nohup grep -rn sk_ local/', 'env FOO=bar grep -rn sk_ local/',
             'stdbuf -oL grep -rn sk_ local/', 'caffeinate grep -rn sk_ local/', 'sh -c "grep -rn sk_ local/"', `bash -c 'rg --hidden --no-ignore SECRET local/'`,
-            'FOO=bar grep -rn sk_ local/', 'timeout 5 grep -rn sk_ local/*', 'FOO=1 rg sk_ src/*', 'npx rg sk_ src/*',
+            'FOO=bar grep -rn sk_ local/', 'timeout 5 grep -rn sk_ loc*', 'timeout 5 grep -rn sk_ local/.e*', 'FOO=1 rg sk_ src/*', 'npx rg sk_ src/*',
             // A glob in any component that can match a protected name.
             'cat .se*/creds.json', 'cat .s?crets/creds.json', `awk '{print}' .se*/creds.json`, 'cat .[!a]ecrets/creds.json', 'cat .[[:alpha:]]ecrets/creds.json', 'cat .[]s]ecrets/creds.json', 'cat .[!]a]ecrets/creds.json', 'cat .[]e]nv',
             // An expansion before the glob cannot make a later component safe.
@@ -1128,7 +1128,8 @@ describe('built-in read-only profile', () => {
         // A shell glob reaches a leading dot only where it spells one, so these match no protected name.
         // A pattern glued to an option is a pattern, and a middle folder cannot be a file-only name such as .npmrc.
         for (const command of ['cat .se/creds.json', 'cat src/*.json', 'cat ?secrets/creds.json', 'cat [.]secrets/creds.json', 'head -n5 notes.md', `find . -name '*.json' -print`,
-            'grep -e.env notes.md', 'git log -S.env --oneline', 'sed -es/a/b/ notes.md', 'grep -oe/api/v1 notes.md', 'cat .v*/settings.json', 'cat .g*/workflows/ci.yml']) expect(judged(command), command).toBe('allow')
+            'grep -e.env notes.md', 'git log -S.env --oneline', 'sed -es/a/b/ notes.md', 'grep -oe/api/v1 notes.md', 'cat .v*/settings.json', 'cat .g*/workflows/ci.yml',
+            'timeout 5 grep -rn sk_ local/*']) expect(judged(command), command).toBe('allow')
         expect(judged('cat "$PWD"/src/*.json')).toBe('allow')
     })
 
@@ -1289,6 +1290,37 @@ describe('built-in read-only profile', () => {
         expect(walked([`${root}/.env.schema`, `${root}/apps/web/.env.sample`])('grep -rn KEY .').decision).toBe('allow')
         // A walk past its bound proves nothing either way, so the search runs.
         expect(walked(null)('rg needle src').decision).toBe('allow')
+    })
+
+    it('refuses a search only for a secret its globs let it read', () => {
+        const secretPaths = [`${root}/local/state`, `${root}/local/.state`]
+        const found = [`${root}/local/.env`, `${root}/packages/web/.env.local`, `${root}/packages/web/.secrets`]
+        // Git ignores the declared secret paths and local/.env, so its list holds only what is below packages.
+        const run = (command: string) => evaluateGuard(parseGuardInput(shellPayload(command)), { ...policy(), secretPaths,
+            protectedIdentities: [...policy().protectedIdentities, ...secretPaths.map((path, at) => ({ path, identity: `7:${at}`, ancestors: [] }))] },
+        (request: { path: string; cwd: string; operation?: string }) => {
+            const path = posix.resolve(request.cwd, request.path)
+            const below = found.filter(item => item.startsWith(path === root ? root : `${path}/`))
+            return { ...withGit(request), ...searches(request.operation) ? { sensitive: request.operation === 'search' ? below : below.filter(item => item.includes('/packages/')) } : {} }
+        }).decision
+        for (const command of [
+            // A shell glob names only the entries it expands to, and `*` none with a leading dot.
+            'rg needle vite*.ts next.config.*', 'grep -rn needle *.md', 'grep -rn needle local/*.yml', 'rg needle local/comp*', 'grep -rn needle packages/web/*',
+            // With an including glob ripgrep reads only the files one matches, and enters no ignored directory it does not match.
+            "rg needle local -g '*.ts'", "rg needle local -g '*.{ts,tsx}' -g '!node_modules'", "rg --hidden needle local -g '*.sh'", "grep -rn needle local/scripts --include='*.sh'",
+            // What Git ignores stays unread by a search of hidden files.
+            'rg --hidden needle local',
+            // An exclusion the guard reads covers the secret.
+            "rg needle packages -g '!.env*' -g '!**/.secrets'", "rg needle packages/web -g '*.ts' -g '!.secrets/'"]) expect(run(command), command).toBe('allow')
+        for (const command of ['rg needle packages', 'rg needle pack*', 'grep -rn needle local', 'grep -rn needle loc*', 'rg needle packages/*', 'rg needle local/.s*', 'rg needle local/st*', 'rg needle local/.e*',
+            'shopt -s dotglob; grep -rn needle packages/web/*', 'GLOBIGNORE=x; grep -rn needle packages/web/*', 'setopt globdots; grep -rn needle packages/web/*',
+            // An including glob that may match a secret, or a directory on the way to one, reads it though Git ignores it.
+            "rg needle local -g '*'", "rg needle local -g '.env*'", "rg needle . -g 'local/**'", "rg needle local -g '*.{ts,env}'", "rg needle local -g '.state'", "rg needle local -g 'st[a]te'",
+            // One that reads what Git ignores is judged by the whole tree, and an including glob undoes an exclusion.
+            'rg -uu needle local', 'rg --no-ignore needle local', "rg needle packages -g '!.env*' -g '!.secrets' -g '.env.local'",
+            // An exclusion of files leaves directories in, and one of directories a file of that name; a glob the guard does not read excludes nothing.
+            "rg needle packages -g '!.env*'", "grep -rn needle packages --exclude='.secrets' --exclude='.env*'", "grep -rn needle packages --exclude-dir='.secrets' --exclude='.env*'",
+            "rg needle packages -g '!.env*' -g '!.secrets/'", "rg needle packages -g '!{.env*,.secrets}'"]) expect(run(command), command).toBe('deny')
     })
 
     it('asks before a Git command prints committed content while the repository tracks an environment file', () => {
@@ -2194,10 +2226,10 @@ git status -s | rg -v "^\?\?"`
             seen.push(`${command}: ${marked(command).decision}`)
         }
         expect(seen).toEqual(['rm -rf "$DIR": allow', 'cp src/a.ts "$OUT": allow', 'git push origin "$BRANCH": deny', 'echo "$GITHUB_TOKEN": deny', 'printenv: deny', 'printenv NPM_TOKEN: deny', 'GIT_DIR=/tmp/x git status: deny', 'HUSKY=0 git commit -m done: deny', 'for file in .env src/a.ts; do cat "$file"; done: deny'])
-        // A wide search is judged by the whole tree it reads, hidden and ignored files included.
+        // A search that reads what Git ignores is judged by the whole tree.
         const holdsSecret: PathInspection = request => request.operation === 'search'
             ? { ...withGit(request), sensitive: [posix.join(root, 'src/.env')] } : onBranch('refs/heads/topic')(request)
-        expect(marked('rg --hidden needle src', holdsSecret).decision).toBe('deny')
+        expect(marked('rg -uu needle src', holdsSecret).decision).toBe('deny')
     })
 
     it('keeps refusing secrets, credential stores and their upload in every mode', () => {

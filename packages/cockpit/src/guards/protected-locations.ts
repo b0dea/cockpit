@@ -13,7 +13,7 @@ import { DOTENV_DOCUMENTATION, ENVIRONMENT_CODES, snapshotExecutionStep, type Ex
 import { GIT_CHILD_CONFIG, type ResolvedExecutable } from '../environment/executable.js'
 import { authenticatedExecutionOutcome, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { instructionRisk } from './instruction-frontmatter.js'
-import { agentInstructionFile, foldGuardSpelling, GUARD_ARCHIVE_ENTRIES, GUARD_LOCATION_LIMITS, GUARD_SECRET_FILE_LIMIT, guardIdentity, isSensitiveGuardName, plantedAgentControl, runsFromCheckout, globSource, type GitStagedListing, type GitTreeTarget } from './evaluator.js'
+import { agentInstructionFile, foldGuardSpelling, GUARD_ARCHIVE_ENTRIES, GUARD_LOCATION_LIMITS, GUARD_SECRET_FILE_LIMIT, guardIdentity, isSensitiveGuardName, plantedAgentControl, runsFromCheckout, globReaches, globSource, type GitStagedListing, type GitTreeTarget } from './evaluator.js'
 
 function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException).code === 'ENOENT' }
 
@@ -236,9 +236,11 @@ function repositoryAbove(directory: string): string | undefined {
  * Only `.gitignore` files are applied: ripgrep reads those, the repository's exclude file and the
  * global excludes file, but finds the global one by other rules than Git, so Git applying fewer
  * lists more. Hidden paths are kept: a type such as `rg -t sh`, which matches `.env`, reads them.
- * Undefined as well when a `.gitignore` Git reads holds a line the two may match differently.
+ * Undefined as well when a `.gitignore` Git reads holds a line the two may match differently, or when `glob`, the
+ * components of a shell glob below `path`, can name an ignored entry, which ripgrep reads as a path it is given.
  */
-export async function guardUnignoredSensitivePaths(path: string, watched: readonly string[], git: ResolvedExecutable, execute: GuardExecute): Promise<readonly string[] | null | undefined> {
+export async function guardUnignoredSensitivePaths(path: string, watched: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
+    glob: readonly string[] = []): Promise<readonly string[] | null | undefined> {
     // ripgrep reads a path it is named whatever ignores it, and one such name already decides.
     if (sensitiveName(basename(path))) return [path]
     const status = lstatSync(path)
@@ -285,6 +287,8 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
         if (names.some(name => ['.ignore', '.rgignore'].includes(foldGuardSpelling(name)))) return undefined
         const absolute = join(repository, ...names)
         if (absolute !== path && !absolute.startsWith(`${path}/`)) return undefined
+        const below = relative(path, absolute).split('/')
+        if (glob.length >= below.length && globReaches(glob, below)) return undefined
         // A collapsed directory may hold anything; a file matters only under a protected name.
         const protectedEntry = entry.endsWith('/') || names.some(sensitiveName) || isWatched(absolute)
         if (protectedEntry && belowBoundary(dirname(absolute))) return undefined

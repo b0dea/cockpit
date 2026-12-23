@@ -149,7 +149,7 @@ describe('guard protected locations', () => {
         write('node_modules/pkg/.env')
         write('config/runtime.env')
         const instance = join(root, 'config/runtime.env')
-        const unignored = (path: string) => guardUnignoredSensitivePaths(join(root, path), [instance], git, executeProbe)
+        const unignored = (path: string, glob: readonly string[] = []) => guardUnignoredSensitivePaths(join(root, path), [instance], git, executeProbe, glob)
         // Git ignores .env and node_modules, which ripgrep then skips; the declared instance it reads.
         expect(await unignored('.')).toEqual([instance])
         write('.env.local')
@@ -159,6 +159,9 @@ describe('guard protected locations', () => {
         expect(await unignored('.env')).toEqual([join(root, '.env')])
         // ripgrep searches inside a directory it is named, ignored or not.
         expect(await unignored('node_modules')).toBeUndefined()
+        // A shell glob names what it expands to as well, so one that can name an ignored entry is walked instead.
+        expect(await unignored('.', ['node*'])).toBeUndefined()
+        expect(await unignored('.', ['sr?'])).toEqual([join(root, '.env.local'), instance, join(root, 'pkg/.secrets')])
         // An ignore file Git does not read, even one Git ignores, and a nested repository Git does not list.
         write('src/.ignore', '!.env\n')
         expect(await unignored('src')).toBeUndefined()

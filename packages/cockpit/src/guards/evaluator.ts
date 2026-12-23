@@ -6,7 +6,7 @@ import { GuardCommandArgv, McpAllowedTools } from '../schema.js'
 import { renderGuardProjectCommand } from '../environment/install-policy.js'
 import { GUARD_LOCAL_PATHS } from './local-identity.js'
 import { installedSyncLine } from '../fix-catalogue.js'
-import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, type ReadOnlyAccess } from './read-only.js'
+import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, type ReadOnlyAccess, type SearchGlobs } from './read-only.js'
 import { SURFACE_EXECUTION_CONTROL_PATHS } from '../surfaces/harness-registry.js'
 import { AGENT_HOME_TOOLS, classifyAgentHomeEntry, type AgentHomeTool } from './agent-homes.js'
 import { GUARD_RULES, guardRuleAction, guardRuleActions, isGuardRuleName, type GuardRuleName, type GuardRuleOverrides } from './rules.js'
@@ -195,6 +195,11 @@ interface PathInspectionRequest {
     readonly lists?: true
     /** For a `manifest`, also the scripts any package of the enclosing workspace declares, as `workspace`. */
     readonly workspace?: true
+    /**
+     * For an `unignored-search`, the shell glob from which the search takes the entries of the path it names, by its
+     * components below the path: it reads those entries even where Git ignores them.
+     */
+    readonly glob?: string
     /** For a `search`, the reading tool follows links, so a link below the path leaves its `sensitive` unknown (null). */
     readonly followsLinks?: true
     /**
@@ -1163,10 +1168,68 @@ function writesUnseenMembers(invocation: ParsedInvocation, git: GitInvocation | 
 }
 
 /** The directory before a path's first globbed component, which holds every tree the glob can match; any other path as it is. */
-function globDirectory(path: string): string {
+export function globDirectory(path: string): string {
     const parts = path.split('/')
     const globbed = parts.findIndex(part => /[*?[]/.test(part))
     return globbed < 0 ? path : parts.slice(0, globbed).join('/') || (path.startsWith('/') ? '/' : '.')
+}
+
+/** The components of a path from its first globbed one on; none for a path that holds no glob. */
+export function globComponents(path: string): readonly string[] {
+    const parts = path.split('/')
+    const globbed = parts.findIndex(part => /[*?[]/.test(part))
+    return globbed < 0 ? [] : parts.slice(globbed).filter(part => part !== '' && part !== '.')
+}
+
+/** A word the guard leaves unexpanded that is only a glob in its last component, holding no expansion. */
+const plainGlob = (word: { readonly value: string; readonly dynamic?: true }) => word.dynamic === true && /[*?[]/.test(posix.basename(word.value))
+    && !/[*?[]/.test(posix.dirname(word.value)) && !/[$`]/.test(word.value)
+
+/**
+ * What the command an invocation runs reads, whatever wrapper or assignment comes before it, with each plain glob taken as
+ * the pattern it spells; undefined where another expansion leaves the reads unknown or the command is no exact read.
+ */
+export function spelledAccess(invocation: ParsedInvocation, environment: { readonly ripgrepConfigActive: boolean }): ReadOnlyAccess | undefined {
+    const words = invocation.words.filter(word => word.role !== 'environment-assignment-value' && word.role !== 'wrapper-option-value')
+    if (words.some(word => word.dynamic && !(word.role === 'argument' && plainGlob(word)))) return undefined
+    const { dynamic: _, ...literal } = invocation
+    return classifyReadOnlyInvocation({ ...literal, wrapped: false, words: words.map(({ dynamic: __, ...word }) => word) }, environment)
+}
+
+/**
+ * Whether a shell glob can expand to the path `below`, to a directory above it or to one below it, both given from the
+ * directory before the first globbed component. A component quoted as a literal matches itself, a `*` matches no leading
+ * dot, and a form not read here counts as a match.
+ */
+export function globReaches(components: readonly string[], below: readonly string[]): boolean {
+    if (components.some(component => component === '..' || component.includes('**') || /[()|^#~]/.test(component))) return true
+    return components.slice(0, below.length).every((component, at) => {
+        const [pattern, name] = [fold(component), fold(below[at]!)]
+        return pattern === name || (pattern.startsWith('.') || !name.startsWith('.')) && globPattern(pattern).test(name)
+    })
+}
+
+/** Whether a file glob of `rg -g` or `grep --include` may match `path`, given from the search's directory; any form not read here may. */
+function fileGlobMayMatch(glob: string, path: string): boolean {
+    if (/[[\]\\]|\.\./.test(glob) || !/^[^{}]*(?:\{[^{}]*\}[^{}]*)*$/.test(glob)) return true
+    const source = fold(glob).replace(/^\/|\/$/g, '').split(/(\{[^}]*\})/).map((part, at) => at % 2
+        ? `(?:${part.slice(1, -1).split(',').map(globSource).join('|')})` : globSource(part)).join('')
+    return new RegExp(`(?:^|/)${source}$`).test(fold(glob.includes('/') ? path : posix.basename(path)))
+}
+
+/**
+ * Whether a search with these globs never reads the last of `paths`, each directory on the way to it below the searched one
+ * and then the path itself, given from the search's directory: it is a file no including glob matches, or an exclusion
+ * plain enough to read covers one of them and no including glob may undo it. A path not known to be a `file` may be a
+ * directory too, so it must be left out as either.
+ */
+function searchGlobsSkip({ including, excluding }: SearchGlobs, paths: readonly string[], file: boolean): boolean {
+    const last = paths.length - 1
+    const undone = including.some(glob => paths.some(path => fileGlobMayMatch(glob, path)))
+    const excluded = (kind: 'files' | 'directories') => !undone && excluding.some(({ glob, of }) => /^[\w.*@+-]+$/.test(glob)
+        && paths.some((path, at) => globExpression(glob).test(posix.basename(path)) && (of === 'both' || of === (at === last ? kind : 'directories'))))
+    const unmatched = including.length > 0 && !including.some(glob => fileGlobMayMatch(glob, paths[last]!))
+    return (unmatched || excluded('files')) && (file || excluded('directories'))
 }
 
 /** `cp -R`, `-r` or `-a`: a copy of each source directory's whole tree. */
@@ -3546,8 +3609,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // Unenumerated secrets leave every content read unproven, and a second hard link to a
             // protected file leaves every recursive search unproven: either may reach it unnamed.
             if (kind !== 'listing' && !secretFiles || kind === 'tree' && resolved.protectedFilesLinked) safe = false
+            const globbed = kind === 'tree' ? globComponents(spelled) : []
             const evidence = resolvedEvidence({ path, cwd: access.cwd, operation: kind === 'tree' ? access.skipsIgnored ? 'unignored-search' : 'search' : kind === 'listing' && external ? 'list' : 'read',
-                ...kind === 'tree' && access.followsLinks ? { followsLinks: true as const } : {}, ...kind === 'tree' && access.carries ? { carries: true as const } : {} })
+                ...access.skipsIgnored && globbed.length ? { glob: globbed.join('/') } : {}, ...kind === 'tree' && access.followsLinks ? { followsLinks: true as const } : {}, ...kind === 'tree' && access.carries ? { carries: true as const } : {} })
             // With native external reads a read outside the roots is the agent tool's to permit, so a link there matters only
             // where it leads, which is judged as named: a secret refuses it, the roots judge it, and elsewhere it is left to
             // the agent tool too. A link the inspector cannot resolve keeps the refusal below.
@@ -3584,11 +3648,23 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // undeclared sibling `.env.local` that `cat` would have stopped at. The walk sees only what
             // exists now, so the search is safe only when nothing else in the call can write first, as
             // `vercel env pull .env.local && rg KEY .` would.
-            const sensitive = evidence.sensitive as readonly string[] | null
+            // A shell glob names only the entries it expands to, and the search's own globs leave out files it never reads, so a
+            // protected path neither can reach is no reason to refuse.
+            const observed = typeof evidence.canonicalPath === 'string' ? evidence.canonicalPath : lexical
+            const stepsBelow = (target: string) => posix.relative(observed, target).split('/')
+            const spelledPaths = (target: string) => stepsBelow(target).map((_, at, names) => posix.relative(access.cwd, posix.join(lexical, ...names.slice(0, at + 1))))
+            const reaches = (target: string) => !within(target, observed) || target === observed || (globsMatchDots || globReaches(globbed, stepsBelow(target)))
+                && !(access.globs && searchGlobsSkip(access.globs, spelledPaths(target), dotenvSecret(fold(target)) || resolved.instances.some(item => item.path === target)))
+            // An including glob makes ripgrep read a file or enter a directory it matches though Git ignores it.
+            const including = access.skipsIgnored && access.globs ? access.globs.including : []
+            const included = (target: string) => within(target, observed) && including.some(glob => spelledPaths(target).some(item => fileGlobMayMatch(glob, item)))
+            const walked = including.length ? resolvedEvidence({ path, cwd: access.cwd, operation: 'search' })?.sensitive as readonly string[] | null | undefined : undefined
+            const listed = evidence.sensitive as readonly string[] | null
+            const sensitive = listed && [...new Set([...listed, ...(walked ?? []).filter(included)])].filter(reaches)
             // A search that skips what Git ignores reads a protected path only where it is listed.
-            const read = (target: string) => !access.skipsIgnored || sensitive === null
+            const read = (target: string) => !access.skipsIgnored || sensitive === null || included(target)
                 || sensitive.some((found) => within(fold(target), fold(found)) || within(fold(found), fold(target)))
-            const reached = searchedProtections.filter((target) => within(fold(target), folded) || covers(target))
+            const reached = searchedProtections.filter((target) => (within(fold(target), folded) || covers(target)) && reaches(target))
             const present = reached.find((target) => identityOf(target) !== null && read(target))
             const unseen = sensitive?.find((found) => !documentation(fold(found)))
             // A copy carries an agent tool's settings or a guard directory to where a session loads it; a repository's own
@@ -3634,6 +3710,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         for (const path of access.listings) visit(path, 'listing')
         return safe
     }
+    // A shell option or variable that makes `*` match a leading dot, set anywhere in the call.
+    const globsMatchDots = input.invocations.some(invocation => invocation.words.some(word => /dotglob|glob_?dots|globignore/i.test(`${word.name ?? ''} ${word.value}`)))
     const feedsXargs = input.invocations.some(invocation => invocation.words.some(word => word.value === XARGS_INPUT))
     const readOnly = new Set<ParsedInvocation>()
     // Launcher words name a package or the launcher, never an operand.
@@ -3664,9 +3742,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const chainReadOnly = [...accesses].every(([invocation, access]) => access !== undefined && !externalGit(invocation, access)
         || invocation.executable === null && !invocation.redirects.some((redirect) => redirect.write))
     let possibleControlCount = 0
-    // A glob the guard leaves unexpanded: a pattern in the last component only, holding no expansion.
-    const plainGlob = (word: { readonly value: string; readonly dynamic?: true }) => word.dynamic === true && /[*?[]/.test(posix.basename(word.value))
-        && !/[*?[]/.test(posix.dirname(word.value)) && !/[$`]/.test(word.value)
     // A loop variable whose items are all visible inside the roots: their names are judged on the loop itself.
     const visibleLoops = new Map(invocations.filter(item => item.executable === null && item.words[0]?.role === 'definition'
         && item.words.slice(1).every(word => word.role === 'argument' && (!word.dynamic || plainGlob(word)) && inRoots(posix.resolve(item.cwd, word.value))))
@@ -4282,20 +4357,14 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 words: invocation.words.map(word => word.dynamic ? { role: word.role, value: item } : word) },
                 { ripgrepConfigActive: resolved.ripgrepConfigActive }))
         })() : undefined
-        const globAccess = globRead ? (() => { const { dynamic: _, ...literal } = invocation
-            return classifyReadOnlyInvocation({ ...literal, words: invocation.words.map(({ dynamic: __, ...word }) => word) }, { ripgrepConfigActive: resolved.ripgrepConfigActive }) })() : undefined
+        const globAccess = globRead ? spelledAccess(invocation, { ripgrepConfigActive: resolved.ripgrepConfigActive }) : undefined
         if (loopAccesses?.length && loopAccesses.every(item => item !== undefined && inspectReadOnly(item, chainReadOnly))) readOnly.add(invocation)
         else if (globAccess && inspectReadOnly(globAccess, chainReadOnly)) readOnly.add(invocation)
         else if (access && inspectReadOnly(access, chainReadOnly || nativeGit && restReadOnly, approvedExternalRead)) readOnly.add(invocation)
         // A wrapper, a `sh -c` string or an assignment keeps a command from counting as read-only, but does not
         // change what it reads: a search it runs is refused for a secret it would reach, as the bare command is.
         else if (!access && (invocation.wrapped || invocation.words.some(word => word.role === 'environment-assignment-value'))) {
-            const words = invocation.words.filter(word => word.role !== 'environment-assignment-value' && word.role !== 'wrapper-option-value')
-            // A plain glob is read as the pattern it spells, as a bare command's is; any other expansion leaves the reads unknown.
-            const globbed = words.some(word => word.dynamic) && words.every(word => !word.dynamic || word.role === 'argument' && plainGlob(word))
-            const { dynamic: _, ...literal } = invocation
-            const bare = classifyReadOnlyInvocation({ ...globbed ? literal : invocation, wrapped: false,
-                words: globbed ? words.map(({ dynamic: __, ...word }) => word) : words }, { ripgrepConfigActive: resolved.ripgrepConfigActive })
+            const bare = spelledAccess(invocation, { ripgrepConfigActive: resolved.ripgrepConfigActive })
             if (bare && !inspectReadOnly(bare, chainReadOnly)) holdSearchBlockers(invocation)
         }
         else holdSearchBlockers(invocation)

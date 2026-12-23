@@ -1074,6 +1074,9 @@ describe('guard policy construction', () => {
         try {
             // ripgrep skips the ignored file, so only searches that would read it ask.
             expect(await decide('rg needle fixtures')).toMatchObject({ decision: 'allow' })
+            // So is one inside a shell form the guard does not read.
+            expect(await decide('for n in 1 2; do sed -n "$((n+1))p" notes.md | rg "needle|thread" fixtures; done')).toMatchObject({ decision: 'defer' })
+            expect(await decide('for n in 1 2; do sed -n "$((n+1))p" notes.md | rg -uu needle fixtures; done')).toMatchObject({ decision: 'deny' })
             expect(await decide('grep -rn needle fixtures')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('would read fixtures/.env,') })
             expect(await decide('rg --no-ignore needle fixtures')).toMatchObject({ decision: 'deny' })
             writeFileSync(join(root, 'fixtures/.env.local'), 'SYNTHETIC_KEY=synthetic\n')

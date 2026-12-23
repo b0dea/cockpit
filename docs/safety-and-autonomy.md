@@ -453,7 +453,7 @@ path below it, which the command would write if the destination were a directory
 Visible source files for bounded `cp`, `install`, `dd` and `tar` forms get the same protected read
 check as read-only commands. A recursive copy (`cp -R`, `-r` or `-a`) reads each source as a tree, as
 `rsync` does, so a source holding an environment file or a `.secrets` directory is refused as
-`grep -r` would be, and a glob source such as `src/*` is walked as the directory before the glob.
+`grep -r` would be, and a glob source such as `src/*` is judged by the entries the shell expands it to.
 A source that is or covers guard files, or a root's `.git`, is refused, as rsync's operands are, since the
 copy carries them where a session or Git loads them (`cp -R . build/snapshot`). So is a `cp -R`,
 `rsync`, `ditto` or `scp -r` source whose walk finds an agent tool's configuration, a guard directory or a
@@ -756,12 +756,9 @@ or a URL; `gh api` is left out, because its `GET` returns any file the repositor
 - Git runs read-only only in a directory with its own `.git`, because Git otherwise treats a
   directory holding `HEAD`, `objects` and `refs` as a repository and honours its configuration. Git
   operands are inspected as files whose content may be printed.
-- `rg` is read-only only when `RIPGREP_CONFIG_PATH` is absent. Its `-g`, `--glob` and `--iglob` are
-  read-only only as `!` exclusions: any other glob overrides the hidden and ignore filters, so
-  `rg -g '.env*'` would print a hidden environment file. Under the allow default `rg` also takes
-  positive globs, `--hidden`, `--no-ignore` and `-u`; the guard then walks the whole tree it reads,
-  hidden and ignored files included, and refuses the search if it finds an environment file or
-  secrets directory there.
+- `rg` is read-only only when `RIPGREP_CONFIG_PATH` is absent. It takes globs, `--hidden`,
+  `--no-ignore` and `-u`, and what each makes it read decides whether the search is refused, as
+  [Reading secrets and instances](#reading-secrets-and-instances) describes.
 - Under the allow default a word whose value the guard cannot see, such as `$TARGET`, a glob or a
   command substitution, runs, a reader given one included (`node build.js "$TARGET"`,
   `cat "$FILE"`). Where it decides which file is removed, what Git writes or which branch is pushed
@@ -1132,15 +1129,22 @@ These reads are refused instead of being allowed, with the reason naming what to
 - a recursive search, whenever a declared instance or an `env/.secrets` file has a second hard link
   anywhere;
 - a search whose tree contains an existing instance, a `.secrets` directory at any depth, or a
-  `.env*` file that is neither a declared template nor a documentation name. The guard walks each
+  `.env*` file that is neither a declared template nor a documentation name, where the search would
+  read it. A shell glob such as `next.config.*` or `packages/*` searches only the entries it expands
+  to, and `*` expands to no name with a leading dot. With `rg -g '*.ts'` or `grep --include='*.ts'`
+  only files the glob matches are read, and `-g '!.env*'`, `--exclude` and `--exclude-dir` leave out
+  what they match when they hold only a name and `*`. The guard walks each
   searched tree without following links, except for `grep -R`, which it walks through the links that
   search follows, and a tree too large for its bounded walk is not searched either. The reason names the path, so the agent can search a narrower one;
 - an `rg` search that would read one. ripgrep skips what Git ignores, so the guard asks Git which
   files the enclosing repository does not ignore, and a gitignored `.env` or `node_modules` does not
-  block it. Hidden files count, because a type such as `rg -t sh` reads a `.env`. Where Git's list
+  block it. Hidden files count, because a type such as `rg -t sh` reads a `.env`. A glob such as
+  `-g '.env*'` or `-g '*'` makes ripgrep read an ignored or hidden file or directory it matches, so
+  such a file refuses the search; `-u` and the `--no-ignore` options read everything, so the whole
+  tree is walked. Where Git's list
   cannot stand for ripgrep's (outside a repository, with an `.ignore` or `.rgignore` file in or
   above the tree, through a nested repository or submodule, below a `.git` or `.jj` entry, when the
-  search names an ignored path, when a `.gitignore` holds a line the two glob engines may read
+  search names an ignored path, by a glob too, when a `.gitignore` holds a line the two glob engines may read
   differently, such as braces, a POSIX class, a backslash escape, trailing whitespace, a `**` that
   is not a whole path component, or non-UTF-8 bytes, or when Git does not answer), the search is
   walked like `grep -r`. Either way the guard sees only what exists before the call runs, so a
