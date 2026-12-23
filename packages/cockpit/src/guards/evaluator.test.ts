@@ -3155,7 +3155,7 @@ git status -s | rg -v "^\?\?"`
         }
         expect(run('varlock run -- env').decision).toBe('unavailable')
         // yarn runs a package's script or program named on its line, and its own commands and options are neither.
-        for (const command of ['yarn varlock run --path .env -- npm test', 'corepack yarn varlock run -- npm test', 'yarn build --mode test src', 'yarn run watch', 'yarn watch', 'yarn export', 'yarn test --watch', 'yarn --cwd web run build', 'yarn install --immutable', 'yarn']) {
+        for (const command of ['yarn varlock run --path .env -- npm test', 'corepack yarn varlock run -- npm test', 'corepack pnpm exec varlock run --path .env -- npm test', 'corepack pnpm@10 exec varlock run --path .env -- npm test', 'yarn build --mode test src', 'yarn run watch', 'yarn watch', 'yarn export', 'yarn test --watch', 'yarn --cwd web run build', 'yarn install --immutable', 'yarn']) {
             expect(run(command).decision, command).toBe('allow')
         }
         // Varlock quotes the line of a file it cannot parse, so only an environment file, a declared instance or a directory is

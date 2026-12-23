@@ -2698,7 +2698,9 @@ function ghApiCall(args: readonly string[]): { readonly endpoint: string; readon
 function launchedBy(program: ParsedInvocation, launcher: ParsedInvocation): boolean {
     if (program.executable === null || launcher.executable === null || program.cwd !== launcher.cwd) return false
     const own = [program.executable, ...program.argv]
-    const spelled = [launcher.executable, ...launcher.argv]
+    // Corepack takes a version on the package manager it runs, which the parser drops from the program's name.
+    const versioned = posix.basename(launcher.executable) === 'corepack'
+    const spelled = [launcher.executable, ...launcher.argv.map((word, at) => versioned && at === 0 ? word.replace(/(.)@.*$/, '$1') : word)]
     const ends = (words: readonly string[]) => own.length < words.length && own.every((word, at) => word === words[words.length - own.length + at])
     // npm drops the `--` that ends its options from the program's words.
     const separator = spelled.indexOf('--', spelled.length - own.length)
