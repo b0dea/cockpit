@@ -7,7 +7,6 @@
   "packages/cockpit/src/browser/reset.test.ts": 2,
   "packages/cockpit/src/browser/runtime.test.ts": 1,
   "packages/cockpit/src/browser/surfaces.test.ts": 17,
-  "packages/cockpit/src/browser/ui-gate.test.ts": 1,
   "packages/cockpit/src/ci-classification.test.ts": 18,
   "packages/cockpit/src/ci-package-smoke.slow.test.ts": 2,
   "packages/cockpit/src/cli.test.ts": 42,

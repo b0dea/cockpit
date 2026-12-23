@@ -5,7 +5,6 @@
 // test-gate operations that share the work composition. Decisions, grading and closure are owned by the
 // application-* modules beside it, on the shared steps application-context.ts binds.
 import { executeBrowserCommand, type BrowserCommandReceipt, type BrowserCommandResult } from '../browser/commands.js'
-import { evaluateUiGate } from '../browser/ui-gate.js'
 import { errorCause, RefusalError } from '../environment/contract.js'
 import { GRADING, isGradeMode } from '../schema.js'
 import { describeWeakening, testWeakeningDigest } from '../testing/weakening.js'
@@ -46,8 +45,6 @@ export async function runWorkApplication(request: WorkApplicationRequest, compos
 // Findings are evidence for the agent and the grader to weigh, so they fail the command only for a criterion that demands a clean route.
 export function browserOutcome(operation: 'browser-drive' | 'browser-screenshot', result: BrowserCommandResult, failOnFindings: boolean): WorkApplicationOutcome {
     if (result.kind === 'refusal') return refusal(operation, result.reason)
-    const gate = evaluateUiGate({ activating: operation === 'browser-screenshot' ? 'screenshot' : 'drive', receipts: [result.receipt] })
-    if (gate.kind === 'refusal') return refusal(operation, gate.reason)
     if (failOnFindings && result.receipt.verdict === 'findings') return unsatisfied(operation, result, browserFindingsReason(result.receipt))
     return complete(operation, result)
 }

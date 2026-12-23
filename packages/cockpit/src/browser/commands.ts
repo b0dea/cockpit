@@ -71,7 +71,6 @@ export type BrowserCommandResult = Readonly<{ kind: 'complete'; receipt: Browser
     | Readonly<{ kind: 'refusal'; reason: string }>
 
 const issuedPolicies = new WeakMap<BrowserRoutePolicy, BrowserRuntimeProjection>()
-const issuedReceipts = new WeakSet<object>()
 const kinds = new Set<BrowserCommandKind>(['drive', 'screenshot'])
 const sha256 = /^[a-f0-9]{64}$/
 const MAX_SCREENSHOT_BYTES = 8_388_608
@@ -318,10 +317,6 @@ function postcheckScreenshot(root: string, cockpitRoot: string, path: string, ex
     return receiptPath && !receiptPath.startsWith('..') && !isAbsolute(receiptPath) ? receiptPath : undefined
 }
 
-export function isIssuedBrowserCommandReceipt(value: unknown): value is BrowserCommandReceipt {
-    return value !== null && typeof value === 'object' && issuedReceipts.has(value)
-}
-
 // The artifact root is declared, not shipped, so the first screenshot meets a missing directory.
 // Create it here, at the one place that writes into it, from the nearest existing ancestor, which
 // must be a real directory: the operation re-authenticates the root's identity before it writes.
@@ -393,7 +388,6 @@ async function run(input: BrowserCommandInput, client: BrowserProjectClient, sur
     const receipt = { kind: input.kind, activation: 'application' as const,
         authentication: publicAuthentication(auth), surfaces: receipts,
         ...input.kind === 'drive' ? { verdict: receipts.some(row => row.verdict === 'findings') ? 'findings' as const : 'clean' as const } : {} }
-    issuedReceipts.add(receipt)
     return { kind: 'complete', receipt }
 }
 

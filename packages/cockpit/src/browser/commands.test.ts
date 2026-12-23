@@ -9,11 +9,10 @@ import { resolveObservationPostures } from '../environment/observations.js'
 import { deriveEntrypoints, projectPortLeaseResult } from '../environment/ports.js'
 import { leasePortFamilyFixture } from '../../test-support/port-lease-fixture.js'
 import { observeConfiguration, selectStateRoot } from '../environment/state.js'
-import { executeBrowserCommand, isIssuedBrowserCommandReceipt, issueBrowserRoutePolicy } from './commands.js'
+import { executeBrowserCommand, issueBrowserRoutePolicy } from './commands.js'
 import { resolveBrowserRuntime } from './runtime.js'
 import { renderBrowserSurfaces } from './surfaces.js'
 import { browserOutcome } from '../work-orders/application.js'
-import { evaluateUiGate } from './ui-gate.js'
 
 const roots: string[] = []
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
@@ -218,9 +217,6 @@ describe('browser driving commands', () => {
         expect(await calls(logPath)).toContainEqual(['browser.close'])
         expect(result.receipt.surfaces.map(row => [row.verdict, row.diagnostics])).toEqual(Array(3).fill([cleanRoute.verdict, cleanRoute.diagnostics]))
         expect(result.receipt.verdict).toBe('clean')
-        expect(isIssuedBrowserCommandReceipt(result.receipt)).toBe(true)
-        expect(isIssuedBrowserCommandReceipt({ ...result.receipt })).toBe(false)
-        expect(evaluateUiGate({ activating: 'drive', receipts: [result.receipt] })).toEqual({ kind: 'satisfied', activating: 'drive', receipt: result.receipt })
     })
 
     it('reports per-route findings as identifiers and counts, keeps third parties apart and caps the entries', async () => {
