@@ -1756,6 +1756,9 @@ function pushDecisions(args: readonly string[], branches: readonly string[], fac
 const GIT_PROGRAM_KEY = /^(?:help\.autocorrect|core\.(?:hookspath|fsmonitor|sshcommand|pager|editor|askpass|gitproxy|attributesfile|alternaterefscommand)|sequence\.editor|init\.templatedir|diff\.external|submodule\..*|trailer\..*\.(?:command|cmd)|.*\.helper|alias\..*|filter\..*|diff\..*\.(?:command|textconv)|merge\..*\.driver|gpg\..*|include(?:if)?\..*|protocol\..*|url\..*|remote\..*|credential\..*|uploadpack\..*|receive\..*|ssh\..*|pager\..*|interactive\..*|man\..*|web\..*|difftool\..*|mergetool\..*|instaweb\..*|sendemail\..*)$/i
 // The program keys a single command may set with `-c`: GIT_PAGER, GIT_EDITOR and GIT_SEQUENCE_EDITOR name the same programs.
 const GIT_TERMINAL_KEY = /^(?:core\.(?:pager|editor)|sequence\.editor|pager\..+)$/i
+// A program by name or path and literal arguments, which the shell Git hands it to neither expands nor splits further; empty
+// turns the pager or editor off, and `:` is the shell's own no-op.
+const LITERAL_PROGRAM = /^(?:|:|[\w./+-]+(?: +[\w./+=:,@%-]+)*)$/
 // Configuration writes an agent may make in the checkout's own configuration under the allow default.
 const GIT_PLAIN_KEY = /^(?:user\.(?:name|email)|init\.defaultbranch|pull\.(?:rebase|ff)|push\.(?:autosetupremote|followtags)|rebase\.(?:autostash|autosquash|updaterefs)|merge\.(?:ff|conflictstyle)|branch\.[^.\s]+\.rebase|color\.[a-z.]+|advice\.[a-z]+|status\.[a-z]+|log\.[a-z]+|commit\.(?:verbose|cleanup)|fetch\.prune|rerere\.enabled|core\.(?:autocrlf|filemode|ignorecase|quotepath|eol|safecrlf))$/i
 
@@ -4458,8 +4461,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // directory is inspected as spelled rather than by the path `cwd` names.
         for (const directory of git.directories) inspectPath({ ...directory, operation: 'cwd' }, false, nativeGit && restReadOnly || approvedExternalRead && readOnly.has(invocation))
         const globals = gitGlobalOptions(invocation.argv)
-        const programKey = globals.keys.find(key => GIT_PROGRAM_KEY.test(key) && !GIT_TERMINAL_KEY.test(key))
-        if (programKey) hold(deny(`Refusing \`git -c ${programKey}\`: that key chooses a program Git runs or where it loads configuration from, such as the hooks. Run the command without it.`, 'git-environment'))
+        const programKey = globals.keys.find(key => GIT_PROGRAM_KEY.test(key) && (!GIT_TERMINAL_KEY.test(key) || !globals.terminal.every(program => LITERAL_PROGRAM.test(program))))
+        if (programKey) hold(deny(`Refusing \`git -c ${programKey}\`: that key chooses a program Git runs or where it loads configuration from, such as the hooks. ${GIT_TERMINAL_KEY.test(programKey) ? `Give it one program with literal arguments: \`git -c ${programKey}=cat\`.` : 'Run the command without it.'}`, 'git-environment'))
         // The shell runs a pager or editor, so what its command line names is judged.
         for (const program of globals.terminal) { const refusal = pick(textDenials(program, git.cwd)); if (refusal) hold(refusal) }
         // Another verb is an alias or a `git-<name>` program, which may push: its words meet the push rules.

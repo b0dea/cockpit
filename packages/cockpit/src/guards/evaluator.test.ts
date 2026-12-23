@@ -1995,8 +1995,17 @@ git status -s | rg -v "^\?\?"`
             'git -c Core.Pager=delta -c pager.diff=less diff', "git -C ../other -c core.pager='less -R' log"]) {
             expect(run(command).decision, command).toBe('allow')
         }
+        // A value the shell would expand, split or chain names what its text does not show, so only a plain one runs.
+        for (const value of ['wc -c .e*;:', 'tee ../other/.claude/sett*', 'cat .en?', 'cat $F', 'cat `ls`', 'cat "a"', "cat .e''nv", 'cat .e\\nv', 'cat < a', 'a | b', 'a & b', 'a\nb', '~/x', 'X=1 cat', '{cat,.env}', '!cat', '(cat)', 'cat #']) {
+            const quoted = `'${value.replaceAll("'", "'\\''")}'`
+            for (const key of ['core.editor', 'core.pager', 'pager.log', 'sequence.editor']) {
+                expect(run(`git -c ${key}=${quoted} log`), `${key} ${value}`).toMatchObject({ decision: 'deny' })
+            }
+        }
+        expect(run("git -c core.editor='wc -c x;:' tag -a t1")).toMatchObject({ rule: 'git-environment', reason: expect.stringContaining('`git -c core.editor=cat`') })
+        for (const command of ["git -c core.pager='delta --paging=never' diff", 'git -c core.pager= log', "git -c core.editor='code --wait' commit"]) expect(run(command).decision, command).toBe('allow')
         for (const [command, rule] of [["git -c core.editor='cp build/a .claude/settings.json' commit", 'guard-integrity'], ["git -c core.pager='cat .env' log", 'secrets'], ['git -c core.pager=cat show HEAD:.env', 'secrets'],
-            ["git -c pager.log='tee node_modules/@b00dea/cockpit/dist/cli.js' log", 'guard-integrity'], ["git -c core.editor='git push origin main; true' commit", 'protected-push'],
+            ["git -c pager.log='tee node_modules/@b00dea/cockpit/dist/cli.js' log", 'guard-integrity'], ["git -c core.editor='git push origin main' commit", 'protected-push'],
             ['git -c core.pager=cat -c core.hooksPath=build commit -m done', 'git-environment'], ['git -c core.askPass=build/a fetch origin', 'git-environment'],
             ['git -c interactive.diffFilter=build/a add -p', 'git-environment'], ['git config --global core.editor true', 'git-environment'], ['git config pager.log cat', 'git-environment']] as const) {
             expect(run(command), command).toMatchObject({ decision: 'deny', rule })
