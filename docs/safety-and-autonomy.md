@@ -191,20 +191,17 @@ Limits, stated plainly:
   [a pulled configuration](#edits-the-guard-has-not-applied), stays a person's sync. The main
   checkout's policy does not cover the worktree's own settings, wrappers, instances or secret paths,
   so nothing else runs there before the bind.
-- A session can start in one checkout and work in another checkout of the same repository. A call
-  whose working directory lies outside the session's roots and inside such a checkout is handed, with
-  the same input, to the hook's check for that checkout, and its answer stands as given. That
-  checkout's guard judges the call as it would for a session started there: its own guard once synced,
-  else the main checkout's, which treats the worktree as one of its roots and refuses a sync or upgrade
-  run from the worktree's own install, naming the bind. The checkout must be one whose Git
-  files name this repository back, the bound the check applies; a checkout of another repository, or a
-  `.git` file Git's record does not name, is outside the roots. A handed-over call is never handed on,
-  and it shares the guard's deadline. A call from the session's own checkout that names a path in
-  another checkout of the repository, such as `git -C <worktree>`, is judged by the session's guard,
-  and every checkout of the repository is one of its roots.
-- When the agent tool reports a working directory other than the one the guard runs in, paths are
-  judged from one directory only. A removed directory inside the roots is judged as reported. Anywhere
-  else, a call is judged from the guard's directory when nothing in it depends on where the shell is: a
+- A session can start in one checkout and work in another checkout of the same repository. Every
+  checkout whose Git files name this repository back is one of the session's roots, so the session's
+  guard judges a call made there, or one that names a path there, such as `git -C <worktree>`. It
+  refuses a sync or upgrade run from an unsynced worktree's own install, naming the bind. A checkout of
+  another repository, or a `.git` file Git's record does not name, is outside the roots.
+- A call is judged from the working directory the agent tool reports for it, such as the `workdir` of a
+  Codex command, wherever the tool started the guard: a worktree, a temporary checkout or a directory
+  outside the roots. One reached through a link is judged from where the link leads, and a call that
+  also holds a `..` is refused there, since the shell and the programs it runs resolve it differently.
+- A removed directory inside the roots is judged as reported. Anywhere else, a call from a directory
+  that is gone is judged from the guard's own when nothing in it depends on where the shell is: a
   `cd` to a full path that runs first, or a file tool given full paths. A call from a removed worktree
   of this repository is judged from there too when it names no `..`, the one relative spelling that
   still reaches past the removed directory. Such a worktree is one Git's records still name, or, since

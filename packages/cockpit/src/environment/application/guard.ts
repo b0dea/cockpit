@@ -293,6 +293,17 @@ function pinsOtherCockpit(root: string, identity: GuardHandlerIdentity): string 
         ? `${root} pins @b00dea/cockpit ${pinned}, not ${running}, the cockpit the guard of ${identity.root} runs` : undefined
 }
 
+/** The real path of the directory at `path`, or undefined when there is none the guard can reach. */
+function existingDirectory(path: string): string | undefined {
+    try {
+        const real = realpathSync(path)
+        return lstatSync(real).isDirectory() ? real : undefined
+    } catch (error) {
+        if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES'].some(code => hasErrorCode(error, code))) return undefined
+        throw error
+    }
+}
+
 /** Whether the call is exactly the command, alone and from the checkout's root. */
 function bootstrapAdmits(parsed: Extract<ReturnType<typeof parseGuardInput>, { status: 'parsed' }>, bootstrap: GuardBootstrap): boolean {
     const call = parsed.invocations[0]
@@ -420,7 +431,7 @@ export async function runGuardEvaluationApplication(
         const rebind = worktreeRebind(identity)
         const callIs = (bootstrap: GuardBootstrap) => {
             const early = parseCall(data.payload)
-            return early.status === 'parsed' && early.cwd === data.cwd && bootstrapAdmits(early, bootstrap)
+            return early.status === 'parsed' && bootstrapAdmits(early, bootstrap)
         }
         const stale = (held: GuardEvaluationApplicationResult): GuardEvaluationApplicationResult => {
             if (!rebind) return held
@@ -609,13 +620,20 @@ export async function runGuardEvaluationApplication(
         // root is judged as reported: the shell resolves `cd ..` and `cd name` from it by its spelling, as the guard does.
         const outsideRoots = prepared.kind !== 'complete' || !prepared.result.policy.allowedRoots.some(root => confinedPath(root, reported.cwd))
         const removedCwd = reported.cwd !== data.cwd && !outsideRoots && lstatIfPresentSync(reported.cwd) === undefined
-        // The harness reports the agent's working directory and starts the guard in a canonical one; they differ when
-        // the agent's shell changed directory through a link or under another spelling, or when it was left in a
-        // directory outside every root that was then removed, such as a worktree kept beside the checkout. A call that
-        // runs nothing where the shell is, but changes to a directory it names in full or is a file tool given full
-        // paths, means the same from either, and is judged from the guard's directory; so is any call from a removed
-        // worktree of this repository that names no `..`, the one relative spelling that reaches past the removed
-        // directory, from where it was.
+        // The call runs in the directory the harness reports, which need not be the one it starts the guard in: a tool
+        // call can name its own working directory, as Codex's `workdir` does. So a directory that exists is where the
+        // call's paths are judged from, whatever root or temporary checkout it lies in. One spelled through a link is
+        // judged from where the link leads, unless the call holds a `..`, which a shell resolves by the spelling and a
+        // program by where the link leads.
+        const standing = existingDirectory(reported.cwd)
+        // Read without quotes and escapes, which join the two dots `'.'.` splits.
+        const climbs = typeof data.payload === 'object' && data.payload !== null && 'tool_input' in data.payload
+            && /(^|[^\w.])\.\.($|[^\w.])/.test(JSON.stringify(data.payload.tool_input ?? null).replace(/\\[nrt]/g, ' ').replace(/['"\\]/g, ''))
+        // Any other call reports a directory that is gone, outside every root, such as a worktree kept beside the checkout,
+        // or climbs out of one reached through a link. One that runs nothing where the shell is, but changes to a directory
+        // it names in full or is a file tool given full paths, means the same from anywhere, and is judged from the guard's
+        // directory; so is any call from a removed worktree of this repository that names no `..`, the one relative
+        // spelling that reaches past the removed directory, from where it was.
         const guardCwd = data.cwd
         const relocated = (): typeof reported | string | undefined => {
             if (prepared.kind !== 'complete' || typeof data.payload !== 'object' || data.payload === null || Array.isArray(data.payload)) return undefined
@@ -630,8 +648,7 @@ export async function runGuardEvaluationApplication(
                     && !words[0]!.dynamic && isAbsolute(words[0]!.value))
                 : reported.tool === 'Edit' || reported.tool === 'Write' || reported.tool === 'NotebookEdit'
             if (leaves) return moved
-            if (!outsideRoots || lstatIfPresentSync(reported.cwd) !== undefined || !removedWorktreeOfRepository(reported.cwd, identity.root)
-                || /(^|[^\w.])\.\.($|[^\w.])/.test(JSON.stringify(payload.tool_input ?? null))) return undefined
+            if (!outsideRoots || lstatIfPresentSync(reported.cwd) !== undefined || !removedWorktreeOfRepository(reported.cwd, identity.root) || climbs) return undefined
             // A worktree moved rather than removed, by `git worktree move` or `mv`, keeps its checked-out branch, which a
             // push, commit, reset or rebase acts on while the guard would read the branch of the checkout it runs in. So a
             // Git command whose decision turns on the branch runs only where it names an existing directory in full, as with
@@ -647,15 +664,17 @@ export async function runGuardEvaluationApplication(
                 + `been moved rather than removed, and still hold another branch than ${JSON.stringify(guardCwd)}. Start the command with `
                 + `\`cd ${formatShellCommand([guardCwd])} && \`, or name an existing checkout in full with \`git -C\`.` : moved
         }
-        const judgedFrom = reported.cwd === data.cwd || removedCwd ? reported : relocated()
+        const landed = standing !== undefined && standing !== reported.cwd && !climbs ? parseCall({ ...data.payload as object, cwd: standing }) : undefined
+        const judgedFrom = reported.cwd === standing || removedCwd ? reported : landed ?? relocated()
         if (typeof judgedFrom === 'string') return unavailable(judgedFrom)
         const parsed = judgedFrom
         if (parsed === undefined) {
             const from = reported.tool === 'Bash' || reported.tool === 'Monitor'
-                ? `Start the command with \`cd ${formatShellCommand([data.cwd])} && \` so it runs from there.` : 'Name every path in full, from /.'
-            return unavailable(`The call reports the working directory ${JSON.stringify(reported.cwd)}, but the guard runs in ${JSON.stringify(data.cwd)}: `
-                + `paths are judged from one directory only. ${from}`)
+                ? `Start the command with \`cd ${formatShellCommand([standing ?? data.cwd])} && \` so it runs from there.` : 'Name every path in full, from /.'
+            return unavailable(`The call reports the working directory ${JSON.stringify(reported.cwd)}, which ${standing === undefined ? 'does not exist'
+                : `leads through a link to ${JSON.stringify(standing)}, so its \`..\` can lead to two places`}. ${from}`)
         }
+        if (parsed.status !== 'parsed') return unavailable(parsed.reason)
         if (prepared.kind !== 'complete') {
             return unavailable(checkout.state === 'available'
                 ? `Guard policy authority could not be authenticated: ${prepared.diagnostics[0]?.message ?? 'no reason given'}`

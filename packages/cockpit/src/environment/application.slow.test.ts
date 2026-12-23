@@ -1017,11 +1017,25 @@ describe('guard policy construction', () => {
         } finally { rmSync(repository, { recursive: true, force: true }) }
     }, 120_000)
 
-    it('names both directories when a call reports another working directory than the one the guard runs in', async () => {
+    it('judges a call from the working directory it reports, whichever one the guard was started in', async () => {
         const { root, request, adapters } = await installedGuardRequest()
-        const reported = join(root, 'fixtures')
-        expect(await runGuardEvaluationApplication({ ...request, payload: shellPayload('ls', reported), searchPath: '/usr/bin:/bin' }, adapters))
-            .toMatchObject({ decision: { decision: 'unavailable', reason: expect.stringMatching(new RegExp(`${JSON.stringify(reported)}.*${JSON.stringify(root)}`)) } })
+        // A checkout outside every root, as an agent makes one in a temporary directory, and a link into the roots.
+        const outside = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-reported-directory-')))
+        scratch.push(outside)
+        const link = join(outside, 'link')
+        symlinkSync(join(root, 'fixtures'), link)
+        const decide = async (command: string, reported: string) => (await runGuardEvaluationApplication({ ...request, payload: shellPayload(command, reported), searchPath: '/usr/bin:/bin' }, adapters)).decision
+        for (const [directory, decision] of [[join(root, 'fixtures'), 'allow'], [link, 'allow'], [outside, 'defer']] as const) {
+            expect(await decide('ls && head -n 5 personas.json', directory), directory).toMatchObject({ decision })
+            // Its relative paths meet the same protections there.
+            for (const command of ['cat .env', 'printf x > .claude/settings.json']) expect(await decide(command, directory), `${directory}: ${command}`).toMatchObject({ decision: 'deny' })
+        }
+        expect(await decide('cat ../app/config/runtime.env', join(root, 'fixtures'))).toMatchObject({ decision: 'deny' })
+        // A shell resolves `..` by the link's spelling and a program by where the link leads, however the dots are quoted.
+        for (const command of ['cat ../cockpit.toml', "cd '.'./app && ls", 'ls\n../app/run']) {
+            expect(await decide(command, link), command).toMatchObject({ decision: 'unavailable', reason: expect.stringContaining(`leads through a link to ${JSON.stringify(join(root, 'fixtures'))}`) })
+        }
+        expect(await decide('ls', join(outside, 'gone'))).toMatchObject({ decision: 'unavailable', reason: expect.stringContaining(`does not exist. Start the command with \`cd ${root} && \``) })
     }, 120_000)
 
     it('reads through a package link inside the roots by its path, and names the link when it is the working directory, through the installed guard', async () => {
@@ -1417,8 +1431,8 @@ describe('guard policy construction', () => {
         writeFileSync(localPath, localBytes)
         expect(await runGuardEvaluationApplication(request, { ...adapters, resolveGit: async () => ({ state: 'unavailable', reason: 'missing' }) }))
             .toMatchObject({ decision: { decision: 'unavailable', reason: expect.stringContaining('Git executable') } })
-        expect(await runGuardEvaluationApplication({ ...request, payload: { ...payload, cwd: join(root, 'app') } }, adapters))
-            .toMatchObject({ decision: { decision: 'unavailable', reason: expect.stringContaining(`reports the working directory ${JSON.stringify(join(root, 'app'))}`) } })
+        expect(await runGuardEvaluationApplication({ ...request, payload: { ...payload, cwd: join(root, 'app'), tool_input: { file_path: '.env.example' } } }, adapters))
+            .toMatchObject({ decision: { decision: 'allow' } })
         let loads = 0
         expect(await runGuardEvaluationApplication(request, { ...adapters, loadConfig: async path => {
             loads += 1
