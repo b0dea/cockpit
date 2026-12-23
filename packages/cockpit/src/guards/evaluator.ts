@@ -191,6 +191,8 @@ interface PathInspectionRequest {
      * components below the path: it reads those entries even where Git ignores them.
      */
     readonly glob?: string
+    /** For an `unignored-search`, it is `rg --hidden <pattern> .` from the path, which reads hidden entries there that only an ignore file above ignores. */
+    readonly hiddenHere?: true
     /** For a `search`, the reading tool follows links, so a link below the path leaves its `sensitive` unknown (null). */
     readonly followsLinks?: true
     /**
@@ -3694,7 +3696,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (kind !== 'listing' && !secretFiles || kind === 'tree' && resolved.protectedFilesLinked) safe = false
             const globbed = kind === 'tree' ? globComponents(spelled) : []
             const evidence = resolvedEvidence({ path, cwd: access.cwd, operation: kind === 'tree' ? access.skipsIgnored ? 'unignored-search' : 'search' : kind === 'listing' ? 'list' : 'read',
-                ...access.skipsIgnored && globbed.length ? { glob: globbed.join('/') } : {}, ...kind === 'tree' && access.followsLinks ? { followsLinks: true as const } : {}, ...kind === 'tree' && access.carries ? { carries: true as const } : {} })
+                ...access.skipsIgnored && globbed.length ? { glob: globbed.join('/') } : {}, ...access.hiddenHere && spelled === '.' ? { hiddenHere: true as const } : {}, ...kind === 'tree' && access.followsLinks ? { followsLinks: true as const } : {}, ...kind === 'tree' && access.carries ? { carries: true as const } : {} })
             // With native external reads a read outside the roots is the agent tool's to permit, so a link out of them, as an
             // installed package's into a store elsewhere is, matters only for where it leads, which is judged as named: a secret
             // refuses it, the roots judge it, and elsewhere it is left to the agent tool too. A link the inspector cannot

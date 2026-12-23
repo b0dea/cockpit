@@ -1176,7 +1176,8 @@ These reads are refused instead of being allowed, with the reason naming what to
   tree is walked. Where Git's list
   cannot stand for ripgrep's (outside a repository, with an `.ignore` or `.rgignore` file in or
   above the tree, through a nested repository or submodule, below a `.git` or `.jj` entry, when the
-  search names an ignored path, by a glob too, when a `.gitignore` holds a line the two glob engines may read
+  search names an ignored path, by a glob too, for `rg --hidden <pattern> .` where only a `.gitignore`
+  above names a hidden entry there, when a `.gitignore` holds a line the two glob engines may read
   differently, such as braces, a POSIX class, a backslash escape, trailing whitespace, a `**` that
   is not a whole path component, or non-UTF-8 bytes, or when Git does not answer), the search is
   walked like `grep -r`. Either way the guard sees only what exists before the call runs, so a

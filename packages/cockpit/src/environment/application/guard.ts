@@ -716,7 +716,7 @@ export async function runGuardEvaluationApplication(
         }
         // Each entry starts as the answer for Git not answering and is replaced by Git's.
         const unignored = new Map<string, readonly string[] | null | undefined>()
-        const searchKey = (path: string, glob: string) => `${path}\0${glob}`
+        const searchKey = (path: string, glob: string, hiddenHere: boolean) => `${path}\0${glob}\0${hiddenHere}`
         const printed = new Map<string, readonly string[] | null>()
         const printedKey = (cwd: string, listing: readonly string[]) => JSON.stringify([cwd, listing])
         const queries: Array<() => Promise<void>> = []
@@ -856,10 +856,11 @@ export async function runGuardEvaluationApplication(
             for (const tree of search?.skipsIgnored ? search.trees : []) {
                 const path = resolve(search!.cwd, globDirectory(tree))
                 const glob = globComponents(tree)
-                const key = searchKey(path, glob.join('/'))
+                const hiddenHere = search!.hiddenHere === true && tree === '.'
+                const key = searchKey(path, glob.join('/'), hiddenHere)
                 if (!allowed(path) || unignored.has(key) || !present(path) || realpathSync(path) !== path) continue
                 unignored.set(key, undefined)
-                queries.push(async () => { unignored.set(key, await guardUnignoredSensitivePaths(path, watchedPaths, git.value, adapters.execute ?? executeProbe, glob)) })
+                queries.push(async () => { unignored.set(key, await guardUnignoredSensitivePaths(path, watchedPaths, git.value, adapters.execute ?? executeProbe, glob, hiddenHere)) })
             }
         }
         // A query starts up to four Git processes, so a command naming many trees is asked about a few
@@ -869,8 +870,8 @@ export async function runGuardEvaluationApplication(
         }
         await Promise.all([worker(), worker(), worker(), worker()])
         const walks = new Map<string, readonly string[] | null>()
-        const searched = (path: string, unignoredOnly: boolean, followsLinks: boolean, glob: string): readonly string[] | null => {
-            const listed = unignoredOnly ? unignored.get(searchKey(path, glob)) : undefined
+        const searched = (path: string, unignoredOnly: boolean, followsLinks: boolean, glob: string, hiddenHere: boolean): readonly string[] | null => {
+            const listed = unignoredOnly ? unignored.get(searchKey(path, glob, hiddenHere)) : undefined
             if (listed !== undefined) return listed
             const key = `${followsLinks}\0${path}`
             let walked = walks.get(key)
@@ -1028,7 +1029,7 @@ export async function runGuardEvaluationApplication(
                 && !(request.operation === 'list' && inspected.get(path)!.isDirectory())) return { status: 'unavailable', path, symlink: false }
             const search = request.operation === 'search' || request.operation === 'unignored-search'
             return { status: 'resolved', path, symlink: false, identity: exists ? chain.at(-1)! : null, ancestors: exists ? chain.slice(0, -1) : chain,
-                ...(search ? { sensitive: exists ? searched(path, request.operation === 'unignored-search', request.followsLinks === true, request.glob ?? '') : [] } : {}),
+                ...(search ? { sensitive: exists ? searched(path, request.operation === 'unignored-search', request.followsLinks === true, request.glob ?? '', request.hiddenHere === true) : [] } : {}),
                 ...(search && request.carries ? { carried: exists ? guardCarriedPathsBelow(path, undefined, request.followsLinks === true) : [] } : {}),
                 ...(request.operation === 'write' && exists && inspected.get(path)!.isFile() ? { links: inspected.get(path)!.nlink } : {}) }
         }

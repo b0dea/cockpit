@@ -1107,6 +1107,12 @@ describe('guard policy construction', () => {
             expect(await decide('for n in 1 2; do sed -n "$((n+1))p" notes.md | rg -uu needle fixtures; done')).toMatchObject({ decision: 'deny' })
             expect(await decide('grep -rn needle fixtures')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('would read fixtures/.env,') })
             expect(await decide('rg --no-ignore needle fixtures')).toMatchObject({ decision: 'deny' })
+            // Told to search `.`, ripgrep reads a hidden file there that only the ignore file above names.
+            mkdirSync(join(root, 'fixtures/below'))
+            writeFileSync(join(root, 'fixtures/below/.env'), 'SYNTHETIC_KEY=synthetic\n')
+            expect(await decide('cd ./fixtures/below && rg --hidden needle .')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('would read .env,') })
+            for (const command of ['cd ./fixtures/below && rg needle .', 'cd ./fixtures && rg --hidden needle below']) expect(await decide(command), command).toMatchObject({ decision: 'allow' })
+            rmSync(join(root, 'fixtures/below'), { recursive: true })
             writeFileSync(join(root, 'fixtures/.env.local'), 'SYNTHETIC_KEY=synthetic\n')
             expect(await decide('rg needle fixtures')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('would read fixtures/.env.local,') })
             expect(await decide('git diff')).toMatchObject({ decision: 'allow' })

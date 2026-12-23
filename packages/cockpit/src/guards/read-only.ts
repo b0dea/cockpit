@@ -19,6 +19,8 @@ export interface ReadOnlyAccess {
     readonly requires?: readonly string[]
     /** The `trees` are searched as ripgrep searches by default: what Git ignores below them is not read. */
     readonly skipsIgnored?: boolean
+    /** ripgrep is given `.` itself with hidden files, and then reads some that only an ignore file above it ignores. */
+    readonly hiddenHere?: true
     /** The file globs that choose which files below the `trees` are read. */
     readonly globs?: SearchGlobs
     /** A `reads` operand may name a revision instead, so one that names no existing path reads nothing. */
@@ -258,8 +260,9 @@ function search(argv: readonly string[], table: OptionTable, recursiveByDefault:
     const globs = searchGlobs(parsed)
     // ripgrep keeps its ignore rules until an option such as `-u` or `--no-ignore-vcs` drops one.
     const skipsIgnored = recursiveByDefault && ![...parsed.present].some(name => name === '-u' || name.startsWith('--no-ignore'))
+    const hiddenHere = operands.includes('.') && ['--hidden', '-.'].some(name => parsed.present.has(name))
     return recursive ? { reads: parsed.files, trees: paths, listings: [], ...followsLinks ? { followsLinks: true as const } : {},
-        ...skipsIgnored ? { skipsIgnored } : {}, ...globs ? { globs } : {} } : { reads: [...parsed.files, ...paths], trees: [], listings: [] }
+        ...skipsIgnored ? { skipsIgnored, ...hiddenHere ? { hiddenHere: true as const } : {} } : {}, ...globs ? { globs } : {} } : { reads: [...parsed.files, ...paths], trees: [], listings: [] }
 }
 
 // Only `p` and `d` commands on line-number, last-line or pattern addresses, and `s` substitutions whose

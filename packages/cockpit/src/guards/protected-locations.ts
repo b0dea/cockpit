@@ -241,9 +241,11 @@ function repositoryAbove(directory: string): string | undefined {
  * lists more. Hidden paths are kept: a type such as `rg -t sh`, which matches `.env`, reads them.
  * Undefined as well when a `.gitignore` Git reads holds a line the two may match differently, or when `glob`, the
  * components of a shell glob below `path`, can name an ignored entry, which ripgrep reads as a path it is given.
+ * `hiddenHere` says the search is `rg --hidden <pattern> .` from `path`: ripgrep 14.1.1 then reads a hidden entry
+ * directly in it that only an ignore file above it ignores, so such an entry that may hold a secret is undefined too.
  */
 export async function guardUnignoredSensitivePaths(path: string, watched: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
-    glob: readonly string[] = []): Promise<readonly string[] | null | undefined> {
+    glob: readonly string[] = [], hiddenHere = false): Promise<readonly string[] | null | undefined> {
     // ripgrep reads a path it is named whatever ignores it, and one such name already decides.
     if (sensitiveName(basename(path))) return [path]
     const status = lstatSync(path)
@@ -273,6 +275,12 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
     const folded = watched.map(foldGuardSpelling)
     // A watched directory, such as a declared secret path, holds every entry below it.
     const isWatched = (absolute: string) => { const spelled = foldGuardSpelling(absolute); return folded.some(path => spelled === path || spelled.startsWith(`${path}/`)) }
+    const hidden = hiddenHere && below !== '' ? ignored.filter(entry => /^\.[^/]*\/?$/.test(entry.slice(below.length + 1))) : []
+    // Each line is `<file whose pattern decided>:<line>:<pattern><tab><path>`; a name Git quotes matches none.
+    const decided = hidden.length ? await gitPaths(git, repository, ['check-ignore', '--no-index', '-v', '--', ...hidden], execute) : []
+    if (decided === null) return undefined
+    const here = decided.join('').split('\n').filter(line => line.startsWith(`${below}/.gitignore:`))
+    const ignoredHere = (entry: string) => here.some(line => line.endsWith(`\t${entry}`))
     const boundaries = new Map<string, boolean>()
     // ripgrep stops applying the ignore files above a directory holding `.git` or `.jj`, which Git
     // does not, so what Git ignores below such a directory may still be read.
@@ -294,7 +302,7 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
         if (glob.length >= below.length && globReaches(glob, below)) return undefined
         // A collapsed directory may hold anything; a file matters only under a protected name.
         const protectedEntry = entry.endsWith('/') || names.some(sensitiveName) || isWatched(absolute)
-        if (protectedEntry && belowBoundary(dirname(absolute))) return undefined
+        if (protectedEntry && (belowBoundary(dirname(absolute)) || hidden.includes(entry) && !ignoredHere(entry))) return undefined
     }
     const listed: string[] = []
     for (const line of cached) {
