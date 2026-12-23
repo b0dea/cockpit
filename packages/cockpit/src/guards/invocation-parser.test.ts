@@ -377,7 +377,7 @@ describe('guard invocation capture', () => {
             // npm and yarn read an option anywhere before `--`, so the command's options are not told apart from theirs.
             ['npm exec git push --force origin main', 'npm exec -- git'], ['yarn exec git push --force origin main', 'yarn exec -- git'],
             ['pnpm --filter web exec rm -rf ../.cockpit', 'workspace packages'], ['pnpm -C ./web build', 'workspace packages'],
-            ['pnpm with 9 git push --force origin main', 'pnpm with'], ['npm --prefix ./x exec -- git push origin main', 'before its exec'],
+            ['pnpm with 9 git push --force origin main', 'pnpm with'], ['npm --prefix ./x exec -- git push origin main', 'before its exec'], ['yarn --cwd web exec -- git push origin main', 'before its exec'],
             ['npx https://example.test/tool.tgz', 'fetched from a URL'], ['npx someone/tool', 'fetched from a URL'], ['uvx --from git+https://example.test/r tool', 'fetched from a URL'],
             ["pnpm exec 'git push -f; ls'", 'shell syntax']] as const) {
             expect(run(command), command).toEqual(expect.stringContaining(reason))

@@ -3165,7 +3165,7 @@ git status -s | rg -v "^\?\?"`
             expect(run(command), command).toMatchObject({ decision: 'deny' })
         }
         for (const command of ['varlock printenv PORT', "varlock printenv --template '{{API_KEY}}'", 'varlock reveal API_KEY', 'varlock load --format json', 'varlock load -f env > build/values', 'npx varlock load --format=shell',
-            'yarn varlock printenv PORT', 'yarn run varlock printenv PORT', 'yarn --silent varlock reveal API_KEY', 'corepack yarn varlock printenv PORT', 'corepack pnpm exec varlock printenv PORT', 'corepack pnpm@10 exec varlock printenv PORT',
+            'yarn varlock printenv PORT', 'yarn run varlock printenv PORT', 'yarn --silent varlock reveal API_KEY', 'yarn --silent exec -- varlock printenv PORT', 'yarnpkg exec -- varlock printenv PORT', 'corepack yarn varlock printenv PORT', 'corepack pnpm exec varlock printenv PORT', 'corepack pnpm@10 exec varlock printenv PORT',
             'varlock run --no-redact-stdout -- npm test', '_VARLOCK_REDACT_STDOUT=0 varlock run -- npm test', 'export _VARLOCK_REDACT_STDOUT=false', 'varlock freeze --allow-plaintext']) {
             expect(run(command), command).toMatchObject({ decision: 'deny', rule: 'env-dump', reason: expect.stringContaining('varlock run -- <command>') })
         }

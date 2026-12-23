@@ -898,8 +898,11 @@ function pythonInstaller(words: readonly string[], at: number): { readonly index
  */
 function launchedCommand(args: readonly Token[], at: number): { readonly index: number; readonly dropped?: number; readonly program?: string } | undefined {
     const words = args.map((token) => token.value)
-    const manager = posix.basename(words[at]!)
+    const manager = posix.basename(words[at]!).replace(/^yarnpkg$/, 'yarn')
     let index = at + 1
+    if (manager === 'yarn') while (['-s', '--silent'].includes(words[index]!)) index++
+    // Another option before `exec` or `dlx` is refused with every manager's.
+    const launches = (word: string | undefined) => word === 'exec' || word === 'dlx'
     if (manager === 'corepack') {
         const program = COREPACK.exec(words[index] ?? '')?.[1]
         return program === undefined ? undefined : { index, program }
@@ -932,8 +935,7 @@ function launchedCommand(args: readonly Token[], at: number): { readonly index: 
         if (verb === 'exec' || verb === 'dlx') spelling = `pnpm ${verb}`
         // Any other word is the program itself.
         if (spelling) index++
-    } else if (['yarn', 'yarnpkg'].includes(manager) && !['exec', 'dlx'].includes(words[index]!)) {
-        while (['-s', '--silent'].includes(words[index]!)) index++
+    } else if (manager === 'yarn' && !launches(words[index]) && !(words[index]?.startsWith('-') && words.slice(index).some(launches))) {
         if (words[index] === 'run') index++
         const name = words[index]
         // A name such as `watch` or `export` is a script's, not the program or shell word the guard does not read. A bare
