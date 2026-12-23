@@ -349,7 +349,8 @@ const abbreviates = (word: string, option: string, shortest: number) => word.len
 const GIT_GREP_IGNORED = (word: string) => abbreviates(word, '--no-index', 8) || abbreviates(word, '--untracked', 3) || abbreviates(word, '--no-exclude-standard', 8)
 /** Whether git grep reads files Git ignores: `--no-index`, or `--untracked` with `--no-exclude-standard`. */
 export function gitGrepReadsIgnored(args: readonly string[]): boolean {
-    return args.some(arg => abbreviates(arg, '--no-index', 8)) || args.some(arg => abbreviates(arg, '--untracked', 3)) && args.some(arg => abbreviates(arg, '--no-exclude-standard', 8))
+    const { options } = gitGrepOptions(args)
+    return options.some(arg => abbreviates(arg, '--no-index', 8)) || options.some(arg => abbreviates(arg, '--untracked', 3)) && options.some(arg => abbreviates(arg, '--no-exclude-standard', 8))
 }
 const GIT_GREP: OptionTable = {
     flags: set('--line-number', '--ignore-case', '--word-regexp', '--invert-match', '--count', '--files-with-matches', '--name-only', '--files-without-match',
@@ -455,11 +456,13 @@ export function gitPrintedFiles(verb: string, args: readonly string[]): readonly
     const options = end < 0 ? args : args.slice(0, end)
     const name = (arg: string) => arg.split('=')[0]!
     if (verb === 'grep') {
-        // `-l`, `-L`, `-c` and `-q` print no line, `-O` opens a pager on what it finds, and `--no-index` is judged as a search of its trees.
-        if (gitGrepReadsIgnored(args) || options.some(arg => /^-[^-efABCm]*[lLcqO]/.test(arg) || /^--(?:files-with|name-only|count|quiet|op)/.test(arg))) return undefined
-        // The last of two options that disagree wins, so these follow the command's own.
-        const { end: operands } = gitGrepOptions(args)
-        return ['grep', ...args.slice(0, operands), '-l', '-z', '--full-name', '--no-color', '--no-textconv', ...args.slice(operands)]
+        const { options: chosen, end: operands } = gitGrepOptions(args)
+        // `-l`, `-L`, `-c` and `-q` print no line unless a later option undoes them, `-O` opens a pager on what it finds,
+        // and `--no-index` is judged as a search of its trees.
+        if (gitGrepReadsIgnored(args) || !chosen.some(arg => /^--no-(?:files|na|cou|q|op)/.test(arg))
+            && chosen.some(arg => /^-[^-efABCm]*[lLcqO]/.test(arg) || /^--(?:files-with|name-only|count|quiet|op)/.test(arg))) return undefined
+        // The last of two options that disagree wins, so these follow the command's own, and no pager or filter starts.
+        return ['grep', ...args.slice(0, operands), '-l', '-z', '--full-name', '--no-color', '--no-textconv', '--no-open-files-in-pager', ...args.slice(operands)]
     }
     const stash = verb === 'stash' && args[0] === 'show'
     if (!stash && !['diff', 'log', 'show', 'whatchanged', 'diff-tree', 'diff-index', 'diff-files'].includes(verb)

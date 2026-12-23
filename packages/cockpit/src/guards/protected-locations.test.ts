@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -265,6 +265,11 @@ describe('guard protected locations', () => {
         expect(await printed('grep SYNTHETIC HEAD~2')).toEqual([env, instance])
         expect(await printed('grep --color=always one')).toEqual([])
         run('config', '--unset', 'color.ui')
+        // Asking starts no pager the command names.
+        const pager = join(scratch(), 'pager.sh')
+        writeFileSync(pager, '#!/bin/sh\n: > "$0.ran"\n', { mode: 0o755 })
+        expect(await printed(`grep -O${pager} --no-count two`)).toEqual([])
+        expect(existsSync(`${pager}.ran`)).toBe(false)
         // From below the top, names still come from the top.
         expect(await printed('show --relative HEAD~1', join(root, 'src'))).toEqual([env, instance])
         write('.env', 'SYNTHETIC=2\n')

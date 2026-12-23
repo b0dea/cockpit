@@ -1336,6 +1336,8 @@ describe('built-in read-only profile', () => {
         // and neither a prefix assignment, a configuration key nor a pipe changes what is printed.
         const prints = ['git diff', 'git diff --cached', 'git diff HEAD~3 HEAD', 'git show HEAD~3', 'git show abc123 -- src', 'git log -p', 'git log -p5 -- .', 'git log --patch main', 'git diff -U3 -- src/..',
             'git log -p --full-diff -- src', 'git log --check', 'git diff --stat --check', 'git log -p --follow -- src/a.ts', 'git log -p --grep fix: main', 'git grep KEY HEAD~3', 'git grep -n KEY -- src',
+            // A pattern or count that reads as an option is still a value, and a later option undoes an earlier one.
+            'git grep -e --count', 'git grep -ne -l', 'git grep -m 1 -e --quiet -- src', 'git grep -e --no-index', 'git grep --count --no-count KEY',
             'git diff-tree -p HEAD', 'git diff-index -p --cached HEAD~1', 'git diff-files -p', 'git stash show -p', 'git diff --output=build/x.patch',
             'GIT_PAGER=cat git log -p', 'git -c color.ui=never show HEAD', 'git diff | git patch-id --stable']
         for (const command of prints) {
@@ -1345,7 +1347,7 @@ describe('built-in read-only profile', () => {
         asked.length = 0
         // Names, counts and metadata print no file, and a file the command names is judged by that name.
         for (const command of ['git status', 'git diff --stat', 'git diff --name-only main', 'git show --stat', 'git show -s --format=%H HEAD', 'git log --oneline -5', 'git log --stat', 'git branch',
-            'git grep -l KEY', 'git diff-tree HEAD', 'git stash show', 'git show HEAD:src/a.ts --stat', 'git blame src/a.ts', 'git cat-file -p HEAD', 'git cat-file -p abc123', 'git cat-file -p HEAD:src/a.ts']) {
+            'git grep -l KEY', 'git grep -e --count -l', 'git grep -m 1 --count KEY', 'git grep -nc -e KEY', 'git diff-tree HEAD', 'git stash show', 'git show HEAD:src/a.ts --stat', 'git blame src/a.ts', 'git cat-file -p HEAD', 'git cat-file -p abc123', 'git cat-file -p HEAD:src/a.ts']) {
             expect(decide(command), command).toEqual({ decision: 'allow', reason: expect.any(String) })
         }
         expect(asked).toEqual([])
@@ -1357,7 +1359,7 @@ describe('built-in read-only profile', () => {
         decide('git log --stdin -p')
         decide('git grep -n KEY HEAD~3 -- src')
         expect(asked).toEqual([['log', ...names, '-3', '--since', 'yesterday', '-S', 'KEY', 'main', '--', 'src'], ['log', '--no-walk=unsorted', '--cc', ...names, 'HEAD~3', 'v1'],
-            ['diff', ...names, 'a...b'], ['log', ...names, '--all'], ['grep', '-n', '-l', '-z', '--full-name', '--no-color', '--no-textconv', 'KEY', 'HEAD~3', '--', 'src']])
+            ['diff', ...names, 'a...b'], ['log', ...names, '--all'], ['grep', '-n', '-l', '-z', '--full-name', '--no-color', '--no-textconv', '--no-open-files-in-pager', 'KEY', 'HEAD~3', '--', 'src']])
         for (const documented of [printing([`${root}/.env.local`], [`${root}/.env.local`]), printing([`${root}/.env.schema`, `${root}/apps/web/.env.template`]), printing([]), printing(null)]) {
             for (const command of ['git diff', 'git show HEAD~3', 'git log -p']) expect(documented(command).decision, command).toBe('allow')
         }
