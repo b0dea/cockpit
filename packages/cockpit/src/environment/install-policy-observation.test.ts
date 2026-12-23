@@ -56,6 +56,8 @@ describe('install policy lockfile observation', () => {
         const root = await checkout()
         await writeFile(join(root, 'package-lock.json'), '{}')
         const { observation, expected } = await issue(root)
+        // Another file in the checkout says nothing about its lockfiles.
+        await writeFile(join(root, 'unrelated.txt'), '')
 
         let escaped: Parameters<typeof consumeInstallPolicyProjection>[0] | undefined
         const evidence = await withInstallPolicyProjection(observation, expected, (projection) => {

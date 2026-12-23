@@ -297,6 +297,15 @@ function pinsOtherCockpit(root: string, identity: GuardHandlerIdentity): string 
         ? `${root} pins @b00dea/cockpit ${pinned}, not ${running}, the cockpit the guard of ${identity.root} runs` : undefined
 }
 
+/**
+ * Whether what `before` described is another entry now, or a file that changed. A directory's times move with every file
+ * created in it, by an editor or another Git command, so only its replacement or a change of mode counts.
+ */
+function replaced(before: Stats, after: Stats): boolean {
+    return before.dev !== after.dev || before.ino !== after.ino || before.mode !== after.mode
+        || before.isFile() && (before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || before.size !== after.size)
+}
+
 /** The real path of the directory at `path`, or undefined when there is none the guard can reach. */
 function existingDirectory(path: string): string | undefined {
     try {
@@ -1103,10 +1112,7 @@ export async function runGuardEvaluationApplication(
         const current = await adapters.loadConfig(policySource.path)
         if (current.kind !== 'complete' || current.result.source.sha256 !== policySource.sha256) return unavailable('Guard configuration changed during evaluation.')
         for (const [path, before] of [...roots, ...inspected]) {
-            const after = lstatSync(path)
-            // Directories may receive unrelated leaves, but replacement and file changes invalidate evidence.
-            if (before.dev !== after.dev || before.ino !== after.ino || before.mode !== after.mode
-                || before.isFile() && (before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || before.size !== after.size)) return unavailable('Guard filesystem authority changed during evaluation.')
+            if (replaced(before, lstatSync(path))) return unavailable('Guard filesystem authority changed during evaluation.')
         }
         for (const [link, target] of readLinks) if (realpathSync(link) !== target) return unavailable('Guard read link target changed during evaluation.')
         // Read last, once the call is judged, so nothing the decision rested on was replaced meanwhile.
@@ -1272,6 +1278,12 @@ export async function prepareGuardEvaluationPolicy(
     }
     try {
         const identities = new Map<string, Stats>()
+        // A protected entry that is not there is protected by name alone, so one that appears was missed by identity.
+        const absent = new Set<string>()
+        let secretFiles: ReturnType<typeof guardSecretFiles> | undefined
+        const evidenceHolds = () => [...identities].every(([path, before]) => !replaced(before, lstatSync(path)))
+            && [...absent].every(path => lstatIfPresentSync(path) === undefined)
+            && isDeepStrictEqual(guardSecretFiles(cockpitRoot), secretFiles)
         let checkoutRoots: readonly SiblingRoot[] | undefined
         const result = await withSetupCheckoutProjection(data.checkout, {
             source: loaded.source, cockpitName: loaded.config.cockpit.name, evaluatedAt: Date.parse(observed.observedAt),
@@ -1294,7 +1306,7 @@ export async function prepareGuardEvaluationPolicy(
                     let status: Stats
                     try { status = lstatSync(cursor) }
                     catch (error) {
-                        if (hasErrorCode(error, 'ENOENT')) { exists = false; break }
+                        if (hasErrorCode(error, 'ENOENT')) { exists = false; absent.add(cursor); break }
                         throw error
                     }
                     const last = index === segments.length - 1
@@ -1380,15 +1392,9 @@ export async function prepareGuardEvaluationPolicy(
             const executionDirectories = installed.filter(path => [...allowedRoots].some(root => confinedPath(root, path)))
             // Every spelling of the package itself, inside the roots or not, is how a command reaches cockpit's own code.
             const cockpitPackageDirectories = installed.filter(path => realpathSync(path) === realpathSync(packageRoot))
-            const secretFiles = guardSecretFiles(canonicalRoot)
+            secretFiles = guardSecretFiles(canonicalRoot)
             const protectedFilesLinked = secretFiles.linked || instances.some(item => (identities.get(item.path)?.nlink ?? 1) > 1)
-            for (const [path, before] of identities) {
-                const after = lstatSync(path)
-                if (before.dev !== after.dev || before.ino !== after.ino || before.mode !== after.mode
-                    || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || before.size !== after.size) {
-                    throw new RefusalError('guard policy root or instance identity changed during construction')
-                }
-            }
+            if (!evidenceHolds()) throw new RefusalError('guard policy root or instance identity changed during construction')
             // Each repository's checkouts among the roots, as Git records them: a secret copied to the same place in another
             // lands where the same denials keep it.
             const checkoutGroups = [...new Map([...allowedRoots].flatMap(top => {
@@ -1479,13 +1485,7 @@ export async function prepareGuardEvaluationPolicy(
         const current = await loadCockpitConfig(loaded.source.path)
         const revalidated = current.kind === 'complete' ? consumeLoadedConfigProjection(current.result) : undefined
         if (!revalidated || !sameSource(revalidated.source, loaded.source)) return guardPolicyRefusal('guard configuration source changed during command construction')
-        for (const [path, before] of identities) {
-            const after = lstatSync(path)
-            if (before.dev !== after.dev || before.ino !== after.ino || before.mode !== after.mode
-                || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || before.size !== after.size) {
-                return guardPolicyRefusal('guard root or instance identity changed during command construction')
-            }
-        }
+        if (!evidenceHolds()) return guardPolicyRefusal('guard root or instance identity changed during command construction')
         const policy: GuardEvaluationPolicy = { ...boundaries, projectCommands }
         return { kind: 'complete', status: 0, diagnostics: [], result: { policy } }
     } catch (error) {

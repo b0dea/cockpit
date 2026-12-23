@@ -27,10 +27,8 @@ interface FileIdentity {
     readonly dev: string
     readonly ino: string
     readonly mode: string
-    readonly nlink: string
-    readonly size: string
-    readonly mtimeNs: string
-    readonly ctimeNs: string
+    /** Absent for a directory: any file created in it moves these, and each lockfile below it is looked up again instead. */
+    readonly content?: string
 }
 
 interface AncestorIdentity {
@@ -114,15 +112,12 @@ function identity(stat: BigIntStats): FileIdentity {
         dev: stat.dev.toString(),
         ino: stat.ino.toString(),
         mode: stat.mode.toString(),
-        nlink: stat.nlink.toString(),
-        size: stat.size.toString(),
-        mtimeNs: stat.mtimeNs.toString(),
-        ctimeNs: stat.ctimeNs.toString(),
+        ...stat.isDirectory() ? {} : { content: [stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(' ') },
     }
 }
 
 function sameIdentity(left: FileIdentity, right: FileIdentity): boolean {
-    return Object.keys(left).every((key) => left[key as keyof FileIdentity] === right[key as keyof FileIdentity])
+    return left.dev === right.dev && left.ino === right.ino && left.mode === right.mode && left.content === right.content
 }
 
 function validSource(value: unknown): value is SourceProvenance {

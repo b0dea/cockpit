@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, constants, copyFileSync, existsSync, renameSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs'
+import { chmodSync, constants, copyFileSync, cpSync, existsSync, renameSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { basename } from 'node:path'
@@ -81,6 +81,18 @@ vi.mock('../bounded-read.js', async importOriginal => {
     const actual = await importOriginal<typeof import('../bounded-read.js')>()
     return { ...actual, readAnchoredBoundedFile: (...read: Parameters<typeof actual.readAnchoredBoundedFile>) =>
         anchoredReads.observe?.(...read) ?? actual.readAnchoredBoundedFile(...read) }
+})
+
+// Runs once the policy's roots and protected paths are recorded, before they are compared for the last time.
+const policyConstruction = vi.hoisted(() => ({ during: undefined as (() => void) | undefined }))
+vi.mock('./install-policy-observation.js', async importOriginal => {
+    const actual = await importOriginal<typeof import('./install-policy-observation.js')>()
+    return { ...actual, observeInstallPolicyLockfiles: async (input: unknown) => {
+        const during = policyConstruction.during
+        policyConstruction.during = undefined
+        during?.()
+        return actual.observeInstallPolicyLockfiles(input)
+    } }
 })
 
 describe('guard policy construction', () => {
@@ -1943,6 +1955,49 @@ describe('guard policy construction', () => {
         }
     })
 
+    it('judges a call while other work keeps creating files in the checkout, its Git directory and a sibling', async () => {
+        const { root, request, adapters } = await installedGuardRequest()
+        // What an editor, a build and `git status`, which locks the index, do at the top of each.
+        const passing = [join(root, 'unrelated.tmp'), join(root, '.git/index.lock'), join(root, 'app/unrelated.tmp')]
+        let turns = 0
+        let stopped = false
+        const work = () => {
+            if (stopped) return
+            for (const path of passing) { writeFileSync(path, ''); rmSync(path) }
+            turns += 1
+            setImmediate(work)
+        }
+        work()
+        try {
+            const { decision } = await runGuardEvaluationApplication(request, adapters)
+            expect(decision, decision.reason).toMatchObject({ decision: 'allow' })
+            const { decision: denied } = await runGuardEvaluationApplication({ ...request,
+                payload: { hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: root, tool_input: { file_path: 'app/config/runtime.env' } } }, adapters)
+            expect(denied).toMatchObject({ decision: 'deny' })
+        } finally { stopped = true }
+        expect(turns).toBeGreaterThan(2)
+    }, 120_000)
+
+    it('refuses a root or protected path replaced, or one that appears, while the policy is built', async () => {
+        const changes: Readonly<Record<string, (root: string) => void>> = {
+            'a root replaced': root => { renameSync(join(root, 'app'), join(root, 'app-before')); cpSync(join(root, 'app-before'), join(root, 'app'), { recursive: true }) },
+            'a protected directory replaced': root => { rmSync(join(root, 'app/config'), { recursive: true }); mkdirSync(join(root, 'app/config')) },
+            'an instance that appears': root => writeFileSync(join(root, 'app/config/runtime.env'), ''),
+            'a secret file that appears': root => writeFileSync(join(root, 'env/.secrets/added'), ''),
+        }
+        for (const [name, change] of Object.entries(changes)) {
+            const { root, configPath } = await observedPolicy()
+            mkdirSync(join(root, 'env/.secrets'), { recursive: true })
+            const loaded = await loadCockpitConfig(configPath)
+            if (loaded.kind !== 'complete') throw new Error('guard fixture did not load')
+            const checkout = await observeSetupCheckoutFromFiles({ source: loaded.result.source, cockpitName: loaded.result.config.cockpit.name,
+                observedAt: new Date().toISOString(), env: {}, gitExecutable })
+            policyConstruction.during = () => change(root)
+            expect(await prepareGuardEvaluationPolicy({ configuration: loaded.result, checkout }), name).toMatchObject({ kind: 'refusal',
+                diagnostics: [{ message: 'guard root or instance identity changed during command construction' }] })
+        }
+    })
+
     it('refuses expired observations and accessors without invoking them', async () => {
         const { input } = await observedPolicy()
         const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_001)
@@ -1959,6 +2014,7 @@ describe('guard policy construction', () => {
 afterEach(() => {
     vi.restoreAllMocks()
     anchoredReads.observe = undefined
+    policyConstruction.during = undefined
     if (sharedInstalledGuard) restoreInstalledGuardFixture(sharedInstalledGuard)
     for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true })
 })
