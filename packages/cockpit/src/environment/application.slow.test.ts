@@ -1712,6 +1712,19 @@ describe('guard policy construction', () => {
         }
         expect(await decide('git branch -D topic')).toMatchObject({ decision: 'allow' })
         expect(await decide('git branch -D unmerged')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('unpushed work') })
+        // The same question of the remote's branches, answered by its default branch as last fetched.
+        const remote = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-deletion-remote-')))
+        scratch.push(remote)
+        execFileSync('git', ['init', '-q', '--bare', '-b', 'trunk', remote])
+        git('remote', 'add', 'origin', remote)
+        git('push', '-q', 'origin', 'topic', 'unmerged', 'trunk~1:refs/heads/trunk')
+        git('remote', 'set-head', 'origin', 'trunk')
+        expect(await decide('git push origin --delete topic')).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete' })
+        git('push', '-q', 'origin', 'trunk')
+        expect(await decide('git push origin --delete topic')).toMatchObject({ decision: 'allow' })
+        for (const branch of ['unmerged', 'trunk', 'missing']) {
+            expect(await decide(`git push origin --delete ${branch}`), branch).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete' })
+        }
         // HEAD holds a branch only while the call leaves it there.
         git('switch', '-q', 'unmerged')
         expect(await decide('git switch -q trunk && git branch -D unmerged')).toMatchObject({ decision: 'deny' })

@@ -466,24 +466,32 @@ export async function guardBranchFacts(repository: string, git: ResolvedExecutab
  * after a squash or rebase merge whose remote branch was deleted. The holders are HEAD, unless HEAD is that branch, the
  * branch's upstream, and the default branch: origin/HEAD, else each of `defaultCandidates`, the declared protected
  * branches, that resolves locally or as origin/<name>, else main or master. Null when Git could not say.
+ *
+ * With `remote`, the branch is that remote's, as last fetched, and only the default branch as origin holds it counts:
+ * origin/HEAD, else each declared protected branch as origin/<name>. Work merged only here is on no remote yet. A branch
+ * never fetched, and the default branch itself, are not held.
  */
 export async function guardBranchHeld(cwd: string, branch: string, defaultCandidates: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
-    env: GuardGitEnvironment = {}): Promise<boolean | null> {
+    env: GuardGitEnvironment = {}, remote?: string): Promise<boolean | null> {
     const top = repositoryAbove(cwd)
     if (top === undefined || branch.startsWith('-')) return null
+    const judged = remote === undefined ? `refs/heads/${branch}` : `refs/remotes/${remote}/${branch}`
     const run = (args: readonly string[]) => gitPaths(git, top, ['--no-optional-locks', ...args], execute, env)
     // A ref that does not resolve, an absent upstream among them, holds nothing.
     const commit = async (revision: string) => (await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${revision}^{commit}`]))?.join('').trim() || undefined
-    const resolvedTip = await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `refs/heads/${branch}^{commit}`])
+    const resolvedTip = await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${judged}^{commit}`])
     if (resolvedTip === null) return null
     const tip = resolvedTip.join('').trim()
-    if (!tip) return true
+    if (!tip) return remote === undefined
     const head = await run(['symbolic-ref', '-q', 'HEAD'])
     if (head === null) return null
-    const configured = (await Promise.all(defaultCandidates.flatMap(name => [`refs/heads/${name}`, `refs/remotes/origin/${name}`])
+    const configured = (await Promise.all(defaultCandidates.flatMap(name => [...remote === undefined ? [`refs/heads/${name}`] : [], `refs/remotes/origin/${name}`])
         .map(async ref => await commit(ref) ? [ref] : []))).flat()
-    const defaults = await commit('refs/remotes/origin/HEAD') ? ['refs/remotes/origin/HEAD'] : configured.length ? configured : ['main', 'master']
-    for (const ref of [...head.join('').trim() === `refs/heads/${branch}` ? [] : ['HEAD'], `${branch}@{upstream}`, ...defaults]) {
+    const defaults = await commit('refs/remotes/origin/HEAD') ? ['refs/remotes/origin/HEAD'] : configured.length || remote !== undefined ? configured : ['main', 'master']
+    // Compared folded: a case-insensitive volume resolves a loose origin/MAIN to origin/main.
+    if (remote !== undefined && [...defaults, (await run(['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']))?.join('').trim()].some(ref => ref?.toLowerCase() === judged.toLowerCase())) return false
+    const own = remote !== undefined ? [] : [...head.join('').trim() === judged ? [] : ['HEAD'], `${branch}@{upstream}`]
+    for (const ref of [...own, ...defaults]) {
         const holder = await commit(ref)
         if (holder === undefined) continue
         const base: string | undefined = (await run(['merge-base', holder, tip]))?.join('').trim()

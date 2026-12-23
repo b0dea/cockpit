@@ -317,6 +317,24 @@ describe('guard protected locations', () => {
         run('update-ref', 'refs/remotes/origin/trunk', 'trunk')
         run('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
         expect(await held('squashed')).toBe(true)
+        // A remote's branch is held only by the default branch as fetched: not by HEAD, a local merge or its own upstream.
+        const remote = (branch: string, defaultCandidates: readonly string[] = []) => guardBranchHeld(root, branch, defaultCandidates, git, executeProbe, {}, 'origin')
+        run('update-ref', 'refs/remotes/origin/squashed', 'squashed')
+        run('update-ref', 'refs/remotes/origin/pushed', 'pushed')
+        expect(await remote('squashed')).toBe(true)
+        expect(await remote('pushed')).toBe(false)
+        run('switch', '-q', 'pushed')
+        expect(await remote('pushed')).toBe(false)
+        run('update-ref', 'refs/remotes/origin/trunk', 'trunk~1')
+        expect(await remote('squashed', ['trunk'])).toBe(false)
+        // The default branch itself, one never fetched and a repository with no default branch from origin hold nothing.
+        run('update-ref', 'refs/remotes/origin/trunk', 'trunk')
+        expect(await remote('trunk')).toBe(false)
+        expect(await remote('HEAD')).toBe(false)
+        expect(await remote('missing')).toBe(false)
+        run('symbolic-ref', '-d', 'refs/remotes/origin/HEAD')
+        expect(await remote('squashed')).toBe(false)
+        expect(await remote('squashed', ['trunk'])).toBe(true)
     })
 
     it('reports which guard controls a revision would write into the work tree, as each Git verb compares them', async () => {

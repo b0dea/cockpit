@@ -53,6 +53,7 @@ import {
     gitBranchLosses,
     gitDiscards,
     gitForcedWorktreeRemoval,
+    gitRemoteBranchDeletion,
     guardRootHazard,
 } from '../../guards/evaluator.js'
 import { agentMayRun, commandConfiguration, commandSpelling, type OrdinaryGrant } from '../../command-table.js'
@@ -776,7 +777,7 @@ export async function runGuardEvaluationApplication(
         // What a hard reset, a forced checkout or a restore of the whole tree overwrites: the changed tracked paths, and with
         // the index the staged ones; and whether HEAD, its upstream or the default branch holds what a deleted branch changed.
         const held = new Map<string, boolean | null>()
-        const heldKey = (cwd: string, branch: string) => `${cwd}\0${branch}`
+        const heldKey = (cwd: string, branch: string, remote = '') => `${cwd}\0${branch}\0${remote}`
         for (const invocation of parsed.invocations) {
             const command = gitInvocation(invocation)
             if (!command || command.uncertain || !allowed(command.cwd)) continue
@@ -798,11 +799,12 @@ export async function runGuardEvaluationApplication(
                     queries.push(async () => { staged.set(key, await guardStagedPaths(worktree, ':/', false, git.value, adapters.execute ?? executeProbe, 'status')) })
                 }
             }
-            for (const branch of gitBranchLosses(command)) {
-                const key = heldKey(command.cwd, branch)
+            const deletion = gitRemoteBranchDeletion(command)
+            for (const { branch, remote } of [...gitBranchLosses(command).map(branch => ({ branch, remote: undefined })), ...deletion ? [deletion] : []]) {
+                const key = heldKey(command.cwd, branch, remote)
                 if (held.has(key)) continue
                 held.set(key, null)
-                queries.push(async () => { held.set(key, await guardBranchHeld(command.cwd, branch, policy.protectedBranches, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
+                queries.push(async () => { held.set(key, await guardBranchHeld(command.cwd, branch, policy.protectedBranches, git.value, adapters.execute ?? executeProbe, gitEnvironment, remote)) })
             }
         }
         for (const invocation of parsed.invocations) {
@@ -890,8 +892,8 @@ export async function runGuardEvaluationApplication(
                 return facts ? { status: 'resolved', path, ...facts } : { status: 'unavailable', path, symlink: false }
             }
             if (request.operation === 'held') {
-                const answer = request.revision === undefined ? undefined : held.get(heldKey(path, request.revision))
-                return typeof answer === 'boolean' ? { status: 'resolved', path, revision: request.revision, held: answer } : { status: 'unavailable', path, symlink: false }
+                const answer = request.revision === undefined ? undefined : held.get(heldKey(path, request.revision, request.from))
+                return typeof answer === 'boolean' ? { status: 'resolved', path, revision: request.revision, ...request.from === undefined ? {} : { from: request.from }, held: answer } : { status: 'unavailable', path, symlink: false }
             }
             if (request.operation === 'remote') {
                 const credentials = remotes.get(path)

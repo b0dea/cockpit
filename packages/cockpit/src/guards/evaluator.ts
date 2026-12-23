@@ -170,7 +170,8 @@ interface PathInspectionRequest {
      * `pathspec` is what a `git add` or `git commit` from `cwd` stages; its evidence carries `matches`, every changed or
      * untracked path Git lists for it, as absolute paths. The pathspec `:/` is the whole tree. A `held` asks whether deleting
      * the local branch `revision` loses no work; its evidence carries `held`, true where HEAD, the branch's upstream or the
-     * default branch already holds every change the branch made.
+     * default branch already holds every change the branch made. With `from`, `revision` is a branch of that remote, held
+     * where the default branch holds its changes, both as last fetched.
      */
     /** `list` reads names only; it is asked for a listing outside the roots, where a directory may be listed but not read. */
     readonly operation: 'cwd' | 'write' | 'stage' | 'read' | 'list' | 'remove' | 'search' | 'unignored-search' | 'repository' | 'branch' | 'remote' | 'patch' | 'tree' | 'manifest' | 'external-write' | 'archive' | 'pathspec' | 'held'
@@ -1533,6 +1534,23 @@ const PUSH_LONG = ['verbose', 'quiet', 'repo', 'all', 'branches', 'mirror', 'del
     .flatMap(name => [name, `no-${name}`])
 const pushLongOptions = (spelled: string) => PUSH_LONG.includes(spelled) ? [spelled] : PUSH_LONG.filter(name => name.startsWith(spelled))
 
+const remoteDeletion: GuardDecision = Object.freeze({ decision: 'deny', rule: 'remote-branch-delete', reason: 'Refusing to delete remote branches: `--prune` and `--mirror` delete ones nobody named, and a branch may hold work nothing else does. '
+    + 'Once the default branch holds an unprotected branch\'s changes, `git fetch`, then `git push origin --delete <branch>` in a call of its own.' })
+
+/**
+ * The one remote branch a push does nothing but delete, `git push <remote> --delete <branch>` or `git push <remote> :<branch>`,
+ * by a configured remote's name and a branch's plain one; undefined for any other push.
+ */
+export function gitRemoteBranchDeletion(git: GitInvocation): Readonly<{ remote: string; branch: string }> | undefined {
+    const options = git.args.filter(arg => arg.startsWith('-'))
+    const [remote, ref, ...rest] = git.args.filter(arg => !arg.startsWith('-'))
+    if (git.verb !== 'push' || git.uncertain || remote === undefined || ref === undefined || rest.length
+        || !options.every(arg => /^(?:-[dqv]|--(?:delete|quiet|verbose|porcelain|progress|no-progress|atomic)|--force-with-lease(?:=.*)?)$/.test(arg))) return undefined
+    const spelled = options.some(arg => arg === '-d' || arg === '--delete') ? ref : ref.startsWith(':') ? ref.slice(1) : undefined
+    const branch = spelled?.replace(/^refs\/heads\//, '')
+    return branch !== undefined && /^[A-Za-z0-9][\w.-]*$/.test(remote) && /^(?!(?:refs|heads|tags|remotes)\/)\w[\w./#@+-]*$/.test(branch) ? { remote, branch } : undefined
+}
+
 // A push whose destination the repository decides, which may be a protected branch.
 const uncertainPush: GuardDecision = Object.freeze({ decision: 'deny', rule: 'protected-push', reason: 'Refusing a push whose remote branch the guard could not tell, which may be protected. Name it: `git push origin <branch>:<branch>`.' })
 
@@ -1542,9 +1560,9 @@ const LEASED_BRANCH = /^(?!(?:refs\/(?!heads\/)|tags\/|remotes\/))[\w./#@+-]+$/
 
 /**
  * Every rule a push breaks, most specific first: a force push is refused unless it is leased and names the branches it
- * replaces, remote branch deletion is refused outright, a protected branch is never a destination, and a destination the
- * command leaves implicit is resolved from the repository instead of being guessed. All are listed, since a rule a
- * person allows must not hide another the same push breaks.
+ * replaces, a remote branch deletion unless the caller finds the branch's work held, a protected branch is never a
+ * destination, and a destination the command leaves implicit is resolved from the repository instead of being guessed.
+ * All are listed, since a rule a person allows must not hide another the same push breaks.
  */
 function pushDecisions(args: readonly string[], branches: readonly string[], facts: BranchFacts | undefined): readonly GuardDecision[] {
     const found: GuardDecision[] = []
@@ -1626,7 +1644,7 @@ function pushDecisions(args: readonly string[], branches: readonly string[], fac
     else if (leased && (uncertain || allBranches || !named || positionals.length < 2)) {
         found.push(deny('Refusing `--force-with-lease` without the name of each branch it replaces, one of which may be protected. Name it: `git push --force-with-lease origin <branch>`, or `refs/heads/<branch>` beside an expected commit.', 'force-push'))
     }
-    if (deleting) found.push(deny('Refusing to delete remote branches: `--delete`, `:<branch>`, `--prune` and `--mirror` remove branches on the remote. Delete branches on the host after review.', 'remote-branch-delete'))
+    if (deleting) found.push(remoteDeletion)
     if (uncertain) found.push(uncertainPush)
     return [...new Set(found)]
 }
@@ -2967,6 +2985,12 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             ? { head: evidence.head as string | null, push: evidence.push as string | null, pushDefault: evidence.pushDefault as string | null,
                 pushRefspecs: evidence.pushRefspecs, pullRebase: evidence.pullRebase } : undefined
     }
+    // Whether another branch holds the work of the local `branch`, or of `remote`'s branch of that name; no answer is no.
+    const branchHeld = (cwd: string, branch: string, remote?: string): boolean => {
+        let evidence: JsonSnapshot | undefined
+        try { evidence = snapshotJson(inspect({ path: '.', cwd, operation: 'held', revision: branch, ...remote === undefined ? {} : { from: remote } })) } catch { return false }
+        return record(evidence) && evidence.status === 'resolved' && evidence.path === cwd && evidence.revision === branch && evidence.from === remote && evidence.held === true
+    }
     // Which protected paths a Git verb's revision would change in the working tree at `cwd`, and whether it holds any.
     type TreeFacts = { readonly guarded: boolean; readonly changed: readonly string[]; readonly instructions: readonly string[]; readonly unsettled: readonly string[]
         readonly listed?: readonly string[] }
@@ -4079,7 +4103,10 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const protectedBranch = (name: string | undefined) => name !== undefined && resolved.protectedBranches.includes(decodeURIComponent(name))
             const ref = /git\/refs\/heads\/(.+)$/.exec(api.endpoint)?.[1]
             const fieldBranch = api.fields.map(field => /^(?:branch|base)=(.*)$/.exec(field)?.[1]).find(protectedBranch)
-            if (ref !== undefined && (api.method === 'DELETE' || protectedBranch(ref) || api.fields.some(field => /^force=true$/.test(field)))
+            // A name with a query, an escape or a dot segment may be a protected branch's under another spelling.
+            const plainRef = ref !== undefined && ref.split('/').every(part => /^(?!\.{1,2}$)[\w.@+-]+$/.test(part))
+            if (plainRef && api.method === 'DELETE' && !protectedBranch(ref)) hold(remoteDeletion)
+            else if (ref !== undefined && (api.method === 'DELETE' || protectedBranch(ref) || api.fields.some(field => /^force=true$/.test(field)))
                 || protectedBranch(/(?:^|\/)branches\/([^/?]+)/.exec(api.endpoint)?.[1]) || fieldBranch !== undefined) {
                 hold(deny('Refusing a GitHub API write that moves, forces or deletes a branch, commits or merges into a protected branch, or changes branch protection: push to a work branch instead.', 'protected-push'))
             }
@@ -4338,7 +4365,11 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (git.verb === 'push' || git.verb === 'send-pack') {
             const operands = git.args.filter(arg => !arg.startsWith('-'))
             if (headMayMove && (operands.length < 2 || operands.slice(1).some(ref => /^\+?(?:HEAD|@)(?::|$)/.test(ref)))) holdRefusal(invocation, headMoved('protected-push'))
-            const decision = pick(pushDecisions(git.args, resolved.protectedBranches, branchFacts(git.cwd)))
+            const deletion = gitRemoteBranchDeletion(git)
+            // What the guard read of the remote's branches before the call stands only while nothing earlier in it writes.
+            const merged = deletion !== undefined && invocations.slice(0, index).every(earlier => readOnly.has(earlier) || earlier.executable === null && earlier.words.every(word => word.role === 'directory'))
+                && branchHeld(git.cwd, deletion.branch, deletion.remote)
+            const decision = pick(pushDecisions(git.args, resolved.protectedBranches, branchFacts(git.cwd)).filter(found => !merged || found !== remoteDeletion))
             if (decision === uncertainPush) holdRefusal(invocation, decision)
             else if (decision) hold(decision)
         }
@@ -4493,10 +4524,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             holdRefusal(invocation, deny(`Refusing ${named(invocation)} after a command that can move HEAD or the branches that hold its work, which the guard reads before the call runs. Run it in its own call.`, 'work-loss'))
         }
         for (const branch of losses) {
-            let evidence: JsonSnapshot | undefined
-            try { evidence = snapshotJson(inspect({ path: '.', cwd: git.cwd, operation: 'held', revision: branch })) } catch { evidence = undefined } // no answer refuses the deletion
-            const held = record(evidence) && evidence.status === 'resolved' && evidence.path === git.cwd && evidence.revision === branch && evidence.held === true
-            if (!held) hold(deny(`Refusing ${named(invocation)}: neither HEAD, its upstream nor the default branch holds what ${shownGuardWord(branch)} changed, so deleting or overwriting it loses unpushed work. Push or merge it first; \`git branch -d\` deletes a merged branch.`, 'work-loss'))
+            if (!branchHeld(git.cwd, branch)) hold(deny(`Refusing ${named(invocation)}: neither HEAD, its upstream nor the default branch holds what ${shownGuardWord(branch)} changed, so deleting or overwriting it loses unpushed work. Push or merge it first; \`git branch -d\` deletes a merged branch.`, 'work-loss'))
         }
         if (shortensRecovery(git, globals.keys)) {
             hold(deny(`Refusing ${named(invocation)}: it expires reflog entries or prunes unreachable objects sooner than Git's defaults, which keep a dropped stash, a reset or a deleted branch recoverable. Leave expiry to Git's defaults.`, 'history-expiry'))

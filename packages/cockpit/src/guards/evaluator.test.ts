@@ -2667,6 +2667,36 @@ git status -s | rg -v "^\?\?"`
         expect(run('git push --force-with-lease origin HEAD', open(), onBranch('refs/heads/main'))).toMatchObject({ decision: 'deny', rule: 'protected-push' })
     })
 
+    it('deletes one remote branch the default branch holds, and refuses one it does not, a protected one and any it does not name', () => {
+        const holding = (branches: readonly string[]): PathInspection => request => request.operation === 'held'
+            ? { status: 'resolved', path: posix.resolve(request.cwd, request.path), revision: request.revision, ...request.from === undefined ? {} : { from: request.from }, held: branches.includes(`${request.from}/${request.revision}`) }
+            : onBranch('refs/heads/topic')(request)
+        const deletions = ['git push origin --delete topic', 'git push -d origin topic', 'git push origin :topic', 'git push origin :refs/heads/topic', 'git push --quiet --delete origin topic',
+            'git status && git push origin --delete topic']
+        for (const command of deletions) {
+            expect(run(command, open(), holding(['origin/topic'])).decision, command).toBe('allow')
+            // Another remote's branch of the name, or the local one, says nothing about this one.
+            expect(run(command, open(), holding(['fork/topic', 'undefined/topic'])), command).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete', reason: expect.stringContaining('git fetch') })
+        }
+        const all = holding(['origin/topic', 'origin/other', 'origin/main', 'origin/v1'])
+        for (const command of ['git push origin --delete topic other', 'git push origin :topic other', 'git push --mirror origin', 'git push --prune origin topic', 'git push origin :refs/tags/v1',
+            'git push https://example.test/r.git --delete topic', 'git push ../fork :topic', 'corepack pnpm exec git push origin :topic', 'git push origin +:topic', 'git push --dele origin topic',
+            // What the guard read before the call no longer stands after a command that writes.
+            'git fetch origin && git push origin --delete topic', 'git push origin topic && git push origin --delete topic']) {
+            expect(run(command, open(), all), command).toMatchObject({ decision: 'deny' })
+        }
+        for (const command of ['git push origin --delete main', 'git push origin :main', 'git push origin :heads/main', 'git push origin --delete refs/heads/main']) {
+            expect(run(command, { ...open(), rules: { 'remote-branch-delete': 'allow' } }, all), command).toMatchObject({ decision: 'deny', rule: 'protected-push' })
+        }
+        // The host's API names a repository the guard cannot match to this one, so its deletion stays refused, by the same rule.
+        const api = (branch: string) => `gh api -X DELETE repos/o/r/git/refs/heads/${branch}`
+        expect(run(api('topic'), open(), all)).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete' })
+        expect(run(api('topic'), { ...open(), rules: { 'remote-branch-delete': 'allow' } }, all).decision).toBe('allow')
+        for (const branch of ['main', "'main?x=1'", 'ma%69n', 'topic/../main', 'main/']) {
+            expect(run(api(branch), { ...open(), rules: { 'remote-branch-delete': 'allow' } }, all), branch).toMatchObject({ decision: 'deny', rule: 'protected-push' })
+        }
+    })
+
     // Each row was allowed under the allow default before its fix. The third column is the current
     // branch, the fourth any policy change the row needs, with `facts` the repository facts it changes.
     // A row whose fourth column names a `decision` must reach exactly that decision.
