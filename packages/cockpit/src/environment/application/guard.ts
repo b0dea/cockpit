@@ -293,10 +293,14 @@ function pinsOtherCockpit(root: string, identity: GuardHandlerIdentity): string 
 /**
  * Whether what `before` described is another entry now, or a file that changed. A directory's times move with every file
  * created in it, by an editor or another Git command, so only its replacement or a change of mode counts.
+ * Linux gives a freed inode number to the next directory made, so the number alone passed a directory removed and made
+ * again. Its creation time tells them apart; where the filesystem records none, its other times must hold as well.
  */
 function replaced(before: Stats, after: Stats): boolean {
-    return before.dev !== after.dev || before.ino !== after.ino || before.mode !== after.mode
-        || before.isFile() && (before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || before.size !== after.size)
+    if (before.dev !== after.dev || before.ino !== after.ino || before.mode !== after.mode) return true
+    const timesMoved = before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs
+    if (before.isFile()) return timesMoved || before.size !== after.size
+    return before.birthtimeMs !== after.birthtimeMs || before.birthtimeMs === 0 && timesMoved
 }
 
 /** The real path of the directory at `path`, or undefined when there is none the guard can reach. */
