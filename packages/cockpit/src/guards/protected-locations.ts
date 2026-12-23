@@ -350,7 +350,8 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
  * `:(literal)` does; otherwise the pathspec is a glob, and `:/` is the whole tree, which `git add -A` and `-u` stage
  * without a pathspec. `tracked` lists only modified and deleted paths, which `-u` and `git commit` stage; `index` lists
  * every path the index holds, changed or not, which `git rm` removes; `against` lists every path where the index differs
- * from a revision, which `git restore --staged` and `git reset` set back to it. Undefined when
+ * from a revision, which `git restore --staged` and `git reset` set back to it; `status` lists every uncommitted change in
+ * the whole tree, staged, untracked or inside a submodule. Undefined when
  * it holds other magic, lies outside the repository, its directory's own spelling holds a glob character, or Git did
  * not answer; null past the path bound.
  */
@@ -372,6 +373,11 @@ export async function guardStagedPaths(cwd: string, pathspec: string, literal: b
         if (differing === null) return undefined
         const unique = [...new Set(differing)]
         return unique.length > GUARD_STAGED_PATHS ? null : unique.map(path => join(repository, path)).sort()
+    }
+    if (tracked === 'status') {
+        // Each entry is a two-letter state, a space and the path.
+        const entries = await gitPaths(git, repository, ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal', '--ignore-submodules=none', '--', scoped], execute)
+        return entries === null ? undefined : entries.length > GUARD_STAGED_PATHS ? null : entries.map(entry => join(repository, entry.slice(3))).sort()
     }
     // Ignore patterns, a `!` re-inclusion among them, match by case as core.ignoreCase says, so both answers are listed.
     const listings = await Promise.all(['false', 'true'].map(ignoreCase => gitPaths(git, repository, ['-c', `core.ignoreCase=${ignoreCase}`, 'ls-files', '-z',

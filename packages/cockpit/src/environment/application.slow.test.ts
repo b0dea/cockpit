@@ -597,6 +597,17 @@ describe('guard policy construction', () => {
         for (const command of [`git worktree add ${copy} ${held}`, `git worktree add -b x ${copy} origin/main`, `git worktree add ../${held}`]) {
             expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining(`holds ${GUARD_LOCAL_PATHS.directory}`) })
         }
+        // A forced removal runs where Git lists nothing uncommitted in that worktree, and names what it lists otherwise.
+        const spare = join(root, 'worktrees/spare')
+        git('worktree', 'add', '-q', '-b', 'spare', spare)
+        // Git reads an operand as the end of a worktree's path first, so one that is no worktree by its path names another.
+        mkdirSync(join(root, 'spare'))
+        expect(await decide('git worktree remove --force worktrees/spare')).toMatchObject({ decision: 'allow' })
+        for (const command of ['git worktree remove --force spare', 'git worktree remove --force worktrees/none', 'git worktree remove --force .']) {
+            expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('could not list') })
+        }
+        writeFileSync(join(spare, 'draft.md'), 'draft\n')
+        expect(await decide('git worktree remove --force worktrees/spare')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('"draft.md"') })
     }, 120_000)
 
     it('asks Git which environment files history holds before a command prints a commit, through the installed guard', async () => {

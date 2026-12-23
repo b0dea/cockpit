@@ -28,7 +28,7 @@ const DEFINITIONS = {
     'remote-branch-delete': { default: 'deny', covers: 'deleting remote branches with a push (--delete, :branch, --prune, --mirror)' },
     'protected-rewrite': { default: 'deny', covers: 'rewriting, moving, resetting or deleting a protected branch locally, a fetch into it, and redirecting an existing remote' },
     'git-clean': { default: 'deny', covers: 'git clean that deletes untracked or ignored files' },
-    'work-loss': { default: 'deny', covers: 'deleting an unmerged branch, overwriting uncommitted changes, git stash clear and git worktree remove --force' },
+    'work-loss': { default: 'deny', covers: 'deleting an unmerged branch, overwriting uncommitted changes, git stash clear and a forced removal of a worktree with uncommitted changes' },
     'history-expiry': { default: 'deny', covers: 'expiring reflog entries or pruning unreachable objects sooner than Git\'s defaults' },
     'hook-bypass': { default: 'deny', covers: '--no-verify, a hook manager\'s skip variable and uninstalling a repository\'s hooks' },
     'privilege-escalation': { default: 'deny', covers: 'sudo, doas and pkexec' },

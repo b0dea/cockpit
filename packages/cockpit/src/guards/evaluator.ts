@@ -179,7 +179,7 @@ interface PathInspectionRequest {
     /**
      * For a `pathspec`, only tracked paths are staged, as by `git add -u` or `git commit`, so untracked ones are not listed;
      * `index` lists every path the index holds, changed or not, as `git rm` removes them; `against` the paths where the
-     * index differs from a revision.
+     * index differs from a revision; `status` every uncommitted change in the worktree `cwd`, submodules' included.
      */
     readonly tracked?: Exclude<GitStagedListing, false>
     readonly format?: 'tar' | 'zip'
@@ -891,6 +891,13 @@ export function gitBranchLosses(git: GitInvocation): readonly string[] {
     if (flags.includes('D') || (flags.includes('d') || longOption(git.args, '--delete', 3)) && force) return operands
     if (/[MC]/.test(flags) || (/[mc]/.test(flags) || longOption(git.args, '--move', 4) || longOption(git.args, '--copy', 5)) && force) return operands.slice(-1)
     return force ? operands.slice(0, 1) : []
+}
+
+/** The worktree a `git worktree remove` with `--force` removes, as an absolute path; undefined for any other command. */
+export function gitForcedWorktreeRemoval(git: GitInvocation): string | undefined {
+    if (git.verb !== 'worktree') return undefined
+    const [subcommand, worktree] = gitOperands(git.args, [])
+    return subcommand === 'remove' && worktree !== undefined && git.args.some(arg => abbreviates(arg, '--force', 3) || /^-[a-zA-Z]*f/.test(arg)) ? posix.resolve(git.cwd, worktree) : undefined
 }
 
 // Git's defaults, in days, for how long reflog entries and unreachable objects stay: gc.reflogExpire,
@@ -2035,10 +2042,11 @@ const GIT_COMMIT_VALUED = ['-m', '--message', '-F', '--file', '-C', '--reuse-mes
     '--fixup', '--squash', '-t', '--template', '--trailer', '--cleanup', '--pathspec-from-file']
 /**
  * What Git lists for a pathspec: the changed and untracked paths a `git add` stages (`false`), only the changed tracked
- * ones (`true`), every path the index holds (`index`), or the paths where the index differs from a revision, which
- * `git restore --staged` and `git reset` set back to it (`against`).
+ * ones (`true`), every path the index holds (`index`), the paths where the index differs from a revision, which
+ * `git restore --staged` and `git reset` set back to it (`against`), or every uncommitted change in the whole tree,
+ * staged, untracked or inside a submodule, which removing a worktree loses (`status`).
  */
-export type GitStagedListing = boolean | 'index' | { readonly against: string }
+export type GitStagedListing = boolean | 'index' | 'status' | { readonly against: string }
 /** A pathspec a staging command names, as spelled, the one path it names exactly where Git reads it literally, and its own listing. */
 export interface GitStagingPathspec { readonly spelled: string; readonly literal?: string; readonly listing?: GitStagedListing }
 /** Each option a `git add` option word spells: a bundle such as `-Av` is one per letter, since no short option of add takes a value. */
@@ -4505,8 +4513,13 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const discards = gitDiscards(git)
         if (discards && localChanges(discards.path, discards.staged)) hold(deny(`Refusing ${named(invocation)}: it overwrites local changes nobody committed. Commit or stash them first, or name the files you mean to restore.`, 'work-loss'))
         if (git.verb === 'stash' && stashVerb === 'clear') hold(deny(`Refusing ${named(invocation)}: it deletes every stashed entry nobody committed. Drop the entries you mean one at a time with \`git stash drop\`, or apply them with \`git stash pop\`.`, 'work-loss'))
-        if (git.verb === 'worktree' && gitOperands(git.args, [])[0] === 'remove' && git.args.some(arg => abbreviates(arg, '--force', 3) || /^-[a-zA-Z]*f/.test(arg))) {
-            hold(deny(`Refusing ${named(invocation)}: --force removes the worktree with its uncommitted changes. Commit or stash them there first; without --force Git removes a clean worktree.`, 'work-loss'))
+        const removedWorktree = gitForcedWorktreeRemoval(git)
+        const uncommitted = removedWorktree === undefined ? [] : pathspecMatches(removedWorktree, ':/', false, 'status')
+        if (uncommitted === undefined) {
+            hold(deny(`Refusing ${named(invocation)}: the guard could not list the uncommitted changes --force would remove. Name one worktree of this repository by its path, as \`git worktree list\` prints it.`, 'work-loss'))
+        } else if (uncommitted.length) {
+            const files = uncommitted.slice(0, 3).map(path => shownGuardWord(posix.relative(removedWorktree!, path))).join(', ')
+            hold(deny(`Refusing ${named(invocation)}: --force removes the worktree with changes nobody committed, ${files}${uncommitted.length > 3 ? ` and ${uncommitted.length - 3} more` : ''}. Commit or stash them there first.`, 'work-loss'))
         }
         // `git stash -u` and `-a` stage untracked, and with `-a` ignored, files into a commit and remove them, as `git add -A` stages them.
         if (git.verb === 'stash' && (stashVerb === undefined || ['push', 'save'].includes(stashVerb))

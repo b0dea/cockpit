@@ -4327,9 +4327,16 @@ describe('work that runs and work that is lost', () => {
         expect(run('git restore --staged src', policy(), facts([], { worktree: ['src/a.ts'] }))).toMatchObject({ decision: 'allow' })
         expect(run('git restore src/a.ts', policy(), facts([], { worktree: ['src/a.ts'] }))).toMatchObject({ decision: 'allow' })
         // Stashed work and a worktree's uncommitted changes. A dropped entry stays recoverable for a while, as `git fsck` finds it.
-        for (const command of ['git stash clear', 'git worktree remove --force ../project-wt', 'git worktree remove -f ../project-wt']) {
-            expect(run(command), command).toMatchObject({ decision: 'deny' })
+        expect(run('git stash clear')).toMatchObject({ decision: 'deny' })
+        const worktree = (changes?: readonly string[]): PathInspection => request => request.operation === 'pathspec' && request.tracked === 'status' && request.cwd === `${root}/worktrees/wt` && changes
+            ? { status: 'resolved', path: posix.resolve(request.cwd, request.path), matches: changes.map(file => `${request.cwd}/${file}`) } : withGit(request)
+        for (const command of ['git worktree remove --force worktrees/wt', 'git worktree remove -f worktrees/wt', `git -C worktrees worktree remove ${root}/worktrees/wt --force`]) {
+            expect(run(command, policy(), worktree([])), command).toMatchObject({ decision: 'allow' })
+            expect(run(command, policy(), worktree(['src/a.ts', 'b.md', 'c.md', 'd.md'])), command).toMatchObject({ decision: 'deny', rule: 'work-loss', reason: expect.stringMatching(/"src\/a\.ts".* and 1 more/) })
+            // A worktree Git did not list may hold anything.
+            expect(run(command, policy(), worktree()), command).toMatchObject({ decision: 'deny', rule: 'work-loss', reason: expect.stringContaining('git worktree list') })
         }
+        expect(run('git worktree remove --force worktrees/other', policy(), worktree([]))).toMatchObject({ decision: 'deny' })
         for (const command of ['git stash list', 'git stash pop', 'git stash drop', 'git stash drop stash@{1}', 'git worktree remove ../project-wt']) expect(run(command).decision, command).not.toBe('deny')
     })
 

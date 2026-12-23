@@ -52,6 +52,7 @@ import {
     guardExtraction,
     gitBranchLosses,
     gitDiscards,
+    gitForcedWorktreeRemoval,
     guardRootHazard,
 } from '../../guards/evaluator.js'
 import { agentMayRun, commandConfiguration, commandSpelling, type OrdinaryGrant } from '../../command-table.js'
@@ -785,6 +786,17 @@ export async function runGuardEvaluationApplication(
                 if (staged.has(key)) continue
                 staged.set(key, undefined)
                 queries.push(async () => { staged.set(key, await guardStagedPaths(command.cwd, discards!.path, false, git.value, adapters.execute ?? executeProbe, tracked)) })
+            }
+            // Git takes the operand as the end of a worktree's path before it reads it as a path, so only an operand that is
+            // the top of a linked worktree of this repository says which one goes.
+            const worktree = gitForcedWorktreeRemoval(command)
+            const linked = worktree !== undefined && allowed(worktree) && lstatIfPresentSync(worktree)?.isDirectory() && realpathSync(worktree) === worktree ? checkoutOf(worktree) : undefined
+            if (linked && linked.top === worktree && linked.main !== worktree && linked.main === checkoutOf(command.cwd)?.main) {
+                const key = stagedKey(worktree, ':/', false, 'status')
+                if (!staged.has(key)) {
+                    staged.set(key, undefined)
+                    queries.push(async () => { staged.set(key, await guardStagedPaths(worktree, ':/', false, git.value, adapters.execute ?? executeProbe, 'status')) })
+                }
             }
             for (const branch of gitBranchLosses(command)) {
                 const key = heldKey(command.cwd, branch)
