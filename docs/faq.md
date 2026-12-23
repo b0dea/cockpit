@@ -26,7 +26,16 @@ The non-goals, with reasons, are in [Architecture](architecture.md#non-goals).
 
 ## Do I have to use every agent tool?
 
-No. One tool is a complete setup; see [Choose the tools](harness-surfaces.md#choose-the-tools).
+No. One tool, or any mix, is a complete setup: name yours with `init --target`, since without it `init`
+sets up Claude Code, Codex and OpenCode. With one tool, a separate run of it grades work orders. See
+[Choose the tools](harness-surfaces.md#choose-the-tools).
+
+## Can agents work outside the cockpit?
+
+They read other files on the machine as your agent tool's own permissions allow. Writes elsewhere are
+refused by default, apart from the temporary directories. `init` asks once whether to allow them; on an existing
+cockpit, set `outside-write = "allow"` under `[guards.rules]` and run `npx --no cockpit approve`
+([Writes outside the roots](safety-and-autonomy.md#writes-outside-the-roots)).
 
 ## Are the guards actually enforced?
 

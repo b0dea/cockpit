@@ -29,21 +29,31 @@ npm install --save-dev --save-exact @b00dea/cockpit
 npx --no cockpit init . --target claudecode
 ```
 
-With pnpm or yarn, install with `pnpm add -D -E @b00dea/cockpit` or `yarn add -D -E @b00dea/cockpit`
-and run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs` wherever this guide uses `npx --no`.
-The guard can prove that path under an agent, and refuses or asks about `pnpm exec cockpit` and
-`yarn cockpit`. `init` detects the lockfile and writes the matching commands.
+With pnpm or yarn, install with `pnpm add -D -E @b00dea/cockpit` or `yarn add -D -E @b00dea/cockpit` and
+run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs` wherever this guide uses `npx --no`. The guard can
+prove that path under an agent, and refuses `pnpm exec cockpit` and `yarn cockpit`. `init` detects the
+lockfile and writes the matching commands.
 
-Replace `claudecode` with `codexcli` or `opencode`, or list several, yours first
-(`--target claudecode,opencode`). `init` records them as `[surfaces] tools` and installs the
-`cockpit-setup` skill for each. The default tools are `claudecode`, `codexcli` and `opencode`;
-`cursor` and `grokcli` are written only when listed, and nobody has confirmed they load the files
-([capability matrix](capability-matrix.md)). `cockpit tool add|remove <tool>` changes the list
-later.
+**Your agent tools.** `--target` says which to set up: replace `claudecode` with `codexcli` or
+`opencode`, or list several, yours first (`--target claudecode,opencode`). Without it `init` sets up all
+three. One tool is a complete setup, grading included ([Choose the
+tools](harness-surfaces.md#choose-the-tools)). `init` records them as `[surfaces] tools` and installs
+the `cockpit-setup` skill for each. `cursor` and `grokcli` are written only when listed, and nobody has
+confirmed they load the files ([capability matrix](capability-matrix.md)).
+`cockpit tool add|remove <tool>` changes the list later.
 
 A single product repository gets an in-repo cockpit: `cockpit.toml`, the instructions and the guard
 live in the repository itself, with `siblings_root = "."`. `init` previews every file, then asks
 for each fact it cannot read from the repository ([The init interview](#the-init-interview)).
+
+One question is about reach: may agents write outside this cockpit, such as in another repository? Yes
+writes these two lines, and no leaves
+[those writes refused](safety-and-autonomy.md#writes-outside-the-roots):
+
+```toml
+[guards.rules]
+outside-write = "allow"
+```
 
 To adopt the instructions and guards before the runtime, answer `environment.compose_files` with
 `[]`, even if the repository has Compose files. `init` skips the machine floor and runtime posture
