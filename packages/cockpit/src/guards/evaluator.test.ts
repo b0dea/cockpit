@@ -23,6 +23,8 @@ const searches = (operation?: string) => operation === 'search' || operation ===
 const inspect = ({ path, cwd, operation, revision, from }: { path: string; cwd: string; operation?: string; revision?: string; from?: string }) => operation === 'tree'
     ? { status: 'resolved', path: posix.resolve(cwd, path), revision, ...from === undefined ? {} : { from }, guarded: false, changed: [] as string[] }
     : operation === 'archive' ? { status: 'resolved', path: posix.resolve(cwd, path), entries: [] as string[], links: false }
+    // A detached HEAD, and no configuration that sends a push elsewhere.
+    : operation === 'branch' ? { status: 'resolved', path: posix.resolve(cwd, path), head: null, push: null, pushDefault: null, pushRefspecs: false, pullRebase: false }
     : { status: 'resolved', path: posix.resolve(cwd, path), symlink: false, identity: null, ancestors: [],
         // A synthetic tree carries no agent configuration, guard directory or repository to where it is copied.
         ...(searches(operation) ? { carried: [] as string[] | null } : {}),
@@ -1733,7 +1735,7 @@ git status -s | rg -v "^\?\?"`
     })
 
     it('refuses a push spelled through an unknown launcher whose destination Git would have to resolve', () => {
-        for (const command of ['corepack pnpm exec git push', 'corepack pnpm exec git push origin HEAD', 'corepack pnpm exec git push origin @']) {
+        for (const command of ['volta run git push', 'volta run git push origin HEAD', 'volta run git push origin @', 'corepack pnpm exec git push origin HEAD']) {
             expect(run(command, open(), onBranch('refs/heads/main')).decision, command).toBe('deny')
         }
         expect(run('corepack pnpm exec git push origin feat').decision).toBe('allow')
@@ -2764,6 +2766,15 @@ git status -s | rg -v "^\?\?"`
             expect(run(command, open(), onBranch('refs/heads/topic', undefined, facts)), command).toMatchObject({ decision: 'deny', rule: 'protected-push', reason: expect.stringContaining('<branch>:<branch>') })
         }
         expect(run('git push origin topic:topic', open(), onBranch('refs/heads/topic', undefined, upstream)).decision).toBe('allow')
+        // In a checkout outside the roots no one asks Git where its configuration sends the branch, so the push names it.
+        const unasked: PathInspection = request => request.operation === 'branch' ? { status: 'unavailable', path: request.path } : onBranch('refs/heads/topic')(request)
+        for (const command of ['git push origin topic', 'git -C /workspace/elsewhere/repo push -u origin topic', 'volta run git push origin topic']) {
+            expect(run(command, open(), unasked), command).toMatchObject({ decision: 'deny', rule: 'protected-push', reason: expect.stringContaining('`git push origin <branch>:<branch>`') })
+        }
+        for (const command of ['git push origin topic:topic', 'git -C /workspace/elsewhere/repo push -u origin topic:topic', 'volta run git push origin topic:topic']) {
+            expect(run(command, open(), unasked).decision, command).toBe(run(command).decision)
+            expect(run(command, open(), unasked).decision, command).not.toBe('deny')
+        }
         expect(run('git push --repo=zz origin', open(), onBranch('refs/heads/main'))).toMatchObject({ decision: 'deny', rule: 'protected-push' })
     })
 

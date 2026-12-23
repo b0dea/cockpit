@@ -1722,8 +1722,8 @@ function pushDecisions(args: readonly string[], branches: readonly string[], fac
         }
         if (protectedRef(destination)) found.push(protectedDenial)
         if (!destination || destination.includes('*')) uncertain = true
-        // Without a colon Git sends the branch where a configured refspec or `push.default=upstream` says.
-        if (colon < 0 && (configured || facts?.pushRefspecs || /^(?:upstream|tracking)$/i.test(facts?.pushDefault ?? ''))) uncertain = true
+        // Without a colon Git sends the branch where a configured refspec or `push.default=upstream` says, which no answer leaves open.
+        if (colon < 0 && (configured || !facts || facts.pushRefspecs || /^(?:upstream|tracking)$/i.test(facts.pushDefault ?? ''))) uncertain = true
     }
     // With no refspec Git pushes where `@{push}` points: `refs/remotes/<remote>/<branch>`, whose remote
     // name may hold a slash, so any protected tail counts.

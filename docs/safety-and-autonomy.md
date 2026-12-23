@@ -520,9 +520,10 @@ any branch, but for one spelling of each, on a branch that is not protected:
 
 A push with no refspec goes where the repository's `@{push}` points, and `HEAD` or `@` names the
 current branch; the guard asks Git for both. `push.default=upstream` and a configured push refspec
-send a branch named once elsewhere, so under either, or with a `-c` setting on the command, such a
-push is refused. So is a destination Git cannot resolve, an ambiguous source-only revision, a symbolic
-alias or a wildcard. The spelling that works is `git push origin <branch>:<branch>`. No grant
+send a branch named once elsewhere, so under either, with a `-c` setting on the command, or in a
+checkout outside the roots, whose configuration the guard does not ask for, such a push is refused.
+So is a destination Git cannot resolve, an ambiguous source-only revision, a symbolic alias or a
+wildcard. The spelling that works is `git push origin <branch>:<branch>`. No grant
 overrides either boundary.
 
 A fetch that only fast-forwards a protected branch from a configured remote's own copy of it, `git
