@@ -167,8 +167,10 @@ succeeded while the home directory stayed read-only, and without the grant they 
 2026-11-06). `/bin/ps` stays refused there, and so does the Docker socket.
 
 Run every other cockpit command, and `git commit` in the cockpit, outside the sandbox: from a
-terminal, or by approving Codex's request. A `codex exec` run cannot ask, so a person runs those
-commands.
+terminal, or by approving Codex's request. An agent runs the command first, reads which access the
+failure names, and requests only that access through Codex's own approval, with the command and the
+reason; existing grants stay. A sandbox refusal does not show that the product failed. A `codex exec`
+run cannot ask, so a person runs those commands.
 
 cockpit grants nothing more on purpose. Docker socket access controls the whole machine, which would
 defeat the sandbox; the [state root](troubleshooting.md#clear-cockpit-state) differs by host and
