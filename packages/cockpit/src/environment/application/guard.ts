@@ -19,7 +19,7 @@ import {
 import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutable, type ResolvedExecutable } from '../executable.js'
 import { CockpitConfig } from '../../schema.js'
 import { instructionFrontmatterDenial } from '../../guards/instruction-frontmatter.js'
-import { readBoundedFile } from '../../bounded-read.js'
+import { readAnchoredBoundedFile, readBoundedFile } from '../../bounded-read.js'
 import { policyChange } from '../../guards/policy-change.js'
 import { guardRuleAction } from '../../guards/rules.js'
 import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from '../../guards/related-checkouts.js'
@@ -62,7 +62,7 @@ import {
 } from '../../guards/evaluator.js'
 import { agentMayRun, commandConfiguration, commandSpelling, type OrdinaryGrant } from '../../command-table.js'
 import { GUARD_INPUT_LIMITS, leavesCdpathAlone, parseGuardInput, unreadInner, type ParsedInvocation } from '../../guards/invocation-parser.js'
-import { readAnchoredFile, readAnchoredBatches, nodeAuthority } from '../../generated-environment/transaction.js'
+import { nodeAuthority } from '../../generated-environment/transaction.js'
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
 import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, handlerVersion, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity } from '../../guards/local-identity.js'
@@ -463,32 +463,22 @@ export async function runGuardEvaluationApplication(
         if (fileFingerprint(running, lstatSync(running)) === identity.nodeFingerprint) recordVerifiedDigest(identity.nodeFingerprint, identity.nodeSha256)
         const node = await nodeAuthority()
         if (!node) return unavailable(`The Node executable ${process.execPath} could not be read.`)
-        const read = async (root: string, path: string, maxBytes: number) => {
-            const result = await readAnchoredFile(root, path, maxBytes, node, { execute: adapters.execute ?? executeProbe })
-            if (result.kind !== 'complete') throw new RefusalError('Guard authority file is missing, changed, oversized or crosses a symlink boundary.')
-            return result
+        const read = (root: string, path: string, maxBytes: number) => {
+            const result = readAnchoredBoundedFile(root, path, maxBytes)
+            if (result.kind === 'missing') throw new GuardFileMissing(path)
+            if (result.kind === 'too-large') throw new RefusalError(`${join(root, path)} is larger than ${maxBytes} bytes, more than cockpit writes there`)
+            return { bytes: result.bytes, sha256: createHash('sha256').update(result.bytes).digest('hex') }
         }
         const manifestPath = '.cockpit/generated-environment-ownership.json'
         const registration = { claudecode: '.claude/settings.json', codexcli: '.codex/hooks.json', opencode: '.opencode/plugin/cockpit-guards.js' }[harness]
-        const publicationRequests = [manifestPath, '.cockpit/guards/bash-guard.sh', registration, GUARD_LOCAL_PATHS.identity].map(path => ({
-            path, action: 'read-file' as const, maxBytes: path === manifestPath ? 1_048_576 : 65_536,
-        }))
-        const readPublication = async (requests = publicationRequests) => {
-            const batch = await readAnchoredBatches(identity.root, requests, node, { execute: adapters.execute ?? executeProbe })
-            if (batch?.kind !== 'complete' || batch.results.length !== requests.length) throw new RefusalError('Guard publication read could not be authenticated.')
-            return new Map(requests.map((request, index) => {
-                const result = batch.results[index]
-                if (result?.kind === 'missing') throw new GuardFileMissing(request.path)
-                if (result?.kind !== 'complete') throw new RefusalError('Guard authority file is missing, changed, oversized or crosses a symlink boundary.')
-                return [request.path, result] as const
-            }))
-        }
-        // The module, configuration and publication reads are independent and each costs a child
-        // process, so they run together. Results are consumed in the order the checks below need, so
-        // the first failing check is the one reported.
+        const publicationPaths = [manifestPath, '.cockpit/guards/bash-guard.sh', registration, GUARD_LOCAL_PATHS.identity]
+        const readPublication = async () => new Map(publicationPaths.map(path => [path, read(identity.root, path, path === manifestPath ? 1_048_576 : 65_536)] as const))
+        const readModule = async () => read(dirname(identity.module), basename(identity.module), 16_777_216)
+        // The module, configuration and publication are independent, so a failure in one is kept until the checks below,
+        // which run in the order that names the first cause.
         const settle = <T>(work: Promise<T>) => work.then(value => ({ value }), (error: unknown) => ({ error }))
         const unwrap = <T>(settled: { value: T } | { error: unknown }): T => { if ('error' in settled) throw settled.error; return settled.value }
-        const modulePending = settle(read(dirname(identity.module), basename(identity.module), 16_777_216))
+        const modulePending = settle(readModule())
         const configPending = settle(adapters.loadConfig(identity.configPath))
         const publicationPending = settle(readPublication())
         const checkoutsPending = settle(readSiblingCheckouts(identity.root))
@@ -1110,9 +1100,6 @@ export async function runGuardEvaluationApplication(
             try { const read = readBoundedFile(path, 1_048_576); return read.kind === 'complete' ? read.bytes.toString('utf8') : undefined }
             catch (error) { if (hasErrorCode(error, 'ENOENT')) return undefined; throw new CallPathUnreadable(path, error) }
         }) : undefined
-        // Each of these reads costs a child process, so they run together; their results are checked in the order below.
-        const publicationAfter = settle(readPublication())
-        const moduleAfter = settle(read(dirname(identity.module), basename(identity.module), 16_777_216))
         const current = await adapters.loadConfig(policySource.path)
         if (current.kind !== 'complete' || current.result.source.sha256 !== policySource.sha256) return unavailable('Guard configuration changed during evaluation.')
         for (const [path, before] of [...roots, ...inspected]) {
@@ -1122,11 +1109,12 @@ export async function runGuardEvaluationApplication(
                 || before.isFile() && (before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || before.size !== after.size)) return unavailable('Guard filesystem authority changed during evaluation.')
         }
         for (const [link, target] of readLinks) if (realpathSync(link) !== target) return unavailable('Guard read link target changed during evaluation.')
-        const currentPublication = unwrap(await publicationAfter)
+        // Read last, once the call is judged, so nothing the decision rested on was replaced meanwhile.
+        const currentPublication = await readPublication()
         for (const [path, hash] of [[manifestPath, manifestRead.sha256], [GUARD_LOCAL_PATHS.identity, publication.get(GUARD_LOCAL_PATHS.identity)!.sha256], ...published] as const) {
             if (currentPublication.get(path)!.sha256 !== hash) return unavailable('Guard publication changed during evaluation.')
         }
-        if (unwrap(await moduleAfter).sha256 !== identity.moduleSha256) return unavailable('Guard handler changed during evaluation.')
+        if ((await readModule()).sha256 !== identity.moduleSha256) return unavailable('Guard handler changed during evaluation.')
         const judged = instruction ? settleGuardDecision(instruction, config.guards.rules, identity.configPath) ?? decision : decision
         return refused(judged)
     } catch (error) {

@@ -1398,8 +1398,8 @@ stopping at the nearest directory with a `.git` entry, so a linked worktree kept
 runs its own guard once synced there, and until then the main checkout's, found from the worktree's Git files for a worktree kept beside it, which refuses a sync or upgrade run from the worktree's own install and names the bind; it blocks the call when more than one directory within that bound holds one, since
 it cannot tell which is the cockpit's; a script that is missing or exits with any status but 0 or 2 blocks
 the call with `cockpit guard failed (<status>); a person runs cockpit sync in a terminal`. The generated Claude Code and Codex registrations give the guard hook a
-`timeout` of 30 seconds; a guard call spawns several Node and Git processes and was seen to exceed
-Codex's 5-second default on a loaded machine. Claude Code 2.1.325 ran the call when a hook timed out,
+`timeout` of 30 seconds; a guard call starts a Node process, and Git where only Git can say what a
+command reads or changes, which on a loaded machine can exceed Codex's 5-second default. Claude Code 2.1.325 ran the call when a hook timed out,
 and refused it once the hook set `onFailure: "block"` (measured 2026-11-15), so the Claude Code
 registration sets it; what Codex does when its timeout fires is not measured. The guard keeps its own
 deadline of 25 seconds: a call still undecided then is refused (`GUARD_TIMED_OUT`), the guard stops

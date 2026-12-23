@@ -16,7 +16,6 @@ import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS, parseGuardLocalIdentity, t
 import { shellPayload } from '../guards/fixtures/invocation-corpus.js'
 import { writeGuardRecord } from '../guards/guard-record.js'
 import { parseOwnershipManifest } from '../surfaces/ownership.js'
-import type { ExecutionStep } from './contract.js'
 import { loadCockpitConfig } from '../config/load.js'
 import { prepareGuardEvaluationPolicy, runGuardEvaluationApplication, type GuardEvaluationApplicationInput } from './application/guard.js'
 import { observeSetupCheckout, observeSetupCheckoutFromFiles } from './setup-observation.js'
@@ -75,6 +74,14 @@ function restoreInstalledGuardFixture(fixture: InstalledGuardFixture) {
     }
     rmSync(join(fixture.root, 'registration.json'), { recursive: true, force: true })
 }
+
+// Sees each read of a guard file, and may answer in its place.
+const anchoredReads = vi.hoisted(() => ({ observe: undefined as ((root: string, path: string, maxBytes: number) => { kind: 'complete'; bytes: Buffer } | undefined | void) | undefined }))
+vi.mock('../bounded-read.js', async importOriginal => {
+    const actual = await importOriginal<typeof import('../bounded-read.js')>()
+    return { ...actual, readAnchoredBoundedFile: (...read: Parameters<typeof actual.readAnchoredBoundedFile>) =>
+        anchoredReads.observe?.(...read) ?? actual.readAnchoredBoundedFile(...read) }
+})
 
 describe('guard policy construction', () => {
     it('refuses missing installed guard identity through the application boundary', async () => {
@@ -1109,42 +1116,35 @@ describe('guard policy construction', () => {
     it.each([
         ['app/.env.example', 'allow'],
         ['app/config/runtime.env', 'deny'],
-    ] as const)('batches authenticated guard publication at both freshness checkpoints for %s', async (file, decision) => {
+    ] as const)('reads the guard files and its handler at both freshness checkpoints for %s, starting no process', async (file, decision) => {
         const { root, request, adapters } = await installedGuardRequest()
-        const steps: Array<{ checkpoint: number; step: ExecutionStep }> = []
+        const reads: unknown[] = []
         let checkpoint = 0
+        anchoredReads.observe = (...read) => { reads.push([checkpoint, ...read]) }
+        const execute = vi.fn(executeProbe)
         const result = await runGuardEvaluationApplication({ ...request,
             payload: { hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: root, tool_input: { file_path: file } },
-        }, {
-            ...adapters,
-            loadConfig: async path => { checkpoint += 1; return loadCockpitConfig(path) },
-            execute: async step => {
-                steps.push({ checkpoint, step })
-                return executeProbe(step)
-            },
-        })
+        }, { ...adapters, execute, loadConfig: async path => { checkpoint += 1; return loadCockpitConfig(path) } })
         expect(result).toMatchObject({ decision: { decision } })
-        const publication = steps.filter(({ step }) => step.cwd === root)
-        expect(publication.map(({ checkpoint, step }) => ({ checkpoint, labels: step.labels }))).toEqual([
-            { checkpoint: 1, labels: { action: 'read-batch', parent: '.' } },
-            { checkpoint: 2, labels: { action: 'read-batch', parent: '.' } },
-        ])
-        for (const { step } of publication) {
-            expect(JSON.parse(step.argv[3]!)).toMatchObject({ action: 'read-batch', entries: [
-                { action: 'read-file', segments: ['.cockpit'], name: 'generated-environment-ownership.json', maxBytes: 1_048_576 },
-                { action: 'read-file', segments: ['.cockpit', 'guards'], name: 'bash-guard.sh', maxBytes: 65_536 },
-                { action: 'read-file', segments: ['.claude'], name: 'settings.json', maxBytes: 65_536 },
-                { action: 'read-file', segments: ['.cockpit', 'local'], name: 'guard-identity', maxBytes: 65_536 },
-            ] })
-        }
-        // The first module read starts together with the configuration load, so both count as checkpoint 1.
-        const module = steps.filter(({ step }) => step.cwd !== root)
-        const moduleRoot = realpathSync(new URL('../../dist', import.meta.url))
-        expect(module.map(({ checkpoint, step }) => ({ checkpoint, cwd: step.cwd, action: step.labels.action }))).toEqual([
-            { checkpoint: 1, cwd: moduleRoot, action: 'read-file' },
-            { checkpoint: 2, cwd: moduleRoot, action: 'read-file' },
-        ])
-        for (const { step } of module) expect(JSON.parse(step.argv[3]!)).toMatchObject({ action: 'read-file', name: 'cli.js', maxBytes: 16_777_216 })
+        expect(execute).not.toHaveBeenCalled()
+        const files = [
+            [root, '.cockpit/generated-environment-ownership.json', 1_048_576],
+            [root, '.cockpit/guards/bash-guard.sh', 65_536],
+            [root, '.claude/settings.json', 65_536],
+            [root, '.cockpit/local/guard-identity', 65_536],
+        ]
+        const handler = [realpathSync(new URL('../../dist', import.meta.url)), 'cli.js', 16_777_216]
+        // The first read of the handler comes before the configuration load that starts checkpoint 1.
+        expect(reads).toEqual([[0, ...handler], ...files.map(read => [1, ...read]), ...files.map(read => [2, ...read]), [2, ...handler]])
+    }, 120_000)
+
+    it.each(['first', 'second'] as const)('refuses an installed handler whose bytes differ at its %s read', async at => {
+        const { request, adapters } = await installedGuardRequest()
+        let reads = 0
+        anchoredReads.observe = (_root, path) => path === 'cli.js' && ++reads === (at === 'first' ? 1 : 2) ? { kind: 'complete', bytes: Buffer.from('replaced') } : undefined
+        expect(await runGuardEvaluationApplication(request, adapters)).toMatchObject({ decision: { decision: 'unavailable',
+            reason: expect.stringContaining(at === 'first' ? 'its handler bytes differ' : 'Guard handler changed during evaluation.') } })
+        expect(reads).toBe(at === 'first' ? 1 : 2)
     }, 120_000)
 
     it('refuses spellings and hard links that resolve to a protected file through the installed route', async () => {
@@ -1245,28 +1245,42 @@ describe('guard policy construction', () => {
         }
     }, 120_000)
 
-    it.each([1, 2])('refuses forged guard publication batch evidence at checkpoint %s', async checkpoint => {
-        const { root, request, adapters } = await installedGuardRequest()
-        const observeCheckout = vi.fn(adapters.observeCheckout)
-        let loads = 0
-        let forged = false
-        const result = await runGuardEvaluationApplication(request, {
-            ...adapters, observeCheckout,
-            loadConfig: async path => { loads += 1; return loadCockpitConfig(path) },
-            execute: async step => {
-                const outcome = await executeProbe(step)
-                if (step.cwd === root && step.labels.action === 'read-batch' && loads === checkpoint) {
-                    expect(outcome.kind).toBe('complete')
-                    forged = true
-                    return { ...outcome }
+    it.each([1, 2])('refuses any guard file replaced as the configuration is loaded for the %s. time', async checkpoint => {
+        for (const file of installedGuardMutablePaths.filter(path => path !== 'cockpit.toml' && path !== '.codex/hooks.json')) {
+            const { root, request, adapters } = await installedGuardRequest()
+            const observeCheckout = vi.fn(adapters.observeCheckout)
+            const path = join(root, file)
+            // Cut short, since white space after the ownership manifest changes nothing it says.
+            const bytes = readFileSync(path, 'utf8').slice(0, -2)
+            let loads = 0
+            const { decision } = await runGuardEvaluationApplication(request, { ...adapters, observeCheckout, loadConfig: async configPath => {
+                loads += 1
+                if (loads === checkpoint) {
+                    rmSync(path)
+                    writeFileSync(path, bytes)
                 }
-                return outcome
-            },
-        })
-        expect(forged).toBe(true)
-        expect(result).toMatchObject({ decision: { decision: 'unavailable', reason: expect.stringContaining('could not be read or revalidated') } })
-        expect(observeCheckout).toHaveBeenCalledTimes(checkpoint - 1)
-        expect(loads).toBe(checkpoint)
+                return loadCockpitConfig(configPath)
+            } })
+            expect(decision.decision, `${file}: ${decision.reason}`).toBe('unavailable')
+            if (checkpoint === 2) expect(decision.reason, file).toContain('Guard publication changed during evaluation.')
+            expect(observeCheckout, file).toHaveBeenCalledTimes(checkpoint - 1)
+            expect(loads, file).toBe(checkpoint)
+        }
+    }, 120_000)
+
+    it('refuses a guard directory that leads elsewhere, though the files there are the ones sync recorded', async () => {
+        const { root, request, adapters } = await installedGuardRequest()
+        const guards = join(root, '.cockpit/guards')
+        const moved = join(root, 'moved-guards')
+        renameSync(guards, moved)
+        symlinkSync(moved, guards)
+        try {
+            expect(await runGuardEvaluationApplication(request, adapters))
+                .toMatchObject({ decision: { decision: 'unavailable', reason: expect.stringContaining(`${guards} is not a directory`) } })
+        } finally {
+            rmSync(guards)
+            renameSync(moved, guards)
+        }
     }, 120_000)
 
     it.each(['package', 'version', 'sourceRevision'] as const)(
@@ -1944,6 +1958,7 @@ describe('guard policy construction', () => {
 
 afterEach(() => {
     vi.restoreAllMocks()
+    anchoredReads.observe = undefined
     if (sharedInstalledGuard) restoreInstalledGuardFixture(sharedInstalledGuard)
     for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true })
 })
