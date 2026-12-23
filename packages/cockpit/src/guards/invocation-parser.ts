@@ -21,6 +21,8 @@ export interface GuardParseOptions {
     readonly home?: string
     /** CDPATH of that process; when empty, `cd name` resolves from the working directory. */
     readonly cdpath?: string
+    /** The agent's own checkouts: a `cd` that enters one is read, whatever its name starts with. */
+    readonly checkouts?: readonly string[]
 }
 export interface ParsedInvocation {
     readonly executable: string | null
@@ -1223,8 +1225,8 @@ function climbsOutOfName(directory: string): boolean {
     return directory.split('/').some((name, index, names) => name === '..' && names.slice(0, index).some((before) => !['', '.', '..'].includes(before)))
 }
 
-/** The directory a command that is exactly `cd <dir>` moves to, as written, or undefined for any other command. */
-function changedDirectory(tokens: readonly Token[], context: Context): string | undefined {
+/** The directory a command that is exactly `cd <dir>` moves to, as written, from each of `directories`, or undefined for any other command. */
+function changedDirectory(tokens: readonly Token[], context: Context, directories: readonly string[]): string | undefined {
     if (tokens[0]?.kind !== 'word' || tokens[0].value !== 'cd' || context.definitions.has('cd')) return undefined
     const operands = tokens.slice(1).filter((token) => token.kind !== 'comment')
     if (operands[0]?.kind === 'word' && operands[0].value === '--') operands.shift()
@@ -1238,7 +1240,11 @@ function changedDirectory(tokens: readonly Token[], context: Context): string | 
     // names reach no credential store from the home directory, which is where a CDPATH entry could send it instead.
     // What it reads after the cd holds a single name to the same climb, expansion and trailing-run checks as several.
     const byName = context.options.cdpath === undefined && !context.cdSteered && !target.startsWith('.')
-    const explicit = /^(?:\/|\.\.?(?:\/|$))/.test(target)
+    // A name such as `.worktrees/topic` that enters another of the agent's checkouts from here is taken as that checkout: a
+    // CDPATH entry would have to hold the same path to send it elsewhere.
+    const inside = (path: string, root: string) => path === root || path.startsWith(`${root}/`)
+    const enters = !context.cdSteered && directories.length > 0 && directories.every((from) => context.options.checkouts?.some((checkout) => !inside(from, checkout) && inside(posix.resolve(from, target), checkout)))
+    const explicit = enters || /^(?:\/|\.\.?(?:\/|$))/.test(target)
     if (context.options.cdpath !== '' && !explicit && !byName) refuse(CD_REFUSAL)
     // Both shells resolve `cd` by spelling unless set to follow links (`set -P`, zsh's chase_links),
     // which the guard cannot see, as it cannot see CDPATH.
@@ -1449,7 +1455,7 @@ function parseTokens(tokens: readonly Token[], cwd: string, context: Context, cd
         // named before the stage is read, so a bare `| bash` is refused for what it runs.
         const words = compound ? compoundTokens(compound) : current
         if (gate === '|' && fetched && words.some((token) => token.kind === 'word' && namesInterpreter(token.value))) forbid(FETCHED_CODE)
-        const target = current.length ? changedDirectory(current, context) : undefined
+        const target = current.length ? changedDirectory(current, context, states.filter((state) => gate === undefined || state.ok === (gate === '&&')).map((state) => state.directory)) : undefined
         if (target !== undefined && !cdAllowed) refuse(`${CD_REFUSAL} A cd inside a loop or an if is not.`)
         // Every directory state assumes a cd's own status, which `!` flips.
         if (target !== undefined && negated) refuse(`${CD_REFUSAL} A cd after ! is not.`)

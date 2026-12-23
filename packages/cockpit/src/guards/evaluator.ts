@@ -4141,10 +4141,11 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // A word whose value the guard cannot see runs as a program the guard cannot read does; the name-based denials
         // still apply to every word it spells. Only a push, whose branch may be protected, a cockpit command, which may
         // change what agents may do, and a file gh publishes, which may be a secret, are judged by the value.
-        if (invocation.dynamic && !loopRead && !globRead && (git?.verb === 'push' || launchesCockpit(invocation)
+        // A PATH set on the command decides where programs are found, not what it is told to do.
+        const undecided = invocation.words.find(item => item.dynamic && !(item.role === 'environment-assignment-value' && item.name === 'PATH'))
+        if (undecided && !loopRead && !globRead && (git?.verb === 'push' || launchesCockpit(invocation)
             || executableName === 'gh' && /^(?:gist (?:create|edit)|release upload|(?:secret|variable) set)$/.test(invocation.argv.slice(0, 2).join(' ')))) {
-            const word = invocation.words.find(item => item.dynamic)?.value ?? ''
-            holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it holds ${unseen(word)}, whose value decides which branch is pushed, which cockpit command runs or which file is published. Write the value out.`, 'guard-integrity'))
+            holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it holds ${unseen(undecided.value)}, whose value decides which branch is pushed, which cockpit command runs or which file is published. Write the value out.`, 'guard-integrity'))
         }
         const configuration = toolConfigurationWrite(invocation)
         if (configuration === 'configuration') hold(deny(`Refusing ${named(invocation)}: it changes the user's own tool configuration, which every later command then runs with. Pass the setting on the command line instead.`, 'guard-integrity'))

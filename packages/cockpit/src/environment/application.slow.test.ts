@@ -865,6 +865,12 @@ describe('guard policy construction', () => {
                 expect(admitted, dotted).toEqual(await decide(explicit!, 'claudecode', ''))
                 expect(admitted.decision, dotted).not.toBe('defer')
             }
+            // A name that enters another checkout of the repository is read under every harness.
+            for (const args of [['init', '--quiet'], ['commit', '--quiet', '--allow-empty', '-m', 'Synthetic'], ['worktree', 'add', '--quiet', '--detach', '.worktrees/topic']]) {
+                execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args])
+            }
+            expect(await decide('cd .worktrees/topic && git status', 'codexcli')).toMatchObject({ decision: 'allow' })
+            expect(await decide('cd .worktrees/topic && cat .env', 'codexcli')).toMatchObject({ decision: 'deny' })
             // A CDPATH the guard cannot follow, or a harness whose shell may set one, leaves the call unread.
             for (const [harness, cdpath] of [['claudecode', '/somewhere'], ['codexcli', ''], ['opencode', '']] as const) {
                 expect((await decide('cd .worktrees/x && pwd', harness, cdpath)).decision, `${harness} ${cdpath}`).toBe('defer')

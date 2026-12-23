@@ -101,6 +101,16 @@ describe('guard invocation capture', () => {
         // A single name is read like `a/b`; the evaluator holds it to a directory that exists below and reaches nothing from home.
         expect(at('cd api && ls')).toEqual([[null, `${root}/api`], ['ls', `${root}/api`]])
         expect(at('cd .aws && ls')).toEqual(expect.stringContaining('may resolve through CDPATH'))
+        // One that enters another of the agent's checkouts is that checkout, unless the call steers cd or it only holds the name.
+        const entering = (command: string) => {
+            const parsed = parseGuardInput(shellPayload(command), { checkouts: [root, `${root}/.worktrees/topic`] })
+            return parsed.status === 'parsed' && !parsed.unreadable ? parsed.invocations.map((item) => [item.executable, item.cwd]) : 'unread'
+        }
+        expect(entering('cd .worktrees/topic && ls')).toEqual([[null, `${root}/.worktrees/topic`], ['ls', `${root}/.worktrees/topic`]])
+        expect(entering(`cd ${root} && cd .worktrees/topic/src && ls`).slice(-1)).toEqual([['ls', `${root}/.worktrees/topic/src`]])
+        for (const command of ['cd .worktrees/other && ls', 'cd .aws && ls', 'cd ./.worktrees/topic && cd .aws && ls', 'CDPATH=/x; cd .worktrees/topic && ls', 'cd /elsewhere; cd .worktrees/topic && ls']) {
+            expect(entering(command), command).toBe('unread')
+        }
         for (const command of ['cd && ls', 'cd - && ls', 'cd ./a ./b', 'cd "$HOME" && ls', 'cd ~/a && ls', 'cd ./a | ls', 'ls | cd ./a', 'ls |\ncd ./a && ls', 'cd ./a & ls',
             'CDPATH=/x cd ./a', 'command cd ./a', 'cd ./a > out', 'cd ./link/../b && ls', 'pushd .. && ls', 'popd && ls', 'chdir .. && ls']) {
             expect(at(command), command).toEqual(expect.stringContaining('cd is judged only as'))

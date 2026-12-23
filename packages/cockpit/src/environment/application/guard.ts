@@ -412,10 +412,11 @@ export async function runGuardEvaluationApplication(
         // of x.sh, `eval`, zsh's `emulate -c`, a `mapfile` callback or a loaded builtin. So the empty CDPATH holds only for
         // a call whose every command, nested ones included, is an external program or a builtin that evaluates nothing;
         // any other call is read with CDPATH unknown, from its first command.
+        let checkouts: readonly string[] = []
         const parseCall = (payload: unknown) => {
-            const parsed = parseGuardInput(payload, { home: homedir(), ...knownEmpty ? { cdpath: '' } : {} })
+            const parsed = parseGuardInput(payload, { home: homedir(), checkouts, ...knownEmpty ? { cdpath: '' } : {} })
             return knownEmpty && parsed.status === 'parsed' && (parsed.unreadable || !parsed.invocations.every(leavesCdpathAlone))
-                ? parseGuardInput(payload, { home: homedir() }) : parsed
+                ? parseGuardInput(payload, { home: homedir(), checkouts }) : parsed
         }
         const captured = ownDataValues(snapshotJson(data.identity), ['root', 'rootInode', 'configPath', 'configSha256', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'])
         if (!captured
@@ -615,6 +616,7 @@ export async function runGuardEvaluationApplication(
         const widening = notice !== ''
         // A word the guard cannot expand is marked, not refused: the evaluator refuses it only where it
         // decides what is read, written or pushed.
+        if (prepared.kind === 'complete') checkouts = prepared.result.policy.allowedRoots
         const reported = parseCall(data.payload)
         if (reported.status !== 'parsed') return unavailable(reported.reason)
         // A shell left in a directory that was removed, such as a linked worktree kept inside the checkout, reaches nothing

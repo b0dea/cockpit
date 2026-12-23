@@ -3522,6 +3522,15 @@ describe('installed code, search path and secret links', () => {
         }
     })
 
+    it('lets a cockpit command take a PATH that adds a directory, and refuses one whose words an expansion decides', () => {
+        const launcher = 'node_modules/@b00dea/cockpit/bin/cockpit.mjs'
+        const judge = (command: string, argv: string[]) => evaluateGuard(parseGuardInput(shellPayload(command)), { ...configured(), cockpitInvocations: [candidate(launcher, argv)] }, inspect).decision
+        for (const prefix of ['', 'PATH=/opt/tools/bin:$PATH ', 'env PATH="/opt/tools/bin:$PATH" ']) expect(judge(`${prefix}${launcher} test-run`, ['test-run']), prefix).toBe('allow')
+        for (const command of [`PATH=/opt/tools/bin:$PATH ${launcher} approve`, `PATH=/opt/tools/bin:$PATH ${launcher} $VERB`, `${launcher} test-run --config $FILE`, `COCKPIT_ROOT=$ELSEWHERE ${launcher} test-run`]) {
+            expect(judge(command, ['test-run']), command).toBe('deny')
+        }
+    })
+
     it('refuses unread code that names installed code with a reason naming the plain spellings, not a change', () => {
         for (const command of [`node -p "require('./node_modules/@b00dea/cockpit/package.json').version"`,
             'C=./node_modules/@b00dea/cockpit/bin/cockpit.mjs; $C check --config cockpit.toml']) {

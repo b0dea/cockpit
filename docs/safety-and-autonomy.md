@@ -735,7 +735,8 @@ because its `GET` returns any file the repository holds), and the cockpit comman
   directory itself: write `cd ./name`, or `git -C name`. Under Claude Code the shell has the
   `CDPATH` the hook sees, since its shell snapshot sets none (measured 2026-11-25). When `.zshenv`, the
   file `BASH_ENV` names or the file `CLAUDE_ENV_FILE` names mentions `cdpath`, or cannot be read,
-  `CDPATH` counts as unknown. A name that starts with a dot is refused: write `cd ./name`. A `..`
+  `CDPATH` counts as unknown. A name that starts with a dot leaves the call unread then, so write
+  `cd ./name`, unless it enters another checkout of the repository, as `cd .worktrees/<name>` does. A `..`
   after a directory name, as in `cd ./a/../b` or `env -C a/..`, is refused too, as are `pushd`, `popd`
   and zsh's `chdir`. A `cd` may fail, and one after `||` may not run, so each later command is judged
   from every directory it may run in: in `pwd || cd ./dir && cat x` the `cat` is judged from both. A
@@ -761,7 +762,7 @@ because its `GET` returns any file the repository holds), and the cockpit comman
 - Under the allow default a word whose value the guard cannot see, such as `$TARGET`, a glob or a
   command substitution, runs, a reader given one included (`node build.js "$TARGET"`,
   `cat "$FILE"`). Where it decides which file is removed, what Git writes or which branch is pushed
-  (`git push origin "$BRANCH"`) it is refused, and as the program name the call is left to the agent tool. An unexpanded glob that can match a secret or credential name (`nl .en?`) is refused, and so
+  (`git push origin "$BRANCH"`), or which cockpit command runs, it is refused, and as the program name the call is left to the agent tool. An unexpanded glob that can match a secret or credential name (`nl .en?`) is refused, and so
   is an assignment value or loop item that names one, since the word that uses it is not visible
   (`f=.env; nl "$f"`). `~` and `$HOME` are expanded unless the call changes HOME.
   `git commit -m "$(cat <<'EOF' … EOF)"` is read as the literal message it is. Printing the
