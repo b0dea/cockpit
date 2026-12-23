@@ -134,7 +134,7 @@ const RG: OptionTable = {
     flags: set('--ignore-case', '--smart-case', '--case-sensitive', '--word-regexp', '--line-regexp', '--invert-match', '--line-number',
         '--no-line-number', '--files-with-matches', '--files-without-match', '--count', '--count-matches', '--fixed-strings', '--with-filename',
         '--no-filename', '--only-matching', '--quiet', '--files', '--no-heading', '--heading', '--vimgrep', '--json', '--column', '--trim', '--stats',
-        '--hidden', '--no-ignore', '--no-ignore-vcs', '--no-ignore-dot', '--no-ignore-parent', '--no-ignore-global', '--multiline', '--pcre2'),
+        '--hidden', '--unrestricted', '--no-ignore', '--no-ignore-vcs', '--no-ignore-dot', '--no-ignore-parent', '--no-ignore-global', '--multiline', '--pcre2'),
     values: set('-e', '--regexp', '-f', '--file', '-g', '--glob', '--iglob', '-t', '--type', '-T', '--type-not', '-A', '-B', '-C',
         '--after-context', '--before-context', '--context', '-m', '--max-count', '-d', '--max-depth', '--max-filesize', '-M', '--max-columns',
         '--sort', '--sortr', '--color', '--colors'),
@@ -259,7 +259,7 @@ function search(argv: readonly string[], table: OptionTable, recursiveByDefault:
     if (listOnly) return { reads: parsed.files, trees: [], listings: paths }
     const globs = searchGlobs(parsed)
     // ripgrep keeps its ignore rules until an option such as `-u` or `--no-ignore-vcs` drops one.
-    const skipsIgnored = recursiveByDefault && ![...parsed.present].some(name => name === '-u' || name.startsWith('--no-ignore'))
+    const skipsIgnored = recursiveByDefault && ![...parsed.present].some(name => name === '-u' || name === '--unrestricted' || name.startsWith('--no-ignore'))
     const hiddenHere = operands.includes('.') && ['--hidden', '-.'].some(name => parsed.present.has(name))
     return recursive ? { reads: parsed.files, trees: paths, listings: [], ...followsLinks ? { followsLinks: true as const } : {},
         ...skipsIgnored ? { skipsIgnored, ...hiddenHere ? { hiddenHere: true as const } : {} } : {}, ...globs ? { globs } : {} } : { reads: [...parsed.files, ...paths], trees: [], listings: [] }

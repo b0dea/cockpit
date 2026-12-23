@@ -1304,8 +1304,8 @@ describe('built-in read-only profile', () => {
             'rg needle vite*.ts next.config.*', 'grep -rn needle *.md', 'grep -rn needle local/*.yml', 'rg needle local/comp*', 'grep -rn needle packages/web/*',
             // With an including glob ripgrep reads only the files one matches, and enters no ignored directory it does not match.
             "rg needle local -g '*.ts'", "rg needle local -g '*.{ts,tsx}' -g '!node_modules'", "rg --hidden needle local -g '*.sh'", "grep -rn needle local/scripts --include='*.sh'",
-            // What Git ignores stays unread by a search of hidden files.
-            'rg --hidden needle local',
+            // What Git ignores stays unread by a search of hidden files, and a pattern spelled as an option is none.
+            'rg --hidden needle local', 'rg -e --unrestricted local',
             // An exclusion the guard reads covers the secret.
             "rg needle packages -g '!.env*' -g '!**/.secrets'", "rg needle packages/web -g '*.ts' -g '!.secrets/'",
             "cd ./packages/web && rg needle . -g '**/*.ts' -g '!.secrets/'"]) expect(run(command), command).toBe('allow')
@@ -1316,7 +1316,7 @@ describe('built-in read-only profile', () => {
             // `**/` matches no directory too, so it reaches a file directly where it stands.
             "cd ./packages/web && rg needle . -g '**/*.local' -g '!.secrets/'", "cd ./packages/web && rg needle . -g '/**/.{env.local,x}' -g '!.secrets/'", "rg needle . -g 'packages/web/**/.env.local' -g '!.secrets/'",
             // One that reads what Git ignores is judged by the whole tree, and an including glob undoes an exclusion.
-            'rg -uu needle local', 'rg --no-ignore needle local', "rg needle packages -g '!.env*' -g '!.secrets' -g '.env.local'",
+            'rg -uu needle local', 'rg --unrestricted needle local', 'rg --unrestricted --unrestricted needle local', 'rg --no-ignore needle local', "rg needle packages -g '!.env*' -g '!.secrets' -g '.env.local'",
             // An exclusion of files leaves directories in, and one of directories a file of that name; a glob the guard does not read excludes nothing.
             "rg needle packages -g '!.env*'", "grep -rn needle packages --exclude='.secrets' --exclude='.env*'", "grep -rn needle packages --exclude-dir='.secrets' --exclude='.env*'",
             "rg needle packages -g '!.env*' -g '!.secrets/'", "rg needle packages -g '!{.env*,.secrets}'"]) expect(run(command), command).toBe('deny')
