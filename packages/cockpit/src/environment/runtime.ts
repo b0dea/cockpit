@@ -1491,20 +1491,6 @@ export function resolveRuntimeServiceOrder(topology: RuntimeTopologyEvidence): r
         && now <= Date.parse(contract.observationWindow.expiresAt) ? [...contract.order] : []
 }
 
-export function projectRuntimeExecutionEnvironment(
-    topology: RuntimeTopologyEvidence,
-    namespace?: StateNamespace,
-): Readonly<Record<string, string>> | undefined {
-    const contract = topology !== null && typeof topology === 'object' ? issuedTopologyEvidence.get(topology) : undefined
-    if (namespace !== undefined && (!contract?.runtime.portLeaseProjection
-        || !inspectPortLeaseProjection(contract.runtime.portLeaseProjection, namespace))) return undefined
-    const now = Date.now()
-    return contract && Date.parse(contract.observationWindow.startedAt) <= now
-        && now <= Date.parse(contract.observationWindow.expiresAt)
-        ? runtimeCommandEnvironment(contract.runtime.env, contract.runtime.interpolatedNames)
-        : undefined
-}
-
 type RuntimeContainerIdSlot = Readonly<{ kind: 'runtime-container-id'; service: string }>
 
 export interface RuntimeLifecycleExecutionSemantics {

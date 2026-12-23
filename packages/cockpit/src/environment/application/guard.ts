@@ -112,8 +112,6 @@ export interface GuardEvaluationApplicationInput {
     readonly payload: unknown
     readonly harness: GuardSurfaceTarget
     readonly cwd: string
-    /** Another checkout's guard handed this call over; it is judged here and never handed on. */
-    readonly delegated?: boolean
     readonly ripgrepConfigActive?: boolean
     /** The harness's command search path, whose directories inside the allowed roots the guard protects. */
     readonly searchPath?: string
@@ -139,8 +137,6 @@ interface GuardEvaluationApplicationResult {
     readonly decision: GuardDecision
     readonly diagnostics: readonly import('../contract.js').Diagnostic[]
     readonly fixContext?: FixContext
-    /** The checkout whose own hook check judges this call; the decision beside it refuses for a caller that cannot run it. */
-    readonly delegate?: string
 }
 
 // Every refusal below holds all of the agent's guarded calls, `git restore` included, so each says what
@@ -393,13 +389,12 @@ export async function runGuardEvaluationApplication(
         return { decision: { ...decision, reason }, diagnostics: [{ severity: 'error', code: 'GUARD_REFUSED', message: reason, target: 'guard' }] }
     }
     try {
-        const data = ownDataValues(snapshotJson(input), ['cwd', 'guardRoot', 'harness', 'identity', 'payload'], ['delegated', 'ripgrepConfigActive', 'searchPath', 'home', 'cdpath', 'xdgConfigHome', 'agentSession', 'agentEnvironment'])
+        const data = ownDataValues(snapshotJson(input), ['cwd', 'guardRoot', 'harness', 'identity', 'payload'], ['ripgrepConfigActive', 'searchPath', 'home', 'cdpath', 'xdgConfigHome', 'agentSession', 'agentEnvironment'])
         const directory = (value: unknown) => value === undefined || typeof value === 'string' && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value)
             && Buffer.byteLength(value) <= GUARD_INPUT_LIMITS.pathBytes
         if (!data || !directory(data.home) || !directory(data.xdgConfigHome)
             || data.searchPath !== undefined && (typeof data.searchPath !== 'string' || /[\x00-\x1f\x7f]/.test(data.searchPath) || Buffer.byteLength(data.searchPath) > GUARD_INPUT_LIMITS.inputBytes)
             || data.cdpath !== undefined && typeof data.cdpath !== 'string'
-            || data.delegated !== undefined && typeof data.delegated !== 'boolean'
             || data.ripgrepConfigActive !== undefined && typeof data.ripgrepConfigActive !== 'boolean'
             || !isGuardSurfaceTarget(data.harness)) return unavailable('Guard request is malformed.')
         const agentSession = data.agentSession === undefined ? {} : ownDataValues(data.agentSession, [], ['transcriptPath', 'sessionId', 'scratchpadDir', 'agentType'])

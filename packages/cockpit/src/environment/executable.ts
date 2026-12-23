@@ -43,10 +43,6 @@ export function resolvedExecutable(value: unknown): ResolvedExecutable | undefin
         : undefined
 }
 
-export function isResolvedExecutable(value: unknown): boolean {
-    return resolvedExecutable(value) !== undefined
-}
-
 export function resolvedDockerExecutable(value: unknown): ResolvedExecutable | undefined {
     const executable = resolvedExecutable(value)
     return executable !== undefined && basename(executable.invocationPath) === 'docker' ? executable : undefined
@@ -59,10 +55,6 @@ export function isResolvedDockerExecutable(value: unknown): boolean {
 export function resolvedGitExecutable(value: unknown): ResolvedExecutable | undefined {
     const executable = resolvedExecutable(value)
     return executable !== undefined && basename(executable.invocationPath) === 'git' ? executable : undefined
-}
-
-export function isResolvedGitExecutable(value: unknown): boolean {
-    return resolvedGitExecutable(value) !== undefined
 }
 
 export type ExecutableResolution = Readonly<{ state: 'available'; value: ResolvedExecutable }>

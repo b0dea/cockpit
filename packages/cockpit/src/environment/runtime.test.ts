@@ -34,7 +34,6 @@ import {
     observeRuntimePortFamily,
     portMismatchRemedy,
     projectRuntimeLifecycle,
-    projectRuntimeExecutionEnvironment,
     consumeRuntimeServiceFailureForLogs,
     resolveRuntimeServiceOrder,
 } from './runtime.js'
@@ -1231,11 +1230,6 @@ fi
                 COCKPIT_STACK_ID: stack,
                 COMPOSE_DISABLE_ENV_FILE: '1',
             })
-            expect(projectRuntimeExecutionEnvironment(owned.admitted.topology)).toEqual({
-                PATH: process.env.PATH ?? '/usr/bin', APP_HOST_PORT: String(expectedPort), APP_DIR: '/synthetic/siblings/app',
-                COCKPIT_OWNER_ID: runtimeCockpit, COCKPIT_STACK_ID: stack,
-            })
-            expect(projectRuntimeExecutionEnvironment({ ...owned.admitted.topology })).toBeUndefined()
             // A reference with neither a default nor a leased variable would resolve to empty.
             const unset = `${ownCompose}    environment: ["TOKEN=\${UNDECLARED}"]\n`
             writeFileSync(ownPath, unset)

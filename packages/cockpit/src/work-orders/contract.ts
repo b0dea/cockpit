@@ -156,5 +156,3 @@ export function scopeMatcher(scope: readonly string[]): (path: string) => boolea
     })
     return path => tests.some(test => test(path))
 }
-
-export const scopeMatches = (scope: readonly string[], path: string): boolean => scopeMatcher(scope)(path)

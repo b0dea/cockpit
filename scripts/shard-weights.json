@@ -130,7 +130,6 @@
   "packages/cockpit/src/packaging.slow.test.ts": 163,
   "packages/cockpit/src/readiness.test.ts": 10,
   "packages/cockpit/src/references.test.ts": 15,
-  "packages/cockpit/src/references/named.test.ts": 1,
   "packages/cockpit/src/registry-derivation.test.ts": 1,
   "packages/cockpit/src/repair.slow.test.ts": 30,
   "packages/cockpit/src/schema-consumers.test.ts": 28,

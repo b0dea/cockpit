@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contractAmendment, parseCriteriaFile, parseWorkOrder, scopeMatches, workOrderDigest } from './contract.js'
+import { contractAmendment, parseCriteriaFile, parseWorkOrder, scopeMatcher, workOrderDigest } from './contract.js'
 
 const order = (frontMatter: string, body = '\nNotes cockpit never reads.\n') => Buffer.from(`---\n${frontMatter}\n---\n${body}`)
 const valid = [
@@ -58,8 +58,8 @@ describe('work-order file', () => {
     })
 
     it('matches scope entries as directories, single-segment and recursive globs', () => {
-        const scope = ['src/auth', 'tests/**', 'docs/*.md', 'web:src/routes/login.ts']
-        expect(['src/auth/login.ts', 'tests/a/b/c.test.ts', 'docs/x.md', 'web:src/routes/login.ts'].every(path => scopeMatches(scope, path))).toBe(true)
-        expect(['src/authz/login.ts', 'docs/a/x.md', 'web:src/routes/other.ts', 'src/routes/login.ts'].some(path => scopeMatches(scope, path))).toBe(false)
+        const matches = scopeMatcher(['src/auth', 'tests/**', 'docs/*.md', 'web:src/routes/login.ts'])
+        expect(['src/auth/login.ts', 'tests/a/b/c.test.ts', 'docs/x.md', 'web:src/routes/login.ts'].every(matches)).toBe(true)
+        expect(['src/authz/login.ts', 'docs/a/x.md', 'web:src/routes/other.ts', 'src/routes/login.ts'].some(matches)).toBe(false)
     })
 })
