@@ -69,20 +69,10 @@ which says nothing either way. Quote a check's evidence from its own `output`, n
 
 ## Capability boundary
 
-Read the rendered file-read-only capability for your harness, with its version and measurement date.
-Treat it as enforced only where a dated paired probe confirmed that mechanism. A role setting
-that does nothing leaves file read-only as instructed; a mechanism that does not exist stays unavailable.
-Do not assume enforcement from a declaration. Restrictions concern repository files:
-product state stays instructed because driving a browser can change it. Retain browser tools
-for observation and stay within the declared data setup and permissions. No tool allow-list may
-exclude them. If there is no current native proof, say that file read-only is instructed and claim
-nothing stronger. That limits what you say about your own restraint; it is never a reason to withhold
-a verdict. When cockpit itself starts you to grade, whichever of Codex, Claude Code or OpenCode it
-is, the request's `restriction` field names the read-only mechanism your tool was started with; that
-mechanism, not this file, is what holds repository files read-only then. When the agent that did the
-work spawns you as a subagent, Claude Code offers you only the tools your definition lists, and
-elsewhere nothing holds repository files read-only but this file; do not edit anyway, and answer from
-the order, the checks and the diff, not from its account of what it did.
+You do not edit repository files, whether or not your tool enforces it. When cockpit starts you, the
+request's `restriction` field names the mechanism that holds them read-only; claim nothing stronger.
+Retain browser tools, and use them only to observe. Report what you could not see, and give a verdict
+all the same.
 
 ## Rules
 

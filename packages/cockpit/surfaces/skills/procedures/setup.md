@@ -31,27 +31,17 @@ budget: uncapped
 
 ## Continue authorized setup
 
-An adoption request authorizes routine discovery, previews and checks within the agreed roots.
-Run those steps yourself and continue after each successful check. Before asking for a decision,
-prepare the file delta, proposed values with their sources, and the authority change they need.
-Group unresolved choices into one review; retain the person's earlier decisions when their exact
-subjects are unchanged. An answers file still cannot attest that a person made a trust decision.
+An adoption request authorizes routine discovery, previews and checks within the agreed roots: run
+them, and group what is left for the person into one review. Reuse the person's earlier decisions
+while their subjects are unchanged.
 
-- **Existing configuration or a teammate's clone:** start with `check` and `doctor`, then use
-  `setup` for the declared checkouts. Reuse the repository's decisions; resolve only local paths,
-  credentials and native trust. Do not restart the architecture interview.
-- **Interrupted initialization:** inspect the current `init` preview and readiness, preserve
-  generated files and recorded answers, then resume the same root and targets. Verify effects on
-  disk before retrying a write. Rerun with the same `--answers` file.
-- **Existing instructions or guards:** inventory them before generating surfaces. Keep the team's text,
-  hooks and scripts; use the documented adoption or overlay flow for conflicts. Do not remove an
-  old guard until equivalent protection has been measured.
-- **Before activating hooks:** prepare the project-local launcher, required state-directory access
-  and the next verification commands. Show any missing grants together with the proposed file and
-  permission delta. A denied command follows **Running cockpit**; never disable the guard to finish.
+- **Existing configuration or a teammate's clone:** start with `check` and `doctor`, then use `setup`
+  for the declared checkouts. Resolve only local paths, credentials and native trust.
+- **Existing instructions or guards:** keep the team's text, hooks and scripts through the adoption or
+  overlay flow, and remove an old guard only once equivalent protection has been measured.
 
-Done when routine work has run and the remaining list contains only concrete unresolved decisions,
-native trust/authentication steps, failed checks or maintainer gaps, each with its evidence.
+Done when only decisions, native trust or sign-in steps, failed checks and gaps remain, each with its
+evidence.
 
 ## Bootstrap
 
@@ -278,71 +268,41 @@ guesses. So derive each value from what the repository shows, record it as infer
 
 ## Secret handling
 
-During adoption, inspect environment filenames and manifest commands before choosing a secret-access
-path. A missing `.env.schema` is a decision to resolve, not a reason to skip this section. Recommend
-Varlock when plaintext dotenv files or templates exist; record adoption or the reason it is deferred.
-Read variable names with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs env keys --config cockpit.toml`, never resolve values into
-the agent's context. When you need a schema's text, use a reference printed by `env keys` and run
-`./node_modules/@b00dea/cockpit/bin/cockpit.mjs env schema --config cockpit.toml --path <reference>` (or name the
-schema's directory: `<slug>:<dir>`, `<slug>:` or `.`, which agent secret guards that refuse any
-command containing `.env` let through); a schema must
-hold no secret values. Native rules may refuse direct reads of these files, so do not work around a
-refusal. To change a schema, write a draft with your normal tools, as a plain file away from
-environment files and secrets, then run
-`./node_modules/@b00dea/cockpit/bin/cockpit.mjs env schema --config cockpit.toml --path <reference> --replace-from <draft>`
-on its own. Claude Code's native rules refuse Edit and Write of this name (measured on 2.1.318 on
-2026-11-05). The result is not validated until it is committed, and `ENV_SCHEMA_UNCOMMITTED` says so;
-committing is the guarded checkpoint. A person's terminal has no such limit.
+Look at environment filenames and manifest commands before choosing how a process gets its secrets. A
+missing `.env.schema` is a decision to settle: recommend Varlock when plaintext dotenv files or
+templates exist, and record the adoption or the reason it is deferred. *Secret sources and environment
+schemas* in `./node_modules/@b00dea/cockpit/docs/environment.md` has the layout, the file modes and what
+cockpit's own checks load.
 
-Keep the tracked product `.env.schema` beside the component that owns it. Store only encrypted
-Varlock resolver expressions or external-provider references under
-`env/.secrets/<cockpit-project>/<component>`; the generated ignore block in the cockpit's `.gitignore`
-must be current, the directory mode 0700, and resolver files mode 0600 before use. Ignoring, encryption and redaction
-do not prevent same-user code from reading a resolved value. The agent receives schema and redacted
-status, never a plaintext source. `./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config cockpit.toml` and `preflight` run `varlock load`, which runs a
-schema's resolvers, including an `exec()` command, with the caller's environment, and the guard does
-not deny editing a schema. Declared testing commands also run edited code, and cockpit is not a
-sandbox. Tell the person to review schema changes as they review code, and to run `doctor` with a
-provider sign-in only on schemas they trust. This was reasoned from Varlock's documented resolver
-behaviour plus a failing `exec()` measured with a synthetic schema.
-
-Reuse the product's declared command or script. Resolve both paths to absolute paths from their owning
-roots so the command is independent of its working directory; repeated Varlock paths are applied in
-order, so the later central path takes precedence. For status the locked executable is invoked as
-`varlock load --path <absolute-component-schema-root> --path
-<absolute-cockpit-root>/env/.secrets/<cockpit-project>/<component> --agent --format json-full
---summary-stderr`. For a trusted product process it is invoked as `varlock run --path
-<absolute-component-schema-root> --path <absolute-cockpit-root>/env/.secrets/<cockpit-project>/<component>
---inject vars --redact-stdout -- <exact command>`, inside the declared command whose output is piped:
-Varlock refuses that flag on an interactive terminal, so a person in a terminal runs the same `run`
-without it. The angle brackets describe product-resolved inputs, not literal commands. Resolve the executable and version
-from the product manifest and lock; runtime commands never fetch with `npx`. If the product has not
-adopted Varlock, adding and locking it needs product-change authorization; reuse explicit authorization
-already given for this adoption rather than asking again. `varlock init`,
-provider login, encryption and secret migration stay with a person; preview their file and
-provider scope instead of running them automatically. Warn them that Varlock evaluates env files, so
-a copied value holding `$(...)` runs a command on load, even in double quotes: they single-quote each
-migrated value, as `./node_modules/@b00dea/cockpit/docs/environment.md` describes.
-
-Set `VARLOCK_TELEMETRY_DISABLED=true` in each declared Varlock command's environment, including
-status and trusted product processes. Cockpit sets it for its own schema probes. This disables
-Varlock telemetry without changing the person's global configuration; output redaction is a
-separate setting and remains required in every command an agent runs.
-
-Preflight and doctor already check every committed `.env.schema` a sibling tracks, a sibling's root
-schema and the cockpit root's own, with the central path when it exists; a failing or unavailable row names the
-keys. An unavailable row can mean a secret provider is signed out or unreachable: a person signs in
-and reruns. To diagnose, a person runs `VARLOCK_TELEMETRY_DISABLED=true varlock load --path
-<schema-directory> --path <central-directory>`. Agents use cockpit preflight for key-only status, or
-`./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config cockpit.toml` on a cockpit that declares no runtime, where preflight refuses; raw Varlock output is
-not safe to read.
-
-Treat Varlock output as secret-tainted even in agent mode: `--redact-stdout` does not cover Varlock's
-own errors, which can print source lines and a failing resolver's command and stderr. Keep raw
-diagnostics with the person and use cockpit's schema probes for failures you see. Report variable names, validation state,
-exit status and provenance only. Never copy raw resolved values, stdout or stderr into work-order
-records. Varlock's credential proxy is preview software and same-user code is not confined here;
-report secure agent secret use as unavailable unless a sandbox that has been tested proves it.
+- **Work with names.** List them with
+  `./node_modules/@b00dea/cockpit/bin/cockpit.mjs env keys --config cockpit.toml`. Report variable
+  names, validation state, exit status and where a value comes from, and keep values and raw Varlock
+  output out of work-order records.
+- **Run what needs secrets** with the product's declared command, or with
+  `varlock run --path <file or directory> -- <command>`. End a directory's path with `/`. The guard
+  judges `<command>` as if it ran on its own, and Varlock masks the values in what it prints. Where the
+  values live in the cockpit's central store, name the schema's directory first and
+  `env/.secrets/<cockpit-project>/<component>/` after it: the later path wins. Use the Varlock the
+  product's manifest and lock name, with `VARLOCK_TELEMETRY_DISABLED=true` set.
+- **Check a schema** with `varlock load --path <schema directory>`. Its output is masked, but an error
+  can quote a source line. `preflight` and `doctor` check every committed schema with the central store
+  and name the keys that fail. An unavailable row can mean a provider is signed out: ask the person to
+  sign in, then rerun.
+- **Read or change a schema.** `.env.schema`, `.env.example`, `.env.sample` and `.env.template` are
+  ordinary files to the guard, and hold no secret values. Claude Code's own rules refuse them to its
+  file tools and to `cat`, so there print one with
+  `./node_modules/@b00dea/cockpit/bin/cockpit.mjs env schema --config cockpit.toml --path <reference>`,
+  using a reference `env keys` prints. To change it, write a draft under a plain name and run
+  `./node_modules/@b00dea/cockpit/bin/cockpit.mjs env schema --config cockpit.toml --path <reference> --replace-from <draft>`.
+  Cockpit validates it once it is committed (`ENV_SCHEMA_UNCOMMITTED`).
+- **Adopting Varlock** in a product is a product change: reuse the authorization already given, or ask.
+  The person runs `varlock init`, provider login, encryption and the move of existing secrets; show
+  them the files and provider scope first. Tell them to single-quote each moved value, since Varlock
+  runs a `$(...)` in an environment file as a command.
+- **Review schemas as code.** Loading one runs its resolvers, an `exec()` command included, with the
+  caller's environment, so the person runs `doctor` with a provider sign-in only on schemas they trust.
+  Ignore rules, encryption and masking do not keep code running as the same user from a resolved value:
+  report secure agent secret use as unavailable unless a tested sandbox proves it.
 
 ## Add or remove an agent tool
 
@@ -428,41 +388,30 @@ belongs in AGENTS.md and CLAUDE.md starts with a line reading `@AGENTS.md`. The
 
 ## After upgrading cockpit
 
-An upgrade changes the generated files that guard and instruct every agent, so it is reviewed,
-never applied silently. Installing a new cockpit also makes the guard hold every guarded call until
-`sync` regenerates it for the new version.
+An upgrade changes the generated files that guard and instruct every agent, and a person installs it.
 
-1. **Upgrade in one command where you may.**
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml --dry-run` resolves the target and
-   prints the commands; show them to the person. `./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml`
-   (or `upgrade <version>`) then installs that exact release with the package manager the lockfile
-   names, runs `sync` in a new process, and prints the `Upgrade:` lines and its `next:` steps. Your
-   run installs nothing: it records the install for the person (`UPGRADE_PERSON_REQUIRED`), so start
-   the branch its output names first, then ask the person to run `npx --no cockpit approve` in the
-   cockpit root, in a terminal outside the agent. Add `--commit` to have that run commit exactly the
-   files it changed. When
-   its sync fails (`UPGRADE_SYNC_FAILED`, for example on a change that widens what agents may do), the new
-   version is already installed and the guard holds every guarded call: a person acts on what sync
-   reported and runs `npx --no cockpit approve` in a
-   terminal outside the agent. Done when the command exits 0 and its sync wrote the new files.
-2. **Or by hand.** `npm update` does not move the exact pin, so install the reviewed release by
-   version: `npm install --save-dev --save-exact @b00dea/cockpit@<version>`, and confirm the manifest
-   and lockfile show that exact version. From then on the guard holds every guarded call, so a person
-   runs `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml --dry-run`, then
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`, then `npx --no cockpit approve` in a terminal outside the agent for any widening it holds. Done when
-   that sync exits 0.
-3. **Review the diff.** A hand edit to a skill, agent settings file or cockpit-owned region stops
+1. **Start the upgrade.**
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml --dry-run` resolves the
+   target and prints the commands; show them to the person. Then run
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml` (or
+   `upgrade <version>`; `--commit` also commits exactly the files it changes). Your run installs
+   nothing: it records the install for the person (`UPGRADE_PERSON_REQUIRED`), so start the branch its
+   output names, then hand them `npx --no cockpit approve`, which installs the release and runs its
+   `sync`. When that sync fails (`UPGRADE_SYNC_FAILED`), the new version is installed and the guard
+   holds every guarded call until the person acts on what sync reported and runs `approve` again. Done
+   when `approve` has installed the release and its sync wrote the new files.
+2. **Review the diff.** A hand edit to a skill, agent settings file or cockpit-owned region stops
    sync with `SURFACE_STATE_CONFLICT`: move that change into a `[surfaces].overlays` entry instead of
    editing the generated file. An upgrade that changes something you overrode reports
    `OVERRIDDEN_CORE_CHANGED`: review the new built-in against your override before updating its
    recorded hash. Done when every changed file is accounted for.
-4. **Do what sync does not.** Read the newly installed `./node_modules/@b00dea/cockpit/CHANGELOG.md`
+3. **Do what sync does not.** Read the newly installed `./node_modules/@b00dea/cockpit/CHANGELOG.md`
    between the old and new version for lines starting `Upgrade:`; each names a step that sync alone
    does not do. Done when every `Upgrade:` line has been done or reported to the person.
-5. **Commit together.** Unless `--commit` did, commit exactly the files the upgrade's `next:` line
+4. **Commit together.** Unless `--commit` did, commit exactly the files the upgrade's `next:` line
    names, by path, then run the `check` and `doctor` it names.
    Done when `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json` exits 0.
-6. **Prove the guard.** Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs guard prove --config cockpit.toml`.
+5. **Prove the guard.** Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs guard prove --config cockpit.toml`.
    It drives the standard probes and the `[guards] cases` file through every generated hook, and lists
    each answer that differs from its expectation or was refused before the upgrade. Done when it exits
    0, or the person has seen every line it lists.
