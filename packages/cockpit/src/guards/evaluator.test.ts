@@ -1044,6 +1044,20 @@ describe('built-in read-only profile', () => {
         }
         expect(run('cat /workspace/inputs/.env', readPath)).toMatchObject({ decision: 'deny' })
         expect(run('cp README.md /workspace/inputs/copy.md', readPath).decision).toBe('deny')
+        // A link inside the roots that leads out of them, as an installed package's into a store does, is judged as where it leads.
+        const leads = { [`${root}/vendor/pkg`]: '/workspace/store/pkg', [`${root}/vendor/person`]: '/workspace/person' }
+        const linked = (request: Parameters<typeof inspect>[0]) => {
+            const path = posix.resolve(request.cwd, request.path)
+            const link = Object.entries(leads).find(([from]) => path === from || path.startsWith(`${from}/`))
+            if (!link) return unwalked(request)
+            return request.operation === 'external-write' ? { status: 'resolved', path, landsAt: link[1] + path.slice(link[0].length) } : { status: 'resolved', path, symlink: true }
+        }
+        const through = (command: string, configured: object = native) => verdict(evaluateGuard(parseGuardInput(shellPayload(command)), { ...configured, homeDirectory: '/workspace/person' }, linked))
+        for (const command of ['ls -l vendor/pkg/docs', 'cat vendor/pkg/README.md', 'rg -n needle vendor/pkg/docs']) {
+            expect(through(command), command).toBe('deferred')
+            expect(through(command, policy()), command).toBe('deny')
+        }
+        for (const command of ['cat vendor/pkg/.env', 'rg -n needle vendor/person', 'cat vendor/person/.aws/credentials']) expect(through(command), command).toBe('deny')
     })
 
     it('reads and inspects a related checkout with read-only Git, and never changes it', () => {
@@ -3491,6 +3505,21 @@ describe('installed code, search path and secret links', () => {
             expect(evaluateGuard(parseGuardInput(input), configured(), inspect).decision, JSON.stringify(input.tool_input)).toBe('allow')
         }
         expect(evaluateGuard(parseGuardInput(shellPayload('node node_modules/.bin/tsc')), configured(), inspect).decision).toBe('allow')
+    })
+
+    it('reads the installed cockpit and its dependencies by any plain reader, a variable or a glob, and still refuses changing them', () => {
+        const judge = (command: string) => evaluateGuard(parseGuardInput(shellPayload(command)), configured(), withGit).decision
+        const held = 'D=node_modules/@b00dea/cockpit/dist;'
+        for (const command of ['ls node_modules/@b00dea/cockpit/docs', 'ls -ld node_modules/@b00dea/cockpit', 'rg -n needle node_modules/@b00dea/cockpit/dist', "sed -n '1,40p' node_modules/@b00dea/cockpit/docs/configuration.md",
+            'nl -ba node_modules/@b00dea/cockpit/dist/cli.js | head -20', 'rg -n needle node_modules/@b00dea/cockpit/docs/conf*.md', 'ls -d node_modules/@b00dea/cockpit/dist/work*', "rg -n needle node_modules/@b00dea/cockpit/dist/guards/*.js -g '*.js'",
+            `${held} rg -n needle $D/cli.js | cut -c1-120`, `${held} ls $D | head -5; echo $D`, `A=node_modules/zod; B=node_modules/@b00dea/cockpit; for d in $A $B; do grep -rl needle $d; done`]) {
+            expect(judge(command), command).toBe('allow')
+        }
+        for (const command of [`${held} sed -i '' s/a/b/ $D/cli.js`, `${held} cp evil.js $D/cli.js`, `${held} tee $D/cli.js < evil.js`, `${held} rm -rf $D`, `${held} node patch.js $D`, `${held} rg -n x src > $D/cli.js`,
+            `${held} find $D -name cli.js -delete`, `${held} find src -exec cp {} $D ;`, `export ${held} node patch.js`, `${held} rg --pre $D/cli.js x src`, 'C=node_modules/@b00dea/cockpit/bin/cockpit.mjs; $C check',
+            'sed -i s/a/b/ node_modules/@b00dea/cockpit/dist/*.js', 'cp evil.js node_modules/@b00dea/cockpit/dist/$NAME', 'rm node_modules/@b00dea/cockpit/dist/guards/*.js']) {
+            expect(judge(command), command).toBe('deny')
+        }
     })
 
     it('refuses unread code that names installed code with a reason naming the plain spellings, not a change', () => {

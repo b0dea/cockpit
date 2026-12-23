@@ -816,8 +816,8 @@ refuses `.env*` and `.secrets` names, declared instances and credential stores, 
 roots. It walks no directory outside the roots but a related checkout's, so a recursive search or
 comparison there is left to the agent tool, except one that covers the home directory or a credential
 store, which is refused. A command whose working directory is outside the roots, as `git -C` or
-`make -C` names, is left to the agent tool too. A link outside the roots stays refused, except that
-with native external reads a named read or listing through one is judged where the link leads. Copying an input in, as
+`make -C` names, is left to the agent tool too. A link out of the roots stays refused, except that
+with native external reads a read, listing or search through one is judged where the link leads. Copying an input in, as
 `cp ~/Downloads/photo.jpg assets/`, is a write and is admitted as any write is, for example by a
 `[guards] allow` rule for `cp`.
 
@@ -862,8 +862,9 @@ verification and the pager, as running it yourself would, so the agent tool's ap
 them as well.
 
 A named file, or a search or listing, under a managed root may follow a package-manager link to a
-target inside a managed root: a named read only to a regular file, a search also to a directory,
-which is then walked for secrets as any search is. A working directory reached through a link is
+target inside a managed root: a named read only to a regular file, a listing or a search also to a
+directory, which a search then walks for secrets as any other. Reading the installed cockpit and its documentation
+runs like any other read; only changing, removing or linking to it is refused. A working directory reached through a link is
 refused with that reason, because relative paths and `..` from it resolve where the link leads: run
 the command from the checkout and name the path through the link, as in
 `rg <pattern> node_modules/<package>/docs`. Both spellings and the target's identity are checked, and the link is revalidated before the decision is

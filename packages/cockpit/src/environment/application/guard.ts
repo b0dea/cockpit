@@ -994,11 +994,11 @@ export async function runGuardEvaluationApplication(
                 }
                 if (status.isSymbolicLink()) {
                     // Package managers link installed packages into a store inside the checkout. A named
-                    // file read, or a search of a file or directory, follows that link to a target inside
-                    // the roots and is judged there, a search by the same secret walk as any other. A working
+                    // file read, or a listing or search of a file or directory, follows that link to a target
+                    // inside the roots and is judged there, a search by the same secret walk as any other. A working
                     // directory does not: its relative paths and program paths resolve where the link leads.
                     // External grants never follow one.
-                    if (managedRoot && ['read', 'search', 'unignored-search'].includes(request.operation)) {
+                    if (managedRoot && ['read', 'list', 'search', 'unignored-search'].includes(request.operation)) {
                         inspected.set(cursor, status)
                         // The link is resolved, not the whole path: a name below it that does not exist, as a
                         // glob's pattern does not, is judged as missing where the link leads.

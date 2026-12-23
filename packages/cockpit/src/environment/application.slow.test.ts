@@ -1058,6 +1058,8 @@ describe('guard policy construction', () => {
             // A glob, or a name that does not exist, below the link is judged where the link leads.
             expect(await decide('rg -n needle vendor/pkg/docs/*.md')).toMatchObject({ decision: 'allow' })
             expect(await decide('cat vendor/pkg/docs/missing.md')).toMatchObject({ decision: 'allow' })
+            // So is a directory listed through the link.
+            expect(await decide('ls -l vendor/pkg/docs && ls -ld vendor/pkg')).toMatchObject({ decision: 'allow' })
             // One that can match an environment file there is still refused.
             writeFileSync(join(root, 'store/pkg/.env'), 'SYNTHETIC=1\n')
             expect(await decide('cat vendor/pkg/.e*')).toMatchObject({ decision: 'deny' })

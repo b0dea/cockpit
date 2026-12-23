@@ -172,7 +172,7 @@ interface PathInspectionRequest {
      * default branch already holds every change the branch made. With `from`, `revision` is a branch of that remote, held
      * where the default branch holds its changes, both as last fetched.
      */
-    /** `list` reads names only; it is asked for a listing outside the roots, where a directory may be listed but not read. */
+    /** `list` reads names only, so it may name a directory, through a link too, where a `read` names a file. */
     readonly operation: 'cwd' | 'write' | 'stage' | 'read' | 'list' | 'remove' | 'search' | 'unignored-search' | 'printed' | 'branch' | 'remote' | 'patch' | 'tree' | 'manifest' | 'external-write' | 'archive' | 'pathspec' | 'held'
     /** For a `pathspec`, Git reads it as naming one path exactly, as `:(literal)` does; otherwise it is a glob. */
     readonly literal?: true
@@ -2724,6 +2724,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const absolute = (path: string) => `${resolved.canonicalRoot}/${path}`
     // A word leading into the installed package or a package it loads runs cockpit's own code.
     const cockpitCommand = (invocation: ParsedInvocation) => cockpitShaped(invocation, [...resolved.cockpitPackageDirectories ?? [], ...resolved.executionDirectories])
+    // One that runs it, rather than reading or copying what the package holds.
+    const launchesCockpit = (invocation: ParsedInvocation) => cockpitCommand(invocation)
+        && (['cockpit', 'cockpit.mjs', 'node', 'nodejs', 'npx', 'npm', 'pnpm', 'pnpx', 'yarn', 'bun', 'bunx', 'deno', 'tsx'].includes(posix.basename(invocation.executable ?? '')) || cockpitCommand({ ...invocation, argv: [] }))
     const inRoots = (lexical: string) => resolved.allowedRoots.some(root => within(lexical, root))
     let outside = false
     // Why a merge is left to the agent tool, when the call holds one.
@@ -3187,7 +3190,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         return record(evidence) && keys(evidence, ['status', 'path', 'symlink', 'identity', 'ancestors', ...listed, ...(canonicalPath === undefined ? [] : ['canonicalPath']),
             ...(linkCount === undefined ? [] : ['links'])]) && evidence.status === 'resolved'
             && (linkCount === undefined || request.operation === 'write' && typeof linkCount === 'number' && Number.isSafeInteger(linkCount) && linkCount >= 1)
-            && (canonicalPath === undefined || ['read', 'search', 'unignored-search'].includes(request.operation) && canonical(canonicalPath)
+            && (canonicalPath === undefined || ['read', 'list', 'search', 'unignored-search'].includes(request.operation) && canonical(canonicalPath)
                 && resolved.allowedRoots.some(root => within(lexical, root)) && resolved.allowedRoots.some(root => within(canonicalPath, root)))
             && evidence.path === lexical && evidence.symlink === false && (evidence.identity === null || identity(evidence.identity))
             && Array.isArray(evidence.ancestors) && evidence.ancestors.every(identity)
@@ -3616,12 +3619,13 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // protected file leaves every recursive search unproven: either may reach it unnamed.
             if (kind !== 'listing' && !secretFiles || kind === 'tree' && resolved.protectedFilesLinked) safe = false
             const globbed = kind === 'tree' ? globComponents(spelled) : []
-            const evidence = resolvedEvidence({ path, cwd: access.cwd, operation: kind === 'tree' ? access.skipsIgnored ? 'unignored-search' : 'search' : kind === 'listing' && external ? 'list' : 'read',
+            const evidence = resolvedEvidence({ path, cwd: access.cwd, operation: kind === 'tree' ? access.skipsIgnored ? 'unignored-search' : 'search' : kind === 'listing' ? 'list' : 'read',
                 ...access.skipsIgnored && globbed.length ? { glob: globbed.join('/') } : {}, ...kind === 'tree' && access.followsLinks ? { followsLinks: true as const } : {}, ...kind === 'tree' && access.carries ? { carries: true as const } : {} })
-            // With native external reads a read outside the roots is the agent tool's to permit, so a link there matters only
-            // where it leads, which is judged as named: a secret refuses it, the roots judge it, and elsewhere it is left to
-            // the agent tool too. A link the inspector cannot resolve keeps the refusal below.
-            if (!evidence && inspectedLink && external && kind !== 'tree' && resolved.externalReads === 'native') {
+            // With native external reads a read outside the roots is the agent tool's to permit, so a link out of them, as an
+            // installed package's into a store elsewhere is, matters only for where it leads, which is judged as named: a secret
+            // refuses it, the roots judge it, and elsewhere it is left to the agent tool too. A link the inspector cannot
+            // resolve, or one left through `..`, keeps the refusal below.
+            if (!evidence && inspectedLink && resolved.externalReads === 'native') {
                 const landing = externalLanding({ path, cwd: access.cwd, operation: 'read' }, lexical)
                 if (landing && landing.landsAt !== lexical) { visit(landing.landsAt, kind); return }
             }
@@ -3771,6 +3775,12 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             }
         } else if (/[$`]/.test(path)) { const refusal = pick([...textDenials(path, invocation.cwd), expandedTarget(invocation, path)]); if (refusal) hold(refusal) }
     }
+    // Whether a command leaves the installed code a variable of the call names as it is: it neither names that code nor holds
+    // an expansion that may, or only prints, lists or searches what it names.
+    const readsInstalledCode = (invocation: ParsedInvocation) => invocation.executable === null
+        || !invocation.dynamic && ![invocation.executable, ...invocation.argv].some(word => installedCode(fold(posix.resolve(invocation.cwd, word)), false))
+        || (READING_EXECUTABLES.has(posix.basename(invocation.executable)) || ['echo', 'printf'].includes(invocation.executable)) && !visibleWrites(invocation) && !optionWrites(invocation, undefined)
+            && !invocation.argv.some(arg => /^-(?:exec|ok|delete|fprint|fls)|^-[a-zA-Z]*[xX]$|^--(?:exec|pre)/.test(arg)) && invocation.redirects.every(redirect => !redirect.write || !/[$`]/.test(redirect.target))
     // The call's words as one text, each name a standalone assignment holds literally put in for its reference.
     const callText = invocations.flatMap(item => [...item.words.map(word => word.value), ...item.redirects.map(redirect => redirect.target)]).join(' ')
         .replace(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g, (spelled, name: string) => literals.get(name) ?? spelled)
@@ -4121,17 +4131,17 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // A word whose expansion the guard cannot see decides nothing it inspects: a path read, written,
         // removed or pushed, or a cockpit command. Elsewhere it is the program's own business.
         // A reader over a loop's visible items reads names the loop was judged by.
-        const loopRead = READING_EXECUTABLES.has(executableName) && !writes && !removed?.paths.length && !optioned && !git && !cockpitCommand(invocation)
+        const loopRead = READING_EXECUTABLES.has(executableName) && !writes && !removed?.paths.length && !optioned && !git && !launchesCockpit(invocation)
             && invocation.words.every(word => !word.dynamic || /^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/.test(word.value) && visibleLoops.has(references(word.value)[0]!))
             && new Set(invocation.words.filter(word => word.dynamic).map(word => word.value)).size <= 1
         // A reader given a glob in its last component inside the roots reads what it matches, judged by the glob's own words.
-        const globRead = READING_EXECUTABLES.has(executableName) && invocation.dynamic === true && !writes && !removed?.paths.length && !optioned && !git && !cockpitCommand(invocation)
+        const globRead = READING_EXECUTABLES.has(executableName) && invocation.dynamic === true && !writes && !removed?.paths.length && !optioned && !git && !launchesCockpit(invocation)
             && invocation.words.every(word => !word.dynamic || word.role === 'argument' && plainGlob(word) && inRoots(posix.resolve(invocation.cwd, word.value))
                 && !globReachesProtected(word.value, invocation.cwd))
         // A word whose value the guard cannot see runs as a program the guard cannot read does; the name-based denials
         // still apply to every word it spells. Only a push, whose branch may be protected, a cockpit command, which may
         // change what agents may do, and a file gh publishes, which may be a secret, are judged by the value.
-        if (invocation.dynamic && !loopRead && !globRead && (git?.verb === 'push' || cockpitCommand(invocation)
+        if (invocation.dynamic && !loopRead && !globRead && (git?.verb === 'push' || launchesCockpit(invocation)
             || executableName === 'gh' && /^(?:gist (?:create|edit)|release upload|(?:secret|variable) set)$/.test(invocation.argv.slice(0, 2).join(' ')))) {
             const word = invocation.words.find(item => item.dynamic)?.value ?? ''
             holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it holds ${unseen(word)}, whose value decides which branch is pushed, which cockpit command runs or which file is published. Write the value out.`, 'guard-integrity'))
@@ -4219,7 +4229,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const words = /\s/.test(value) ? value.split(/[^\w./@~+-]+/).filter(Boolean) : /[$`]/.test(value) ? [] : [value]
             for (const word of words) {
                 const control = controlNameDenial(fold(posix.resolve(invocation.cwd, word.startsWith('~/') && home !== undefined ? resolved.homeDirectory + word.slice(1) : word)))
-                if (control) hold(control)
+                if (control && !(control === unreadInstalledCodeDenial && invocation.executable === null && invocations.every(readsInstalledCode))) hold(control)
             }
         }
         // A prefix assignment reaches only the command it prefixes; an exported or standalone one reaches every later command too.
@@ -4365,8 +4375,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // A word reaching into the installed package without running it reads or copies the guard's own code.
             // A package manager reading the registry about the package, as `npm view @b00dea/cockpit versions`, runs nothing.
             const registryRead = ['npm', 'pnpm', 'yarn', 'bun'].includes(executableName) && /^(?:view|v|info|show|outdated|ls|list|why|explain|search)$/.test(invocation.argv.find(arg => !arg.startsWith('-')) ?? '')
-            const launches = !registryRead && ['cockpit', 'cockpit.mjs', 'node', 'nodejs', 'npx', 'npm', 'pnpm', 'pnpx', 'yarn', 'bun', 'bunx', 'deno', 'tsx'].includes(executableName)
-                || cockpitShaped({ ...invocation, argv: [] }, [...resolved.cockpitPackageDirectories ?? [], ...resolved.executionDirectories])
+            const launches = !registryRead && launchesCockpit(invocation)
             // A package manager's spelling, as `pnpm exec cockpit check` or `npm run cockpit:check`, is refused with the
             // spelling to use: the launcher takes options of its own, so its words do not say which command runs, and
             // an agent respells it without a person being asked.
