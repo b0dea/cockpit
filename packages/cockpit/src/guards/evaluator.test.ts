@@ -4664,20 +4664,28 @@ describe('guard rule overrides', () => {
             for (const action of ['approve', 'allow']) expect(judge('cat .env', ruled({ [rule]: action })).decision, `${rule} ${action}`).toBe('unavailable')
         }
         expect(judge('cat .env', ruled({ secrets: 'deny' }))).toMatchObject({ decision: 'deny', rule: 'secrets' })
-        // A global install is a write outside the roots, which a person may allow; a tool's own configuration, and the
-        // cockpit package installed globally, stay the guard's.
-        for (const command of ['npm i -g left-pad', 'cd web && npm link', 'pnpm add -g left-pad', 'yarn global add left-pad', 'bun add -g left-pad', 'go install example.test/x@latest', 'cargo install ripgrep',
-            'uv tool install ruff', 'pipx install ruff', 'pip install --user requests', 'gh extension install o/r']) {
+        // A global install of a registry package is a write outside the roots, which a person may allow; a tool's own
+        // configuration, and any package that may be the cockpit's under an agent's hand, stay the guard's.
+        for (const command of ['npm i -g left-pad', 'cd web && npm install --global @s/left-pad@1.2.3 other@latest', 'uv tool install ruff@0.9.1', 'pipx install ruff==0.9.1',
+            'pip install --user requests']) {
             expect(judge(command, policy()), command).toMatchObject({ decision: 'deny', rule: 'outside-write', reason: expect.stringContaining('Install into the project') })
             expect(judge(command, ruled({ 'outside-write': 'allow' })), command).toMatchObject({ decision: 'defer', rule: 'outside-reach' })
         }
         for (const command of ['npm config set fund false', 'npm config set --location=project fund false', 'pnpm config delete fund', 'go env -w GOFLAGS=-x',
-            'gh config set editor vim', 'gh alias set co x', 'npm i -g @b00dea/cockpit', 'npm link @b00dea/cockpit', 'npm link && npm config set fund false',
+            'gh config set editor vim', 'gh alias set co x', 'npm i -g @b00dea/cockpit', 'npm link @b00dea/cockpit', 'npm i -g left-pad && npm config set fund false',
+            // The package at a path, archive, URL or Git source, or behind an alias or link, may call itself the cockpit.
+            'npm i -g ./evil', 'cd evil && npm link', 'npm link ./evil', 'npm i -g evil.tgz', 'npm i -g left-pad@1.0-a.tgz', 'npm i -g left-pad ./evil', 'npm i -g', 'npm i -g file:evil', 'npm i -g o/evil',
+            'npm i -g https://example.test/evil.tgz', 'npm i -g git+https://example.test/evil.git', 'npm i -g left-pad@npm:evil', 'npm i -g @b00dea/cockpit@1.0.0', 'npm i -g=true ./evil', 'npm i --global=true ./evil',
+            'npm i --location global ./evil', 'npm i -gf left-pad', 'uv tool install ./evil', 'uv tool install --from ./evil left-pad', 'pipx install evil.whl', 'pip install --user ./evil', 'pip install --user -r evil.txt',
+            // These read the registry or source from a file in the working directory, or take a Git source by name.
+            'pnpm add -g left-pad', 'yarn global add left-pad', 'bun add -g left-pad', 'cargo install ripgrep', 'go install example.test/x@latest', 'gh extension install o/r',
             // An install sent somewhere of its own choosing could land on the installed cockpit.
             'GOBIN=node_modules/.bin go install example.test/npx@latest', 'GOBIN=node_modules/.bin; go install example.test/npx@latest', 'export GOBIN=node_modules/.bin; go install example.test/npx@latest', 'env GOBIN=node_modules/.bin go install example.test/npx@latest',
             'npm i -g --prefix node_modules/.bin left-pad', 'cargo install --root=node_modules/.bin ripgrep', 'npm i -g --force left-pad']) {
             expect(judge(command, ruled({ 'outside-write': 'allow' })), command).toMatchObject({ decision: 'deny', rule: 'guard-integrity' })
         }
+        // An option after `--` is the script's own.
+        expect(judge('npm test -- -g checkout', policy()).decision).toBe('allow')
         // Allowing writes outside the roots still refuses the locations that change what runs later.
         const lands: PathInspection = request => request.operation === 'external-write'
             ? { status: 'resolved', path: posix.resolve(request.cwd, request.path), landsAt: posix.resolve(request.cwd, request.path) } : inspect(request)

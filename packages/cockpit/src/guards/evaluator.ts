@@ -499,7 +499,9 @@ function toolConfigurationWrite(invocation: ParsedInvocation): 'configuration' |
     const name = posix.basename(invocation.executable ?? '')
     const argv = invocation.argv
     const [first, second] = argv.filter(arg => !arg.startsWith('-'))
-    const global = argv.some(arg => ['-g', '--global', '--location=global', '--location=user'].includes(arg))
+    // What follows `--` is a script's or a program's, such as a test runner's own `-g`.
+    const own = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : argv
+    const global = own.some((arg, at) => /^(?:-[a-zA-Z]*g[a-zA-Z]*|--global)(?:=(?!false$).*)?$|^--location=(?:global|user)$/.test(arg) || arg === '--location' && ['global', 'user'].includes(own[at + 1] ?? ''))
     if (['npm', 'pnpm', 'yarn'].includes(name)) {
         const writesConfig = ['config', 'c'].includes(first ?? '') && ['set', 'delete', 'rm', 'del', 'edit', 'fix'].includes(second ?? '') || name === 'npm' && ['set', 'edit'].includes(first ?? '')
         if (writesConfig) return name === 'npm' && !global && argv.some((arg, at) => arg === '--location=project' || arg === 'project' && argv[at - 1] === '--location') ? 'project' : 'configuration'
@@ -518,8 +520,29 @@ function toolConfigurationWrite(invocation: ParsedInvocation): 'configuration' |
 }
 
 // The options that leave a global install where the tool puts it and replace no program another tool installed.
-const PLAIN_INSTALL_OPTIONS: ReadonlySet<string> = new Set(['-g', '--global', '--location=global', '--user', '--locked', '--upgrade', '-U', '--ignore-scripts', '--no-audit', '--no-fund',
+const PLAIN_INSTALL_OPTIONS: ReadonlySet<string> = new Set(['-g', '--global', '--location=global', '--user', '--upgrade', '-U', '--ignore-scripts', '--no-audit', '--no-fund',
     '-q', '--quiet', '--silent', '-v', '--verbose'])
+// The installers that take a bare name from the registry the person configured, whatever the working directory holds, and
+// how each spells a version. The others read a registry or source from a file an agent may write beside the command.
+const REGISTRY_INSTALLERS: Readonly<Record<string, readonly [verb: RegExp, version: RegExp]>> = {
+    'npm': [/^(?:install|i|add)$/, /^@(?:\d+(?:\.\d+){0,2}(?:-(?:alpha|beta|rc|next)(?:\.\d+)?)?|latest|next)$/],
+    'uv tool': [/^install$/, /^(?:@|==)(?:\d+(?:\.\d+)*|latest)$/],
+    'pipx': [/^install$/, /^==\d+(?:\.\d+)*$/],
+    'pip': [/^install$/, /^==\d+(?:\.\d+)*$/],
+    'pip3': [/^install$/, /^==\d+(?:\.\d+)*$/],
+}
+/**
+ * Whether a global install names only packages by their registry name, optionally at a version. A path, archive, URL, Git
+ * source or alias can hold a package an agent wrote under any name, the cockpit's own included.
+ */
+function installsFromRegistry(invocation: ParsedInvocation): boolean {
+    const [first, ...rest] = invocation.argv.filter(arg => !arg.startsWith('-'))
+    const nested = invocation.executable === 'uv' && first === 'tool'
+    const installer = REGISTRY_INSTALLERS[nested ? 'uv tool' : invocation.executable ?? '']
+    const [verb, ...packages] = nested ? rest : [first, ...rest]
+    return installer !== undefined && installer[0].test(verb ?? '') && packages.length > 0 && invocation.argv.every(arg => !arg.startsWith('-') || PLAIN_INSTALL_OPTIONS.has(arg))
+        && packages.every(word => { const name = /^(?:@[a-z0-9][a-z0-9_-]*\/)?[a-z0-9][a-z0-9_-]*/i.exec(word!)?.[0]; return name !== undefined && fold(name) !== '@b00dea/cockpit' && (word === name || installer[1].test(word!.slice(name.length))) })
+}
 
 function ruleMatches(invocation: ParsedInvocation, rule: GuardDeclaredAllow | GuardDeclaredDeny | GuardDeclaredApproval): boolean {
     if (invocation.executable === null) return false
@@ -4167,8 +4190,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         else if (configuration === 'install') {
             outside = true
             // One sent elsewhere, by `--prefix`, `--root` or a variable such as GOBIN, could land on the installed cockpit.
-            const plain = invocation.argv.every(arg => !arg.startsWith('-') || PLAIN_INSTALL_OPTIONS.has(arg))
-                && invocations.every(({ words }) => !words.some(word => word.role === 'environment-assignment-value' || word.role === 'argument' && /^[A-Za-z_]\w*=/.test(word.value)))
+            const plain = installsFromRegistry(invocation)
+                && invocations.every(({ words }) => !words.some(word => word.role === 'environment-assignment-value' || word.role === 'argument' && /^[A-Za-z_]\w*=(?!=)/.test(word.value)))
             hold(deny(`Refusing ${named(invocation)}: it installs outside the configured roots, for every project on the machine. Install into the project instead.`, plain ? 'outside-write' : 'guard-integrity'))
         }
         else if (configuration === 'project') holdRefusal(invocation, npmrcDenial)
