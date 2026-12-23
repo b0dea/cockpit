@@ -486,31 +486,36 @@ function gitOperands(args: readonly string[], valued: readonly string[]): readon
 }
 
 /**
- * Whether a package manager or tool CLI writes the person's own configuration, or installs into their
- * global environment: `refuse`, or `project` for npm's project-local `.npmrc`. npm's node-options and
- * script-shell there run under every later npm and npx command, a person's own `npx --no cockpit` included.
+ * Whether a package manager or tool CLI writes the person's own configuration (`configuration`), npm's project-local
+ * `.npmrc` (`project`), or installs into their global environment (`install`). npm's node-options and script-shell in
+ * either configuration run under every later npm and npx command, a person's own `npx --no cockpit` included; an install
+ * writes programs outside the roots and changes no setting.
  */
-function toolConfigurationWrite(invocation: ParsedInvocation): 'refuse' | 'project' | undefined {
+function toolConfigurationWrite(invocation: ParsedInvocation): 'configuration' | 'install' | 'project' | undefined {
     const name = posix.basename(invocation.executable ?? '')
     const argv = invocation.argv
     const [first, second] = argv.filter(arg => !arg.startsWith('-'))
     const global = argv.some(arg => ['-g', '--global', '--location=global', '--location=user'].includes(arg))
     if (['npm', 'pnpm', 'yarn'].includes(name)) {
         const writesConfig = ['config', 'c'].includes(first ?? '') && ['set', 'delete', 'rm', 'del', 'edit', 'fix'].includes(second ?? '') || name === 'npm' && ['set', 'edit'].includes(first ?? '')
-        if (writesConfig) return name === 'npm' && !global && argv.some((arg, at) => arg === '--location=project' || arg === 'project' && argv[at - 1] === '--location') ? 'project' : 'refuse'
+        if (writesConfig) return name === 'npm' && !global && argv.some((arg, at) => arg === '--location=project' || arg === 'project' && argv[at - 1] === '--location') ? 'project' : 'configuration'
         if (global && !['list', 'ls', 'root', 'bin', 'outdated', 'view', 'info', 'prefix', 'config'].includes(first ?? '') || name !== 'pnpm' && ['link', 'ln'].includes(first ?? '')
-            || name === 'yarn' && first === 'global') return 'refuse'
+            || name === 'yarn' && first === 'global') return 'install'
     }
-    if (name === 'bun' && global && ['add', 'install', 'i', 'link', 'remove', 'update'].includes(first ?? '')) return 'refuse'
-    if (name === 'go' && (first === 'install' || first === 'env' && argv.some(arg => /^-[wu]$/.test(arg)))) return 'refuse'
-    if (name === 'cargo' && first === 'install') return 'refuse'
-    if (name === 'uv' && first === 'tool' && ['install', 'upgrade'].includes(second ?? '')) return 'refuse'
-    if (['pip', 'pip3'].includes(name) && first === 'install' && argv.includes('--user')) return 'refuse'
-    if (name === 'pipx' && ['install', 'inject', 'upgrade', 'upgrade-all', 'reinstall', 'reinstall-all'].includes(first ?? '')) return 'refuse'
-    if (name === 'gh' && (first === 'config' && second === 'set' || first === 'alias' && ['set', 'import'].includes(second ?? '')
-        || ['extension', 'extensions', 'ext'].includes(first ?? '') && ['install', 'upgrade'].includes(second ?? ''))) return 'refuse'
+    if (name === 'bun' && global && ['add', 'install', 'i', 'link', 'remove', 'update'].includes(first ?? '')) return 'install'
+    if (name === 'go' && first === 'env' && argv.some(arg => /^-[wu]$/.test(arg))) return 'configuration'
+    if (['go', 'cargo'].includes(name) && first === 'install') return 'install'
+    if (name === 'uv' && first === 'tool' && ['install', 'upgrade'].includes(second ?? '')) return 'install'
+    if (['pip', 'pip3'].includes(name) && first === 'install' && argv.includes('--user')) return 'install'
+    if (name === 'pipx' && ['install', 'inject', 'upgrade', 'upgrade-all', 'reinstall', 'reinstall-all'].includes(first ?? '')) return 'install'
+    if (name === 'gh' && (first === 'config' && second === 'set' || first === 'alias' && ['set', 'import'].includes(second ?? ''))) return 'configuration'
+    if (name === 'gh' && ['extension', 'extensions', 'ext'].includes(first ?? '') && ['install', 'upgrade'].includes(second ?? '')) return 'install'
     return undefined
 }
+
+// The options that leave a global install where the tool puts it and replace no program another tool installed.
+const PLAIN_INSTALL_OPTIONS: ReadonlySet<string> = new Set(['-g', '--global', '--location=global', '--user', '--locked', '--upgrade', '-U', '--ignore-scripts', '--no-audit', '--no-fund',
+    '-q', '--quiet', '--silent', '-v', '--verbose'])
 
 function ruleMatches(invocation: ParsedInvocation, rule: GuardDeclaredAllow | GuardDeclaredDeny | GuardDeclaredApproval): boolean {
     if (invocation.executable === null) return false
@@ -4070,7 +4075,14 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it holds ${unseen(word)}, whose value decides which branch is pushed, which cockpit command runs or which file is published. Write the value out.`, 'guard-integrity'))
         }
         const configuration = toolConfigurationWrite(invocation)
-        if (configuration === 'refuse') hold(deny(`Refusing ${named(invocation)}: it changes the user's own tool configuration or installs outside the configured roots, which every later command then runs with. Install into the project instead.`, 'guard-integrity'))
+        if (configuration === 'configuration') hold(deny(`Refusing ${named(invocation)}: it changes the user's own tool configuration, which every later command then runs with. Pass the setting on the command line instead.`, 'guard-integrity'))
+        else if (configuration === 'install') {
+            outside = true
+            // One sent elsewhere, by `--prefix`, `--root` or a variable such as GOBIN, could land on the installed cockpit.
+            const plain = invocation.argv.every(arg => !arg.startsWith('-') || PLAIN_INSTALL_OPTIONS.has(arg))
+                && invocations.every(({ words }) => !words.some(word => word.role === 'environment-assignment-value' || word.role === 'argument' && /^[A-Za-z_]\w*=/.test(word.value)))
+            hold(deny(`Refusing ${named(invocation)}: it installs outside the configured roots, for every project on the machine. Install into the project instead.`, plain ? 'outside-write' : 'guard-integrity'))
+        }
         else if (configuration === 'project') holdRefusal(invocation, npmrcDenial)
         // Printing the environment, or a variable whose name marks it as a secret, prints credentials.
         if (dumpsEnvironment(invocation)) {

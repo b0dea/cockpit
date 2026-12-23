@@ -4548,6 +4548,20 @@ describe('guard rule overrides', () => {
             for (const action of ['approve', 'allow']) expect(judge('cat .env', ruled({ [rule]: action })).decision, `${rule} ${action}`).toBe('unavailable')
         }
         expect(judge('cat .env', ruled({ secrets: 'deny' }))).toMatchObject({ decision: 'deny', rule: 'secrets' })
+        // A global install is a write outside the roots, which a person may allow; a tool's own configuration, and the
+        // cockpit package installed globally, stay the guard's.
+        for (const command of ['npm i -g left-pad', 'cd web && npm link', 'pnpm add -g left-pad', 'yarn global add left-pad', 'bun add -g left-pad', 'go install example.test/x@latest', 'cargo install ripgrep',
+            'uv tool install ruff', 'pipx install ruff', 'pip install --user requests', 'gh extension install o/r']) {
+            expect(judge(command, policy()), command).toMatchObject({ decision: 'deny', rule: 'outside-write', reason: expect.stringContaining('Install into the project') })
+            expect(judge(command, ruled({ 'outside-write': 'allow' })), command).toMatchObject({ decision: 'defer', rule: 'outside-reach' })
+        }
+        for (const command of ['npm config set fund false', 'npm config set --location=project fund false', 'pnpm config delete fund', 'go env -w GOFLAGS=-x',
+            'gh config set editor vim', 'gh alias set co x', 'npm i -g @b00dea/cockpit', 'npm link @b00dea/cockpit', 'npm link && npm config set fund false',
+            // An install sent somewhere of its own choosing could land on the installed cockpit.
+            'GOBIN=node_modules/.bin go install example.test/npx@latest', 'GOBIN=node_modules/.bin; go install example.test/npx@latest', 'export GOBIN=node_modules/.bin; go install example.test/npx@latest', 'env GOBIN=node_modules/.bin go install example.test/npx@latest',
+            'npm i -g --prefix node_modules/.bin left-pad', 'cargo install --root=node_modules/.bin ripgrep', 'npm i -g --force left-pad']) {
+            expect(judge(command, ruled({ 'outside-write': 'allow' })), command).toMatchObject({ decision: 'deny', rule: 'guard-integrity' })
+        }
         // Allowing writes outside the roots still refuses the locations that change what runs later.
         const lands: PathInspection = request => request.operation === 'external-write'
             ? { status: 'resolved', path: posix.resolve(request.cwd, request.path), landsAt: posix.resolve(request.cwd, request.path) } : inspect(request)

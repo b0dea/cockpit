@@ -35,13 +35,13 @@ const DEFINITIONS = {
     'fetched-code': { default: 'deny', covers: 'running downloaded text as code, such as curl piped into a shell' },
     'gh-publish': { default: 'deny', covers: 'gh release, secret and variable changes, deletes on the host, and renaming, archiving, deleting or reconfiguring a repository' },
     'gh-merge-admin': { default: 'approve', covers: 'gh pr merge --admin and a gh api call that merges a pull request' },
-    'outside-write': { default: 'deny', covers: 'a write or removal outside the roots that no [guards] write_paths entry covers, and changing a related checkout' },
+    'outside-write': { default: 'deny', covers: 'a write or removal outside the roots that no [guards] write_paths entry covers, a global tool install, and changing a related checkout' },
     'outside-reach': { default: 'approve', covers: 'a call that reads or runs something outside the roots' },
     'git-environment': { default: 'deny', covers: 'writing Git metadata or configuration, and Git keys and options that choose a program, except a pager or editor set with git -c' },
     'unread-shell': { default: 'approve', covers: 'shell the guard does not read, such as eval, case or an expanding heredoc, whose words name nothing it refuses' },
     'mcp-tools': { default: 'approve', covers: 'an MCP tool call that [mcp] allowed_tools permits' },
     'cockpit-person-commands': { default: 'deny', covers: 'cockpit commands only a person runs: approve, an unseeded reset and an operator-gated profile' },
-    'guard-integrity': { default: 'deny', actions: FIXED, covers: 'writing, moving or removing the guard, its hook registrations, agent settings, .cockpit, the installed cockpit or a command search path, and any command whose effect on them the guard cannot see, such as Git pointed at another repository or curl reading its options from a file' },
+    'guard-integrity': { default: 'deny', actions: FIXED, covers: 'writing, moving or removing the guard, its hook registrations, agent settings, .cockpit, the installed cockpit or a command search path, a package manager\'s or tool\'s own configuration, and any command whose effect on them the guard cannot see, such as Git pointed at another repository or curl reading its options from a file' },
 } as const satisfies Readonly<Record<string, GuardRuleDefinition>>
 
 export const GUARD_RULES: Readonly<Record<keyof typeof DEFINITIONS, GuardRuleDefinition>> = Object.freeze(DEFINITIONS)
