@@ -306,7 +306,7 @@ grading = "independent"
 | `environment.test_data` | exactly the boolean keys `seeded_data` and `signed_in_users`; `false` states it is not needed |
 | `environment.compose_files` | the Compose files that run the product, relative to the cockpit root; `[]` defers runtime adoption as in [chapter 1](#chapter-1-one-repository-one-tool-no-docker) |
 | `environment.machine` | asked when Compose files are declared; the runtime floor: `runtime_memory_mb`, `runtime_cpus`, `free_disk_mb`, `cold_start_seconds` |
-| `environment.posture` | asked when Compose files are declared; `addressing`, `authentication` and `posture_requirements` ([Declare environment postures](environment.md#declare-environment-postures)) |
+| `environment.posture` | asked when Compose files are declared; `addressing` and `authentication` ([Declare environment postures](environment.md#declare-environment-postures)) |
 | `testing` | the product's `[testing]` stages and gates; `"none"` records that it has no tests yet, so no work can be graded PASS and `doctor` warns (`TESTING_GATE_UNDECLARED`) |
 | `guards` | `hosted_db_hosts` and `vendor_endpoint_hosts` of every non-local environment; `[]` for both records that none exists |
 | `outside_write` | always asked; may agents write outside this cockpit, such as in another repository, `true` or `false`? `true` writes `outside-write = "allow"` under [`[guards.rules]`](safety-and-autonomy.md#writes-outside-the-roots); `false` writes nothing, and those writes stay refused. Reads are not asked about: the agent tool's own permissions already decide them |

@@ -244,45 +244,6 @@ describe('the published cockpit schema', () => {
         }
     })
 
-    it('validates posture requirement structure in both runtime and editor schemas', () => {
-        const config = { ...structuredClone(validConfig), environment: {
-            addressing: 'hostname', authentication: 'real',
-            posture_requirements: [{ requirement: 'local-route', addressing: 'hostname', authentication: 'real' }],
-        } }
-        expect(CockpitConfig.safeParse(config).success).toBe(true)
-        expect(editorAccepts(config)).toBe(true)
-        for (const tag of [
-            { requirement: 'unmarked-route' },
-            { requirement: 'invalid/identifier', addressing: 'hostname' },
-            { requirement: 'x'.repeat(65), authentication: 'real' },
-            { requirement: 'local-route', addressing: 'unknown' },
-            { requirement: 'local-route', authentication: 'unknown' },
-            { requirement: 'local-route', addressing: 'hostname', extra: true },
-        ]) {
-            const invalid = { ...config, environment: { ...config.environment, posture_requirements: [tag] } }
-            expect(CockpitConfig.safeParse(invalid).success).toBe(false)
-            expect(editorAccepts(invalid)).toBe(false)
-        }
-    })
-
-    it('rejects an explicitly empty posture requirement catalog in both schemas', () => {
-        const config = { ...structuredClone(validConfig), environment: { posture_requirements: [] } }
-        expect(CockpitConfig.safeParse(config).success).toBe(false)
-        expect(editorAccepts(config)).toBe(false)
-    })
-
-    it('reports posture requirement identifier uniqueness as a runtime editor limitation', () => {
-        const config = { ...structuredClone(validConfig), environment: { posture_requirements: [
-            { requirement: 'local-route', addressing: 'hostname' },
-            { requirement: 'local-route', authentication: 'real' },
-        ] } }
-        expect(CockpitConfig.safeParse(config).success).toBe(false)
-        expect(editorAccepts(config)).toBe(true)
-        expect(JSON.parse(renderCockpitSchema())['x-cockpit-editor-limitations']).toContainEqual({
-            path: 'environment.posture_requirements[].requirement', rule: 'unique',
-        })
-    })
-
     it('validates strict environment declarations', () => {
         expect(EnvironmentFile.safeParse({ template: '.env.example', instance: '.env' }).success).toBe(true)
         expect(ResettableVolumeId.safeParse('api-session-data').success).toBe(true)
@@ -713,7 +674,6 @@ describe('the published cockpit schema', () => {
                 { path: 'environment.compose_files[]', rule: 'unique' },
                 { path: 'environment.entrypoint_derivatives[].name', rule: 'unique' },
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-                { path: 'environment.posture_requirements[].requirement', rule: 'unique' },
                 { path: 'environment.entrypoint_derivatives[].port', rule: 'declared_in_ports.bases' },
                 { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
                 { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
@@ -735,7 +695,6 @@ describe('the published cockpit schema', () => {
                 { path: 'environment.entrypoint_derivatives[].name', rule: 'unique' },
                 { path: 'environment.entrypoint_derivatives[].port', rule: 'declared_in_ports.bases' },
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-                { path: 'environment.posture_requirements[].requirement', rule: 'unique' },
                 { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
                 { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
                 { path: 'browser.images', rule: 'mcp_driver_shares_major_minor_with_project_driver' },

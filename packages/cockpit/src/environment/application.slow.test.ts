@@ -1614,6 +1614,31 @@ describe('guard policy construction', () => {
         } finally { repair() }
     }, 120_000)
 
+    // A release that removes a setting meets a cockpit.toml, and a record of it, that an older release's sync accepted. Read
+    // as cockpit.toml is, the record did not load either, so every call was held as if sync had recorded nothing.
+    it('judges calls under a record that still holds removed settings while cockpit.toml is refused for them', async () => {
+        const { root, configPath, request, adapters } = await installedGuardRequest()
+        const older = parse(readFileSync(configPath, 'utf8')) as { environment?: Record<string, unknown> }
+        older.environment = { ...older.environment, posture_requirements: [{ requirement: 'local-route', addressing: 'port' }] }
+        const bytes = stringify(older)
+        const configSha256 = createHash('sha256').update(bytes).digest('hex')
+        const identity = { ...request.identity as GuardHandlerIdentity, configSha256 }
+        writeFileSync(configPath, bytes)
+        writeFileSync(join(root, GUARD_LOCAL_PATHS.generatedConfig), bytes)
+        writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity(identity))
+        const manifest = join(root, '.cockpit/generated-environment-ownership.json')
+        const { integrity: _integrity, ...payload } = JSON.parse(readFileSync(manifest, 'utf8'))
+        payload.source.sha256 = configSha256
+        writeFileSync(manifest, JSON.stringify({ ...payload, integrity: createHash('sha256').update(JSON.stringify(payload)).digest('hex') }))
+        const decide = async (file_path: string) => (await runGuardEvaluationApplication({ ...request, identity,
+            payload: { hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: root, tool_input: { file_path } } }, adapters)).decision
+        expect(await decide('app/.env.example')).toMatchObject({ decision: 'allow' })
+        const denied = await decide('app/config/runtime.env')
+        expect(denied.decision).toBe('deny')
+        for (const key of ['environment.posture_requirements']) expect(denied.reason, key).toContain(`${key} was removed; delete it`)
+        expect(denied.reason).toContain('calls are judged under the configuration last synced until the file loads again')
+    }, 120_000)
+
     it.each([
         ['no repository', 'Git could not authenticate', (root: string) => { renameSync(join(root, '.git'), join(root, '.git-aside')) }],
         ['a rejected .git entry', 'Git could not authenticate', (root: string) => { renameSync(join(root, '.git'), join(root, '.git-aside')); mkdirSync(join(root, '.git')) }],

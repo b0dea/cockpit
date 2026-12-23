@@ -88,24 +88,29 @@ edit('node_modules/@b00dea/cockpit/package.json', manifest => ({ ...manifest, ve
     expect(shop.cockpit(['approve'], { json: false, answer: 'y' }).stdout).toContain('Nothing waits for a person.')
 }, JOURNEY_TIMEOUT)
 
-// A main checkout an older release synced, with a guard rule a later release removed in the configuration a person
-// approved there, and the line since deleted from cockpit.toml. A new linked worktree is judged against that record, which
+// A main checkout an older release synced, with settings a later release removed in the configuration a person
+// approved there, and the lines since deleted from cockpit.toml. A new linked worktree is judged against that record, which
 // no longer loaded, so check there reported every edit as one it could not compare.
-it('compares a new worktree with a main checkout\'s record that an older release wrote and that names a removed rule', () => {
+it('compares a new worktree with a main checkout\'s record that an older release wrote and that names removed settings', () => {
     const machine = createMachine('legacy-record')
     const shop = createProduct('legacy-record', { machine })
     ok(shop, ['sync'])
     shop.git('add', '--all')
     shop.git('commit', '--quiet', '--message', 'Adopt cockpit')
-    olderGuardRecord(shop, machine, `${shop.read('cockpit.toml')}\n[guards.rules]\ncockpit-install = "allow"\n`)
+    const older = (config: string) => `${config}\n[guards.rules]\ncockpit-install = "allow"\n`
+        .replace('[environment]\n', '[environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]\n')
+    olderGuardRecord(shop, machine, older(shop.read('cockpit.toml')))
     const feature = linkedWorktree(shop, 'legacy-record-feature', machine)
     feature.install()
     const check = feature.cockpit(['check'])
     expect(check.errors, explain(check)).not.toContain('GUARD_CONFIG_WIDENED')
     expect(check.json?.diagnostics?.map(row => row.code), explain(check)).toContain('GUARD_CONFIG_UNSYNCED')
-    // cockpit.toml itself is still refused while it names the rule, with the line to delete.
-    feature.write('cockpit.toml', `${feature.read('cockpit.toml')}\n[guards.rules]\ncockpit-install = "allow"\n`)
-    expect(feature.cockpit(['check']).stdout).toMatch(/cockpit-install was removed: .*Delete the line/)
+    // cockpit.toml itself is refused once while it holds them, naming each key and the rule to delete.
+    feature.write('cockpit.toml', older(feature.read('cockpit.toml')))
+    const refused = feature.cockpit(['check'])
+    expect(refused.errors, explain(refused)).toEqual(['CONFIG_SCHEMA_INVALID'])
+    expect(refused.stdout).toMatch(/cockpit-install was removed: .*Delete the line/)
+    for (const key of ['environment.posture_requirements']) expect(refused.stdout, key).toContain(`${key} was removed; delete it`)
 }, JOURNEY_TIMEOUT)
 
 // An upgrade approved in a linked worktree installs the new cockpit there and runs its sync, which binds the worktree's

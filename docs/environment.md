@@ -529,7 +529,7 @@ A stack's identity is a digest of the Compose files and of the `cockpit.toml` de
 reach its containers, not of the bytes of `cockpit.toml`. Editing a sibling's `purpose`, the guards,
 MCP, skills, surfaces, comments or formatting leaves a running stack alone. So do the fields the
 host checks rather than the containers receive: `[environment.machine]` (including
-`cold_start_seconds`), `addressing`, `authentication`, `posture_requirements`, `resettable_volumes`,
+`cold_start_seconds`), `addressing`, `authentication`, `resettable_volumes`,
 `seed` and `entrypoint_derivatives`. Those need only `sync`.
 
 A change to a Compose file, ports, mounts or anything else the containers receive gives the stack a
@@ -889,34 +889,16 @@ that a sign-in succeeded. The shipped `cockpit-setup` skill carries an on-demand
 
 ## Declare environment postures
 
-Declare which local requirements depend on how the product is addressed (`addressing`) and how
-sign-in works locally (`authentication`):
-
-```toml
-[environment]
-addressing = "hostname"
-authentication = "bypassed"
-posture_requirements = [
-  { requirement = "local-route-resolution", addressing = "hostname" },
-  { requirement = "local-session-access", authentication = "bypassed" },
-]
-```
-
-A product with no local sign-in declares `authentication = "none"`; a requirement tagged with a
-sign-in value then fails preflight. A plain localhost stack declares:
+Say how the product is reached locally (`addressing`: `port` for `localhost:<port>`, or `hostname`)
+and how sign-in works locally (`authentication`: `real`, `bypassed` or `none`):
 
 ```toml
 [environment]
 addressing = "port"
 authentication = "none"
-posture_requirements = [{ requirement = "leased-localhost-ports", addressing = "port" }]
 ```
 
-Use your actual requirement names. Each tag must match the selected value, and the selected
-`addressing` value, and any `authentication` value other than `none`, must each appear in at least
-one tag. Preflight refuses missing declarations, mismatched tags and selected values no tag uses.
-The check validates the declared tags; deciding which requirements need tags is still a maintainer's
-review.
+The [browser commands](work-and-browser.md) need both; nothing else reads them.
 
 ## Health and evidence
 

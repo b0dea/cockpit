@@ -25,7 +25,6 @@ import { observationDeclarations as templateDeclarations } from './templates.js'
 import { STRUCTURED_INPUT_ENTRY_LIMIT } from '../schema.js'
 import {
     authenticateObservationPostureContext,
-    POSTURE_REQUIREMENT_OWNER,
     type PreflightContext,
     type ResolvedPostureAuthority,
 } from './posture-observation.js'
@@ -147,13 +146,11 @@ const validatedProductionDeclarations = productionDeclarations.declarations
 const RUNNING_STACK_ROWS = Object.freeze([
     'running-checkout', 'runtime-availability', 'mount-posture', 'runtime-mount-materialization', 'runtime-port-family',
 ])
-// Posture checks that describe a runtime; a cockpit that declares none has nothing for them to measure.
-const RUNTIME_ROWS = Object.freeze([POSTURE_REQUIREMENT_OWNER])
 // The machine floor is measured through Docker, so without a usable Docker these rows read as missing
 // evidence beside the finding that already names Docker.
 const MACHINE_FLOOR_ROWS = Object.freeze(['machine-memory', 'machine-cpu', 'machine-disk'])
-for (const id of [...RUNNING_STACK_ROWS, ...RUNTIME_ROWS, ...MACHINE_FLOOR_ROWS]) {
-    if (id !== POSTURE_REQUIREMENT_OWNER && !validatedProductionDeclarations.some((declaration) => declaration.id === id)) {
+for (const id of [...RUNNING_STACK_ROWS, ...MACHINE_FLOOR_ROWS]) {
+    if (!validatedProductionDeclarations.some((declaration) => declaration.id === id)) {
         throw new RefusalError(`stopped-stack applicability names an undeclared observation: ${id}`)
     }
 }
@@ -174,8 +171,7 @@ export function awaitsRunningStack(check: Pick<EvaluatedObservation, 'verdict' |
 }
 
 /**
- * Which rows cannot be observed when no stack runs, and why. The key is a declaration id, or the
- * posture-requirement owner for the posture checks.
+ * Which rows cannot be observed when no stack runs, and why, keyed by declaration id.
  */
 export function stoppedStackApplicability(input: { readonly runtimeDeclared: boolean; readonly runtimeUsable: boolean }): ReadonlyMap<string, string> {
     const rows = new Map<string, string>(RUNNING_STACK_ROWS.map((id) => [id, runningStackReason(id)]))
@@ -183,7 +179,7 @@ export function stoppedStackApplicability(input: { readonly runtimeDeclared: boo
         for (const id of MACHINE_FLOOR_ROWS) rows.set(id, `${id} is measured through Docker, which is not usable here; start Docker, then rerun this command`)
     }
     if (!input.runtimeDeclared) {
-        for (const id of [...RUNNING_STACK_ROWS, ...RUNTIME_ROWS]) rows.set(id, 'this cockpit declares no runtime, so there is nothing for it to measure')
+        for (const id of RUNNING_STACK_ROWS) rows.set(id, 'this cockpit declares no runtime, so there is nothing for it to measure')
     }
     return rows
 }
@@ -308,7 +304,7 @@ function evaluatePreflight(
     const observations: EnvironmentObservation[] = []
     const observationInputs = boundedArray(values)
     if (!observationInputs) throw new RefusalError('preflight observations must be a bounded dense array')
-    const { evaluationInstant, authorities, stages, checks: postureChecks } = authenticateObservationPostureContext(context)
+    const { evaluationInstant, authorities, stages } = authenticateObservationPostureContext(context)
     if (authorities.size * validatedProductionDeclarations.length > STRUCTURED_INPUT_ENTRY_LIMIT) {
         throw new RefusalError('preflight aggregate exceeds its bounded declaration capacity')
     }
@@ -347,12 +343,9 @@ function evaluatePreflight(
         }
     }
     for (const [declaration, authority] of missing) observations.push(missingObservation(declaration, authority, stages.get(authority.stackId)!, unobservable))
-    const postureReason = unobservable.get(POSTURE_REQUIREMENT_OWNER)
-    const checks = [...observations
+    const checks = observations
         .sort((left, right) => compareCodeUnits(`${left.stackId}\0${left.code}\0${left.owner}\0${left.source}`, `${right.stackId}\0${right.code}\0${right.owner}\0${right.source}`))
-        .map(evaluate), ...postureReason === undefined ? postureChecks
-        : postureChecks.map((check) => ({ ...check, verdict: 'not-applicable' as const, reason: postureReason }))]
-        .sort((left, right) => compareCodeUnits(`${left.stackId}\0${left.code}\0${left.owner}\0${left.source}`, `${right.stackId}\0${right.code}\0${right.owner}\0${right.source}`))
+        .map(evaluate)
     const verdict = stackIds.length === 0 && checks.length === 0 ? 'unavailable'
         : checks.some((check) => check.verdict === 'fail')
         ? 'fail'

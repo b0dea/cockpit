@@ -1171,7 +1171,6 @@ describe('public surface publication transaction', () => {
             const environment = `[environment]
 addressing = "hostname"
 authentication = "${variant.serialized ? 'real' : 'bypassed'}"
-posture_requirements = [{ requirement = "synthetic-browser", addressing = "hostname", authentication = "${variant.serialized ? 'real' : 'bypassed'}" }]
 generated_host_paths = ${JSON.stringify(artifactPaths)}
 ${variant.endpoint ? 'compose_files = ["compose.yml"]\n' : ''}
 `

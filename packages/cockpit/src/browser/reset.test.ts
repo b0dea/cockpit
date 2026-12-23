@@ -33,7 +33,6 @@ it('wipes produced browser artifacts through operator reset and preserves an und
         '[[sibling]]', 'slug = "web"', 'dir = "web"', 'mount = "always"', 'acquire = "none"', 'var = "WEB_DIR"', 'toolchain = "none"', 'purpose = "Synthetic web"',
         '[ports]', 'step = 10', 'count = 1', 'bases = { WEB_PORT = 61350 }',
         '[environment]', 'addressing = "port"', 'authentication = "real"',
-        'posture_requirements = [{ requirement = "synthetic-browser", addressing = "port", authentication = "real" }]',
         'compose_files = ["compose.yml"]', 'resettable_volumes = []',
         `generated_host_paths = ${JSON.stringify(declarations)}`,
         'install_policies = [{ toolchain = "node", lockfile = "package-lock.json", build = ["npm", "run", "build"] }]',

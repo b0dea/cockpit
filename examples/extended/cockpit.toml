@@ -24,7 +24,6 @@ compose_files = ["compose.yml"]
 # Reached on leased localhost ports, with no sign-in; preflight refuses until this is declared.
 addressing = "port"
 authentication = "none"
-posture_requirements = [{ requirement = "leased-localhost-ports", addressing = "port" }]
 
 [[guards.allow]]
 argv = ["make", "verify"]

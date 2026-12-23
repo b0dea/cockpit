@@ -380,31 +380,6 @@ describe('entrypoint kind ownership', () => {
     })
 })
 
-describe('posture requirement declarations', () => {
-    it('accepts exact posture requirement tags without inventing missing declarations', () => {
-        const tags = [
-            { requirement: 'browser-addressing', addressing: 'hostname' },
-            { requirement: 'local-authentication', authentication: 'bypassed' },
-            { requirement: 'authenticated-route', addressing: 'port', authentication: 'real' },
-        ]
-        expect(Environment.parse({ posture_requirements: tags }).posture_requirements).toEqual(tags)
-        expect(Environment.parse({})).not.toHaveProperty('posture_requirements')
-    })
-
-    it('rejects malformed and duplicate posture requirement declarations', () => {
-        for (const tags of [
-            [{ requirement: 'unmarked-requirement' }],
-            [{ requirement: 'invalid/identifier', addressing: 'hostname' }],
-            [{ requirement: 'x'.repeat(65), addressing: 'hostname' }],
-            [{ requirement: 'route', addressing: 'unknown' }],
-            [{ requirement: 'route', authentication: 'unknown' }],
-            [{ requirement: 'route', addressing: 'hostname', extra: true }],
-            [{ requirement: 'route', addressing: 'hostname' }, { requirement: 'route', authentication: 'real' }],
-            Array.from({ length: 129 }, (_, index) => ({ requirement: `route-${index}`, addressing: 'hostname' })),
-        ]) expect(Environment.safeParse({ posture_requirements: tags }).success).toBe(false)
-    })
-})
-
 describe('work and browser declarations', () => {
     const browser = {
         harnesses: [{ target: 'codexcli', version: '0.149.0' }],
@@ -428,7 +403,6 @@ describe('work and browser declarations', () => {
     it('refuses the rendered-runner fields through runtime and editor schemas', () => {
         const config = { ...stackConfig, environment: { ...stackConfig.environment,
             addressing: 'hostname', authentication: 'real', generated_host_paths: Object.values(browser.artifacts),
-            posture_requirements: [{ requirement: 'authenticated-route', addressing: 'hostname', authentication: 'real' }],
         } }
         const accepted = { ...config, browser }
         expect(CockpitConfig.safeParse(accepted).success).toBe(true)
@@ -445,10 +419,9 @@ describe('work and browser declarations', () => {
         }
     })
 
-    it('drives a browser signed out for a product with no sign-in, without a requirement tagged for it', () => {
+    it('drives a browser signed out for a product with no sign-in', () => {
         const environment = { ...stackConfig.environment,
             addressing: 'hostname', authentication: 'none', generated_host_paths: Object.values(browser.artifacts),
-            posture_requirements: [{ requirement: 'local-route', addressing: 'hostname' }],
         }
         const signedOut = { ...browser, authentication: { policy: 'none', states: [] } }
         expect(CockpitConfig.safeParse({ ...stackConfig, environment, browser: signedOut }).success).toBe(true)
@@ -495,7 +468,6 @@ describe('work and browser declarations', () => {
     it('refuses browser harnesses whose native transport has no measured support', () => {
         const environment = { ...stackConfig.environment,
             addressing: 'hostname', authentication: 'real', generated_host_paths: Object.values(browser.artifacts),
-            posture_requirements: [{ requirement: 'authenticated-route', addressing: 'hostname', authentication: 'real' }],
         }
         for (const target of ['cursor', 'grokcli']) {
             const declaration = { ...browser, harnesses: [{ target, version: '1.2.3' }] }

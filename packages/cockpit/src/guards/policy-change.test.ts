@@ -292,4 +292,31 @@ describe('inspectGuardConfigChange', () => {
             expect(await reports()).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('is not one sync recorded') })])
         } finally { rmSync(root, { recursive: true, force: true }) }
     })
+
+    // The first sync after an upgrade compares cockpit.toml, with the removed setting deleted, with the record the older
+    // release wrote. A record that no longer loaded held that edit, and every other, as one nothing could be compared with.
+    it.each<[string, (config: Declared) => void]>([
+        ['environment.posture_requirements', config => { config.environment.posture_requirements = [{ requirement: 'local-route', addressing: 'port' }] }],
+    ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
+        try {
+            const older = structuredClone(declared)
+            add(older)
+            expect(CockpitConfig.safeParse(older).success).toBe(false)
+            const recorded = stringify(older)
+            mkdirSync(join(root, GUARD_LOCAL_PATHS.directory), { recursive: true })
+            const identity = Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256',
+                'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'].map(key => [key, 'synthetic']))
+            writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root, configPath: join(root, 'cockpit.toml'),
+                configSha256: sha256Hex(Buffer.from(recorded)) } as never))
+            writeFileSync(join(root, GUARD_LOCAL_PATHS.generatedConfig), recorded)
+            mkdirSync(join(root, '.cockpit/guards'))
+            writeFileSync(join(root, GUARD_SCRIPT_PATH), '#!/bin/sh\n')
+            expect(await writeGuardRecord(root)).toEqual({ kind: 'complete' })
+            const reports = (config: CockpitConfig) => inspectGuardConfigChange(join(root, 'cockpit.toml'), { sha256: 'f'.repeat(64), config })
+            expect(await reports(CockpitConfig.parse(declared))).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED' })])
+            expect(await reports(edited(config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }))))
+                .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('guards.allow') })])
+        } finally { rmSync(root, { recursive: true, force: true }) }
+    })
 })

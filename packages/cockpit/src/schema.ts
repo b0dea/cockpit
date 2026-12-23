@@ -159,14 +159,6 @@ function hasDuplicate(values: readonly string[]): boolean {
     return new Set(values).size !== values.length
 }
 
-const PostureRequirement = z.object({
-    requirement: z.string().min(1).max(64).regex(/^[a-z][a-z0-9-]*$/).describe('Name of the posture requirement the product relies on.'),
-    addressing: AddressingPosture.optional().describe('Addressing posture this requirement depends on; set at least one of addressing and authentication.'),
-    authentication: AuthPosture.optional().describe('Authentication posture this requirement depends on; set at least one of addressing and authentication.'),
-}).strict().refine((requirement) => requirement.addressing !== undefined || requirement.authentication !== undefined, {
-    message: 'posture requirement must tag addressing or authentication',
-})
-
 const DeclarationReason = z.string().min(1).max(4096).regex(/\S/)
 const EnvironmentName = z.string().regex(/^[A-Z][A-Z0-9_]*$/).max(128)
 // Where a declared value came from, for the person reviewing the diff. Nothing reads it.
@@ -182,7 +174,6 @@ export const Environment = z
     .object({
         addressing: AddressingPosture.optional().describe('How the product is reached locally: by host name or by leased port.'),
         authentication: AuthPosture.optional().describe('How the product signs in locally: real sign-in, bypassed, or none.'),
-        posture_requirements: z.array(PostureRequirement).min(1).max(128).optional().describe('Posture facts the product relies on, each tagged with the posture it depends on.'),
         machine: MachineFloor.optional().describe('Least the container runtime must offer before the stack starts.'),
         resettable_volumes: z.array(ResettableVolumeId).default([]).describe('Compose volumes that reset may delete and recreate, named by their Compose key.'),
         generated_host_paths: z.array(GeneratedHostPath).default([]).describe('Host paths cockpit generates and owns, relative to the cockpit.'),
@@ -205,7 +196,6 @@ export const Environment = z
             compose_files: environment.compose_files,
             profiles: environment.profiles,
             entrypoint_derivatives: environment.entrypoint_derivatives.map((row) => row.name),
-            posture_requirements: environment.posture_requirements?.map((row) => row.requirement) ?? [],
         }
 
         for (const [field, values] of Object.entries(identities)) {
@@ -907,15 +897,9 @@ export const CockpitConfig = z
             if (artifacts.length !== declared.length || artifacts.some((path) => !declared.includes(path))) {
                 ctx.addIssue({ code: 'custom', path: ['browser', 'artifacts'], message: 'browser artifact roots must exactly match generated host path ownership' })
             }
-            if (!cfg.environment.addressing || !cfg.environment.authentication || !cfg.environment.posture_requirements) {
+            if (!cfg.environment.addressing || !cfg.environment.authentication) {
                 ctx.addIssue({ code: 'custom', path: ['browser'], message: 'browser declarations require explicit environment posture declarations' })
             } else {
-                // A stack with no sign-in has no requirement that depends on one, so the row may leave it untagged.
-                if (!cfg.environment.posture_requirements.some((row) => row.addressing === cfg.environment.addressing
-                    && (row.authentication === cfg.environment.authentication
-                        || cfg.environment.authentication === 'none' && row.authentication === undefined))) {
-                    ctx.addIssue({ code: 'custom', path: ['browser'], message: 'browser posture requirements must cover the selected environment declarations' })
-                }
                 if (cfg.environment.addressing === 'hostname' && cfg.browser.resolver.length === 0
                     || cfg.environment.addressing === 'port' && cfg.browser.resolver.length !== 0) {
                     ctx.addIssue({ code: 'custom', path: ['browser', 'resolver'], message: 'browser resolver declarations must match the environment addressing posture' })
@@ -1020,11 +1004,11 @@ export function mounted<Row extends Readonly<Pick<Sibling, 'mount'>>>(cfg: Reado
 const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'instruction_pointer', 'remote', 'branch', 'acquire', 'host_reason', 'gate', 'rebuild_inputs'])
 
 // What the host checks or reports around the containers: the machine floor and cold-start budget
-// `up` and preflight hold the host to, the posture preflight reads, the volumes `reset` may delete,
+// `up` and preflight hold the host to, the posture the browser commands read, the volumes `reset` may delete,
 // the host command that seeds them, and the URLs derived from leased ports. Hashing them made raising cold_start_seconds strand a
 // healthy stack behind a demand to run `down`.
 const ENVIRONMENT_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set([
-    'machine', 'addressing', 'authentication', 'posture_requirements', 'resettable_volumes', 'entrypoint_derivatives', 'seed',
+    'machine', 'addressing', 'authentication', 'resettable_volumes', 'entrypoint_derivatives', 'seed',
 ])
 
 // What a declaration says to its reader: why it is so, where it came from, what a probe proves, how

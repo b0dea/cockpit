@@ -60,18 +60,16 @@ API_HOST_PORT = 4100
 ## `[environment]`: posture and machine floor
 
 How the product is reached and signed in to locally, and the least the container runtime must
-offer. `preflight` refuses a runtime until the posture is declared, and runtime commands refuse to
-start on a machine below the floor;
-[Declare environment postures](environment.md#declare-environment-postures) covers the tags. Full
-entries: [`[environment]`](configuration-reference.md#environment),
-[`[[environment.posture_requirements]]`](configuration-reference.md#environmentposture_requirements)
-and [`[environment.machine]`](configuration-reference.md#environmentmachine).
+offer. The browser commands read the posture
+([Declare environment postures](environment.md#declare-environment-postures)), and runtime commands
+refuse to start on a machine below the floor. Full entries:
+[`[environment]`](configuration-reference.md#environment) and
+[`[environment.machine]`](configuration-reference.md#environmentmachine).
 
 ```toml
 [environment]
 addressing = "port"
 authentication = "none"
-posture_requirements = [{ requirement = "leased-localhost-ports", addressing = "port" }]
 
 [environment.machine]
 runtime_memory_mb = 512

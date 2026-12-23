@@ -30,7 +30,7 @@ async function evaluationContext(evaluatedAt: string, floor?: HostCapacityFloor)
     const root = authorityCheckout
     await mkdir(root, { recursive: true })
     const configPath = join(root, 'cockpit.toml')
-    await writeFile(configPath, `[cockpit]\nname = "fixture"\n\n[[sibling]]\nslug = "service"\ndir = "service"\nremote = "https://example.invalid/service.git"\nmount = "always"\nacquire = "manual"\nvar = "SERVICE_DIR"\npurpose = "synthetic service"\n\n[ports.bases]\nWEB = 3000\n\n[environment]\naddressing = "hostname"\nauthentication = "real"\nposture_requirements = [{ requirement = "synthetic-route", addressing = "hostname", authentication = "real" }]\n`)
+    await writeFile(configPath, `[cockpit]\nname = "fixture"\n\n[[sibling]]\nslug = "service"\ndir = "service"\nremote = "https://example.invalid/service.git"\nmount = "always"\nacquire = "manual"\nvar = "SERVICE_DIR"\npurpose = "synthetic service"\n\n[ports.bases]\nWEB = 3000\n\n[environment]\naddressing = "hostname"\nauthentication = "real"\n`)
     if (floor) await writeFile(configPath, `${await readFile(configPath, 'utf8')}
 [environment.machine]
 runtime_memory_mb = ${floor.memoryBytes / 1_048_576}

@@ -55,7 +55,6 @@ grading = "checks"
 [environment]
 addressing = "port"
 authentication = "bypassed"
-posture_requirements = [{ requirement = "synthetic-browser", addressing = "port", authentication = "bypassed" }]
 generated_host_paths = ${JSON.stringify(browserArtifactPaths)}
 
 [browser]
@@ -405,11 +404,12 @@ install_policies = [{ toolchain = "node", lockfile = "package-lock.json", build 
         expect(JSON.stringify(outcome)).not.toContain('ssh://example.invalid/api.git')
     })
 
-    it('names a key a release removed, says to delete it and what replaced it', async () => {
-        const outcome = await loadCockpitConfig(fixture(`unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work.gates]\naccept = "person"\n`))
+    it('names every key a release removed, says to delete it and what replaced it', async () => {
+        const outcome = await loadCockpitConfig(fixture(`unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work.gates]\naccept = "person"\n
+[environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]\n`))
         expect(outcome).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID' }] })
         const message = outcome.diagnostics[0]!.message
-        for (const key of ['unconfirmed', 'autonomy', 'work.gates']) expect(message, key).toContain(`${key} was removed; delete it: `)
+        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements']) expect(message, key).toContain(`${key} was removed; delete it: `)
         expect(message).toContain('declare [environment] seed to let an agent reset')
     })
 

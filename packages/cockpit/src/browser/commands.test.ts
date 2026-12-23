@@ -139,7 +139,7 @@ async function fixture(options: { mode?: ModuleMode; engine?: 'chromium' | 'fire
     const checkout = checkoutId({ checkoutPath: root })
     const stack = stackId({ cockpitId: id, checkoutId: checkout, variant: { kind: 'shared' } })
     const config = join(root, 'cockpit.toml')
-    await writeFile(config, '[cockpit]\nname = "fixture"\n[[sibling]]\nslug = "web"\ndir = "web"\nmount = "none"\nacquire = "none"\nvar = "WEB_DIR"\npurpose = "Synthetic web"\n[ports.bases]\nWEB = 3000\n[environment]\naddressing = "port"\nauthentication = "bypassed"\nposture_requirements = [{ requirement = "synthetic-browser", addressing = "port", authentication = "bypassed" }]\n')
+    await writeFile(config, '[cockpit]\nname = "fixture"\n[[sibling]]\nslug = "web"\ndir = "web"\nmount = "none"\nacquire = "none"\nvar = "WEB_DIR"\npurpose = "Synthetic web"\n[ports.bases]\nWEB = 3000\n[environment]\naddressing = "port"\nauthentication = "bypassed"\n')
     const now = new Date().toISOString()
     const observed = (await observeConfiguration({ path: config, stackId: stack, observedAt: now })).find(row => row.code === 'CONFIG_STALE')!
     const authority = await resolveObservationPostures({ configuration: observed, cockpitId: id, checkoutPath: root, variant: { kind: 'shared' } })

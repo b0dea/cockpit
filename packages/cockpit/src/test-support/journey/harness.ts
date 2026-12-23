@@ -139,7 +139,6 @@ APP_PORT = 4100
 compose_files = ["compose.yml"]
 addressing = "port"
 authentication = "none"
-posture_requirements = [{ requirement = "leased-localhost-ports", addressing = "port" }]
 resettable_volumes = ["data"]
 seed = { argv = ["node", "seed.mjs"], timeout_seconds = 60 }
 

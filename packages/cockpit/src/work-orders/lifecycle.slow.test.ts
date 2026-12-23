@@ -380,7 +380,6 @@ describe('work-order lifecycle', () => {
         }
         // [browser] decides what a browser command reaches, so browser commands wait for that sync as well.
         const browserToml = [checksToml, '[environment]', 'addressing = "port"', 'authentication = "bypassed"',
-            'posture_requirements = [{ requirement = "synthetic-browser", addressing = "port", authentication = "bypassed" }]',
             'generated_host_paths = [".browser/mcp", ".browser/cli", ".browser/auth"]', '', '[browser]',
             'harnesses = [{ target = "codexcli", version = "0.149.0" }]',
             `images = { mcp = { reference = "synthetic.invalid/mcp@sha256:${'b'.repeat(64)}", driver_version = "1.2.3" } }`,

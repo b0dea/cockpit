@@ -588,7 +588,7 @@ describe('init application', () => {
             sibling: [{ slug: 'app', dir: 'app', mount: 'always', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic application' }],
             environment: { test_data: { seeded_data: false, signed_in_users: false },
                 machine: { runtime_memory_mb: 768, runtime_cpus: 4, free_disk_mb: 2048, cold_start_seconds: 120 },
-                posture: { addressing: 'port', authentication: 'none', posture_requirements: [{ requirement: 'leased-localhost-ports', addressing: 'port' }] } },
+                posture: { addressing: 'port', authentication: 'none' } },
             testing: 'none', guards: { hosted_db_hosts: [], vendor_endpoint_hosts: [] }, outside_write: false, work: { grading: 'independent' },
             // A derived field needs no value: init answers it with what it read.
             provenance: { cockpit: { name: 'derived' }, 'ports.bases': 'derived', 'environment.compose_files': 'derived' },

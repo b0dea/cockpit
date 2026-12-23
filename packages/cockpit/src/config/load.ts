@@ -293,36 +293,37 @@ function tomlErrorSummary(error: unknown): string {
 const SCHEMA_ISSUES_SHOWN = 3
 
 // Keys a release removed, by where they sit, with what replaced them; a file that still holds one is
-// refused like any unknown key, but named. `*` stands for any one path segment.
+// refused like any unknown key, but named. `*` stands for any one row of a list.
 const REMOVED_KEYS: Readonly<Record<string, string>> = {
     autonomy: 'an agent may do everything except apply a change that widens what agents may do, which a person approves with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent; declare [environment] seed to let an agent reset',
     'work.gates': 'work-order steps are the agent\'s, except the few fixed ones that would let it lower the bar its own work is held to',
     unconfirmed: 'a person reviews the answers init wrote in the cockpit.toml diff',
+    'environment.posture_requirements': 'addressing and authentication say how the product is reached and signed in to',
     'sibling.*.derives.mcp_sources.*.provenance.confirmed': 'a person reviews inferred values in the cockpit.toml diff',
 }
 
-function removedKey(path: readonly PropertyKey[], key: string): string | undefined {
-    const segments = [...path.map(String), key]
-    const pattern = Object.keys(REMOVED_KEYS).find(candidate => {
-        const parts = candidate.split('.')
-        return parts.length === segments.length && parts.every((part, index) => part === '*' || part === segments[index])
-    })
-    return pattern && `${segments.join('.')} was removed; delete it: ${REMOVED_KEYS[pattern]}`
+/** Whether `path` lies where `pattern` says, `*` standing for any one segment. */
+const matches = (pattern: string, path: readonly string[]) => {
+    const parts = pattern.split('.')
+    return parts.length === path.length && parts.every((part, index) => part === '*' || part === path[index])
 }
 
 export function schemaIssueSummary(
     issues: readonly { path: readonly PropertyKey[]; message: string; code?: string; keys?: readonly string[] }[],
     limit = SCHEMA_ISSUES_SHOWN,
 ): string {
-    // An unknown key the schema used to have is named with what replaced it, one key per entry.
-    const named = issues.flatMap(issue => {
-        if (issue.code !== 'unrecognized_keys' || !issue.keys) return [issue]
-        const removed = issue.keys.flatMap(key => { const message = removedKey(issue.path, key); return message ? [{ path: issue.path, message }] : [] })
-        return removed.length === issue.keys.length ? removed : removed.length ? [...removed, issue] : [issue]
+    // A key the schema used to have is named with what replaced it, once however many rows hold it, and all of them
+    // before any other issue: cut off by the limit, each one deleted only uncovered the next.
+    const removed = new Set<string>()
+    const others = issues.filter(issue => {
+        if (issue.code !== 'unrecognized_keys' || !issue.keys) return true
+        const patterns = issue.keys.map(key => Object.keys(REMOVED_KEYS).find(pattern => matches(pattern, [...issue.path.map(String), key])))
+        for (const pattern of patterns) if (pattern !== undefined) removed.add(pattern)
+        return patterns.includes(undefined)
     })
-    const shown = named.slice(0, limit)
-        .map(issue => `${issue.path.length === 0 ? '(root)' : issue.path.map(String).join('.')}: ${issue.message}`)
-    const more = named.length - shown.length
+    const shown = [...[...removed].map(pattern => `${pattern.replaceAll('.*', '[]')} was removed; delete it${pattern.includes('*') ? ' from every row' : ''}: ${REMOVED_KEYS[pattern]}`),
+        ...others.slice(0, limit).map(issue => `${issue.path.length === 0 ? '(root)' : issue.path.map(String).join('.')}: ${issue.message}`)]
+    const more = others.length - limit
     return `${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''}`
 }
 
@@ -354,10 +355,23 @@ async function syncedConfigName(directory: string): Promise<string | undefined> 
     return typeof name === 'string' && name !== '' && basename(name) === name ? name : undefined
 }
 
-// A guard rule a release removed. A person approved the configuration a guard record holds, and a record written before the
-// removal still names it; without the rule the record grants less, never more, so dropping it keeps the record comparable.
-// A cockpit.toml that still names it is refused with the line to delete.
-const REMOVED_GUARD_RULE = 'cockpit-install'
+/** Where sync keeps the configuration the guards were generated from, below the cockpit root. */
+export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
+
+// Settings a release removed that a guard record written before the removal may still name. A person approved the
+// configuration a record holds, and without the setting the record grants the same or less, never more, so dropping it
+// keeps the record readable and comparable. A cockpit.toml that still names one is refused with the line to delete.
+const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements']
+
+function dropRemovedSettings(parsed: unknown): void {
+    const drop = (node: unknown, [segment, ...rest]: readonly string[]): void => {
+        if (node === null || typeof node !== 'object' || segment === undefined) return
+        const record = node as Record<string, unknown>
+        if (rest.length === 0) delete record[segment]
+        else for (const child of segment === '*' ? Object.values(record) : [record[segment]]) drop(child, rest)
+    }
+    for (const path of REMOVED_FROM_RECORDS) drop(parsed, path.split('.'))
+}
 
 function parseConfigBytes(bytes: Uint8Array, recorded = false): Readonly<{ parsed: unknown; config: CockpitConfig }> | undefined {
     let parsed: unknown
@@ -367,10 +381,7 @@ function parseConfigBytes(bytes: Uint8Array, recorded = false): Readonly<{ parse
         if (error instanceof TypeError || error instanceof TomlError) return undefined
         throw error
     }
-    if (recorded) {
-        const rules = (parsed as { guards?: { rules?: unknown } }).guards?.rules
-        if (rules !== null && typeof rules === 'object') delete (rules as Record<string, unknown>)[REMOVED_GUARD_RULE]
-    }
+    if (recorded) dropRemovedSettings(parsed)
     const validated = CockpitConfig.safeParse(parsed)
     return validated.success ? { parsed, config: validated.data } : undefined
 }
@@ -382,7 +393,7 @@ export function parseCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | unde
 
 /**
  * The configuration a guard record sync kept holds, read as {@link parseCockpitConfigBytes} reads cockpit.toml but
- * without a guard rule a later release removed, or undefined when it does not load.
+ * without the settings a later release removed, or undefined when it does not load.
  */
 export function parseRecordedCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | undefined {
     return parseConfigBytes(bytes, true)?.config
@@ -410,6 +421,7 @@ function issueLoadedConfig(parsed: unknown, config: CockpitConfig, provenance: S
     return result
 }
 
+/** The configuration at `inputPath`; the record a guard judges by is read as {@link parseRecordedCockpitConfigBytes} reads it. */
 export async function loadCockpitConfig(
     inputPath: string,
 ): Promise<EnvironmentCommandOutcome<LoadedCockpitConfig>> {
@@ -458,6 +470,7 @@ export async function loadCockpitConfig(
             'correct the TOML at the line and column named, then retry')
     }
 
+    if (path.endsWith(`/${RECORDED_CONFIG_PATH}`)) dropRemovedSettings(parsed)
     const validated = CockpitConfig.safeParse(parsed)
     if (!validated.success) {
         return refusal(ENVIRONMENT_CODES.CONFIG_SCHEMA_INVALID,

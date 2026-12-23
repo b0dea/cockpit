@@ -13,9 +13,6 @@ import { ENVIRONMENT_CODES, errorCause, snapshotJson, type CockpitId, type Envir
 import { checkoutId, stackId as deriveStackId, type StackVariant } from './identity.js'
 import { authenticateLifecycleStageAuthority, type LifecycleStageAuthority } from './lifecycle-stage.js'
 
-/** The owner of the posture-requirement checks preflight derives from the declared postures. */
-export const POSTURE_REQUIREMENT_OWNER = 'posture-requirements'
-
 const compareCodeUnits = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
 
 function boundedArray<T>(value: readonly T[] | undefined): readonly T[] | undefined {
@@ -74,11 +71,6 @@ export interface ResolvedPostureAuthority {
         addressing: AddressingPosture | null
         authentication: AuthPosture | null
     }>
-    readonly postureRequirements: readonly Readonly<{
-        requirement: string
-        addressing?: AddressingPosture
-        authentication?: AuthPosture
-    }>[]
 }
 
 interface ObservationPostureInput {
@@ -162,8 +154,6 @@ async function issueObservationPostures(
             addressing: loaded.result.config.environment.addressing ?? null,
             authentication: loaded.result.config.environment.authentication ?? null,
         },
-        postureRequirements: (loaded.result.config.environment.posture_requirements ?? [])
-            .map((requirement) => ({ ...requirement })),
     }
 }
 
@@ -183,51 +173,6 @@ export async function refreshObservationPostures(input: ObservationPostureInput 
 export interface PreflightContext {
     readonly authorities: readonly ResolvedPostureAuthority[]
     readonly stages: readonly LifecycleStageAuthority[]
-}
-
-
-interface PostureRequirementCheck {
-    readonly code: EnvironmentObservation['code']
-    readonly owner: string
-    readonly stackId: StackId
-    readonly source: string
-    readonly verdict: 'pass' | 'fail'
-    readonly reason: string
-    readonly remedy: string
-    readonly observedAt: string
-    readonly measured?: JsonSnapshot
-    readonly expected: EnvironmentObservation['expectation']
-}
-
-export type PostureDimension = 'addressing' | 'authentication'
-
-/**
- * Whether each selected posture is named by the requirements that depend on it, and every tag agrees.
- * Preflight gates on this; init applies it to an operator's posture answer so a draft that can never
- * pass preflight is refused while the operator is still answering.
- */
-export function judgePostureDeclaration(
-    postures: ResolvedPostureAuthority['environmentPostures'],
-    requirements: ResolvedPostureAuthority['postureRequirements'],
-): readonly Readonly<{ dimension: PostureDimension; selected: AddressingPosture | AuthPosture | null; pass: boolean; reason: string }>[] {
-    return (['addressing', 'authentication'] as const).map((dimension) => {
-        const selected = postures[dimension]
-        const tagged = requirements.filter((requirement) => requirement[dimension] !== undefined)
-        // A stack with no sign-in has nothing that depends on one, so it needs no tagged requirement.
-        const untaggedNone = selected === 'none' && tagged.length === 0 && requirements.length > 0
-        const matched = selected !== null && tagged.some((requirement) => requirement[dimension] === selected)
-        const pass = untaggedNone || matched && tagged.every((requirement) => requirement[dimension] === selected)
-        const reason = selected === null
-            ? `${dimension} posture is not declared`
-            : requirements.length === 0
-                ? 'posture requirement catalog is not declared'
-                : untaggedNone ? 'no authentication is declared, and no requirement depends on one'
-                    : tagged.length === 0
-                        ? `${dimension} posture ${selected} is not named by a requirement`
-                        : !pass ? `${dimension} requirement tags do not match selected posture ${selected}`
-                            : 'declared requirement tags match the selected posture'
-        return { dimension, selected, pass, reason }
-    })
 }
 
 export function authenticateObservationPostureContext(context: PreflightContext) {
@@ -268,19 +213,5 @@ export function authenticateObservationPostureContext(context: PreflightContext)
         stages.set(authority.stackId, stage)
     }
     if (stages.size !== authorities.size) throw new RefusalError('preflight needs one matching lifecycle stage authority per stack')
-    const postureChecks = [...authorities.values()].flatMap((authority): PostureRequirementCheck[] =>
-        judgePostureDeclaration(authority.environmentPostures, authority.postureRequirements).map(({ dimension, selected, pass, reason }) => ({
-            code: ENVIRONMENT_CODES.EVIDENCE_UNAVAILABLE,
-            owner: POSTURE_REQUIREMENT_OWNER,
-            stackId: authority.stackId,
-            source: `${authority.source}:${dimension}`,
-            verdict: pass ? 'pass' as const : 'fail' as const,
-            reason,
-            remedy: `declare ${dimension} and tag every dependent requirement with the same posture`,
-            observedAt: authority.evaluatedAt,
-            ...(selected === null ? {} : { measured: selected }),
-            expected: { kind: 'present' as const },
-        })))
-    return { evaluationInstant, authorities, stages,
-        checks: postureChecks }
+    return { evaluationInstant, authorities, stages }
 }

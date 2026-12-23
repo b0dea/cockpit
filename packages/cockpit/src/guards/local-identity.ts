@@ -11,7 +11,7 @@ import { lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 
 import { readBoundedFile } from '../bounded-read.js'
-import { readBoundedInput } from '../config/load.js'
+import { readBoundedInput, RECORDED_CONFIG_PATH } from '../config/load.js'
 import { errorCause, hasErrorCode } from '../environment/contract.js'
 
 export interface GuardHandlerIdentity {
@@ -44,7 +44,7 @@ export const GUARD_LOCAL_PATHS = Object.freeze({
     directory: '.cockpit/local',
     identity: '.cockpit/local/guard-identity',
     // The exact configuration the guards were generated from, so a later edit can be compared with it.
-    generatedConfig: '.cockpit/local/guard-config',
+    generatedConfig: RECORDED_CONFIG_PATH,
     ignore: '.cockpit/local/.gitignore',
 } as const)
 
