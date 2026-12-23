@@ -24,7 +24,7 @@ const DEFINITIONS = {
     'prod-hosts': { default: 'deny', covers: 'any spelled use of a [guards] hosted_db_hosts name' },
     'vendor-hosts': { default: 'deny', covers: 'any spelled use of a [guards] vendor_endpoint_hosts name' },
     'protected-push': { default: 'deny', covers: 'a push to a protected branch or one whose branch the guard cannot tell, and a GitHub API write to a protected branch or its protection' },
-    'force-push': { default: 'deny', covers: 'a forced push of any branch' },
+    'force-push': { default: 'deny', covers: 'a push with --force, -f or a + refspec, and one with --force-with-lease that does not name the branches it replaces' },
     'remote-branch-delete': { default: 'deny', covers: 'deleting remote branches with a push (--delete, :branch, --prune, --mirror)' },
     'protected-rewrite': { default: 'deny', covers: 'rewriting, moving, resetting or deleting a protected branch locally, a fetch into it, and redirecting an existing remote' },
     'git-clean': { default: 'deny', covers: 'git clean that deletes untracked or ignored files' },

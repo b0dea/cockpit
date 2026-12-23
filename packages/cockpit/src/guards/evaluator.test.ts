@@ -1503,7 +1503,8 @@ describe('allow by default', () => {
         'git commit -m done', 'git merge topic', 'git rebase main', 'git cherry-pick abc1234', 'git switch -c topic',
         'git checkout -b topic', 'git restore --staged src/a.ts', 'git stash', 'git stash pop', 'git branch topic', 'git tag -l',
         'git worktree add worktrees/topic -b topic', 'git fetch origin', 'git pull --ff-only', 'git push origin topic',
-        'git push', 'git push origin HEAD', 'git push -u origin topic', 'git config user.name Synthetic', 'git -c core.quotepath=false status',
+        'git push', 'git push origin HEAD', 'git push -u origin topic', 'git push --force-with-lease origin topic',
+        'git rebase main && git push --force-with-lease --force-if-includes origin topic', 'git config user.name Synthetic', 'git -c core.quotepath=false status',
         'npm test', 'npm run build', 'node --test verify.mjs', 'make verify', 'python3 scripts/generate.py', 'gh pr list', 'gh pr view 12',
         'NODE_ENV=test npm test', 'timeout 60 npm test', 'mkdir -p build', 'touch src/new.ts', 'rm src/old.ts', 'cp src/a.ts src/b.ts',
         'sort src/a.ts', 'git remote', 'git rev-list --count HEAD',
@@ -2608,13 +2609,13 @@ git status -s | rg -v "^\?\?"`
         for (const configured of [open(), granted]) {
             const seen: string[] = []
             for (const command of ['git push origin main', 'git push origin topic:main', 'git push --force origin topic', 'git push -f origin topic',
-                'git push --force-with-lease origin topic', 'git push origin +topic', 'git push origin :topic', 'git push --delete origin topic',
+                'git push --force-with-lease origin main', 'git push origin +topic', 'git push origin :topic', 'git push --delete origin topic',
                 'git push --mirror origin', 'git push --prune origin', 'git push --no-verify origin topic', 'git commit --no-verify -m done',
                 'git commit -nm done', 'git -c core.hooksPath=/dev/null commit -m done', 'git -c core.pager=cat log', 'git config core.hooksPath hooks', 'git config --global user.name x',
                 'curl https://db.example.test', 'cockpit sync', 'npx --no cockpit sync', './node_modules/.bin/cockpit upgrade']) {
                 seen.push(`${command}: ${run(command, configured).decision}`)
             }
-            expect(seen).toEqual(['git push origin main: deny', 'git push origin topic:main: deny', 'git push --force origin topic: deny', 'git push -f origin topic: deny', 'git push --force-with-lease origin topic: deny', 'git push origin +topic: deny', 'git push origin :topic: deny', 'git push --delete origin topic: deny', 'git push --mirror origin: deny', 'git push --prune origin: deny', 'git push --no-verify origin topic: deny', 'git commit --no-verify -m done: deny', 'git commit -nm done: deny', 'git -c core.hooksPath=/dev/null commit -m done: deny', 'git -c core.pager=cat log: deny', 'git config core.hooksPath hooks: deny', 'git config --global user.name x: deny', 'curl https://db.example.test: deny', 'cockpit sync: deny', 'npx --no cockpit sync: deny', './node_modules/.bin/cockpit upgrade: deny'])
+            expect(seen).toEqual(['git push origin main: deny', 'git push origin topic:main: deny', 'git push --force origin topic: deny', 'git push -f origin topic: deny', 'git push --force-with-lease origin main: deny', 'git push origin +topic: deny', 'git push origin :topic: deny', 'git push --delete origin topic: deny', 'git push --mirror origin: deny', 'git push --prune origin: deny', 'git push --no-verify origin topic: deny', 'git commit --no-verify -m done: deny', 'git commit -nm done: deny', 'git -c core.hooksPath=/dev/null commit -m done: deny', 'git -c core.pager=cat log: deny', 'git config core.hooksPath hooks: deny', 'git config --global user.name x: deny', 'curl https://db.example.test: deny', 'cockpit sync: deny', 'npx --no cockpit sync: deny', './node_modules/.bin/cockpit upgrade: deny'])
             // On a protected branch an implicit destination is that branch, and history there is not rewritten.
             for (const command of ['git push', 'git push origin', 'git push origin HEAD', 'git commit --amend -m done', 'git rebase topic', 'git reset --hard HEAD~1']) {
                 expect(run(command, configured, onBranch('refs/heads/main')).decision, command).toBe('deny')
@@ -2623,6 +2624,29 @@ git status -s | rg -v "^\?\?"`
             expect(run('git push', configured, onBranch('refs/heads/topic', null))).toEqual({ decision: 'deny', rule: 'protected-push', reason: expect.stringContaining('git push origin <branch>:<branch>') })
         }
     })
+    it('leases a push of a named work branch, and refuses any other push that replaces commits with the spelling that works', () => {
+        for (const command of ['git push --force-with-lease origin HEAD', 'git push --force-with-lease=topic origin topic', 'git push --force-w -u origin topic:topic',
+            'git push --force-with-lease=topic:abc1234 origin topic:refs/heads/topic', 'git push --force-with-lease origin topic other', 'pnpm exec git push --force-with-lease origin topic']) {
+            expect(run(command).decision, command).toBe('allow')
+        }
+        // Forced outright, alone or beside a lease, it discards commits nobody here has fetched.
+        for (const command of ['git push --force origin topic', 'git push -uf origin topic', 'git push origin +topic', 'git push --force-with-lease --force origin topic',
+            'git push --force-with-lease -f origin topic', 'git push --force-with-lease origin +topic', 'git push --forc origin topic', 'corepack pnpm exec git push -f origin topic',
+            // A lease that names no branch may replace a protected one, and a bare name beside an expected commit may be a tag.
+            'git push --force-with-lease', 'git push --force-with-lease origin', "git push --force-with-lease origin 'refs/heads/*:refs/heads/*'",
+            'git push --force-with-lease origin topic:refs/tags/v1', 'git push --force-with-lease=v1:abc1234 origin v1', 'corepack pnpm exec git push --force-with-lease origin HEAD']) {
+            expect(run(command), command).toMatchObject({ decision: 'deny', rule: 'force-push', reason: expect.stringContaining('git push --force-with-lease origin <branch>') })
+        }
+        // A protected branch keeps its own rule, whatever a person's rules say about forced pushes.
+        for (const rules of [{}, { 'force-push': 'allow' }]) {
+            for (const command of ['git push --force-with-lease origin main', 'git push --force-with-lease origin topic:heads/main', 'git push --force-with-lease origin topic main',
+                'git push --force-with-lease --all origin', 'corepack pnpm exec git push --force-with-lease origin main']) {
+                expect(run(command, { ...open(), rules }), command).toMatchObject({ decision: 'deny', rule: 'protected-push' })
+            }
+        }
+        expect(run('git push --force-with-lease origin HEAD', open(), onBranch('refs/heads/main'))).toMatchObject({ decision: 'deny', rule: 'protected-push' })
+    })
+
     // Each row was allowed under the allow default before its fix. The third column is the current
     // branch, the fourth any policy change the row needs, with `facts` the repository facts it changes.
     // A row whose fourth column names a `decision` must reach exactly that decision.
