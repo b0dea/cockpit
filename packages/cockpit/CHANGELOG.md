@@ -13,6 +13,99 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.52
+
+### Patch Changes
+
+- d8f9a24: Fewer steps wait for a person. A person still approves a cockpit release and any `cockpit.toml` change
+  that widens what agents may do.
+  
+  - After a pull brings a `cockpit.toml` another checkout synced, an agent can run the sync the guard
+    prints, as long as the change widens nothing. The guard used to hold every call until a person synced.
+  - An agent can start any Compose profile with `up --profile` or `session --profile`, except one that
+    mounts a sibling with `gate = "operator"`.
+  - An agent can run `tool remove`, `adopt`, and `init` with `--answers` and its other flags. Removing a
+    tool still waits for `approve` before sync applies it.
+  - These `cockpit.toml` edits no longer need `approve`: a sibling's `instruction_pointer`, a gate's
+    `changes` text, a stage's `timeout_seconds`, `work.verification_timeout_seconds`,
+    `work.evaluator_timeout_seconds`, and a lower `work.attempt_cap` or `work.wip_cap`.
+  - An agent runs `work retry` itself, and `--note` with the root cause is now required. An order can be
+    retried 3 times, down from 16; the record names each retry, who made it and why.
+- 0bd64d9: The bundled surface generator now carries `ignore` 7.0.17, a performance fix in matching ignore patterns.
+- d8f9a24: The evaluator now knows whether each criterion's check was seen failing before it first passed.
+  `work check` and `work grade` keep the last such failure as `failedBeforePass` in the order's record,
+  and the evaluator reads it: a check never seen failing is weaker evidence, because it may pass without
+  the change. Run `work check` once the tests exist and before the code; `work check --json` reports
+  `failedBeforePass` for each criterion.
+- d8f9a24: The evaluator now grades a criterion unmet when the change makes its check pass without building the
+  behaviour: code that recognises a test's inputs, returns the values it expects or branches on a test
+  run. The work and fix procedures tell the working agent the same, and the work page says test
+  protection cannot see this, so `checks` grading does not catch it.
+- d8f9a24: The guard now lets agents finish routine Git work it used to refuse. Each refusal prints the command that works:
+  
+  - **Push a rebased branch:** `git push --force-with-lease --force-if-includes origin <branch>:<branch>`, for a branch that is not protected. Git rejects it when the remote holds commits the local branch never had.
+  - **Delete a merged remote branch:** `git push --force-with-lease=<branch>:<commit> origin :<branch>`, alone in its call. The guard asks origin whether its default branch holds the changes, a squash merge included. `git push origin --delete <branch>` prints this command filled in.
+  - **Remove a worktree:** `git worktree remove --force`, alone in its call, unless the worktree has uncommitted changes, which the refusal names.
+  - **Set a pager or editor for one command:** `git -c` with `core.pager`, `pager.*`, `core.editor` or `sequence.editor`, naming one program with literal arguments.
+  
+  A push that names a branch once (`git push origin <branch>`) is now refused where `push.default=upstream`, a configured push refspec or a `-c` setting can send it to another branch.
+  
+  A team can allow `npm i -g`, `uv tool install`, `pipx install` and `pip install --user` of a registry package by name with the `outside-write` rule in `[guards.rules]`. They stay refused by default, and other global installs always are. A cockpit that already sets the rule to `allow` or `approve` admits them.
+  
+  `cockpit pull` no longer fast-forwards the cockpit's own checkout onto a commit that changes guard files, agent settings or declared secret paths, which the guard already refused through Git. It says which file and what a person runs. Both also see an agent tool's directory committed as a link.
+  
+  `cockpit approve` drops a waiting `work retry` recorded by an earlier release instead of rejecting the whole list.
+- d8f9a24: The guard answers each call faster, and no longer refuses one because something else is using the checkout
+  at the same moment.
+  
+  - It reads its own files and Git's directly instead of starting several Node and Git processes before
+    every call. It still asks Git where Git's files do not settle which repository this is.
+  - `git status` in another terminal, an editor's Git panel or a build writing a temporary file at the top of
+    the checkout no longer makes the guard hold a call with "the checkout's Git directory changed" or "root
+    or instance identity changed". A replaced guard file, checkout or protected file still does.
+- d8f9a24: The guard stops refusing reading and searching that reaches no secret:
+  
+  - A call runs from the working directory the agent tool reports: another worktree, a temporary checkout
+    or a directory outside the roots. Only a directory that is gone, or one reached through a link in a
+    call that also uses `..`, still asks for a `cd` first.
+  - A search is refused only for a secret it would read. A glob such as `next.config.*`, `rg -g '*.ts'` or
+    `grep --include='*.ts'` is judged by what it matches, and `-g '!.env*'` or `--exclude` leaves out what
+    it names.
+  - `git diff`, `show`, `log -p`, `grep`, `stash show -p` and the plumbing diffs are refused only when that
+    command prints an environment file, a secrets file, a declared instance or a declared secret path. What
+    other commits hold no longer matters, so the guard no longer walks the history. `gh pr diff` runs, and
+    `git remote -v` and `git remote show` run while no remote URL carries a credential.
+  - The installed cockpit can be read, listed and searched, through a package manager's link and through a
+    variable too. Changing, removing or linking to it stays refused.
+  - `cd .worktrees/<name>` into another checkout of the repository is read, and a `PATH=<dir>:$PATH` prefix
+    no longer refuses a push or a cockpit command.
+- d8f9a24: Agents can run a command with secrets they never see, work freely in temporary directories, and write outside the cockpit where you say so:
+  
+  - `varlock run -- <command>` runs with any of Varlock's options, `--path <environment file>` included, and the command is judged as if it ran on its own. What prints values in clear is refused: `varlock printenv`, `reveal`, `load --format json` without `--agent`, and `run --no-redact-stdout`.
+  - `init` asks one more question, `outside_write`: may agents write outside this cockpit? Yes writes `outside-write = "allow"` under `[guards.rules]`. An answers file needs the new `outside_write = true` or `false`. A refused write outside the cockpit now names that setting.
+  - In the system temporary directories and Claude Code's scratchpad an agent copies, extracts, clones, links, makes files executable, adds worktrees of this or another repository, stages a named file, and removes what it made. Writing a secret, agent settings or Git hooks there by name stays refused.
+  - `.env.schema`, `.env.example`, `.env.sample` and `.env.template` can be written outside the cockpit too, wherever a write there is allowed.
+  - `git --git-dir=<repository>/.git worktree list`, `git --version` and `git -P log` run.
+  - Fewer words are taken for secrets: `row.key` and the word "library" in inline code, `count(*)`, `rg <pattern> src/.*` where nothing secret is there, and a `sed -i ''` script.
+  - On OpenCode, a command that names its `workdir` is judged from that directory. Run `cockpit sync` to update the plugin.
+- d8f9a24: The skills, the generated instructions and the docs now say what the guard allows, and are shorter. Agents were still told to stop and hand a person steps they may run themselves: the first commit of a new cockpit, `work retry`, `sibling add`, `adopt`, a sync after a harmless edit, copying an environment file into a worktree. A refusal now has one rule: run the command it names, and report the refusal when it names none. The getting-started page and the FAQ show the setting that lets agents write outside the cockpit. Claude Code no longer asks before an agent runs `init`, `adopt` or `tool remove`.
+  
+  `init` without `--target` now proposes the agent tools it finds on your `PATH`, instead of setting up Claude Code, Codex and OpenCode whichever you have. When it finds none it still proposes all three. Change the proposal at the `--interactive` prompt or with `surfaces.tools` in the answers file.
+- d8f9a24: The capability matrix now lists, as unmeasured, whether the guard loads in a Claude Code session that Anthropic hosts with several repositories, where Claude Code reads no hooks from a repository's settings.
+- d8f9a24: Settings that changed nothing are gone. Delete each of these from `cockpit.toml`; until then every command that reads it refuses with one message that names them all:
+  
+  - **`posture_requirements` under `[environment]`:** it only had to repeat `addressing` and `authentication`, and `preflight` failed until it did.
+  - **`build` and `test` in `[[environment.install_policies]]` rows:** nothing ran them, and the guard allows those commands anyway. Declare tests as `[testing]` stages. A lockfile that did not match a row made the guard hold every call and `setup` refuse; neither looks for one any more.
+  - **`provenance` in `derives.mcp_sources` rows:** nothing read it. Use a TOML comment.
+  
+  `toolchain` and the rest of an `install_policies` row stay: they name a lockfile to watch behind a running stack when it is not a common lockfile name at the sibling root. A row now adds to the common names; before, one row stopped the root lockfile of that toolchain being watched. Editing them no longer waits for a person's approval.
+  
+  Deleting the keys does not widen what agents may do, so `sync` applies it without a second approval. A stack started under a row with `build` or `test` counts as changed: run `cockpit down`, then `cockpit up`.
+  
+  Delete `--mode` from `cockpit test-run` in scripts: `canonical` and `full` ran the same stages, and that is what `test-run` does. `--mode staged` ran them too and only lowered a pass to PARTIAL.
+  
+  Fixed: a sibling whose `purpose` holds the word live, production, hardware or simulator, such as "Live chat widget", no longer needs `gate = "operator"` to load.
+
 ## 0.1.51
 
 ### Patch Changes
