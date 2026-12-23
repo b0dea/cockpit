@@ -26,8 +26,8 @@ The non-goals, with reasons, are in [Architecture](architecture.md#non-goals).
 
 ## Do I have to use every agent tool?
 
-No. One tool, or any mix, is a complete setup: name yours with `init --target`, since without it `init`
-sets up Claude Code, Codex and OpenCode. With one tool, a separate run of it grades work orders. See
+No. One tool, or any mix, is a complete setup: `init` proposes the tools it finds on your `PATH`, and
+`init --target` names them yourself. With one tool, a separate run of it grades work orders. See
 [Choose the tools](harness-surfaces.md#choose-the-tools).
 
 ## Can agents work outside the cockpit?

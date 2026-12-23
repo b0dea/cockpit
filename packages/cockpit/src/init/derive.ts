@@ -19,6 +19,8 @@ import { repositoryIdentity } from '../environment/repository-identity.js'
 import { redactSensitiveText } from '../environment/sensitive.js'
 import { formatShellCommand, initCommand } from '../fix-catalogue.js'
 import { deriveSiblingVariable, TestingName, type WorkGrading } from '../schema.js'
+import type { SurfaceTarget } from '../surfaces/contract.js'
+import { DEFAULT_SURFACE_TOOLS } from '../surfaces/harness-registry.js'
 
 interface InferredProvenance {
     readonly kind: 'derived' | 'inferred'
@@ -521,6 +523,15 @@ export function recommendGrading(listed: readonly string[], onPath: readonly str
     return { value: 'independent', source, reason: others.length
         ? `${onPath.join(' and ')} are on PATH, so each grades the other's work in a separate process cockpit reads directly`
         : `only ${only} is on PATH, so a separate ${only} process grades and cockpit reads it directly, and warns where it detects that the same tool did the work, because one tool is then judging its own kind of work` }
+}
+
+export type ToolsProposal = Readonly<{ value: readonly SurfaceTarget[]; source: string; reason: string }>
+
+/** The [surfaces] tools to propose when no one named any: the guarded ones found on PATH, or all of them when none is. */
+export function recommendTools(onPath: readonly SurfaceTarget[]): ToolsProposal {
+    return onPath.length === 0
+        ? { value: DEFAULT_SURFACE_TOOLS, source: 'PATH', reason: `none of ${DEFAULT_SURFACE_TOOLS.join(', ')} was found on PATH here, so all of them are proposed` }
+        : { value: onPath, source: 'PATH', reason: `what was found on PATH here of ${DEFAULT_SURFACE_TOOLS.join(', ')}` }
 }
 
 export async function deriveInferredFacts(input: InferenceInput): Promise<InferenceResult> {

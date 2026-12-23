@@ -20,7 +20,7 @@ import { DEFAULT_SURFACE_TOOLS } from '../surfaces/harness-registry.js'
 import type { ReadinessReport } from '../readiness.js'
 import { EVALUATOR_COMMANDS, STRUCTURED_INPUT_ENTRY_LIMIT, type EvaluatorTool } from '../schema.js'
 import { evaluatorSearchDirectories, findEvaluators } from '../grading/evaluate.js'
-import { recommendGrading, type GradingProposal } from '../init/derive.js'
+import { recommendGrading, recommendTools, type GradingProposal, type ToolsProposal } from '../init/derive.js'
 
 interface ProjectReadinessInput {
     /** The cockpit root, where cockpit.toml is or will be written. */
@@ -188,9 +188,18 @@ export async function inspectInitReadiness(
     return { state, findings }
 }
 
-export async function proposeInitGrading(tools: readonly string[], env: Readonly<Record<string, string | undefined>>): Promise<GradingProposal> {
+async function toolsOnPath(tools: readonly string[], env: Readonly<Record<string, string | undefined>>) {
     const listed = tools.filter((tool): tool is EvaluatorTool => Object.hasOwn(EVALUATOR_COMMANDS, tool))
-    return recommendGrading(listed, (await findEvaluators(listed, await evaluatorSearchDirectories(env))).found)
+    return { listed, found: (await findEvaluators(listed, await evaluatorSearchDirectories(env))).found }
+}
+
+export async function proposeInitGrading(tools: readonly string[], env: Readonly<Record<string, string | undefined>>): Promise<GradingProposal> {
+    const { listed, found } = await toolsOnPath(tools, env)
+    return recommendGrading(listed, found)
+}
+
+export async function proposeInitTools(env: Readonly<Record<string, string | undefined>>): Promise<ToolsProposal> {
+    return recommendTools((await toolsOnPath(DEFAULT_SURFACE_TOOLS, env)).found)
 }
 
 /**

@@ -80,12 +80,13 @@ verified either tool loads those files, and neither gets a guard hook.
 `claudecode`, `codexcli` and `opencode`, the tools whose guard is measured, and must name at least
 one of them. A tool left out gets no files, and doctor and check give no advice about it.
 
-`init` takes the list from `--target`, comma-separated, and sets up all three when you leave it out; it
-does not ask or look for the tools you have. One tool is a complete setup: the instructions, skills and
-guard are written for that tool alone. Grading works with one tool too: a separate, read-only run of the
-same tool grades, with a warning where cockpit detects that it also did the work. With several, another
-listed tool grades first when the work ran in Claude Code or Codex ([How grading can
-run](work-and-browser.md#how-grading-can-run)).
+`init` takes the list from `--target`, comma-separated. Without it, `init` proposes the guarded tools it
+finds on `PATH`, or all three when it finds none, as the `surfaces.tools` answer: `--interactive` asks
+you to accept or change it, and an answers file can name others. One tool is a complete setup: the
+instructions, skills and guard are written for that tool alone. Grading works with one tool too: a
+separate, read-only run of the same tool grades, with a warning where cockpit detects that it also did
+the work. With several, another listed tool grades first when the work ran in Claude Code or Codex ([How
+grading can run](work-and-browser.md#how-grading-can-run)).
 
 `./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add <tool> --config <your cockpit.toml>` and `tool remove` edit only that
 line (`--dry-run` previews). A removed tool's files are deleted by the `sync` that applies the removal,

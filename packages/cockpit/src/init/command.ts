@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { initCommand } from '../fix-catalogue.js'
 import { canonicalJson } from '../canonical-json.js'
 import type { SurfaceTarget } from '../surfaces/contract.js'
+import { SURFACE_TARGETS } from '../surfaces/harness-registry.js'
+import { SurfaceTools } from '../schema.js'
+import { recommendTools, type ToolsProposal } from './derive.js'
 import {
     isTrustDecision,
     runInitApplication,
@@ -14,7 +17,8 @@ import { refusalOutcome as refusal } from '../refusal.js'
 
 interface InitCommandInput {
     readonly root: string
-    readonly target: SurfaceTarget
+    /** Absent when --target named no tool: the answers file, or what is on PATH, then settles it. */
+    readonly target?: SurfaceTarget
     /** Every chosen tool, target first; just the target when only one was given. */
     readonly tools?: readonly SurfaceTarget[]
     readonly sessionId?: string
@@ -44,6 +48,7 @@ export interface InitCommandIo {
     readonly writeArtifact: (destination: string, artifact: string) => Promise<void>
     readonly answerQuestion?: (question: NonNullable<NonNullable<InitApplicationOutcome['result']>['question']>) => Promise<string | undefined>
     readonly chooseCockpitRoot?: (question: CockpitRootQuestion) => Promise<string | undefined>
+    readonly proposeTools?: () => Promise<ToolsProposal>
     /** Creates and initialises one repository beside the product, or initialises its existing plain directory; it never creates parents. */
     readonly createCockpitRoot?: (path: string) => Promise<void>
 }
@@ -55,7 +60,11 @@ type InitApplicationHandler = (input: InitApplicationInput) => Promise<InitAppli
 // Real interviews ask up to fourteen questions; the bound only stops an application that never converges from looping forever.
 const MAX_INTERVIEW_ANSWERS = 64
 
-const ANSWER_FIELDS = ['cockpit.root', 'cockpit.name', 'sibling', 'estate.runnable', 'ports.bases',
+// Settled before the interview, since bootstrap state is kept per target; cockpit.toml records the value, not who chose it.
+const TOOLS_FIELD = 'surfaces.tools'
+const TOOLS_WHY = `which agent tools do you use? each one listed gets the instructions, skills and settings: any of ${SURFACE_TARGETS.join(', ')}; edit surfaces.tools later to change them`
+
+const ANSWER_FIELDS = ['cockpit.root', TOOLS_FIELD, 'cockpit.name', 'sibling', 'estate.runnable', 'ports.bases',
     'environment.install_policies', 'environment.test_data', 'environment.compose_files',
     'environment.machine', 'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading'] as const
 
@@ -105,7 +114,7 @@ function answerProvenance(answers: Readonly<Record<string, unknown>>, answered: 
         for (const [key, value] of Object.entries(current)) {
             const path = prefix === '' ? key : `${prefix}.${key}`
             if (isTable(value)) { walk(value, path); continue }
-            if (!(ANSWER_FIELDS as readonly string[]).includes(path) || path === 'cockpit.root') {
+            if (!(ANSWER_FIELDS as readonly string[]).includes(path) || path === 'cockpit.root' || path === TOOLS_FIELD && value !== 'derived') {
                 problems.push(`provenance names no recorded interview answer: ${path}`)
             } else if (typeof value !== 'string' || PROVENANCE_VALUES[value] === undefined) {
                 problems.push(`provenance.${path} must be "human", "agent-default" or "derived"`)
@@ -138,6 +147,22 @@ function writtenAsDrafted(outcome: InitApplicationOutcome): InitApplicationOutco
     if (!interview?.outstanding.some(row => row.field === 'configuration.defaults')) return outcome
     return { ...outcome, result: { ...outcome.result!, interview: { ...interview,
         outstanding: interview.outstanding.filter(row => row.field !== 'configuration.defaults') } } }
+}
+
+/** Lists the tools proposal first in a preview nothing was accepted from yet, beside the fields the interview will ask. */
+function withToolsProposal(outcome: InitApplicationOutcome, proposal: ToolsProposal | undefined): InitApplicationOutcome {
+    if (proposal === undefined || outcome.result?.stage !== 'surface-previewed') return outcome
+    const interview = outcome.result.interview ?? { answered: [], outstanding: [], inferenceSkipped: [] }
+    const { value, source, reason } = proposal
+    return { ...outcome, result: { ...outcome.result, interview: { ...interview, outstanding: [
+        { field: TOOLS_FIELD, why: TOOLS_WHY, confirmedBy: 'agent', proposals: [{ target: TOOLS_FIELD, value, provenance: { kind: 'derived', source, reason } }] },
+        ...interview.outstanding] } } }
+}
+
+function parseTools(value: unknown): { tools: readonly SurfaceTarget[] } | { refusal: InitApplicationOutcome } {
+    const parsed = SurfaceTools.safeParse(value)
+    return parsed.success ? { tools: parsed.data } : { refusal: refusal('INIT_ANSWER_INVALID',
+        `the answer for ${TOOLS_FIELD} must be a list of tools, such as ["codexcli"]: ${parsed.error.issues.map(issue => issue.message).join('; ')}`) }
 }
 
 /** Future questions can disappear after an answer; only actual questions and recorded answers count as used. */
@@ -209,7 +234,7 @@ function unattendedAnswer(
  * accepted quietly: the person approved the file's bytes, not the recorded ones.
  */
 function recordedAnswerConflict(
-    input: Pick<InitCommandInput, 'root' | 'target' | 'tools'>,
+    input: Pick<InitApplicationInput, 'root' | 'tools'>,
     preview: InitApplicationOutcome,
     supplied: ReadonlyMap<string, unknown>,
     marks: ReadonlyMap<string, AnswerProvenance>,
@@ -231,7 +256,7 @@ function recordedAnswerConflict(
         try { same = canonicalJson(JSON.parse(now.bytes)) === canonicalJson(JSON.parse(recorded[index]!.bytes)) } catch { same = false }
         if (same && provenanceFor(field, marks) !== recorded[index]!.provenance) same = false
         if (!same) return refusal('INIT_ANSWER_CONFLICT',
-            `the answers file gives a different value for ${field} than the answer an earlier run recorded; drop ${field} from the answers file to keep the recorded answer, or, before cockpit.toml is prepared, preview a reset with ${initCommand({ root: input.root, target: (input.tools ?? [input.target]).join(','), args: `--reset-answer ${field} --json` })}`)
+            `the answers file gives a different value for ${field} than the answer an earlier run recorded; drop ${field} from the answers file to keep the recorded answer, or, before cockpit.toml is prepared, preview a reset with ${initCommand({ root: input.root, target: input.tools.join(','), args: `--reset-answer ${field} --json` })}`)
     }
     return undefined
 }
@@ -262,10 +287,26 @@ async function drive(
     application: InitApplicationHandler,
     asked: Set<string>,
 ): Promise<InitApplicationOutcome> {
+    const unattended = options.unattended
+    const supplied = unattended ? answersByField(unattended.answers) : undefined
+    if (supplied && supplied.unknown.length > 0) return refusal('INIT_ANSWER_FIELD_UNKNOWN',
+        `the answers file names no interview field: ${supplied.unknown.join(', ')}; valid fields are ${ANSWER_FIELDS.join(', ')}, plus the optional [${PROVENANCE_TABLE}] table`)
+    const provenance = unattended && supplied ? answerProvenance(unattended.answers, supplied.fields) : { marks: new Map<string, AnswerProvenance>() }
+    if ('refusal' in provenance) return provenance.refusal
+    const { marks } = provenance
+    let tools = input.tools ?? (input.target === undefined ? undefined : [input.target])
+    if (tools === undefined && supplied?.fields.has(TOOLS_FIELD)) {
+        const parsed = parseTools(supplied.fields.get(TOOLS_FIELD))
+        if ('refusal' in parsed) return parsed.refusal
+        tools = parsed.tools
+        asked.add(TOOLS_FIELD)
+    }
+    const proposal = tools === undefined ? await io.proposeTools?.() ?? recommendTools([]) : undefined
+    tools ??= proposal!.value
     let shared: Omit<InitApplicationInput, 'accepted'> = {
         root: input.root,
-        target: input.target,
-        tools: input.tools ?? [input.target],
+        target: tools[0]!,
+        tools,
         sessionId: input.sessionId ?? randomUUID(),
         platform: input.platform,
         home: input.home ?? process.env.HOME,
@@ -292,19 +333,27 @@ async function drive(
             || preview.result?.resetAnswer?.field !== input.resetAnswer.field) return preview
         return application({ ...routed, accepted: false })
     }
-    const unattended = options.unattended
-    const supplied = unattended ? answersByField(unattended.answers) : undefined
-    if (supplied && supplied.unknown.length > 0) return refusal('INIT_ANSWER_FIELD_UNKNOWN',
-        `the answers file names no interview field: ${supplied.unknown.join(', ')}; valid fields are ${ANSWER_FIELDS.join(', ')}, plus the optional [${PROVENANCE_TABLE}] table`)
-    const provenance = unattended && supplied ? answerProvenance(unattended.answers, supplied.fields) : { marks: new Map<string, AnswerProvenance>() }
-    if ('refusal' in provenance) return provenance.refusal
-    const { marks } = provenance
     let preview = await application({ ...shared, accepted: false })
     noteInterview(asked, preview)
     if (preview.kind !== 'pending' || preview.status !== 0) return preview
-    if (!unattended && (!options.interactive || options.json)) return preview
+    if (!unattended && (!options.interactive || options.json)) return withToolsProposal(preview, proposal)
     if (!unattended && !io.terminal) return refusal('INIT_TERMINAL_REQUIRED',
         'interactive init requires an attached terminal; an agent without one passes --answers instead')
+    if (proposal && !unattended && preview.result?.stage === 'surface-previewed') {
+        const bytes = await io.answerQuestion?.({ id: `question:${TOOLS_FIELD}`, field: TOOLS_FIELD, source: proposal.source,
+            why: `${TOOLS_WHY}. Proposed: ${JSON.stringify(proposal.value)}, ${proposal.reason}. Press Enter to accept it` })
+        if (bytes === undefined) return refusal('GREENFIELD_ANSWER_REQUIRED', 'greenfield init requires an explicit answer to the named question')
+        if (bytes.trim() !== '') {
+            let value: unknown
+            try { value = JSON.parse(bytes) } catch { value = bytes } // Text that is not JSON is no list, which parseTools refuses by name.
+            const parsed = parseTools(value)
+            if ('refusal' in parsed) return parsed.refusal
+            shared = { ...shared, target: parsed.tools[0]!, tools: parsed.tools }
+            preview = await application({ ...shared, accepted: false })
+            noteInterview(asked, preview)
+            if (preview.kind !== 'pending' || preview.status !== 0) return preview
+        }
+    }
     const rootQuestion = preview.result?.cockpitRoot
     if (rootQuestion) {
         asked.add(rootQuestion.field)
@@ -335,13 +384,13 @@ async function drive(
     // asking for the preview runs, or with an answers file or at a terminal, writes it.
     const accepted = { ...shared, accepted: true, acceptedPreviewSha256: preview.result!.previewSha256 } as const
     if (unattended && supplied) {
-        const conflict = recordedAnswerConflict(input, preview, supplied.fields, marks)
+        const conflict = recordedAnswerConflict(shared, preview, supplied.fields, marks)
         if (conflict) return conflict
     }
     let outcome = preview.result?.question === undefined ? await application(accepted) : preview
     for (let answered = 0; outcome.kind === 'pending' && outcome.result?.question !== undefined; answered += 1) {
         if (answered >= MAX_INTERVIEW_ANSWERS) return refusal('INIT_INTERVIEW_LIMIT_EXCEEDED',
-            `the interview still asks questions after ${MAX_INTERVIEW_ANSWERS} answers; rerun ${initCommand({ root: input.root, target: (input.tools ?? [input.target]).join(',') })} with the same options to resume from the persisted answers`)
+            `the interview still asks questions after ${MAX_INTERVIEW_ANSWERS} answers; rerun ${initCommand({ root: input.root, target: shared.tools.join(',') })} with the same options to resume from the persisted answers`)
         const question = outcome.result.question
         let bytes: string | undefined
         // A person typing at the terminal states their own answer.

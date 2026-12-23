@@ -772,13 +772,15 @@ export const SurfaceOverlay = SurfaceDeclaration.safeExtend({
     feature: z.enum(['rules', 'subagents', 'skills', 'hooks']).describe('Kind of surface the overlay provides.'),
 })
 
+// A list rather than per-tool switches so `tool add` and `tool remove` edit one line. A cockpit with
+// no guarded tool would render instructions and skills and enforce nothing, so one must be listed.
+export const SurfaceTools = z.array(z.enum(SURFACE_TARGETS)).min(1).max(SURFACE_TARGETS.length)
+    .refine(tools => !hasDuplicate(tools), 'each tool is listed once')
+    .refine(tools => tools.some(tool => (GUARD_SURFACE_TARGETS as readonly string[]).includes(tool)),
+        `list at least one tool cockpit has a guard for (${GUARD_SURFACE_TARGETS.join(', ')})`)
+
 const Surfaces = z.object({
-    // A list rather than per-tool switches so `tool add` and `tool remove` edit one line. A cockpit with
-    // no guarded tool would render instructions and skills and enforce nothing, so one must be listed.
-    tools: z.array(z.enum(SURFACE_TARGETS)).min(1).max(SURFACE_TARGETS.length).default([...DEFAULT_SURFACE_TOOLS])
-        .refine(tools => !hasDuplicate(tools), 'each tool is listed once')
-        .refine(tools => tools.some(tool => (GUARD_SURFACE_TARGETS as readonly string[]).includes(tool)),
-            `list at least one tool cockpit has a guard for (${GUARD_SURFACE_TARGETS.join(', ')})`)
+    tools: SurfaceTools.default([...DEFAULT_SURFACE_TOOLS])
         .describe(`Agent tools whose instructions, skills and settings sync writes and check compares. Defaults to the tools whose guard is measured (${DEFAULT_SURFACE_TOOLS.join(', ')}); the other shipped targets are written only when listed.`),
     overlays: z.array(SurfaceOverlay).max(256).default([]).describe('Team-owned rules, subagents, skills and hooks added to the generated surfaces.'),
 }).strict().superRefine((surfaces, ctx) => {

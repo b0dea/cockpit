@@ -57,7 +57,7 @@ import { runServiceExec, runServicePs, runServiceRestart } from './environment/a
 import { executeForegroundProcess, executePlan, executeProbe, foregroundTerminal, withExecutionSignal } from './environment-exec/execute.js'
 import { createDestructiveCommandAdapters, selectDestructiveDaemon } from './environment/destructive-composition.js'
 import { createHealthCommandAdapters } from './environment/health-composition.js'
-import { inspectInitReadiness, measureInitMachine, proposeInitGrading } from './environment/readiness-composition.js'
+import { inspectInitReadiness, measureInitMachine, proposeInitGrading, proposeInitTools } from './environment/readiness-composition.js'
 import { createLifecycleCommandAdapters } from './environment/lifecycle-composition.js'
 import { isProcessStart, listenerHost, observeProcessAncestry, observeProcessStart, processHost, type HolderProcess } from './environment/claims.js'
 import { createReadCommandAdapters } from './environment/read-composition.js'
@@ -147,7 +147,7 @@ interface HandlerInputById extends Record<WorkHandlerIdentifier, WorkCommandInpu
     'env-keys': Readonly<{ configPath: string }>
     'guard-prove': Readonly<{ configPath: string; casesPath?: string; realSessions: boolean }>
     'env-schema': Readonly<{ configPath: string; reference: string; replaceFrom?: string }>
-    init: InitApplicationInput & Readonly<{ unattended?: UnattendedInit }>
+    init: InitApplicationInput
     doctor: DoctorCommandInput
     down: DownCommandInput
     exec: Readonly<{ configPath: string; service: string; argv: readonly [string, ...string[]] }>
@@ -222,10 +222,14 @@ export interface ComposeScaffoldRequest {
 
 type OperatorHandlers = Pick<CliHandlerOverrides, 'beginOperatorReset' | 'beginOperatorWorkApplication' | 'beginStacksPrune' | 'loadPolicy'>
 
+// The init command settles the tools a request without --target leaves out before the application runs.
+type InitRequestInput = Omit<InitApplicationInput, 'target' | 'tools'> & Partial<Pick<InitApplicationInput, 'target' | 'tools'>>
+    & Readonly<{ unattended?: UnattendedInit }>
+
 type HandlerRequest = {
     [Identifier in HandlerIdentifier]: {
         handler: Identifier
-        input: HandlerInputById[Identifier]
+        input: Identifier extends 'init' ? InitRequestInput : HandlerInputById[Identifier]
     }
 }[HandlerIdentifier]
 
@@ -1037,24 +1041,22 @@ async function decodeRequest(
     if (handler === 'init') {
         const [explicitRoot, ...extraRoots] = parsed.positionals
         if (parsed.values['scaffold-compose'] !== undefined) return decodeComposeScaffold(explicitRoot, extraRoots, parsed.values)
-        // A bare `cockpit init` sets up the current directory for the default tools.
+        // A bare `cockpit init` sets up the current directory; without --target the init command settles the tools.
         const root = explicitRoot ?? '.'
         const scaffoldOnly = ['command', 'port', 'with'].find(name => parsed.values[name] !== undefined)
         if (scaffoldOnly) return usageOutcome('CLI_USAGE_INVALID', `--${scaffoldOnly} belongs to --scaffold-compose`, `--${scaffoldOnly}`)
         // `--target a,b` chooses several tools; the first is the one whose setup skill init publishes
         // before the interview. One comma list rather than a repeated flag keeps the guard's
         // single-value grammar for --target.
-        const tools = typeof parsed.values.target === 'string' ? parsed.values.target.split(',')
-            : parsed.values.target === undefined ? [...DEFAULT_SURFACE_TOOLS] : []
-        if (extraRoots.length || tools.length === 0 || !tools.every(tool => SURFACE_TARGETS.some(value => value === tool))
-            || new Set(tools).size !== tools.length) {
-            return usageOutcome('CLI_USAGE_INVALID', `init takes at most one root (default: the current directory) and --target with one or more distinct tools, comma-separated: ${SURFACE_TARGETS.join('|')} (default: ${DEFAULT_SURFACE_TOOLS.join(',')})`)
+        const tools = typeof parsed.values.target === 'string' ? parsed.values.target.split(',') : undefined
+        if (extraRoots.length || tools === undefined && parsed.values.target !== undefined || tools && (!tools.every(tool => SURFACE_TARGETS.some(value => value === tool))
+            || new Set(tools).size !== tools.length)) {
+            return usageOutcome('CLI_USAGE_INVALID', `init takes at most one root (default: the current directory) and --target with one or more distinct tools, comma-separated: ${SURFACE_TARGETS.join('|')} (default: those of ${DEFAULT_SURFACE_TOOLS.join(',')} on PATH)`)
         }
-        if (!tools.some(tool => isGuardSurfaceTarget(tool))) {
+        if (tools && !tools.some(tool => isGuardSurfaceTarget(tool))) {
             return usageOutcome('CLI_USAGE_INVALID', `--target must include a tool cockpit has a guard for (${GUARD_SURFACE_TARGETS.join(', ')})`, '--target')
         }
-        const target = tools[0] as SurfaceTarget
-        const chosen = tools as SurfaceTarget[]
+        const named = tools ? { target: tools[0] as SurfaceTarget, tools: tools as SurfaceTarget[] } : {}
         const absoluteRoot = resolve(root)
         try {
             if (await realpath(absoluteRoot) !== absoluteRoot) return usageOutcome('CLI_USAGE_INVALID', 'init root must name its canonical directory')
@@ -1072,7 +1074,7 @@ async function decodeRequest(
             if (parsed.values.interactive || parsed.values.answers !== undefined) {
                 return usageOutcome('CLI_USAGE_INVALID', '--reset-answer is a standalone preview or exact acceptance operation')
             }
-            return { handler, input: { root: absoluteRoot, target, tools: chosen,
+            return { handler, input: { root: absoluteRoot, ...named,
                 accepted: false, sessionId: randomUUID(), platform: process.platform, home: runtimeEnv.HOME,
                 ...(runtimeEnv.XDG_STATE_HOME ? { xdgStateHome: runtimeEnv.XDG_STATE_HOME } : {}),
                 resetAnswer: { field: resetField, ...(typeof acceptedReset === 'string'
@@ -1080,7 +1082,7 @@ async function decodeRequest(
         }
         const unattended = await decodeUnattendedInit(parsed.values as { interactive?: boolean; answers?: string })
         if ('status' in unattended) return unattended
-        return { handler, input: { root: absoluteRoot, target, tools: chosen,
+        return { handler, input: { root: absoluteRoot, ...named,
             accepted: false, sessionId: randomUUID(), platform: process.platform, home: runtimeEnv.HOME,
             ...(runtimeEnv.XDG_STATE_HOME ? { xdgStateHome: runtimeEnv.XDG_STATE_HOME } : {}),
             ...(unattended.value ? { unattended: unattended.value } : {}) } }
@@ -1347,6 +1349,7 @@ async function dispatchHandler(
             || io.stdin?.isTTY === true && 'isTTY' in io.stdout && io.stdout.isTTY === true,
         writeArtifact: (destination, artifact) => writeFile(destination, artifact, { flag: 'wx', mode: 0o600 }),
         createCockpitRoot: path => createDedicatedCockpitRoot(path, options.env),
+        proposeTools: () => proposeInitTools(options.env),
         chooseCockpitRoot: async question => {
             if (!io.stdin) return undefined
             io.stderr.write(renderHumanValue(question))

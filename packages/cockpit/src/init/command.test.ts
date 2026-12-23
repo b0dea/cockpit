@@ -232,6 +232,31 @@ describe('init operator command', () => {
         expect(written).toEqual(['/synthetic/cockpit.toml'])
         expect(outcome).toMatchObject({ kind: 'complete', status: 0 })
     })
+    it('sets up the proposed tools unless a person or the answers file names others, and --target wins over both', async () => {
+        const run = async (input: { target?: 'codexcli' }, given: { answers?: Record<string, unknown>; typed?: string }) => {
+            const applied: (readonly string[])[] = []
+            const outcome = await runInitOperatorCommand({ root: '/synthetic', ...input },
+                { interactive: given.typed !== undefined, json: false, ...(given.answers ? { unattended: { answers: given.answers } } : {}) }, {
+                    terminal: given.typed !== undefined, writeArtifact: async () => undefined, answerQuestion: async () => given.typed,
+                    proposeTools: async () => ({ value: ['claudecode'], source: 'PATH', reason: 'found on PATH here' }),
+                }, async request => {
+                    if (request.accepted) applied.push(request.tools)
+                    return request.accepted ? { ...pending(), kind: 'complete', status: 0 } : pending()
+                })
+            return applied[0] ?? outcome.diagnostics.map(row => row.message)
+        }
+        const named = { surfaces: { tools: ['opencode', 'cursor'] } }
+        expect(await run({}, { answers: {} })).toEqual(['claudecode'])
+        expect(await run({}, { answers: { provenance: { surfaces: { tools: 'derived' } } } })).toEqual(['claudecode'])
+        expect(await run({}, { answers: named })).toEqual(['opencode', 'cursor'])
+        expect(await run({ target: 'codexcli' }, { answers: named })).toEqual(['codexcli'])
+        expect(await run({}, { typed: '' })).toEqual(['claudecode'])
+        expect(await run({}, { typed: '["opencode"]' })).toEqual(['opencode'])
+        for (const given of [{ answers: { surfaces: { tools: ['cursor'] } } }, { typed: '["cursor"]' }]) {
+            expect(await run({}, given)).toEqual([expect.stringContaining('list at least one tool cockpit has a guard for')])
+        }
+    })
+
     describe('without a terminal', () => {
         const defaultsDigest = 'd'.repeat(64)
         const asking = (field: string, expectedSha256?: string): InitApplicationOutcome => ({ ...pending(), result: { ...pending().result!,

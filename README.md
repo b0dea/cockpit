@@ -68,10 +68,11 @@ variable names in `.env.example`) and marks where each came from; review the dif
 wrote. An agent started in the repository now gets the same instructions and skills in each tool you
 listed, with the guard live (in Codex once a person trusts its hook).
 
-**Name your agent tools.** `init` sets up Claude Code, Codex and OpenCode unless you pass
-`--target claudecode`, `codexcli` or `opencode`, or several separated by commas. One tool is a complete
-setup ([Choose the tools](docs/harness-surfaces.md#choose-the-tools)). `init` also asks once whether
-agents may [write outside the cockpit](docs/safety-and-autonomy.md#writes-outside-the-roots).
+**Name your agent tools.** `init` proposes those of Claude Code, Codex and OpenCode it finds on your
+`PATH`, or all three when it finds none; `--target claudecode`, `codexcli` or `opencode`, or several
+separated by commas, names them yourself. One tool is a complete setup ([Choose the
+tools](docs/harness-surfaces.md#choose-the-tools)). `init` also asks once whether agents may
+[write outside the cockpit](docs/safety-and-autonomy.md#writes-outside-the-roots).
 
 The same push is refused in all three tools, each through its own transport:
 

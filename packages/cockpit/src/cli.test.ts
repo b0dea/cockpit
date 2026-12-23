@@ -1689,7 +1689,6 @@ describe('init command admission', () => {
             ...GUARD_SURFACE_TARGETS.map(tool => [['--target', tool], tool, [tool]] as const),
             [['--target', 'claudecode,cursor'], 'claudecode', ['claudecode', 'cursor']],
             [['--target', 'cursor,opencode'], 'cursor', ['cursor', 'opencode']],
-            [[], DEFAULT_SURFACE_TOOLS[0], DEFAULT_SURFACE_TOOLS],
         ] as const) {
             let stdout = ''
             const application = vi.fn(async (input: import('./environment/init-application.js').InitApplicationInput) => ({
@@ -1706,13 +1705,25 @@ describe('init command admission', () => {
             expect(JSON.parse(stdout).result).toMatchObject({ root: process.cwd(), target })
             expect(stdout.split('\n')).toHaveLength(2)
         }
-        // A bare `cockpit init` sets up the current directory for the default tools.
+        // A bare `cockpit init` sets up the current directory for the tools found on PATH, or every guarded one.
         const bare = vi.fn(async (input: import('./environment/init-application.js').InitApplicationInput) => ({
             kind: 'pending' as const, status: 0 as const, artifact: null, destination: null, diagnostics: [],
             result: { stage: 'surface-previewed' as const, root: input.root, target: input.target, previewSha256: 'a'.repeat(64), files: [] },
         }))
-        expect(await runCli(['init', '--json'], { stdout: { write: () => true }, stderr: { write: () => true } }, { init: bare })).toBe(0)
-        expect(bare.mock.calls[0]![0]).toMatchObject({ root: realpathSync(process.cwd()), target: DEFAULT_SURFACE_TOOLS[0], tools: [...DEFAULT_SURFACE_TOOLS] })
+        const bin = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-init-path-')))
+        try {
+            const init = async () => {
+                let stdout = ''
+                expect(await runCli(['init', '--json'], { stdout: { write: value => ((stdout += value), true) }, stderr: { write: () => true } }, { init: bare }, { env: { PATH: bin } })).toBe(0)
+                return JSON.parse(stdout).result.interview.outstanding
+            }
+            expect(await init()).toEqual([expect.objectContaining({ field: 'surfaces.tools', confirmedBy: 'agent', proposals: [{ target: 'surfaces.tools', value: [...DEFAULT_SURFACE_TOOLS],
+                provenance: { kind: 'derived', source: 'PATH', reason: `none of ${DEFAULT_SURFACE_TOOLS.join(', ')} was found on PATH here, so all of them are proposed` } }] })])
+            expect(bare.mock.calls[0]![0]).toMatchObject({ root: realpathSync(process.cwd()), target: DEFAULT_SURFACE_TOOLS[0], tools: [...DEFAULT_SURFACE_TOOLS] })
+            writeFileSync(join(bin, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+            expect(await init()).toEqual([expect.objectContaining({ field: 'surfaces.tools', proposals: [expect.objectContaining({ value: ['codexcli'] })] })])
+            expect(bare.mock.calls[1]![0]).toMatchObject({ target: 'codexcli', tools: ['codexcli'] })
+        } finally { rmSync(bin, { recursive: true, force: true }) }
     })
 
     it('routes a structured configuration question through the interactive CLI hook', async () => {

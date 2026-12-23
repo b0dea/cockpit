@@ -35,12 +35,12 @@ prove that path under an agent, and refuses `pnpm exec cockpit` and `yarn cockpi
 lockfile and writes the matching commands.
 
 **Your agent tools.** `--target` says which to set up: replace `claudecode` with `codexcli` or
-`opencode`, or list several, yours first (`--target claudecode,opencode`). Without it `init` sets up all
-three. One tool is a complete setup, grading included ([Choose the
-tools](harness-surfaces.md#choose-the-tools)). `init` records them as `[surfaces] tools` and installs
-the `cockpit-setup` skill for each. `cursor` and `grokcli` are written only when listed, and nobody has
-confirmed they load the files ([capability matrix](capability-matrix.md)).
-`cockpit tool add|remove <tool>` changes the list later.
+`opencode`, or list several, yours first (`--target claudecode,opencode`). Without it `init` proposes
+those of the three it finds on `PATH`, or all three when it finds none. One tool is a complete setup,
+grading included ([Choose the tools](harness-surfaces.md#choose-the-tools)). `init` records them as
+`[surfaces] tools` and installs the `cockpit-setup` skill for each. `cursor` and `grokcli` are written
+only when listed, and nobody has confirmed they load the files ([capability
+matrix](capability-matrix.md)). `cockpit tool add|remove <tool>` changes the list later.
 
 A single product repository gets an in-repo cockpit: `cockpit.toml`, the instructions and the guard
 live in the repository itself, with `siblings_root = "."`. `init` previews every file, then asks
@@ -234,7 +234,7 @@ invalidates earlier answers. What you get depends on what it finds:
 - **A declared runtime** adds questions about the machine floor and posture the product needs.
 
 Each outstanding field lists its `proposals`, and `confirmedBy` says who settles it: `"agent"` when
-a `derived` proposal answers the whole field (today `cockpit.name`, `ports.bases` and
+a `derived` proposal answers the whole field (today `surfaces.tools`, `cockpit.name`, `ports.bases` and
 `environment.compose_files`, when the files leave no gap and `check` accepts the Compose file as
 written), `"person"` otherwise. A source `init`
 could not read, or two that disagree, leaves the field to the person.
@@ -306,6 +306,7 @@ grading = "independent"
 | Field | Answer |
 |---|---|
 | `cockpit.root` | `"dedicated"` or `"in-repo"`; asked only where both are possible, and an answers file without it takes `"in-repo"` |
+| `surfaces.tools` | the agent tools to set up, such as `["codexcli"]`; proposed only without `--target`, which wins over it. Left out, `init` takes the ones it proposed; `[provenance]` accepts only `"derived"` for it |
 | `cockpit.name` | always asked; the root directory's name is proposed. It scopes Compose projects, state and generated files ([Rename a cockpit](#rename-a-cockpit)) |
 | `sibling` | one `[[sibling]]` table per repository |
 | `estate.runnable` | one table per repository whose run command was unknown, keyed by its slug |
