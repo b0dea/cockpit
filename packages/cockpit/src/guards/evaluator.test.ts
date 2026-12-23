@@ -672,23 +672,16 @@ describe('resolved guard evaluation', () => {
         expect(evaluateGuard(parseGuardInput(shellPayload('git pull --ff-only')), allowing, answering({ guarded: true })).reason).toContain('`cockpit pull --config cockpit.toml`')
         expect(decide('git pull --ff-only origin topic')).toBe('allow')
         expect(decide('git pull --ff-only origin topic', { unresolved: true })).toBe('deny')
-        // A bisection checks out commits Git chooses: refused in a tree holding guard controls, elsewhere judged by the commits it names.
-        for (const command of ['git bisect start', 'git bisect start HEAD v1 -- src', 'git bisect good HEAD~3', 'git bisect bad', 'git bisect reset main']) {
-            expect(decide(command), command).toBe('allow')
-            expect(decide(command, { guarded: true }), command).toBe('deny')
-            expect(decide(command, { changed: ['pkg/.claude/settings.json'] }), command).toBe('deny')
-        }
-        expect(targets('git bisect start --term-old fast evil v1 -- src')).toEqual([{ revision: 'evil', from: 'worktree' }, { revision: 'v1', from: 'worktree' }])
-        expect(targets('git bisect skip v1..evil')).toEqual([{ revision: 'v1', from: 'worktree' }, { revision: 'evil', from: 'worktree' }])
-        expect(decide('git bisect good nowhere', { unresolved: true })).toBe('deny')
         // Forms the guard does not model are refused: standard input, revision walks, unknown options and subcommands.
-        for (const command of ['git bisect replay build/steps.log', 'git bisect skip ^main', 'git cherry-pick --stdin', 'git revert --stdin', 'git cherry-pick --all',
+        for (const command of ['git bisect start', 'git bisect good HEAD~3', 'git bisect reset main', 'git cherry-pick --stdin', 'git revert --stdin', 'git cherry-pick --all',
             'git cherry-pick --branches=evil', 'git cherry-pick ^main evil', 'git stash branch b', 'git merge --frobnicate topic', 'git checkout --recurse-submodules main', 'git checkout -b',
             'git update-index --index-info', 'git update-index --stdin', 'git update-index --frobnicate src/a.ts', 'git read-tree evil',
             // An option's separate value that starts with `-` is that value, not options: Git reads pathspecs from the file `-qb`.
             'git checkout --pathspec-from-file -qb evil', 'git merge -m -qm evil', 'git restore -s evil --pathspec-from-file -S']) {
             expect(decide(command), command).toBe('deny')
         }
+        // Between two harmless ends a bisection checks out a commit that plants an agent's settings, so it is refused in any tree.
+        expect(evaluateGuard(parseGuardInput(shellPayload('git bisect start HEAD v1')), allowing, answering()).reason).toContain('`git worktree add --detach <directory> <commit>`')
         // `-S` signs with a key only when one is attached, so the word after it is the revision.
         expect(targets('git merge -S evil')).toEqual([{ revision: 'evil', from: ':merge-base' }])
         expect(targets('git rebase -S evil')).toContainEqual(expect.objectContaining({ revision: 'evil' }))

@@ -580,9 +580,9 @@ Two outcomes are refused for want of proof, each naming the narrower command:
   that names another source, in a work tree that holds guard controls. Fetch first, then run
   `git merge --ff-only <remote>/<branch>`, or let `cockpit pull --config cockpit.toml` fast-forward
   the cockpit and its siblings; it leaves the cockpit as it was when that would change a guard file.
-  `git bisect` is refused there too, since Git chooses the
-  commits it checks out; test one you choose in a new worktree. In a work tree that holds none, a
-  bisection runs, judged by the commits the command names.
+
+`git bisect` is refused in every repository, since Git chooses the commits it checks out and one may
+carry an agent's settings; check out a commit you choose with `git worktree add` instead.
 
 `pull --ff-only` is judged against the remote-tracking ref as last fetched, not against what a later
 fetch brings. `git checkout-index -a` and `git read-tree -u` are refused, because they write every indexed
