@@ -199,7 +199,7 @@ Limits, stated plainly:
   refuses a sync or upgrade run from an unsynced worktree's own install, naming the bind. A checkout of
   another repository, or a `.git` file Git's record does not name, is outside the roots.
 - A call is judged from the working directory the agent tool reports for it, such as the `workdir` of a
-  Codex command, wherever the tool started the guard: a worktree, a temporary checkout or a directory
+  Codex or OpenCode command, wherever the tool started the guard: a worktree, a temporary checkout or a directory
   outside the roots. One reached through a link is judged from where the link leads, and a call that
   also holds a `..` is refused there, since the shell and the programs it runs resolve it differently.
 - A removed directory inside the roots is judged as reported. Anywhere else, a call from a directory

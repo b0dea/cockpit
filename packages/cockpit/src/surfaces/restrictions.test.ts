@@ -467,6 +467,10 @@ describe('restriction expansion', () => {
         expect(call('glob', { pattern: '**/*.env', path: join(directory, 'env') })).toMatchObject({ status: 0, stderr: '' })
         expect(call('grep', { pattern: "it's", path: join(directory, 'env/service.env.example') })).toMatchObject({ status: 0, stderr: '' })
         expect(call('read', {})).toMatchObject({ status: 1, stderr: expect.stringContaining('malformed applicable payload') })
+        // OpenCode runs a command in the `workdir` it names, so its relative paths are judged from there.
+        expect(call('bash', { command: 'cat app/local.vars', workdir: 'env/.secrets' })).toMatchObject({ status: 1, stderr: refused })
+        expect(call('bash', { command: 'cat service.env', workdir: join(directory, 'env') })).toMatchObject({ status: 1, stderr: refused })
+        expect(call('bash', { command: 'cat service.env.example', workdir: 'env' })).toMatchObject({ status: 0, stderr: '' })
     }, 60_000)
 
     it('runs the generated Codex hook from a cockpit directory inside a larger Git repository', async () => {
