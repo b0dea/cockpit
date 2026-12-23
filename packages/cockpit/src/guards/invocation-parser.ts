@@ -867,6 +867,12 @@ export function varlockRun(argv: readonly string[]): number | undefined {
     return separator >= 0 && argv.slice(0, separator).includes('run') ? separator : undefined
 }
 
+// The commands of yarn's own, classic and modern, and the scripts it runs by a lifecycle name. As pnpm does, yarn runs
+// any other word, and any word after `run`, as the package's script or program of that name.
+const yarnCommands = new Set(['access', 'add', 'audit', 'autoclean', 'bin', 'cache', 'check', 'config', 'constraints', 'create', 'dedupe', 'explain',
+    'generate-lock-entry', 'global', 'help', 'import', 'info', 'init', 'install', 'licenses', 'link', 'list', 'login', 'logout', 'outdated', 'owner', 'pack',
+    'patch', 'patch-commit', 'plugin', 'policies', 'prune', 'publish', 'rebuild', 'remove', 'restart', 'search', 'set', 'stage', 'start', 'stop', 'tag', 'team',
+    'test', 'unlink', 'unplug', 'up', 'upgrade', 'upgrade-interactive', 'version', 'versions', 'why', 'workspace', 'workspaces'])
 // The package manager binaries Corepack runs by name, at a version or not.
 const COREPACK = /^(npm|npx|pnpm|pnpx|yarn|yarnpkg)(?:@.+)?$/
 
@@ -926,6 +932,14 @@ function launchedCommand(args: readonly Token[], at: number): { readonly index: 
         if (verb === 'exec' || verb === 'dlx') spelling = `pnpm ${verb}`
         // Any other word is the program itself.
         if (spelling) index++
+    } else if (['yarn', 'yarnpkg'].includes(manager) && !['exec', 'dlx'].includes(words[index]!)) {
+        while (['-s', '--silent'].includes(words[index]!)) index++
+        if (words[index] === 'run') index++
+        const name = words[index]
+        // A name such as `watch` or `export` is a script's, not the program or shell word the guard does not read. A bare
+        // `yarn run env` stays whole: with no script of that name yarn prints its environment itself.
+        if (name === 'env' && index === words.length - 1) return undefined
+        if (name === undefined || name.startsWith('-') || args[index]!.dynamic || [yarnCommands, dynamicExecutables, reserved, SHELL_BUILTINS].some(names => names.has(name))) return undefined
     } else if (spelling === undefined) {
         const verbs = launcherVerbs.get(manager)
         if (!verbs) return undefined

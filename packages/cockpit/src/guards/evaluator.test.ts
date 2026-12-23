@@ -3123,6 +3123,10 @@ git status -s | rg -v "^\?\?"`
             }
         }
         expect(run('varlock run -- env').decision).toBe('unavailable')
+        // yarn runs a package's script or program named on its line, and its own commands and options are neither.
+        for (const command of ['yarn varlock run --path .env -- npm test', 'corepack yarn varlock run -- npm test', 'yarn build --mode test src', 'yarn run watch', 'yarn watch', 'yarn export', 'yarn test --watch', 'yarn --cwd web run build', 'yarn install --immutable', 'yarn']) {
+            expect(run(command).decision, command).toBe('allow')
+        }
         // Varlock quotes the line of a file it cannot parse, so only an environment file, a declared instance or a directory is
         // its input: never another secret or a credential store. The command it wraps and its other subcommands get no exemption.
         expect(run('varlock run --path app --path env/.secrets/ -- npm test').decision).toBe('allow')
@@ -3130,6 +3134,7 @@ git status -s | rg -v "^\?\?"`
             expect(run(command), command).toMatchObject({ decision: 'deny' })
         }
         for (const command of ['varlock printenv PORT', "varlock printenv --template '{{API_KEY}}'", 'varlock reveal API_KEY', 'varlock load --format json', 'varlock load -f env > build/values', 'npx varlock load --format=shell',
+            'yarn varlock printenv PORT', 'yarn run varlock printenv PORT', 'yarn --silent varlock reveal API_KEY', 'corepack yarn varlock printenv PORT', 'corepack pnpm exec varlock printenv PORT', 'corepack pnpm@10 exec varlock printenv PORT',
             'varlock run --no-redact-stdout -- npm test', '_VARLOCK_REDACT_STDOUT=0 varlock run -- npm test', 'export _VARLOCK_REDACT_STDOUT=false', 'varlock freeze --allow-plaintext']) {
             expect(run(command), command).toMatchObject({ decision: 'deny', rule: 'env-dump', reason: expect.stringContaining('varlock run -- <command>') })
         }
