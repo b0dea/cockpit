@@ -15,7 +15,9 @@ credential store is refused whatever program it belongs to and wherever it sits,
 substitution, a pipe to `xargs`, an argument to `echo`, or after a launcher the guard does not know,
 and so is a forced or protected-branch push those words spell. A name inside a longer word, such as a
 commit message, a search pattern or a `sed`, `awk` or `jq` script, is text, not a name, so
-`git commit -m "Load .env first"` and `rg '\.env' docs` run.
+`git commit -m "Load .env first"` and `rg '\.env' docs` run. In inline code the guard cannot tell prose from
+a name the code opens, so a script that writes text naming an environment file is refused: write that
+file with the edit tool. A field such as `row.key` is not a key file there.
 
 The guard never prompts. A call is allowed, left to the agent tool's own permissions, or denied; a
 call it cannot evaluate is `unavailable`, which permits nothing. Each refusal and each call left to the
@@ -774,7 +776,7 @@ because its `GET` returns any file the repository holds), and the cockpit comman
 - Under the allow default a word whose value the guard cannot see, such as `$TARGET`, a glob or a
   command substitution, runs, a reader given one included (`node build.js "$TARGET"`,
   `cat "$FILE"`). Where it decides which file is removed, what Git writes or which branch is pushed
-  (`git push origin "$BRANCH"`), or which cockpit command runs, it is refused, and as the program name the call is left to the agent tool. An unexpanded glob that can match a secret or credential name (`nl .en?`) is refused, and so
+  (`git push origin "$BRANCH"`), or which cockpit command runs, it is refused, and as the program name the call is left to the agent tool. An unexpanded glob that can match a secret or credential name (`nl .en?`) is refused, unless it is a reader's, inside the roots, with no command that may write before it, and matches none that is there (`rg start src/.*`), and so
   is an assignment value or loop item that names one, since the word that uses it is not visible
   (`f=.env; nl "$f"`). `~` and `$HOME` are expanded unless the call changes HOME.
   `git commit -m "$(cat <<'EOF' … EOF)"` is read as the literal message it is. Printing the

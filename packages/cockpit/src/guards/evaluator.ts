@@ -578,6 +578,9 @@ export function approvedReadOnlyInvocation(invocation: ParsedInvocation, policy:
 export interface GitInvocation { verb: string; args: readonly string[]; cwd: string; directories: readonly { path: string; cwd: string }[]; uncertain: boolean; literalPathspecs?: true }
 // Git verbs whose decision depends on the repository's current branch or push destination.
 export const GUARD_BRANCH_VERBS: ReadonlySet<string> = new Set(['push', 'commit', 'rebase', 'reset', 'pull', 'filter-branch', 'filter-repo'])
+// Options before the verb that change neither the repository nor what Git runs, and those that print about Git and stop there.
+const GIT_PLAIN_OPTIONS: ReadonlySet<string> = new Set(['--no-pager', '-P', '--paginate', '-p', '--no-optional-locks'])
+const GIT_PRINTS_ONLY: ReadonlySet<string> = new Set(['--version', '-v', '--help', '-h', '--exec-path', '--html-path', '--man-path', '--info-path'])
 export function gitInvocation(invocation: ParsedInvocation): GitInvocation | undefined {
     if (invocation.executable === null || posix.basename(invocation.executable) !== 'git') return undefined
     const args = invocation.argv
@@ -587,8 +590,10 @@ export function gitInvocation(invocation: ParsedInvocation): GitInvocation | und
     const directories: { path: string; cwd: string }[] = []
     let literalPathspecs = false
     while (args[cursor]?.startsWith('-')) {
-        const option = args[cursor++]
+        const option = args[cursor++]!
         if (option === '--') break
+        // Git prints about itself and runs nothing after such an option.
+        if (GIT_PRINTS_ONLY.has(option)) return { verb: '', args: [], cwd, directories, uncertain: false }
         if (option === '-C') {
             const directory = args[cursor++]
             if (directory === undefined) return { verb: '', args: [], cwd, directories, uncertain: true }
@@ -598,7 +603,7 @@ export function gitInvocation(invocation: ParsedInvocation): GitInvocation | und
             const value = args[cursor++]
             // A pager or editor changes neither the repository nor what Git answers about it.
             if (option !== '-c' || value === undefined || !GIT_TERMINAL_KEY.test(value.split('=')[0]!)) uncertain = true
-        } else if (['--no-pager', '--paginate', '--no-optional-locks'].includes(option)) {
+        } else if (GIT_PLAIN_OPTIONS.has(option)) {
             continue
         } else if (option === '--literal-pathspecs') {
             literalPathspecs = true
@@ -1053,7 +1058,7 @@ function transferOperands(command: 'cp' | 'install' | 'mv' | 'ln', args: readonl
     let installDirectories = false
     let uncertain = false
     let options = true
-    const plainShort = command === 'cp' ? 'afHiLlnPpRrsvXx' : command === 'mv' ? 'fhinuv' : command === 'ln' ? 'bdFfhiLnPrsvw' : 'bCcpSsUv'
+    const plainShort = command === 'cp' ? 'acfHiLlnPpRrsvXx' : command === 'mv' ? 'fhinuv' : command === 'ln' ? 'bdFfhiLnPrsvw' : 'bCcpSsUv'
     const valueShort = command === 'install' ? new Set(['f', 'g', 'm', 'o', 'M', 'h', 'B', 'l', 'N']) : command === 'ln' ? new Set(['S', 't']) : new Set<string>()
     const plainLong = new Set(command === 'cp' ? ['archive', 'force', 'interactive', 'link', 'no-clobber', 'no-dereference', 'preserve', 'recursive', 'reflink', 'remove-destination', 'sparse', 'symbolic-link', 'update', 'verbose']
         : command === 'mv' ? ['force', 'interactive', 'no-clobber', 'no-target-directory', 'update', 'verbose']
@@ -1961,6 +1966,8 @@ export function agentInstructionFile(folded: string): boolean {
  * Files a command writes through an option rather than an operand: Git's patch output, downloads,
  * sorted output and in-place edits. Each is judged as a write, whatever grant admits the command.
  */
+/** BSD sed takes the empty word after `-i` as the backup suffix, so the script follows it. GNU sed takes it as an empty script, which changes nothing. */
+const inPlaceSuffix = (args: readonly string[], at: number) => args[at] === '' && /^-[a-zA-Z]*i$/.test(args[at - 1] ?? '')
 function optionWrites(invocation: ParsedInvocation, git: GitInvocation | undefined): { readonly cwd: string; readonly paths: readonly string[]; readonly covered: readonly string[] } | undefined {
     if (invocation.executable === null) return undefined
     const name = posix.basename(invocation.executable)
@@ -2010,6 +2017,7 @@ function optionWrites(invocation: ParsedInvocation, git: GitInvocation | undefin
         let scripted = false
         for (let index = 0; index < args.length; index++) {
             const arg = args[index]!
+            if (inPlaceSuffix(args, index)) continue
             if (arg === '-e' || arg === '-f' || arg === '--expression' || arg === '--file' || /^-[a-zA-Z]*e$/.test(arg) && name === 'perl') { scripted = true; index++ }
             else if (!arg.startsWith('-')) operands.push(arg)
         }
@@ -2283,7 +2291,8 @@ function gitGlobalOptions(argv: readonly string[]): { readonly keys: readonly st
             keys.push(key)
             if (GIT_TERMINAL_KEY.test(key)) terminal.push(value.slice(key.length + 1))
         }
-        else if (!['--no-pager', '--paginate', '--no-optional-locks'].includes(option)) other = true
+        else if (GIT_PRINTS_ONLY.has(option)) break
+        else if (!GIT_PLAIN_OPTIONS.has(option)) other = true
     }
     return { keys, terminal, other }
 }
@@ -2375,8 +2384,13 @@ function inlineCode(invocation: ParsedInvocation): readonly string[] {
     const argv = invocation.argv
     const valued = argv.flatMap((arg, at) => /^(?:-[a-zA-Z]*[ceEpr]|--eval|--print|--command)$/.test(arg) && at + 1 < argv.length ? [argv[at + 1]!] : [])
     const program = /awk$/.test(name) && !argv.some(arg => /^-[a-zA-Z]*f/.test(arg)) ? argv.filter(arg => !arg.startsWith('-')).slice(0, 1) : []
-    return [...valued, ...program, ...invocation.words.filter(word => word.role === 'heredoc-body').map(word => word.value)]
+    const codes = [...valued, ...program, ...invocation.words.filter(word => word.role === 'heredoc-body').map(word => word.value)]
+    return /^(?:bash|sh|zsh)$/.test(name) ? codes : codes.map(withoutKeyFields)
 }
+// `row.key`, `rows[0].key` and `find(x)?.key` read a field in a program, though `.key` ends a key file's name: dropped where
+// what comes before can only start an expression, so a quoted name and a command line's word, `cat server.key`, stay.
+const withoutKeyFields = (code: string) => code.replace(/([\])?])\.key\b(?![\w'"`/.-])/g, '$1')
+    .replace(/((?:^|[([{,;=:+!]|=>|&&|\|\||\b(?:return|await|typeof|and|or|not|if|else|yield))\s*(?<![\w'"`])[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\.key\b(?![\w'"`/.-])/gm, '$1')
 // A shell glob as a pattern for one path component. A bracket expression stands for any one character: the shells
 // read `[!a]`, `[[:alpha:]]` and a `]` first in the set, `[]s]`, in ways a regular expression does not.
 const globPattern = (component: string) => new RegExp(`^${component.split(/(\*+|\?|\[[!^]?\]?(?:\[:[a-z]+:\]|[^\]])*\])/).map((part, at) => at % 2
@@ -3017,8 +3031,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const runs = [...new Set([...tokens, ...text.replace(/['"\\]/g, '').split(/[^\w./@~+-]+/)])]
                 .filter(token => token !== '' && (code || !/^\.(?:pem|p12|pfx|key)$/i.test(token)))
                 .map(token => /^\/\.[^./]/.test(token) ? token.slice(1) : token).filter(token => !/^[/~.]\./.test(token) && !token.startsWith('/'))
-            // `.aws/`, as `glob('.aws/*')` leaves it, names the directory `.aws` does.
-            if (runs.some(run => namesCredential(fold(posix.resolve(home, run))))) found.push(credentialDenial)
+            // `.aws/`, as `glob('.aws/*')` leaves it, names the directory `.aws` does. A word with no dot or slash is prose, as
+            // `library` is, unless it is a key file's name, though a store lies below a directory of that name.
+            if (runs.some(run => { const folded = fold(posix.resolve(home, run)); return /[./]/.test(run) ? namesCredential(folded) : credentialName(folded, resolved.homeDirectory) })) found.push(credentialDenial)
         }
         if (fold(text).split(/[^\w./@~+-]+/).some(token => /^(?:sudo|doas|pkexec)$/.test(posix.basename(token)))) found.push(deny('Refusing privilege escalation: sudo, doas and pkexec run as another user. Work without it.', 'privilege-escalation'))
         // Text the guard does not read can clear a session marker in more ways than any list of spellings holds.
@@ -3816,20 +3831,21 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         && word.name !== undefined && !/[$`]/.test(word.value) ? [[word.name, word.value] as const] : []) : []))
     const references = (value: string) => [...value.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].map(match => match[1]!)
     // A glob in a path's last component that a declared secret path, instance or the secrets root could
-    // match, or that lies inside one: `rg KEY var/sess*` searches the secret directory it expands to.
+    // match, where a leading dot is matched only by one, or that lies inside one: `rg KEY var/sess*` searches the secret directory it expands to.
     const globReachesProtected = (word: string, cwd: string) => {
         const folded = fold(posix.resolve(cwd, word))
         if (inSecretPath(posix.dirname(folded))) return true
         // Any bracket expression counts as any one character, so a negated class cannot hide a match.
         const pattern = globExpression(posix.basename(folded).replace(/\[[^\]]*\]/g, '?'))
+        const spelled = globsMatchDots || posix.basename(folded).startsWith('.')
         return [...secretPaths, fold(secretRoot), ...resolved.instances.map((item) => fold(item.path))]
-            .some((path) => posix.dirname(path) === posix.dirname(folded) && pattern.test(posix.basename(path)))
+            .some((path) => posix.dirname(path) === posix.dirname(folded) && (spelled || !posix.basename(path).startsWith('.')) && pattern.test(posix.basename(path)))
     }
     // A glob anywhere in a path whose leading components could match a declared secret path, an instance or the
     // secrets root, so it names a path at or below one.
     const globNamesProtected = (word: string, cwd: string) => {
         const parts = fold(posix.resolve(cwd, word)).split('/')
-        const component = (part: string) => part.split(/(\*+|\?|\[[^\]]*\])/).map((piece, at) => at % 2
+        const component = (part: string) => (!globsMatchDots && /^[*?[]/.test(part) ? '(?!\\.)' : '') + part.split(/(\*+|\?|\[[^\]]*\])/).map((piece, at) => at % 2
             ? piece.startsWith('*') ? '[^/]*' : '[^/]' : piece.replace(/[.+^${}()|[\]\\]/g, '\\$&')).join('')
         return [...secretPaths, fold(secretRoot), ...resolved.instances.map((item) => fold(item.path))]
             .some(path => parts.some((_, at) => at > 0 && new RegExp(`^${parts.slice(0, at + 1).map(component).join('/')}$`).test(path)))
@@ -4343,6 +4359,18 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const held = invocation.words.filter((word) => word.role === 'environment-assignment-value' || invocation.executable === null && word.role === 'argument')
         // An unexpanded glob in a command's own words names whatever it matches.
         const globs = !access ? invocation.words.filter((word) => word.dynamic && word.role === 'argument' && /[*?[]/.test(word.value)) : []
+        // A reader's glob in the roots, such as `src/.*`, reads what is there: where the walk finds no secret it matches, none
+        // is. Some shells match `..` with it too, which a recursive reader follows, so the directory above is walked then. The
+        // walk lists real paths, and a link it meets, which the glob may match, leaves the answer unknown.
+        const meetsNoSecret = (value: string): boolean => {
+            const [base, parts] = [posix.resolve(invocation.cwd, globDirectory(value)), globComponents(value)]
+            const from = expandsToDots(parts[0] ?? '') ? posix.dirname(base) : base
+            if (!globRead || parts.length !== 1 || !inRoots(from) || input.loop
+                || !invocations.slice(0, invocations.indexOf(invocation)).every(earlier => readOnly.has(earlier) || accesses.get(earlier) !== undefined)) return false
+            const evidence = resolvedEvidence({ path: from, cwd: invocation.cwd, operation: 'search', followsLinks: true })
+            const [found, walked] = [evidence?.sensitive as readonly string[] | null | undefined, typeof evidence?.canonicalPath === 'string' ? evidence.canonicalPath : from]
+            return Array.isArray(found) && inRoots(walked) && !found.some(path => !documentation(fold(path)) && (from !== base || globReaches(parts, posix.relative(walked, path).split('/'))))
+        }
         for (const word of [...held, ...held.flatMap(item => defaultWords(item.value).map(value => ({ role: item.role, value }))), ...globs]) {
             // An expansion hides where a path starts, never what its later components can match: `"$PWD"/.se*`
             // still reaches `.secrets`, so only the components after the last expanded one are judged.
@@ -4355,7 +4383,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // `.se*/creds.json` reads inside `.secrets`. A key file a glob matches inside the roots is the project's,
             // and a credential store is judged by its directory.
             const components = folded.split('/')
-            const secret = glob ? components.some((component, at) => component.startsWith('.') && /[*?[]/.test(component)
+            const secret = glob ? !(globs.includes(word) && meetsNoSecret(word.value)) && components.some((component, at) => component.startsWith('.') && /[*?[]/.test(component)
                 && SECRET_SAMPLES.some((name) => name.startsWith('.') && (at === components.length - 1 || name === '.secrets') && globPattern(component).test(name)))
                 || !expanded && (credential(posix.dirname(folded))
                 || plainGlob(word) && globReachesProtected(word.value, invocation.cwd) || globNamesProtected(word.value, invocation.cwd))
@@ -4388,7 +4416,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             : followed?.wrapped && launchedBy(followed, invocation) ? invocation.argv.length - followed.argv.length - 1 : invocation.argv.length
         // A sed or awk script, or a search pattern, is the program's text, not a path it reads: `rg '\.env' docs` runs.
         const scriptAt = ['sed', 'awk', 'grep', 'rg', 'jq'].includes(executableName) && !invocation.argv.some(arg => /^(?:--expression|--regexp|--file|--from-file)(?:=|$)|^-[a-zA-Z]*[ef]$/.test(arg))
-            ? invocation.argv.findIndex(arg => !arg.startsWith('-')) : -1
+            ? invocation.argv.findIndex((arg, at) => !arg.startsWith('-') && !inPlaceSuffix(invocation.argv, at)) : -1
         // `test`, `[` and Git's listers of paths report whether a path exists, is ignored or is tracked, never what it holds.
         // The shell keeps the last word of a command in `$_`, where a later one could take the name from.
         const namesOnly = (['test', '['].includes(executableName) || git !== undefined && GIT_PATHSPEC_LISTERS.has(git.verb)) && !/\$\{?_(?!\w)|!\$/.test(callText)
