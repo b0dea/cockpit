@@ -707,7 +707,7 @@ Reads `cockpit.toml` from `--config`.
 
 ## cockpit work retry
 
-Ask a person to grant an order at its attempt cap fresh attempts.
+Give an order at its attempt cap fresh attempts, recording the root cause of the failed ones.
 
 Reads `cockpit.toml` from `--config`.
 
