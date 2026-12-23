@@ -6,10 +6,20 @@ import {
     SURFACE_EXECUTION_CONTROL_PATHS,
     SURFACE_PUBLICATION_ANCHORS,
     SURFACE_TARGETS,
-    isMeasurementDate,
     type GuardSurfaceTarget,
     type SurfaceTarget,
 } from './harness-registry.js'
+
+/**
+ * A date a capability was measured on: a real calendar day, written YYYY-MM-DD, that is not still
+ * to come. Re-measuring a tool changes its date here and in the rows that quote it; the shape is
+ * checked rather than pinned to one literal, so a new run does not mean editing a type and a guard.
+ */
+function isMeasurementDate(value: unknown, today: Date = new Date()): value is string {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+    const parsed = new Date(`${value}T00:00:00.000Z`)
+    return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value && value <= today.toISOString().slice(0, 10)
+}
 
 describe('shipped harness registry', () => {
     it('owns immutable target, display, generator, output, and native evidence facts', () => {

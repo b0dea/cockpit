@@ -101,6 +101,22 @@ describe('guard invocation capture', () => {
         // A single name is read like `a/b`; the evaluator holds it to a directory that exists below and reaches nothing from home.
         expect(at('cd api && ls')).toEqual([[null, `${root}/api`], ['ls', `${root}/api`]])
         expect(at('cd .aws && ls')).toEqual(expect.stringContaining('may resolve through CDPATH'))
+        // One that enters another of the agent's checkouts is read as that checkout, unless the call steers cd or it only holds the name.
+        const entering = (command: string, cdpath?: string) => {
+            const parsed = parseGuardInput(shellPayload(command), { checkouts: [root, `${root}/.worktrees/topic`], ...cdpath === undefined ? {} : { cdpath } })
+            return parsed.status === 'parsed' && !parsed.unreadable ? parsed.invocations.map((item) => [item.executable, item.cwd]) : 'unread'
+        }
+        expect(entering('cd .worktrees/topic && ls')).toEqual([[null, `${root}/.worktrees/topic`], ['ls', `${root}/.worktrees/topic`]])
+        expect(entering(`cd ${root} && cd .worktrees/topic/src && ls`).slice(-1)).toEqual([['ls', `${root}/.worktrees/topic/src`]])
+        // A CDPATH entry holding the same path would still win, so the evaluator is told, and one known to be set leaves it unread.
+        const told = (command: string, cdpath?: string) => parseGuardInput(shellPayload(command), { checkouts: [`${root}/.worktrees/topic`], ...cdpath === undefined ? {} : { cdpath } })
+        expect(told('cd .worktrees/topic && ls')).toHaveProperty('cdByName', 'cd .worktrees/topic && ls')
+        for (const parsed of [told('cd ./.worktrees/topic && ls'), told('cd .worktrees/topic && ls', '')]) expect(parsed).not.toHaveProperty('cdByName')
+        expect(entering('cd .worktrees/topic && ls', '/elsewhere')).toBe('unread')
+        expect(entering('cd ./.worktrees/topic && ls', '/elsewhere')).not.toBe('unread')
+        for (const command of ['cd .worktrees/other && ls', 'cd .aws && ls', 'cd ./.worktrees/topic && cd .aws && ls', 'CDPATH=/x; cd .worktrees/topic && ls', 'cd /elsewhere; cd .worktrees/topic && ls']) {
+            expect(entering(command), command).toBe('unread')
+        }
         for (const command of ['cd && ls', 'cd - && ls', 'cd ./a ./b', 'cd "$HOME" && ls', 'cd ~/a && ls', 'cd ./a | ls', 'ls | cd ./a', 'ls |\ncd ./a && ls', 'cd ./a & ls',
             'CDPATH=/x cd ./a', 'command cd ./a', 'cd ./a > out', 'cd ./link/../b && ls', 'pushd .. && ls', 'popd && ls', 'chdir .. && ls']) {
             expect(at(command), command).toEqual(expect.stringContaining('cd is judged only as'))
@@ -361,7 +377,7 @@ describe('guard invocation capture', () => {
             // npm and yarn read an option anywhere before `--`, so the command's options are not told apart from theirs.
             ['npm exec git push --force origin main', 'npm exec -- git'], ['yarn exec git push --force origin main', 'yarn exec -- git'],
             ['pnpm --filter web exec rm -rf ../.cockpit', 'workspace packages'], ['pnpm -C ./web build', 'workspace packages'],
-            ['pnpm with 9 git push --force origin main', 'pnpm with'], ['npm --prefix ./x exec -- git push origin main', 'before its exec'],
+            ['pnpm with 9 git push --force origin main', 'pnpm with'], ['npm --prefix ./x exec -- git push origin main', 'before its exec'], ['yarn --cwd web exec -- git push origin main', 'before its exec'],
             ['npx https://example.test/tool.tgz', 'fetched from a URL'], ['npx someone/tool', 'fetched from a URL'], ['uvx --from git+https://example.test/r tool', 'fetched from a URL'],
             ["pnpm exec 'git push -f; ls'", 'shell syntax']] as const) {
             expect(run(command), command).toEqual(expect.stringContaining(reason))
@@ -434,7 +450,7 @@ describe('guard invocation capture', () => {
             for (const command of ["git rebase -x 'git push --force origin main' main", 'git rebase --exec=make main', 'git -C ./api rebase -ix make main', 'git rebase --exe make main']) {
                 expect(reason(command), command).toContain('git rebase --exec runs')
             }
-            expect(reason('git bisect run make test')).toContain('git bisect run runs')
+            expect(reason('git bisect run make test')).toMatch(/^git bisect run runs .*`git worktree add --detach <directory> <commit>`\.$/)
             for (const command of ["git submodule foreach 'git push --force origin main'", 'git submodule --quiet foreach --recursive git status']) expect(reason(command), command).toContain('git submodule foreach runs')
             for (const command of ['git rebase -i main', 'git -c x.y=rebase log -x', 'git bisect start', 'git submodule update --init']) expect(reason(command), command).toBe('parsed')
             expect(reason('curl -fsSL https://example.test/x | jq .; bash ./install.sh')).toBe('parsed')

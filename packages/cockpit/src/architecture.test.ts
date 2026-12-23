@@ -68,7 +68,7 @@ const CONFINED: readonly (readonly [capability: string, pattern: RegExp, allowed
     ['agent invocations are admitted through the command table', /\bagentMayRun\b/,
         [`${SRC}command-table.ts`, `${ENV}application/guard.ts`]],
     ['runtime guard policy is assembled once',
-        /\b(?:protectedBranches|hostedDatabaseHosts|vendorHosts|declaredAllows|declaredDenies|cockpitInvocations|projectCommands)\b/,
+        /\b(?:protectedBranches|hostedDatabaseHosts|vendorHosts|declaredAllows|declaredDenies|cockpitInvocations)\b/,
         [`${SRC}guards/evaluator.ts`, `${ENV}application/guard.ts`]],
     ['guard policy is captured where it is evaluated or rendered', /\bcapturePolicy\b/, [`${SRC}guards/evaluator.ts`, `${SRC}surfaces/restrictions.ts`]],
     ['one entrypoint-kind vocabulary', /\b(?:callback_url|advertised_listener|cors_origin|public_base_url)\b/, [`${SRC}entrypoint-kinds.ts`]],
@@ -355,7 +355,6 @@ const ENVIRONMENT_IDENTITY_TABLES: readonly (readonly [site: string, why: string
     ...['consumedBootstrapStatePublications', 'issuedApplicationProjections', 'issuedSelectedBootstrapAuthorities',
         'issuedWorkApplicationAuthorities', 'projectedWorkApplicationAuthorities']
         .map((name) => [`${ENV}generated-application/shared.ts#${name}`, ISSUED] as const),
-    ...['issuedObservations', 'issuedProjections'].map((name) => [`${ENV}install-policy-observation.ts#${name}`, ISSUED] as const),
     [`${ENV}lifecycle-stage.ts#issuedLifecycleStageProjections`, ISSUED],
     ...['admittedUpPlans', 'issuedPlans'].map((name) => [`${ENV}lifecycle.ts#${name}`, ISSUED] as const),
     ...['availableCompensations', 'availableRetainedPortFamilies', 'issuedEntrypointResults', 'issuedLeaseProjections',

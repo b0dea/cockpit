@@ -15,8 +15,7 @@ const generatedConfig = parseToml(readFileSync(join(root, 'fixtures/registries/g
     sibling: unknown[]; environment: { install_policies: unknown }
 }
 const machineFloor = { runtime_memory_mb: 2048, runtime_cpus: 2, free_disk_mb: 10240, cold_start_seconds: 120 }
-const localPosture = { addressing: 'port', authentication: 'none',
-    posture_requirements: [{ requirement: 'leased-localhost-ports', addressing: 'port' }] }
+const localPosture = { addressing: 'port', authentication: 'none' }
 const guardHosts = { hosted_db_hosts: ['db.staging.example.invalid'], vendor_endpoint_hosts: ['api.vendor.example.invalid'] }
 const scratch: string[] = []
 
@@ -413,8 +412,10 @@ describe('public estate observation', () => {
         pending = await draftFromEstate({ root: canonical, configuration })
         configuration.answers.push(answerQuestion(pending.question!, 'none'))
         pending = await draftFromEstate({ root: canonical, configuration })
-        configuration.answers.push(answerQuestion(pending.question!, guardHosts))
-        pending = await draftFromEstate({ root: canonical, configuration })
+        for (const value of [guardHosts, false]) {
+            configuration.answers.push(answerQuestion(pending.question!, value))
+            pending = await draftFromEstate({ root: canonical, configuration })
+        }
         configuration.answers.push(answerQuestion(pending.question!, 'independent'))
         pending = await draftFromEstate({ root: canonical, configuration })
         configuration.answers.push(answerQuestion(pending.question!, {
@@ -481,7 +482,7 @@ describe('operator-confirmed document completion', () => {
         const { pending: machine } = await walk(input, throughMachine.slice(0, 5))
         // Free disk and the cold start time have no source, so the question says who supplies them.
         expect(machine.question).toMatchObject({ field: 'environment.machine', why: expect.stringContaining('nothing records free disk or the cold start time, so a person states those') })
-        const { answers, pending: defaults } = await walk(input, [...throughMachine, localPosture, 'none', guardHosts, 'independent'])
+        const { answers, pending: defaults } = await walk(input, [...throughMachine, localPosture, 'none', guardHosts, false, 'independent'])
         expect(defaults).toMatchObject({ kind: 'gap-draft', question: {
             field: 'configuration.defaults', expectedSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
         } })
@@ -509,18 +510,18 @@ describe('operator-confirmed document completion', () => {
         expect(machine).toMatchObject({ kind: 'gap-draft', question: { field: 'environment.machine' } })
         expect(await draft(input, [...toMachine, answer(machine.question!, { runtime_memory_mb: 2048 })])).toMatchObject({ kind: 'refusal',
             diagnostics: [{ code: 'DOCUMENT_CONFIGURATION_ANSWER_INVALID', message: expect.stringContaining('machine floor') }] })
-        // Preflight refuses a runtime whose posture is undeclared, so it is asked with a plain-localhost example.
+        // The posture is asked with a plain-localhost example.
         const { answers: toPosture, pending: posture } = await walk(input, ['app-cockpit', appSibling, {}, noTestData, ['compose.yml'], machineFloor])
         expect(posture).toMatchObject({ kind: 'gap-draft', question: { field: 'environment.posture',
             why: expect.stringContaining(JSON.stringify(localPosture)) } })
-        expect(await draft(input, [...toPosture, answer(posture.question!, { ...localPosture, authentication: 'real' })])).toMatchObject({
+        expect(await draft(input, [...toPosture, answer(posture.question!, { addressing: 'port' })])).toMatchObject({
             kind: 'refusal', diagnostics: [{ code: 'DOCUMENT_CONFIGURATION_ANSWER_INVALID',
-                message: expect.stringContaining('authentication posture real is not named by a requirement') }] })
+                message: expect.stringContaining('exactly { addressing, authentication }') }] })
         const { pending: testingDraft } = await walk(input, ['app-cockpit', appSibling, {}, noTestData, ['compose.yml'], machineFloor, localPosture])
         expect(testingDraft).toMatchObject({ kind: 'gap-draft', question: { field: 'testing' } })
         const finish = async (testing: unknown) => {
             const { answers, pending } = await walk(input,
-                ['app-cockpit', appSibling, {}, noTestData, ['compose.yml'], machineFloor, localPosture, testing, guardHosts, 'independent'])
+                ['app-cockpit', appSibling, {}, noTestData, ['compose.yml'], machineFloor, localPosture, testing, guardHosts, false, 'independent'])
             return { defaults: pending, complete: await draft(input, [...answers, confirmDefaults(pending.question!)]) }
         }
         const none = await finish('none')
@@ -554,7 +555,7 @@ describe('operator-confirmed document completion', () => {
             const all = [...deferred]
             let next = await draft(input, all)
             expect(next).toMatchObject({ kind: 'gap-draft', question: { field: 'testing' } })
-            for (const [field, value] of [['testing', 'none'], ['guards', guardHosts], ['work.grading', 'independent']] as const) {
+            for (const [field, value] of [['testing', 'none'], ['guards', guardHosts], ['outside_write', false], ['work.grading', 'independent']] as const) {
                 expect(next.question).toMatchObject({ field })
                 all.push(answer(next.question!, value))
                 next = await draft(input, all)
@@ -583,7 +584,7 @@ describe('operator-confirmed document completion', () => {
         const input = emptyRoot()
         const { answers: named, pending: ports } = await walk(input, ['app-cockpit', appSibling])
         const valid = answer(ports.question!, { APP_HOST_PORT: 4100 })
-        const { answers: all, pending: defaults } = await walk(input, [...throughMachine, localPosture, 'none', guardHosts, 'independent'])
+        const { answers: all, pending: defaults } = await walk(input, [...throughMachine, localPosture, 'none', guardHosts, false, 'independent'])
         const cases = [
             [...named, { ...valid, questionId: `question:${'b'.repeat(64)}` }],
             [...named, { ...valid, bytes: '{', sha256: createHash('sha256').update('{').digest('hex') }],
@@ -600,7 +601,7 @@ describe('operator-confirmed document completion', () => {
 
     it('rejects missing or changed explicit confirmation of the surfaced defaults', async () => {
         const input = emptyRoot()
-        const { answers, pending: defaults } = await walk(input, [...throughMachine, localPosture, 'none', guardHosts, 'independent'])
+        const { answers, pending: defaults } = await walk(input, [...throughMachine, localPosture, 'none', guardHosts, false, 'independent'])
         expect(defaults).toMatchObject({ kind: 'gap-draft', question: { field: 'configuration.defaults' } })
         const changed = answer(defaults.question!, { confirmed: true, sha256: 'f'.repeat(64) })
         expect(await draft(input, [...answers, changed])).toMatchObject({ kind: 'refusal', status: 2 })
@@ -662,18 +663,22 @@ describe('operator-confirmed document completion', () => {
             ...base.configuration, answers: [nameAnswer, siblingAnswer, portAnswer, policyAnswer, testDataAnswer, generatedAnswer, machineAnswer, postureAnswer, testingAnswer],
         } })
         const guardAnswer = answer(guards.question!, guardHosts)
-        const gradingDraft = await draftConfiguration({ ...base, configuration: {
+        const outsideDraft = await draftConfiguration({ ...base, configuration: {
             ...base.configuration, answers: [nameAnswer, siblingAnswer, portAnswer, policyAnswer, testDataAnswer, generatedAnswer, machineAnswer, postureAnswer, testingAnswer, guardAnswer],
+        } })
+        const outsideAnswer = answer(outsideDraft.question!, false)
+        const gradingDraft = await draftConfiguration({ ...base, configuration: {
+            ...base.configuration, answers: [nameAnswer, siblingAnswer, portAnswer, policyAnswer, testDataAnswer, generatedAnswer, machineAnswer, postureAnswer, testingAnswer, guardAnswer, outsideAnswer],
         } })
         const gradingAnswer = answer(gradingDraft.question!, 'independent')
         const defaults = await draftConfiguration({ ...base, configuration: {
-            ...base.configuration, answers: [nameAnswer, siblingAnswer, portAnswer, policyAnswer, testDataAnswer, generatedAnswer, machineAnswer, postureAnswer, testingAnswer, guardAnswer, gradingAnswer],
+            ...base.configuration, answers: [nameAnswer, siblingAnswer, portAnswer, policyAnswer, testDataAnswer, generatedAnswer, machineAnswer, postureAnswer, testingAnswer, guardAnswer, outsideAnswer, gradingAnswer],
         } })
         expect(defaults).toMatchObject({ kind: 'gap-draft', question: { field: 'configuration.defaults' } })
         expect(defaults.diagnostics.filter(item => item.code === 'DOCUMENT_DEFAULT').length).toBeGreaterThan(0)
         const complete = await draftConfiguration({ ...base, configuration: {
             ...base.configuration,
-            answers: [nameAnswer, siblingAnswer, portAnswer, policyAnswer, testDataAnswer, generatedAnswer, machineAnswer, postureAnswer, testingAnswer, guardAnswer, gradingAnswer,
+            answers: [nameAnswer, siblingAnswer, portAnswer, policyAnswer, testDataAnswer, generatedAnswer, machineAnswer, postureAnswer, testingAnswer, guardAnswer, outsideAnswer, gradingAnswer,
                 confirmDefaults(defaults.question!)],
         } })
         expect(complete).toMatchObject({ kind: 'complete', status: 0 })
@@ -685,14 +690,14 @@ describe('operator-confirmed document completion', () => {
         const unresolvedDefaults = await draftConfiguration({ ...base, configuration: {
             ...base.configuration,
             answers: [nameAnswer, siblingAnswer, portAnswer, policyAnswer, requiredTestData, composeAnswer, machineAnswer, postureAnswer, testingAnswer,
-                guardAnswer, gradingAnswer],
+                guardAnswer, outsideAnswer, gradingAnswer],
         } })
         expect(unresolvedDefaults).toMatchObject({ kind: 'gap-draft', question: { field: 'configuration.defaults' } })
         expect(unresolvedDefaults.artifact).not.toContain('# [default] environment.compose_files')
         const unresolved = await draftConfiguration({ ...base, configuration: {
             ...base.configuration,
             answers: [nameAnswer, siblingAnswer, portAnswer, policyAnswer, requiredTestData, composeAnswer, machineAnswer, postureAnswer, testingAnswer,
-                guardAnswer, gradingAnswer, confirmDefaults(unresolvedDefaults.question!)],
+                guardAnswer, outsideAnswer, gradingAnswer, confirmDefaults(unresolvedDefaults.question!)],
         } })
         expect(unresolved).toMatchObject({ kind: 'complete', status: 0 })
         expect(unresolved.artifact).toContain('# Decision: seeded data: required but unresolved')
@@ -716,7 +721,7 @@ describe('operator-confirmed document completion', () => {
             let pending = await draftConfiguration({ root: estateRoot, configuration })
             for (const value of ['single-product', generatedConfig.sibling, { APP_HOST_PORT: 4100 },
                 generatedConfig.environment.install_policies, { seeded_data: false, signed_in_users: false },
-                ['compose.yml'], machineFloor, localPosture, 'none', guardHosts, 'independent']) {
+                ['compose.yml'], machineFloor, localPosture, 'none', guardHosts, false, 'independent']) {
                 configuration.answers.push(answer(pending.question!, value))
                 pending = await draftConfiguration({ root: estateRoot, configuration })
             }
@@ -762,7 +767,7 @@ describe('operator-confirmed document completion', () => {
         const cockpitRoot = join(parent, 'shop-cockpit')
         let pending = await draftFromEstate({ root: cockpitRoot, estate: siblings, configuration })
         for (const value of ['shop-cockpit', [{ slug: 'shop', dir: 'shop', mount: 'none', acquire: 'none', var: 'SHOP_DIR', purpose: 'The shop' }],
-            {}, { hosted_db_hosts: [], vendor_endpoint_hosts: [] }, 'independent']) {
+            {}, { hosted_db_hosts: [], vendor_endpoint_hosts: [] }, false, 'independent']) {
             configuration.answers.push(answer(pending.question!, value))
             pending = await draftFromEstate({ root: cockpitRoot, estate: siblings, configuration })
         }
@@ -846,6 +851,25 @@ describe('operator-confirmed document completion', () => {
             answer(pending.question!, { hosted_db_hosts: [] })] } })).toMatchObject({ kind: 'refusal',
             diagnostics: [{ code: 'DOCUMENT_CONFIGURATION_ANSWER_INVALID' }] })
         configuration.answers.push(answer(pending.question!, { hosted_db_hosts: [], vendor_endpoint_hosts: [] }))
+        pending = await draftConfiguration({ root: estateRoot, configuration })
+        // Writing outside the cockpit is asked in plain words: yes writes the rule's one line, no writes nothing.
+        expect(pending).toMatchObject({ kind: 'gap-draft', question: { field: 'outside_write', why: expect.stringContaining('may agents write outside this cockpit') } })
+        const finish = async (outside: unknown) => {
+            const answered = { ...configuration, answers: [...configuration.answers] }
+            let next = pending
+            for (const value of [outside, 'independent']) {
+                answered.answers.push(answer(next.question!, value))
+                next = await draftConfiguration({ root: estateRoot, configuration: answered })
+                if (next.kind === 'refusal') return next
+            }
+            answered.answers.push(confirmDefaults(next.question!))
+            return draftConfiguration({ root: estateRoot, configuration: answered })
+        }
+        const [yes, no] = [await finish(true), await finish(false)]
+        expect(yes.artifact).toContain('\n[guards.rules]\noutside-write = "allow"\n')
+        expect(no.artifact).not.toContain('outside-write')
+        expect(await finish('yes')).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'DOCUMENT_CONFIGURATION_ANSWER_INVALID', message: 'the outside_write answer must be true or false' }] })
+        configuration.answers.push(answer(pending.question!, false))
         pending = await draftConfiguration({ root: estateRoot, configuration })
         configuration.answers.push(answer(pending.question!, 'independent'))
         pending = await draftConfiguration({ root: estateRoot, configuration })

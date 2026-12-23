@@ -82,9 +82,7 @@ export interface ProductGateInvocation {
 }
 export interface GateRequest {
     readonly gate: string
-    readonly stages?: readonly string[]
     readonly select?: GateSelector
-    readonly staged?: boolean
     readonly stack?: Readonly<{ state: 'available' }> | Readonly<{ state: 'unavailable'; reason: string }>
 }
 export interface GateDependencies {
@@ -99,11 +97,9 @@ export interface GateRun extends RunClassification {
 export async function runGate(registry: GateRegistry, request: GateRequest, deps: GateDependencies): Promise<GateRun> {
     if (!issuedRegistries.has(registry) || registry.kind !== 'bound') throw new RefusalError('gate execution requires an issued product-bound registry')
     const gate = registry.gates.find(gate => gate.id === request.gate)
-    const requested = request.stages ?? gate?.stages ?? []
-    if (!gate || !requested.length || requested.some(id => !gate.stages.includes(id))) throw new RefusalError('gate selection is empty or unknown')
+    if (!gate) throw new RefusalError('gate selection is unknown')
     const select = request.select === undefined ? null : { ...request.select }
     if (select && (!(SELECTOR_KINDS as readonly string[]).includes(select.kind) || !text(select.value))) throw new RefusalError('gate selection has an invalid selector')
-    const selected = gate.stages.filter(id => requested.includes(id))
     const observations: StageObservation[] = []
     // The stages the environment kept from running; the observation itself stays the stage's result alone.
     const stopped: string[] = []
@@ -112,7 +108,7 @@ export async function runGate(registry: GateRegistry, request: GateRequest, deps
     const stabilityReasons: string[] = []
     // Without an available stack every stage needing it is reported unavailable and never runs, so
     // there is no runtime to hold stable; capturing one would only bury that reason under its own.
-    const needsRuntime = request.stack?.state === 'available' && selected.some(id => registry.stages.find(stage => stage.id === id)!.requiresStack)
+    const needsRuntime = request.stack?.state === 'available' && gate.stages.some(id => registry.stages.find(stage => stage.id === id)!.requiresStack)
     let runtimeBefore: RuntimeEvidence | undefined
     let runtimeFresh = true
     const capture = async (): Promise<RuntimeEvidence | undefined> => {
@@ -131,7 +127,7 @@ export async function runGate(registry: GateRegistry, request: GateRequest, deps
     try { before = await deps.subject(); if (!/^[a-f0-9]{64}$/.test(before)) throw new RefusalError('subject digest must be SHA-256') }
     catch (error) { stability = 'unavailable'; stabilityReasons.push(`subject before: ${errorCause(error)}`) }
     if (needsRuntime) runtimeBefore = await capture()
-    for (const id of selected) {
+    for (const id of gate.stages) {
         const stage = registry.stages.find(stage => stage.id === id)!
         let result: StageResult
         const selection = select ? stage.select?.[select.kind] : undefined
@@ -168,8 +164,8 @@ export async function runGate(registry: GateRegistry, request: GateRequest, deps
             }
         } else stability = 'unavailable'
     }
-    const result = classifyRun({ declared: gate.stages, selected, observations, stopped,
-        scope: request.staged ? 'staged' : select ? 'subset' : 'full', stability })
+    const result = classifyRun({ declared: gate.stages, selected: gate.stages, observations, stopped,
+        scope: select ? 'subset' : 'full', stability })
     return { ...result, observations, reasons: [...result.reasons, ...stabilityReasons] }
 }
 
@@ -196,7 +192,7 @@ export function renderTierGuide(registry: GateRegistry, projection: ProjectionPl
         + 'Extend an existing behavior test at the nearest public boundary when it can prove the change; add a test only when no existing test owns that behavior. Each test must fail when that behavior regresses. Do not duplicate proof already supplied by a stronger test.\n\n'
         + `Run a gate with \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs test-run --config cockpit.toml --gate <id>\`. Narrow it with \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs test-run --config cockpit.toml --gate <id> ${GATE_SELECTOR_OPTION} <kind>:<value>\`, where kind is spec, file, test, or route. Each stage receives the value through its declared \`select\` arguments in its own tool's spelling; a stage that declares none for that kind is reported unavailable rather than run unselected.\n\n`
         + 'Use the targeted gate while iterating. When a stage runs the affected or changed-since selection of the product build or test tool, let that tool choose the tests instead of narrowing by hand. If the declared tier is Full, run the complete gate once after implementation and review stabilize, before handing back. A targeted tier ends with its declared targeted gate.\n\n'
-        + 'Only the complete declared gate can PASS. Subsets and staged selftest are PARTIAL; unavailable checks are DEGRADED; changed subjects are VOID. Executed failures remain FAIL.\n\n'
+        + 'Only the complete declared gate can PASS. A run narrowed with `' + GATE_SELECTOR_OPTION + '` is PARTIAL; unavailable checks are DEGRADED; changed subjects are VOID. Executed failures remain FAIL.\n\n'
         + 'All selected stages run. Stack-dependent stages name an unavailable stack. Generated hooks run no tests; call correctness gates explicitly or through CI.\n'
     const lines = bytes.trimEnd().split('\n').length
     const guidePath = 'packages/cockpit/surfaces/references/testing-tiers.md'

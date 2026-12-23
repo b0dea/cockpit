@@ -16,7 +16,7 @@ export interface RunInput {
     readonly declared: readonly string[]
     readonly selected: readonly string[]
     readonly observations: readonly StageObservation[]
-    readonly scope: 'full' | 'subset' | 'staged'
+    readonly scope: 'full' | 'subset'
     readonly stability: 'stable' | 'void' | 'stale' | 'unavailable'
     /** The stages the environment kept from running: no running stack, no declared selection, or a runner that could not start them. */
     readonly stopped?: readonly string[]
@@ -41,7 +41,7 @@ export function classifyRun(input: RunInput): RunClassification {
     let otherwise = false
     let degraded = !declared.size || declared.size !== input.declared.length || !selected.size
         || selected.size !== input.selected.length || input.selected.some(id => !declared.has(id))
-        || !['full', 'subset', 'staged'].includes(input.scope) || !['stable', 'void', 'stale', 'unavailable'].includes(input.stability)
+        || !['full', 'subset'].includes(input.scope) || !['stable', 'void', 'stale', 'unavailable'].includes(input.stability)
     if (degraded) { otherwise = true; reasons.push('stage selection must be nonempty, unique and declared') }
     for (const row of input.observations) {
         const first = !seen.has(row.id)

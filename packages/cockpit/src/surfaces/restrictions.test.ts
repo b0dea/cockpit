@@ -12,6 +12,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { encodeGuardLocalIdentity, nodeStatLine, type GuardHandlerIdentity } from '../guards/local-identity.js'
 import { fileFingerprint } from '../environment-exec/verified-digest.js'
 import { GUARD_RECOVERY_SHELL } from './guard-recovery.js'
+import { GUARD_INPUT_LIMITS, parseGuardInput } from '../guards/invocation-parser.js'
 import { recordTestGuard } from '../test-support/guard-record.js'
 import { GUARD_CHECK_PROTOCOL } from '../guards/guard-record.js'
 
@@ -467,6 +468,10 @@ describe('restriction expansion', () => {
         expect(call('glob', { pattern: '**/*.env', path: join(directory, 'env') })).toMatchObject({ status: 0, stderr: '' })
         expect(call('grep', { pattern: "it's", path: join(directory, 'env/service.env.example') })).toMatchObject({ status: 0, stderr: '' })
         expect(call('read', {})).toMatchObject({ status: 1, stderr: expect.stringContaining('malformed applicable payload') })
+        // OpenCode runs a command in the `workdir` it names, so its relative paths are judged from there.
+        expect(call('bash', { command: 'cat app/local.vars', workdir: 'env/.secrets' })).toMatchObject({ status: 1, stderr: refused })
+        expect(call('bash', { command: 'cat service.env', workdir: join(directory, 'env') })).toMatchObject({ status: 1, stderr: refused })
+        expect(call('bash', { command: 'cat service.env.example', workdir: 'env' })).toMatchObject({ status: 0, stderr: '' })
     }, 60_000)
 
     it('runs the generated Codex hook from a cockpit directory inside a larger Git repository', async () => {
@@ -929,5 +934,80 @@ while (Date.now() < end) {
         expect(compareRestrictionOutputs(expected, actual)).toEqual({
             kind: 'complete', currentTargets: ['claudecode', 'opencode'], staleTargets: ['codexcli'], sharedGuardCurrent: true,
         })
+    })
+
+    it('frames scalar and escaping commands through emitted hook registrations and OpenCode serialization', async () => {
+        const directory = await isolatedProjectRoot('cockpit-hook-framing-')
+        const guardPath = '.cockpit/guards/bash-guard.sh'
+        const capturePath = join(directory, 'captured-input.json')
+        const expansion = expandRestrictions({
+            canonicalProjectRoot: directory, guardPath, configFile: 'cockpit.toml',
+            ...await shippedInputs(), instances: [],
+            policy: { hosted_db_hosts: ['db.example.test'], protected_branches: ['main'],
+                readonly: { kind: 'agent', name: 'evaluator' } },
+        })
+        expect(expansion.kind).toBe('complete')
+        if (expansion.kind !== 'complete') throw new Error(JSON.stringify(expansion))
+        await mkdir(join(directory, '.cockpit/guards'), { recursive: true })
+        // The subprocess boundary captures the actual registration's stdin, without executing the candidate command.
+        await writeFile(join(directory, guardPath), 'cat > "$COCKPIT_TEST_CAPTURE"\nprintf \'{}\'\n', { mode: 0o600 })
+        // Recorded as sync records it, so the hook runs this stand-in guard.
+        recordTestGuard(directory)
+        const framedBytes: Record<string, number> = {}
+        for (const [name, word] of [['astral', '😀'.repeat(128)], ['escaping', "'".repeat(128)]] as const) {
+            const argv = Array(32).fill(word)
+            expect(Buffer.byteLength(word)).toBeLessThanOrEqual(512)
+            expect(argv.reduce((bytes, value) => bytes + Buffer.byteLength(value), 0)).toBeLessThanOrEqual(16_384)
+            const command = argv.map(value => `'${value.replaceAll("'", "'\\''")}'`).join(' ')
+            for (const row of expansion.targets) {
+                const registration = row.files[0]!
+                let nativeInput: Buffer | undefined
+                let execution
+                if (row.target === 'opencode') {
+                    const pluginPath = join(directory, registration.path)
+                    await mkdir(dirname(pluginPath), { recursive: true })
+                    await writeFile(pluginPath, registration.bytes)
+                    const pluginUrl = pathToFileURL(pluginPath).href
+                    const runner = `const { CockpitRestrictions } = await import(${JSON.stringify(pluginUrl)}); const hooks = await CockpitRestrictions(); await hooks['tool.execute.before']({ tool: 'bash', sessionID: 'synthetic-session', callID: 'synthetic-call' }, { args: JSON.parse(process.argv[1]) });`
+                    execution = spawnSync(process.execPath, ['--input-type=module', '--eval', runner, JSON.stringify({ command })], {
+                        cwd: directory, env: { ...process.env, COCKPIT_TEST_CAPTURE: capturePath }, encoding: 'utf8',
+                    })
+                } else {
+                    nativeInput = Buffer.from(JSON.stringify({
+                        session_id: `synthetic-${row.target}`, transcript_path: `/workspace/project/${row.target}.jsonl`,
+                        cwd: '/workspace/project', permission_mode: 'default', hook_event_name: 'PreToolUse',
+                        tool_name: 'Bash', tool_use_id: 'synthetic-call', tool_input: { command },
+                    }, null, row.target === 'claudecode' ? 2 : undefined) + '\n')
+                    const registrationCommand = JSON.parse(registration.bytes).hooks.PreToolUse[0].hooks[0].command
+                    const { CLAUDE_PROJECT_DIR: _ambientProjectRoot, ...environment } = process.env
+                    execution = spawnSync('/bin/sh', ['-c', registrationCommand], {
+                        cwd: directory, input: nativeInput,
+                        env: { ...environment, COCKPIT_TEST_CAPTURE: capturePath,
+                            ...(row.target === 'claudecode' ? { CLAUDE_PROJECT_DIR: directory } : {}) },
+                        encoding: 'utf8',
+                    })
+                }
+                expect(execution.error).toBeUndefined()
+                expect(execution.status, execution.stderr).toBe(0)
+                const captured = await readFile(capturePath)
+                if (nativeInput) expect(captured.equals(nativeInput), `${row.target} exact stdin bytes`).toBe(true)
+                framedBytes[`${name}-${row.target}`] = captured.byteLength
+                expect(captured.byteLength).toBeLessThan(GUARD_INPUT_LIMITS.inputBytes)
+                const envelope = JSON.parse(captured.toString('utf8'))
+                expect(envelope).toMatchObject({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } })
+                if (row.target === 'opencode') expect(Object.keys(envelope).sort()).toEqual(['hook_event_name', 'tool_input', 'tool_name'])
+                // The parser consumes closed fields; native metadata is framing evidence, and the plugin relies on process cwd.
+                const stdin = JSON.stringify({ hook_event_name: envelope.hook_event_name, tool_name: envelope.tool_name,
+                    tool_input: envelope.tool_input, cwd: envelope.cwd ?? '/workspace/project' })
+                const parsed = parseGuardInput(stdin)
+                expect(parsed.status).toBe('parsed')
+                if (parsed.status !== 'parsed') throw new Error(JSON.stringify(parsed))
+                expect(parsed.invocations[0]?.executable).toBe(argv[0])
+                expect(parsed.invocations[0]?.argv).toEqual(argv.slice(1))
+            }
+        }
+        expect(Object.keys(framedBytes)).toHaveLength(6)
+        expect(framedBytes['astral-claudecode']).toBeGreaterThan(framedBytes['astral-codexcli']!)
+        expect(framedBytes['astral-codexcli']).toBeGreaterThan(framedBytes['astral-opencode']!)
     })
 })

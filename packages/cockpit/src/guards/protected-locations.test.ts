@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -7,8 +7,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutable, resolveGitExecutable } from '../environment/executable.js'
 import { executeProbe } from '../environment-exec/execute.js'
 import { GUARD_SECRET_FILE_LIMIT } from './evaluator.js'
-import { guardArchiveEntries, guardBranchFacts, guardBranchHeld, guardInstalledDirectories, guardPackageManifest, guardPatchTargets, guardRemoteCredentials, guardSearchDirectories, guardSearchPathRelativeEntry,
-    guardCommittedSensitivePaths, guardSecretFiles, guardSensitivePathsBelow, guardTrackedSensitivePaths, guardUnignoredSensitivePaths, guardWorktreeChanges } from './protected-locations.js'
+import { guardArchiveEntries, guardBranchFacts, guardBranchHeld, guardRemoteBranch, guardInstalledDirectories, guardPackageManifest, guardPatchTargets, guardPrintedSensitivePaths, guardRemoteCredentials, guardSearchDirectories, guardSearchPathRelativeEntry,
+    guardSecretFiles, guardSensitivePathsBelow, guardUnignoredSensitivePaths, guardWorktreeChanges } from './protected-locations.js'
+import { gitPrintedFiles } from './read-only.js'
 import { guardCarriedPathsBelow } from './protected-locations.js'
 import { guardStagedPaths } from './protected-locations.js'
 
@@ -149,16 +150,37 @@ describe('guard protected locations', () => {
         write('node_modules/pkg/.env')
         write('config/runtime.env')
         const instance = join(root, 'config/runtime.env')
-        const unignored = (path: string) => guardUnignoredSensitivePaths(join(root, path), [instance], git, executeProbe)
+        const unignored = (path: string, glob: readonly string[] = [], hiddenHere = false) => guardUnignoredSensitivePaths(join(root, path), [instance], git, executeProbe, glob, hiddenHere)
         // Git ignores .env and node_modules, which ripgrep then skips; the declared instance it reads.
         expect(await unignored('.')).toEqual([instance])
         write('.env.local')
         write('pkg/.secrets/token')
         expect(await unignored('.')).toEqual([join(root, '.env.local'), instance, join(root, 'pkg/.secrets')])
         expect(await unignored('src')).toEqual([])
+        // `rg --hidden needle .` reads a hidden entry of the directory it stands in that only an ignore file above names.
+        write('src/.DS_Store')
+        write('.gitignore', '.env\nnode_modules\n.DS_Store\n')
+        expect(await unignored('src', [], true)).toEqual([])
+        // More of them than one Git call takes leaves the answer to the walk.
+        write('.gitignore', '.env\nnode_modules\n.DS_Store\n.part-*\n')
+        for (let at = 0; at < 1_100; at++) writeFileSync(join(root, `src/.part-${at}`), '')
+        expect(await unignored('src')).toEqual([])
+        expect(await unignored('src', [], true)).toBeUndefined()
+        for (let at = 0; at < 1_100; at++) rmSync(join(root, `src/.part-${at}`))
+        write('src/.env')
+        expect(await unignored('src')).toEqual([])
+        expect(await unignored('src', [], true)).toBeUndefined()
+        write('src/.gitignore', '.env\n')
+        expect(await unignored('src', [], true)).toEqual([])
+        rmSync(join(root, 'src/.gitignore'))
+        rmSync(join(root, 'src/.env'))
+        expect(await unignored('.', [], true)).toEqual([join(root, '.env.local'), instance, join(root, 'pkg/.secrets')])
         expect(await unignored('.env')).toEqual([join(root, '.env')])
         // ripgrep searches inside a directory it is named, ignored or not.
         expect(await unignored('node_modules')).toBeUndefined()
+        // A shell glob names what it expands to as well, so one that can name an ignored entry is walked instead.
+        expect(await unignored('.', ['node*'])).toBeUndefined()
+        expect(await unignored('.', ['sr?'])).toEqual([join(root, '.env.local'), instance, join(root, 'pkg/.secrets')])
         // An ignore file Git does not read, even one Git ignores, and a nested repository Git does not list.
         write('src/.ignore', '!.env\n')
         expect(await unignored('src')).toBeUndefined()
@@ -206,24 +228,66 @@ describe('guard protected locations', () => {
         write('node_modules/nested/.env.local')
         expect(await unignored('.')).toEqual([join(root, '.env.local'), instance, join(root, 'pkg/.secrets')])
         expect(await guardUnignoredSensitivePaths(scratch(), [], git, executeProbe)).toBeUndefined()
-        // Only the index is asked what the repository tracks.
-        expect(await guardTrackedSensitivePaths(root, [instance], git, executeProbe)).toEqual([])
-        execFileSync('git', ['-C', root, 'add', '--force', '.env', 'config/runtime.env', 'src/a.ts'])
-        expect(await guardTrackedSensitivePaths(root, [instance], git, executeProbe)).toEqual([join(root, '.env'), instance])
-        // History is asked separately: a file committed once and removed since stays in every commit that held it.
-        expect(await guardCommittedSensitivePaths(root, [instance], git, executeProbe)).toEqual([])
-        const commit = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', 'commit', '-q', ...args])
-        commit('-m', 'Synthetic history')
-        execFileSync('git', ['-C', root, 'rm', '-q', '--cached', '.env', 'config/runtime.env'])
-        commit('-m', 'Remove the environment files')
-        expect(await guardTrackedSensitivePaths(root, [instance], git, executeProbe)).toEqual([])
-        expect(await guardCommittedSensitivePaths(root, [instance], git, executeProbe)).toEqual([join(root, '.env'), instance])
-        // A deleted branch leaves its commits in HEAD's reflog, which `git show <commit>` still prints.
-        const first = execFileSync('git', ['-C', root, 'branch', '--show-current'], { encoding: 'utf8' }).trim()
-        execFileSync('git', ['-C', root, 'checkout', '-q', '--orphan', 'clean'])
-        commit('--allow-empty', '-m', 'Unrelated history')
-        execFileSync('git', ['-C', root, 'branch', '-q', '-D', first])
-        expect(await guardCommittedSensitivePaths(root, [], git, executeProbe)).toEqual([join(root, '.env')])
+    })
+
+    it('lists the protected files a Git command prints, as Git answers for that command', async () => {
+        const resolution = await resolveGitExecutable({ PATH: GUARD_EXECUTABLE_SEARCH_PATH })
+        if (resolution.state !== 'available') throw new Error(resolution.reason)
+        const git = resolution.value
+        const root = scratch()
+        const write = (path: string, content: string) => { mkdirSync(join(root, path, '..'), { recursive: true }); writeFileSync(join(root, path), content) }
+        const run = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { encoding: 'utf8' })
+        run('init', '-q', '-b', 'main')
+        const lines = Array.from({ length: 20 }, (_, at) => `SYNTHETIC_${at}=1`).join('\n')
+        write('.env', `${lines}\n`)
+        write('.env.example', 'SYNTHETIC=\n')
+        write('config/runtime.env', 'SYNTHETIC=1\n')
+        write('src/a.ts', 'one\n')
+        run('add', '--force', '.')
+        run('commit', '-q', '-m', 'Hold the files')
+        run('mv', '.env', 'settings.txt')
+        write('settings.txt', `${lines}\nmore\n`)
+        run('rm', '-q', '--cached', 'config/runtime.env')
+        run('commit', '-q', '-a', '-m', 'Rename one and drop the other')
+        write('src/a.ts', 'two\n')
+        run('commit', '-q', '-a', '-m', 'Change the source')
+        run('tag', '-a', 'v1', '-m', 'Synthetic')
+        const [env, instance] = [join(root, '.env'), join(root, 'config/runtime.env')]
+        const printed = async (command: string, cwd = root) => {
+            const [verb, ...args] = command.split(' ')
+            return guardPrintedSensitivePaths(cwd, gitPrintedFiles(verb!, args)!, [instance], git, executeProbe)
+        }
+        // A commit that touched neither file, though an earlier one held both.
+        for (const command of ['show', 'show v1', 'log -p -1', 'diff HEAD~1 HEAD', 'diff --exit-code HEAD~1 HEAD', 'diff', 'log -p -- src', 'show HEAD~1 -- src', 'grep SYNTHETIC -- src', 'grep one', 'diff-tree -p HEAD']) expect(await printed(command), command).toEqual([])
+        // The rename lists the old name, whose lines the patch still shows, however the command filters or names renames.
+        for (const command of ['show HEAD~1', 'show HEAD HEAD~1 HEAD:src/a.ts', 'log -p', 'log -p -M --diff-filter=R', 'log -p --graph --line-prefix=x', 'diff --exit-code HEAD~2 HEAD', 'log --stdin -p', 'diff-tree -p HEAD~2 HEAD']) {
+            expect(await printed(command), command).toEqual([env, instance])
+        }
+        expect(await printed('log -p --follow -- settings.txt')).toEqual([env])
+        // The first commit adds both files and the second renames one and drops the other, so neither is only modified.
+        expect(await printed('log -p --diff-filter=M')).toEqual([])
+        expect(await printed('log -p --diff-filter=D')).toEqual([env, instance])
+        expect(await printed('grep SYNTHETIC HEAD~2')).toEqual([env, instance])
+        // Whatever colour the command or the configuration asks for, the names it is asked for come plain.
+        expect(await printed('grep --color=always SYNTHETIC HEAD~2')).toEqual([env, instance])
+        run('config', 'color.ui', 'always')
+        expect(await printed('grep SYNTHETIC HEAD~2')).toEqual([env, instance])
+        expect(await printed('grep --color=always one')).toEqual([])
+        run('config', '--unset', 'color.ui')
+        // Asking starts no pager the command names.
+        const pager = join(scratch(), 'pager.sh')
+        writeFileSync(pager, '#!/bin/sh\n: > "$0.ran"\n', { mode: 0o755 })
+        expect(await printed(`grep -O${pager} --no-count two`)).toEqual([])
+        expect(existsSync(`${pager}.ran`)).toBe(false)
+        // From below the top, names still come from the top.
+        expect(await printed('show --relative HEAD~1', join(root, 'src'))).toEqual([env, instance])
+        write('.env', 'SYNTHETIC=2\n')
+        run('add', '--force', '.env')
+        expect(await printed('diff --cached')).toEqual([env])
+        expect(await printed('diff')).toEqual([])
+        // Git gives no answer for a revision that does not exist, or outside a repository.
+        expect(await printed('show missing')).toBeNull()
+        expect(await printed('show', scratch())).toBeNull()
     })
 
     it('reports what a push or pull acts on, and whether a remote URL Git prints carries a credential', async () => {
@@ -236,6 +300,8 @@ describe('guard protected locations', () => {
         config('remote.origin.url', 'https://example.test/r.git')
         expect(await guardBranchFacts(root, git, executeProbe)).toEqual({ head: 'refs/heads/main', push: null, pushDefault: null, pushRefspecs: false, pullRebase: false })
         expect(await guardRemoteCredentials(root, git, executeProbe)).toBe(false)
+        mkdirSync(join(root, 'src'))
+        expect(await guardRemoteCredentials(join(root, 'src'), git, executeProbe)).toBe(false)
         config('push.default', 'matching')
         config('pull.rebase', 'true')
         config('remote.origin.push', 'refs/heads/*:refs/heads/*')
@@ -317,6 +383,65 @@ describe('guard protected locations', () => {
         run('update-ref', 'refs/remotes/origin/trunk', 'trunk')
         run('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
         expect(await held('squashed')).toBe(true)
+    })
+
+    it('asks origin what its branches hold, whatever local refs, replacements or an old fetch say', async () => {
+        const resolution = await resolveGitExecutable({ PATH: GUARD_EXECUTABLE_SEARCH_PATH })
+        if (resolution.state !== 'available') throw new Error(resolution.reason)
+        const git = resolution.value
+        const [root, remote] = [scratch(), scratch()]
+        const run = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
+        const asked = (branch: string) => guardRemoteBranch(root, branch, git, executeProbe, {})
+        execFileSync('git', ['init', '-q', '--bare', '-b', 'trunk', remote])
+        const commit = (file: string, message: string) => { writeFileSync(join(root, file), `${message}\n`); run('add', file); run('commit', '-qm', message); return run('rev-parse', 'HEAD') }
+        run('init', '-q', '-b', 'trunk')
+        run('remote', 'add', 'origin', remote)
+        commit('notes.md', 'base')
+        run('switch', '-qc', 'squashed')
+        const squashed = commit('a.md', 'a')
+        run('switch', '-q', 'trunk')
+        run('merge', '-q', '--squash', 'squashed')
+        run('commit', '-qm', 'squashed')
+        run('switch', '-qc', 'unmerged')
+        const unmerged = commit('b.md', 'b')
+        run('push', '-q', 'origin', 'trunk', 'squashed', 'unmerged')
+        expect(await asked('squashed')).toEqual({ tip: squashed })
+        // Git may push elsewhere than it fetches from: to every address origin lists, to its push address or where a rewrite sends pushes.
+        const other = scratch()
+        for (const [setting, value] of [['remote.origin.url', other], ['remote.origin.pushurl', other], [`url.${other}.pushInsteadOf`, remote]] as const) {
+            run('config', '--add', setting, value)
+            expect(await asked('squashed'), setting).toEqual({ why: expect.stringContaining('another address') })
+            run('config', '--unset', setting, `^${value}$`)
+        }
+        // A push address or a rewrite that leads both to the one address changes nothing.
+        for (const [setting, value] of [['remote.origin.pushurl', remote], [`url.${remote}.insteadOf`, remote]] as const) {
+            run('config', setting, value)
+            expect(await asked('squashed'), setting).toEqual({ tip: squashed })
+            run('config', '--unset', setting)
+        }
+        expect(await asked('unmerged')).toEqual({ tip: unmerged, why: expect.stringContaining('trunk does not hold') })
+        expect(await asked('trunk')).toMatchObject({ why: expect.stringContaining('default branch') })
+        expect(await asked('missing')).toEqual({ why: expect.stringContaining('no branch') })
+        // Moving what this checkout remembers of origin, or making one commit read as another, changes nothing.
+        run('update-ref', 'refs/remotes/origin/trunk', 'unmerged')
+        run('update-ref', 'refs/remotes/origin/zz', 'unmerged')
+        run('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/zz')
+        run('replace', 'trunk', 'unmerged')
+        expect(await asked('unmerged')).toMatchObject({ why: expect.stringContaining('does not hold') })
+        run('replace', '-d', 'trunk')
+        // A teammate pushes to the merged branch after the last fetch.
+        const teammate = scratch()
+        execFileSync('git', ['clone', '-q', '-b', 'squashed', remote, teammate], { stdio: 'pipe' })
+        writeFileSync(join(teammate, 'late.md'), 'late\n')
+        execFileSync('git', ['-C', teammate, 'add', 'late.md'])
+        execFileSync('git', ['-C', teammate, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', 'commit', '-qm', 'late'], { stdio: 'pipe' })
+        execFileSync('git', ['-C', teammate, 'push', '-q', 'origin', 'squashed'], { stdio: 'pipe' })
+        const late = execFileSync('git', ['-C', teammate, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+        expect(await asked('squashed')).toEqual({ tip: late, why: expect.stringContaining('git fetch origin') })
+        run('fetch', '-q', 'origin')
+        expect(await asked('squashed')).toEqual({ tip: late, why: expect.stringContaining('does not hold') })
+        run('config', 'remote.origin.url', join(remote, 'gone'))
+        expect(await asked('squashed')).toEqual({ why: expect.stringContaining('could not reach origin') })
     })
 
     it('reports which guard controls a revision would write into the work tree, as each Git verb compares them', async () => {
@@ -418,6 +543,27 @@ describe('guard protected locations', () => {
         expect(await guardStagedPaths(join(root, 'src'), ':/', false, git, executeProbe, { against: 'HEAD' })).toEqual([join(root, 'src/keep.ts')])
         expect(await guardStagedPaths(root, 'tools', false, git, executeProbe, { against: 'HEAD' })).toEqual([])
         expect(await guardStagedPaths(root, '.', false, git, executeProbe, { against: 'nowhere' })).toBeUndefined()
+        // Removing a worktree loses what is staged, changed, untracked or changed inside a submodule, but not build output.
+        run('commit', '-qm', 'keep')
+        write('.gitignore', 'build/\n')
+        const part = scratch()
+        const inPart = (...args: string[]) => execFileSync('git', ['-C', part, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args])
+        inPart('init', '-q')
+        writeFileSync(join(part, 'p.md'), 'p\n')
+        inPart('add', '.')
+        inPart('commit', '-qm', 'part')
+        run('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', part, 'part')
+        run('add', '.gitignore')
+        run('commit', '-qm', 'part')
+        write('build/out.js', 'out\n')
+        const uncommitted = () => guardStagedPaths(root, ':/', false, git, executeProbe, 'status')
+        expect(await uncommitted()).toEqual([])
+        write('staged.md', 'staged\n')
+        run('add', 'staged.md')
+        write('src/a.ts', 'changed\n')
+        write('new.md', 'new\n')
+        write('part/p.md', 'changed\n')
+        expect(await uncommitted()).toEqual(['new.md', 'part', 'src/a.ts', 'staged.md'].map(path => join(root, path)))
     })
 
     it('names an environment file or .npmrc a checkout of another revision would write, but not a documentation name', async () => {
@@ -486,6 +632,25 @@ describe('guard protected locations', () => {
         expect(await changes({ revision: 'deep', fallback: 'index' })).toEqual({ guarded: false, changed: deep })
         run('read-tree', 'work')
         expect(await changes({ revision: 'work', from: 'worktree', paths: ['notes.md'] })).toEqual({ guarded: false, changed: [] })
+    })
+
+    it('names an agent tool directory a revision holds as a link, whose target the tool would load', async () => {
+        const resolution = await resolveGitExecutable({ PATH: GUARD_EXECUTABLE_SEARCH_PATH })
+        if (resolution.state !== 'available') throw new Error(resolution.reason)
+        const root = scratch()
+        const run = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { encoding: 'utf8' })
+        run('init', '-q', '-b', 'work')
+        run('commit', '-q', '--allow-empty', '-m', 'base')
+        run('switch', '-qc', 'linked')
+        const links = ['sub/.claude', 'sub/.codex', 'other/.claude/agents']
+        for (const path of [...links, 'docs/link']) { mkdirSync(join(root, path, '..'), { recursive: true }); symlinkSync('../notes', join(root, path)) }
+        run('add', '.')
+        run('commit', '-qm', 'linked')
+        run('switch', '-q', 'work')
+        expect(await guardWorktreeChanges(root, { revision: 'linked' }, [], resolution.value, executeProbe)).toEqual({ guarded: false, changed: links.map(path => join(root, path)).sort() })
+        // Removing one takes nothing from the guard.
+        run('switch', '-q', 'linked')
+        expect(await guardWorktreeChanges(root, { revision: 'work' }, [], resolution.value, executeProbe)).toEqual({ guarded: false, changed: [] })
     })
 
     it('judges what a verb writes against the working tree, so a HEAD moved under it hides nothing', async () => {

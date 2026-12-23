@@ -45,7 +45,6 @@ export function createHealthCompositionFixture(roots: string[]) {
             '[environment]',
             'addressing = "hostname"',
             'authentication = "bypassed"',
-            'posture_requirements = [{ requirement = "synthetic-route", addressing = "hostname", authentication = "bypassed" }]',
             '',
             ...(options.configuredRuntime || options.machineOnly ? [
                 options.machineOnly ? 'compose_files = []' : 'compose_files = ["compose.yml"]',

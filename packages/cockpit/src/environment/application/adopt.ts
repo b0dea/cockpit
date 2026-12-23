@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { authenticatedExecutionOutcome, type ExecuteProbeOutcome } from '../../environment-exec/execute.js'
 import { readBoundedInput } from '../../config/load.js'
 import { guardParity, parseGuardCases, readHookAnswer, renderGuardParity, type ComparedCase, type GuardCase, type HookVerdict, type GuardParity } from '../../guards/guard-import.js'
+import { AGENT_SESSION_VARIABLES } from '../../operator-confirmation.js'
 import { refusalOutcome } from '../../refusal.js'
 import { ENVIRONMENT_CODES, errorCause, type Diagnostic, type ExecutionStep } from '../contract.js'
 import { resolveExecutablePath, type ResolvedExecutable } from '../executable.js'
@@ -61,7 +62,8 @@ async function judge(adapters: GuardImportAdapters, step: ExecutionStep): Promis
  * Replays every case through the team's hook and cockpit's installed guard, each given the PreToolUse
  * payload Claude Code would send for a Bash call. A hook judges the payload and runs nothing it
  * names, but the hook itself is a program, so it runs with only PATH, HOME and CLAUDE_PROJECT_DIR,
- * under a timeout, and the outcome says that it ran.
+ * under a timeout, and the outcome says that it ran. A variable that marks an agent's session stays set:
+ * without it, a program an agent named here could answer `cockpit approve` as a person.
  */
 export async function runGuardImportApplication(input: GuardImportInput, adapters: GuardImportAdapters): Promise<GuardImportOutcome> {
     let root: string
@@ -98,7 +100,8 @@ export async function runGuardImportApplication(input: GuardImportInput, adapter
         if (!statSync(cwd).isDirectory()) return invalid('is not a directory')
         directories.set(row, cwd)
     }
-    const env = Object.fromEntries(Object.entries({ PATH: input.env.PATH, HOME: input.env.HOME, CLAUDE_PROJECT_DIR: root })
+    const env = Object.fromEntries(Object.entries({ PATH: input.env.PATH, HOME: input.env.HOME, CLAUDE_PROJECT_DIR: root,
+        ...Object.fromEntries(AGENT_SESSION_VARIABLES.map(name => [name, input.env[name]])) })
         .filter((entry): entry is [string, string] => entry[1] !== undefined))
     const payload = (command: string, cwd: string) => JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd })
     const cockpitGuard = (command: string, cwd: string) => judge(adapters, hookStep(programs.cockpit, [guard, '--harness', 'claudecode'], cwd, env, payload(command, cwd)))
@@ -117,7 +120,7 @@ export async function runGuardImportApplication(input: GuardImportInput, adapter
     })
     const parity = guardParity(compared, guardCommandInvocations)
     const diagnostics: Diagnostic[] = [{ severity: 'warning', code: 'ADOPT_HOOK_EXECUTED', target: input.hookScript,
-        message: `ran ${input.hookScript} once per case, with only PATH, HOME and CLAUDE_PROJECT_DIR set and a ${HOOK_TIMEOUT_MS / 1_000}-second timeout; it was given each command to judge, and cockpit ran none of the commands` }]
+        message: `ran ${input.hookScript} once per case, with only PATH, HOME, CLAUDE_PROJECT_DIR and any variable that marks an agent session set and a ${HOOK_TIMEOUT_MS / 1_000}-second timeout; it was given each command to judge, and cockpit ran none of the commands` }]
     // A comparison with holes is not a parity result.
     if (parity.errors.length) diagnostics.push({ severity: 'error', code: 'ADOPT_CASES_UNCOMPARED', target: '--cases',
         message: `a hook failed on ${parity.errors.length} of ${parity.cases} cases (${parity.errors.map(row => row.case.id).join(', ')}), so they were not compared; the report names why` })

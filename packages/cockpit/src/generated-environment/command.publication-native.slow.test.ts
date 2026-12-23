@@ -522,6 +522,8 @@ describe('public surface publication transaction', () => {
             expect((await refusal())?.fix).toContain(`\`${ownSync}\` in a terminal outside the agent`)
             for (const [command, cwd] of [[ownSync, worktree], ['npx --no cockpit sync --config cockpit.toml', worktree],
                 ['node node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml', worktree],
+                // An init given its answers ends with a sync.
+                ['./node_modules/@b00dea/cockpit/bin/cockpit.mjs init . --target codexcli --answers answers.toml', worktree],
                 [`cd ${worktree} && ./node_modules/.bin/cockpit sync --config cockpit.toml --bind-worktree`, mainRoot],
                 [`${join(worktree, 'node_modules/@b00dea/cockpit/bin/cockpit.mjs')} sync --config ${join(mainRoot, 'cockpit.toml')}`, mainRoot]] as const) {
                 expect(call(command, cwd), command).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining(`\`${bind.join(' ')}\``) })
@@ -534,6 +536,67 @@ describe('public surface publication transaction', () => {
             // Bound to the same cockpit bytes it installs, the worktree's guard runs, so the agent runs its own sync as printed.
             expect((await refusal())?.fix).toContain(`run \`${ownSync}\`; or`)
             expect(call(ownSync).permissionDecision).toBe('allow')
+        }, 120_000)
+
+        // A pull brings cockpit.toml and the files another checkout's sync generated from it, while this checkout's own record
+        // still names the configuration synced here. Every guarded call was held, the sync that records the new one included.
+        it('lets an agent run the guard\'s own sync, and nothing else, once a pull brings a configuration another checkout synced', async () => {
+            const git = (cwd: string, ...args: string[]) => expect(spawnSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args],
+                { cwd, encoding: 'utf8' }).status).toBe(0)
+            const estate = await realpath(await mkdtemp(join(tmpdir(), 'pulled-config-')))
+            roots.push(estate)
+            const fixture = await surfaceConsumer('pulled', { parentDirectory: estate })
+            await writeFile(fixture.configPath, (await readFile(fixture.configPath, 'utf8')).replace('siblings_root = "."', 'siblings_root = ".."'))
+            await mkdir(join(estate, 'app'), { recursive: true })
+            await writeFile(join(estate, 'app/AGENTS.md'), 'Synthetic sibling guide.\n')
+            await writeFile(join(estate, 'app/package-lock.json'), '{}')
+            git(fixture.root, 'init', '--quiet')
+            expect(await syncTeamGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'complete' })
+            git(fixture.root, 'add', '-A')
+            git(fixture.root, 'commit', '--quiet', '-m', 'Synthetic cockpit')
+            const clone = `${await realpath(fixture.root)}-clone`
+            git(estate, 'clone', '--quiet', fixture.root, clone)
+            const configPath = join(clone, 'cockpit.toml')
+            expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+            const identity = parseGuardLocalIdentity(await readFile(join(clone, '.cockpit/local/guard-identity'), 'utf8'))!
+            const launcher = join(dirname(dirname(identity.module)), 'bin/cockpit.mjs')
+            const sync = [identity.node, launcher, 'sync', '--config', configPath]
+            const env = { PATH: process.env.PATH, HOME: process.env.HOME, CLAUDE_PROJECT_DIR: clone }
+            const hook = (JSON.parse(await readFile(join(clone, '.claude/settings.json'), 'utf8')) as {
+                hooks: { PreToolUse: Array<{ hooks: Array<{ command: string }> }> } }).hooks.PreToolUse.at(-1)!.hooks[0]!.command
+            const call = (command: string, cwd = clone) => {
+                const run = spawnSync('/bin/sh', ['-c', hook], { cwd, encoding: 'utf8', env, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command } }) })
+                expect(run.status, run.stderr).toBe(0)
+                return JSON.parse(run.stdout).hookSpecificOutput as { permissionDecision: string; permissionDecisionReason?: string }
+            }
+            const runSync = () => spawnSync(sync[0]!, sync.slice(1), { cwd: clone, encoding: 'utf8', env })
+            const pull = async (edited: string) => {
+                await writeFile(fixture.configPath, edited)
+                expect(await syncTeamGeneratedEnvironment({ configPath: fixture.configPath, guardWidening: { configSha256: sha256Hex(edited) } })).toMatchObject({ kind: 'complete' })
+                git(fixture.root, 'commit', '--quiet', '-am', 'Revise the synthetic cockpit')
+                git(clone, 'pull', '--quiet', '--ff-only')
+            }
+            expect(call('pwd').permissionDecision).toBe('allow')
+            await pull((await readFile(fixture.configPath, 'utf8')).replace('purpose = "Synthetic application"', 'purpose = "Synthetic storefront"'))
+            const held = 'generated from a different cockpit.toml than the one the guard identity records'
+            expect(call('pwd')).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(new RegExp(`${held}[\\s\\S]*An agent may run`)) })
+            expect(call('pwd').permissionDecisionReason).toContain(`\`${sync.join(' ')}\``)
+            const spelled = sync.join(' ')
+            for (const command of [`${spelled} && pwd`, `${spelled} | cat`, `${spelled} > notes.md`, `NODE_OPTIONS=--trace-warnings ${spelled}`, `${spelled} --json`,
+                `${launcher} sync --config ${configPath}`, `node ${launcher} sync --config ${configPath}`, `${identity.node} ${launcher} upgrade --config ${configPath}`,
+                `${identity.node} ${launcher} sync --config ${fixture.configPath}`]) {
+                expect(call(command), command).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining(held) })
+            }
+            expect(call(spelled, join(clone, '.cockpit')).permissionDecision).toBe('deny')
+            expect(call(spelled).permissionDecision).toBe('allow')
+            expect(runSync()).toMatchObject({ status: 0 })
+            expect(call('pwd').permissionDecision).toBe('allow')
+            // A pulled widening is a person's to approve: its hold admits no sync and names approve, and sync refuses it as well.
+            await pull(`${await readFile(fixture.configPath, 'utf8')}\n[[guards.allow]]\nargv = ["cat", "notes.md"]\ncwd = "."\nreason = "Read the selected input."\n`)
+            const widened = call(spelled)
+            expect(widened).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(/widens what agents may do \(guards\.allow\)[\s\S]*npx --no cockpit approve/) })
+            expect(widened.permissionDecisionReason).not.toContain('An agent may run')
+            expect(runSync()).toMatchObject({ status: 2, stderr: expect.stringContaining('GUARD_CONFIG_WIDENED') })
         }, 120_000)
 
         it('judges every checkout of the repository from any other with the session\'s own guard', async () => {
@@ -944,13 +1007,13 @@ describe('public surface publication transaction', () => {
             expect(guardScriptDenied).toEqual(Object.fromEntries(HARNESS_REGISTRY.map(row => [row.target, row.guardFiles.fileTools.state === 'enforced'])))
             // Claude's default mode runs no Bash without a rule, so the commands the skills tell an
             // agent to run are allowed by prefix. A policy-decided command such as sync or work accept is
-            // allowed too, because the guard's ask still wins; always-person ones keep prompting. down keeps
+            // allowed too, because the guard still decides it; init is the agent's to run, and the person-only ones keep prompting. down keeps
             // the data volumes, so it is the agent's.
             expect(settings.permissions.allow).toEqual(expect.arrayContaining([
                 'Bash(npx --no cockpit test-run *)', 'Bash(./node_modules/.bin/cockpit check *)', 'Bash(npx --no cockpit sync *)',
-                'Bash(npx --no cockpit work accept *)', 'Bash(npx --no cockpit reset * --apply)', 'Bash(npx --no cockpit stacks *)', 'Bash(npx --no cockpit env keys *)', 'Bash(npx --no cockpit env schema *)', 'Bash(npx --no cockpit down *)',
+                'Bash(npx --no cockpit work accept *)', 'Bash(npx --no cockpit reset * --apply)', 'Bash(npx --no cockpit stacks *)', 'Bash(npx --no cockpit env keys *)', 'Bash(npx --no cockpit env schema *)', 'Bash(npx --no cockpit down *)', 'Bash(npx --no cockpit init *)',
             ]))
-            expect(settings.permissions.allow!.filter(rule => /cockpit (init|approve|session)\b/.test(rule))).toEqual([])
+            expect(settings.permissions.allow!.filter(rule => /cockpit (approve|session)\b/.test(rule))).toEqual([])
             expect(Object.keys(codex.mcp_servers).sort()).toEqual(['approved-server', 'remote-headers', 'remote-helper', 'unapproved-server'])
             expect([codex.mcp_servers['approved-server']?.enabled !== false, codex.mcp_servers['unapproved-server']?.enabled]).toEqual([true, false])
             expect(codex).toMatchObject({
@@ -1108,7 +1171,6 @@ describe('public surface publication transaction', () => {
             const environment = `[environment]
 addressing = "hostname"
 authentication = "${variant.serialized ? 'real' : 'bypassed'}"
-posture_requirements = [{ requirement = "synthetic-browser", addressing = "hostname", authentication = "${variant.serialized ? 'real' : 'bypassed'}" }]
 generated_host_paths = ${JSON.stringify(artifactPaths)}
 ${variant.endpoint ? 'compose_files = ["compose.yml"]\n' : ''}
 `
@@ -1131,7 +1193,7 @@ var = "BROWSER_SOURCE_DIR"
 purpose = "Synthetic browser declaration"
 
 [sibling.derives]
-mcp_sources = [{ path = "browser.mcp.json", provenance = { source = "synthetic declaration", observed_on = "2026-10-23", kind = "declared", reason = "Synthetic browser transport" } }]
+mcp_sources = [{ path = "browser.mcp.json" }]
 
 [mcp.approved]
 playwright = "${mcpApprovalDigest({ command: 'docker', args: ['run', '--rm', '-i', mcpImage, '--endpoint', 'ws://localhost:3001/'], cwd: fixture.root, envNames: [] }, fixture.root)}"

@@ -4,16 +4,17 @@
 // tree or tracked by a repository, and which launcher spellings start the installed cockpit. It reads
 // the filesystem and asks Git, and decides nothing; the guard application filters these facts into the
 // policy and the evaluator turns them into hard denials.
+import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { readBoundedFile } from '../bounded-read.js'
 import { parse as parseYaml } from 'yaml'
 import { basename, dirname, join, posix, relative, resolve } from 'node:path'
 
 import { DOTENV_DOCUMENTATION, ENVIRONMENT_CODES, snapshotExecutionStep, type ExecutionStep, RefusalError } from '../environment/contract.js'
-import { GIT_CHILD_CONFIG, type ResolvedExecutable } from '../environment/executable.js'
+import { GIT_CHILD_CONFIG, GUARD_EXECUTABLE_SEARCH_PATH, type ResolvedExecutable } from '../environment/executable.js'
 import { authenticatedExecutionOutcome, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { instructionRisk } from './instruction-frontmatter.js'
-import { agentInstructionFile, foldGuardSpelling, GUARD_ARCHIVE_ENTRIES, GUARD_LOCATION_LIMITS, GUARD_SECRET_FILE_LIMIT, guardIdentity, isSensitiveGuardName, plantedAgentControl, runsFromCheckout, globSource, type GitStagedListing, type GitTreeTarget } from './evaluator.js'
+import { agentInstructionFile, foldGuardSpelling, GUARD_ARCHIVE_ENTRIES, GUARD_LOCATION_LIMITS, GUARD_SECRET_FILE_LIMIT, guardIdentity, isSensitiveGuardName, plantedAgentControl, runsFromCheckout, globReaches, globSource, type GitStagedListing, type GitTreeTarget } from './evaluator.js'
 
 function missing(error: unknown): boolean { return (error as NodeJS.ErrnoException).code === 'ENOENT' }
 
@@ -145,15 +146,17 @@ const GUARD_IGNORED_ENTRY_LIMIT = GUARD_SEARCH_ENTRY_LIMIT
  * Where Git finds the person's global configuration: HOME and XDG_CONFIG_HOME from the environment the
  * hook runs in. Both lie outside the roots, which agents do not write, so the configuration is the person's.
  */
-export type GuardGitEnvironment = Readonly<{ HOME?: string; XDG_CONFIG_HOME?: string }>
+export type GuardGitEnvironment = Readonly<{ HOME?: string; XDG_CONFIG_HOME?: string; GIT_ATTR_SOURCE?: string; PATH?: string; SSH_AUTH_SOCK?: string; GIT_TERMINAL_PROMPT?: string }>
+/** The names a tree with no entries has under each object format, which Git resolves without the repository storing it. */
+const EMPTY_TREES = ['sha1', 'sha256'].map(format => createHash(format).update('tree 0\0').digest('hex'))
 
 /** Git's NUL-separated output, without empty fields, or with them (`keepEmpty`) where an empty field is a value, as an attribute's is. */
 async function gitPaths(git: ResolvedExecutable, repository: string, args: readonly string[], execute: GuardExecute, env: GuardGitEnvironment = {},
-    keepEmpty = false): Promise<readonly string[] | null> {
+    keepEmpty = false, timeoutMs = 10_000): Promise<readonly string[] | null> {
     const step = snapshotExecutionStep({
         id: 'guard-git-paths',
         argv: [git.canonicalPath, '-C', repository, `--work-tree=${repository}`, ...GIT_CHILD_CONFIG, '-c', 'core.untrackedCache=false', '-c', 'core.ignoreCase=false', ...args],
-        argv0: git.invocationPath, cwd: repository, env: { ...env }, timeoutMs: 10_000,
+        argv0: git.invocationPath, cwd: repository, env: { ...env }, timeoutMs,
         stdoutLimitBytes: GIT_LIST_BYTES, stderrLimitBytes: 65_536, paths: [repository], ports: [], labels: { action: 'guard-git-paths' },
         expected: [{ kind: 'path', target: repository, state: 'repository' }],
         consumedFiles: [{ path: git.canonicalPath, sha256: git.sha256, maxBytes: 536_870_912, argvIndexes: [0], executable: true, executionMode: git.executionMode }],
@@ -236,9 +239,13 @@ function repositoryAbove(directory: string): string | undefined {
  * Only `.gitignore` files are applied: ripgrep reads those, the repository's exclude file and the
  * global excludes file, but finds the global one by other rules than Git, so Git applying fewer
  * lists more. Hidden paths are kept: a type such as `rg -t sh`, which matches `.env`, reads them.
- * Undefined as well when a `.gitignore` Git reads holds a line the two may match differently.
+ * Undefined as well when a `.gitignore` Git reads holds a line the two may match differently, or when `glob`, the
+ * components of a shell glob below `path`, can name an ignored entry, which ripgrep reads as a path it is given.
+ * `hiddenHere` says the search is `rg --hidden <pattern> .` from `path`: ripgrep 14.1.1 then reads a hidden entry
+ * directly in it that only an ignore file above it ignores, so such an entry that may hold a secret is undefined too.
  */
-export async function guardUnignoredSensitivePaths(path: string, watched: readonly string[], git: ResolvedExecutable, execute: GuardExecute): Promise<readonly string[] | null | undefined> {
+export async function guardUnignoredSensitivePaths(path: string, watched: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
+    glob: readonly string[] = [], hiddenHere = false): Promise<readonly string[] | null | undefined> {
     // ripgrep reads a path it is named whatever ignores it, and one such name already decides.
     if (sensitiveName(basename(path))) return [path]
     const status = lstatSync(path)
@@ -268,6 +275,14 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
     const folded = watched.map(foldGuardSpelling)
     // A watched directory, such as a declared secret path, holds every entry below it.
     const isWatched = (absolute: string) => { const spelled = foldGuardSpelling(absolute); return folded.some(path => spelled === path || spelled.startsWith(`${path}/`)) }
+    const hidden = hiddenHere && below !== '' ? ignored.filter(entry => /^\.[^/]*\/?$/.test(entry.slice(below.length + 1))) : []
+    // An execution step holds at most 1,024 arguments, Git's own among them.
+    if (hidden.length > 1_000) return undefined
+    // Each line is `<file whose pattern decided>:<line>:<pattern><tab><path>`; a name Git quotes matches none.
+    const decided = hidden.length ? await gitPaths(git, repository, ['check-ignore', '--no-index', '-v', '--', ...hidden], execute) : []
+    if (decided === null) return undefined
+    const here = decided.join('').split('\n').filter(line => line.startsWith(`${below}/.gitignore:`))
+    const ignoredHere = (entry: string) => here.some(line => line.endsWith(`\t${entry}`))
     const boundaries = new Map<string, boolean>()
     // ripgrep stops applying the ignore files above a directory holding `.git` or `.jj`, which Git
     // does not, so what Git ignores below such a directory may still be read.
@@ -285,9 +300,11 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
         if (names.some(name => ['.ignore', '.rgignore'].includes(foldGuardSpelling(name)))) return undefined
         const absolute = join(repository, ...names)
         if (absolute !== path && !absolute.startsWith(`${path}/`)) return undefined
+        const below = relative(path, absolute).split('/')
+        if (glob.length >= below.length && globReaches(glob, below)) return undefined
         // A collapsed directory may hold anything; a file matters only under a protected name.
         const protectedEntry = entry.endsWith('/') || names.some(sensitiveName) || isWatched(absolute)
-        if (protectedEntry && belowBoundary(dirname(absolute))) return undefined
+        if (protectedEntry && (belowBoundary(dirname(absolute)) || hidden.includes(entry) && !ignoredHere(entry))) return undefined
     }
     const listed: string[] = []
     for (const line of cached) {
@@ -350,7 +367,8 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
  * `:(literal)` does; otherwise the pathspec is a glob, and `:/` is the whole tree, which `git add -A` and `-u` stage
  * without a pathspec. `tracked` lists only modified and deleted paths, which `-u` and `git commit` stage; `index` lists
  * every path the index holds, changed or not, which `git rm` removes; `against` lists every path where the index differs
- * from a revision, which `git restore --staged` and `git reset` set back to it. Undefined when
+ * from a revision, which `git restore --staged` and `git reset` set back to it; `status` lists every uncommitted change in
+ * the whole tree, staged, untracked or inside a submodule. Undefined when
  * it holds other magic, lies outside the repository, its directory's own spelling holds a glob character, or Git did
  * not answer; null past the path bound.
  */
@@ -373,6 +391,11 @@ export async function guardStagedPaths(cwd: string, pathspec: string, literal: b
         const unique = [...new Set(differing)]
         return unique.length > GUARD_STAGED_PATHS ? null : unique.map(path => join(repository, path)).sort()
     }
+    if (tracked === 'status') {
+        // Each entry is a two-letter state, a space and the path.
+        const entries = await gitPaths(git, repository, ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=normal', '--ignore-submodules=none', '--', scoped], execute)
+        return entries === null ? undefined : entries.length > GUARD_STAGED_PATHS ? null : entries.map(entry => join(repository, entry.slice(3))).sort()
+    }
     // Ignore patterns, a `!` re-inclusion among them, match by case as core.ignoreCase says, so both answers are listed.
     const listings = await Promise.all(['false', 'true'].map(ignoreCase => gitPaths(git, repository, ['-c', `core.ignoreCase=${ignoreCase}`, 'ls-files', '-z',
         ...tracked === 'index' ? ['--cached'] : ['--modified', ...tracked ? [] : ['--others'], '--exclude-per-directory=.gitignore'], '--', scoped], execute)))
@@ -382,38 +405,25 @@ export async function guardStagedPaths(cwd: string, pathspec: string, literal: b
 }
 
 /**
- * Every path `repository`'s index holds that is named `.env*`, lies below a `.secrets` or `.env*`
- * directory or is one of `watched`, or null past the sensitive path bound or when Git did not
- * answer. Only the index is asked; `guardCommittedSensitivePaths` walks history.
+ * Of the files a Git command run from `cwd` prints, each one named `.env*`, lying below a `.secrets` or `.env*` directory, or
+ * one of `watched` or below it. `listing` is the command that lists them, as gitPrintedFiles words it. Documentation
+ * names are left out. Null outside a repository or when Git did not answer, as for a revision that does not exist.
  */
-export async function guardTrackedSensitivePaths(repository: string, watched: readonly string[], git: ResolvedExecutable, execute: GuardExecute): Promise<readonly string[] | null> {
-    const tracked = await gitPaths(git, repository, ['ls-files', '-z', '--', ...sensitivePathspecs(repository, watched)], execute)
-    return tracked === null || tracked.length > GUARD_LOCATION_LIMITS.sensitivePaths ? null : tracked.map(path => join(repository, path)).sort()
-}
-
-/**
- * Every path named as `guardTrackedSensitivePaths` names them that a commit reachable from a ref, a
- * reflog or one of `revisions` changes, merges and root commits included, so every such path any of
- * those commits holds; null past the sensitive path bound or when Git did not answer in time. The
- * revisions are the commits a command names, such as FETCH_HEAD or a dropped stash's, which no ref
- * reaches; one that names no commit, such as a path, is skipped. A blob is not walked.
- */
-export async function guardCommittedSensitivePaths(repository: string, watched: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
-    revisions: readonly string[] = []): Promise<readonly string[] | null> {
-    // Without rename detection a renamed file is listed under every name it had. The overrides keep a
-    // person's configuration from narrowing `-m` to first parents, skipping the root commit's files, or
-    // printing signature lines among the names. `--end-of-options` keeps a revision from reading as an option.
-    const committed = await gitPaths(git, repository, ['-c', 'log.diffMerges=separate', '-c', 'log.showRoot=true', '-c', 'log.showSignature=false',
-        'log', '--all', '--reflog', '--ignore-missing', '-m', '--no-renames', '--format=', '--name-only', '-z', '--end-of-options', ...revisions, '--',
-        ...sensitivePathspecs(repository, watched)], execute)
-    const unique = committed === null ? null : [...new Set(committed)]
-    return unique === null || unique.length > GUARD_LOCATION_LIMITS.sensitivePaths ? null : unique.map(path => join(repository, path)).sort()
-}
-
-/** Environment and secrets names anywhere, and each watched path inside `repository`, as Git pathspecs. */
-function sensitivePathspecs(repository: string, watched: readonly string[]): readonly string[] {
-    const inside = watched.map(path => relative(repository, path)).filter(path => path !== '' && !path.startsWith('..'))
-    return [':(icase,glob)**/.env*', ':(icase,glob)**/.env*/**', ':(icase,glob)**/.secrets/**', ...inside.map(path => `:(icase,literal)${path}`)]
+export async function guardPrintedSensitivePaths(cwd: string, listing: readonly string[], watched: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
+    env: GuardGitEnvironment = {}): Promise<readonly string[] | null> {
+    const top = repositoryAbove(cwd)
+    if (top === undefined) return null
+    // Comparing the work tree runs the filters its attributes name, so names are listed as if no file had any.
+    // Git fails when the tree's name is not of the repository's object format, so the other one is tried then.
+    let printed: readonly string[] | null = null
+    for (const tree of EMPTY_TREES) printed ??= await gitPaths(git, top, ['--no-optional-locks', '-C', cwd, ...listing], execute, { ...env, GIT_ATTR_SOURCE: tree })
+    const folded = watched.map(foldGuardSpelling)
+    const protects = (path: string) => path.split('/').some(sensitiveName) && !DOTENV_DOCUMENTATION.has(foldGuardSpelling(basename(path)))
+        || folded.some(item => { const spelled = foldGuardSpelling(join(top, path)); return spelled === item || spelled.startsWith(`${item}/`) })
+    // A field may hold more than one name where a commit's own text precedes it, and `git grep` puts the revision it searched before the path.
+    const found = [...new Set((printed ?? []).flatMap(field => field.split('\n')).flatMap(line => (listing[0] === 'grep'
+        ? [line.slice(line.indexOf(':') + 1), line.slice(line.lastIndexOf(':') + 1), line] : [line]).find(protects) ?? []))]
+    return printed && found.map(path => join(top, path)).sort().slice(0, GUARD_LOCATION_LIMITS.sensitivePaths)
 }
 
 /**
@@ -479,17 +489,52 @@ export async function guardBranchHeld(cwd: string, branch: string, defaultCandid
     const defaults = await commit('refs/remotes/origin/HEAD') ? ['refs/remotes/origin/HEAD'] : configured.length ? configured : ['main', 'master']
     for (const ref of [...head.join('').trim() === `refs/heads/${branch}` ? [] : ['HEAD'], `${branch}@{upstream}`, ...defaults]) {
         const holder = await commit(ref)
-        if (holder === undefined) continue
-        const base: string | undefined = (await run(['merge-base', holder, tip]))?.join('').trim()
-        if (base === tip) return true
-        if (!base) continue
-        const diff = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z']
-        const changed = await run([...diff, base, tip, '--'])
-        if (changed === null || changed.length > GUARD_STAGED_PATHS) continue
-        if (!changed.length) return true
-        if ((await run([...diff, tip, holder, '--', ...changed.map(path => `:(literal)${path}`)]))?.length === 0) return true
+        if (holder !== undefined && await holdsChanges(run, holder, tip)) return true
     }
     return false
+}
+
+/** Whether the commit `holder` has the commit `tip`, or has every path `tip` changed since their merge base as `tip` has it. */
+async function holdsChanges(run: (args: readonly string[]) => Promise<readonly string[] | null>, holder: string, tip: string): Promise<boolean> {
+    const base = (await run(['merge-base', holder, tip]))?.join('').trim()
+    if (base === tip) return true
+    if (!base) return false
+    const diff = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z']
+    const changed = await run([...diff, base, tip, '--'])
+    if (changed === null || changed.length > GUARD_STAGED_PATHS) return false
+    return !changed.length || (await run([...diff, tip, holder, '--', ...changed.map(path => `:(literal)${path}`)]))?.length === 0
+}
+
+// How long the remote may take to say what its branches hold, well inside the guard's own deadline.
+const REMOTE_TIMEOUT_MS = 8_000
+
+/**
+ * The commit origin's `branch` is at, asked of origin itself, and why deleting it would lose work: `why` is absent only
+ * where the default branch origin names holds every change the branch made. Remote-tracking refs are not read, since any
+ * Git command can move them, nor are replacement objects, which can make one commit read as another.
+ */
+export async function guardRemoteBranch(cwd: string, branch: string, git: ResolvedExecutable, execute: GuardExecute, env: GuardGitEnvironment): Promise<Readonly<{ tip?: string; why?: string }>> {
+    const top = repositoryAbove(cwd)
+    if (top === undefined) return { why: 'there is no Git repository here' }
+    const run = (args: readonly string[], timeoutMs?: number) => gitPaths(git, top, ['--no-optional-locks', '--no-replace-objects', ...args], execute,
+        { ...env, PATH: GUARD_EXECUTABLE_SEARCH_PATH, GIT_TERMINAL_PROMPT: '0' }, false, timeoutMs)
+    // Git names the addresses after its own rewrites: the one it asks here, and each it would push to.
+    const [asks, pushes] = await Promise.all([run(['remote', 'get-url', 'origin']), run(['remote', 'get-url', '--push', '--all', 'origin'])])
+    if (!asks?.length || !pushes?.length) return { why: 'the guard could not read where origin fetches from and pushes to' }
+    if (pushes.join('') !== asks.join('')) return { why: 'origin is configured to push to another address than it fetches from, or to several, so what it holds cannot be compared' }
+    const listed = await run(['ls-remote', '--symref', 'origin', 'HEAD', `refs/heads/${branch}`], REMOTE_TIMEOUT_MS)
+    const lines = listed?.join('').split('\n').map(line => line.split('\t')) ?? []
+    const of = (name: string) => lines.find(([value, ref]) => ref === name && /^[0-9a-f]{40,64}$/.test(value!))?.[0]
+    const defaultRef = lines.find(([value, ref]) => ref === 'HEAD' && value!.startsWith('ref: '))?.[0]?.slice('ref: '.length)
+    const [holder, tip] = [of('HEAD'), of(`refs/heads/${branch}`)]
+    if (!listed?.length) return { why: 'the guard could not reach origin to ask what its branches hold. Check the network and the sign-in, then retry' }
+    if (holder === undefined || defaultRef === undefined) return { why: 'origin does not say which branch is its default' }
+    if (tip === undefined) return { why: 'origin has no branch of that name' }
+    if (defaultRef === `refs/heads/${branch}`) return { tip, why: 'it is origin\'s default branch' }
+    for (const commit of [holder, tip]) {
+        if (!(await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${commit}^{commit}`]))?.length) return { tip, why: 'origin has commits this checkout does not. Run `git fetch origin`, then retry' }
+    }
+    return await holdsChanges(run, holder, tip) ? { tip } : { tip, why: `origin's default branch ${defaultRef.replace(/^refs\/heads\//, '')} does not hold what it changed. Merge it first` }
 }
 
 /** Whether a URL's user information carries a password or a token rather than only a user name. */
@@ -505,7 +550,8 @@ function credentialUrl(url: string): boolean {
  * Git could not say.
  */
 export async function guardRemoteCredentials(repository: string, git: ResolvedExecutable, execute: GuardExecute, env: GuardGitEnvironment = {}): Promise<boolean | null> {
-    const config = await gitConfigEntries(git, repository, '^(remote\\..*\\.(url|pushurl)|url\\..*\\.(insteadof|pushinsteadof)|http\\..*extraheader)$', execute, env)
+    const top = repositoryAbove(repository)
+    const config = top === undefined ? null : await gitConfigEntries(git, top, '^(remote\\..*\\.(url|pushurl)|url\\..*\\.(insteadof|pushinsteadof)|http\\..*extraheader)$', execute, env)
     return config && config.some(([name, value]) => /extraheader$/.test(name)
         || /^url\./.test(name) && credentialUrl(name.slice(4, name.lastIndexOf('.')))
         || /^remote\./.test(name) && credentialUrl(value))
@@ -513,8 +559,11 @@ export async function guardRemoteCredentials(repository: string, git: ResolvedEx
 
 // Where agent tool settings, hooks, guard scripts and instruction files live at any depth, for Git to
 // list; which of them matter is decided by plantedAgentControl and agentInstructionFile.
-const AGENT_CONTROL_PATHSPECS = ['**/.claude/**', '**/.codex/**', '**/.opencode/**', '**/.cockpit/**', '**/.cockpit', '**/.mcp.json', '**/opencode.json', '**/opencode.jsonc', '**/SKILL.md',
+const AGENT_CONTROL_PATHSPECS = ['**/.claude', '**/.codex', '**/.opencode', '**/.cursor', '**/.grok', '**/.claude/**', '**/.codex/**', '**/.opencode/**', '**/.cockpit/**', '**/.cockpit', '**/.mcp.json', '**/opencode.json', '**/opencode.jsonc', '**/SKILL.md',
     '**/.env*', '**/.npmrc', '**/.cursor/mcp.json', '**/.cursor/cli.json', '**/.grok/config.toml'].map(pattern => `:(glob,icase)${pattern}`)
+// A directory agent tools load, held as one entry: Git stores a link or a submodule so, and what it leads to is then loaded
+// as the settings, hooks or instructions a plain path below it would be. Folded paths.
+const LINKED_AGENT_DIRECTORY = /(?:^|\/)(?:\.(?:claude|codex|opencode|cursor|grok)|\.claude\/(?:skills|agents|commands))$/
 // Files the guard refuses to write by name at any depth, as the evaluator's own rules do: an environment file other
 // than a documentation name, and an `.npmrc`, whose settings npm applies to the cockpit launcher. Folded names.
 const writeRefusedName = (folded: string) => {
@@ -637,7 +686,7 @@ export async function guardWorktreeChanges(cwd: string, target: GitTreeTarget, p
         const folded = foldGuardSpelling(name)
         if (!inScope(folded)) continue
         // Removing a nested agent setting or an instruction file takes nothing from the guard; removing a protected path does.
-        if (protectedName(name) || writeRefusedName(folded) || plantedAgentControl(folded) && status !== removed) changed.push(join(top, name))
+        if (protectedName(name) || writeRefusedName(folded) || (plantedAgentControl(folded) || LINKED_AGENT_DIRECTORY.test(folded)) && status !== removed) changed.push(join(top, name))
         else if (agentInstructionFile(folded) && status !== removed) written.push(name)
     }
     if (changed.length + written.length > GUARD_LOCATION_LIMITS.sensitivePaths) return null

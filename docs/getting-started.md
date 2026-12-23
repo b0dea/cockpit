@@ -29,21 +29,31 @@ npm install --save-dev --save-exact @b00dea/cockpit
 npx --no cockpit init . --target claudecode
 ```
 
-With pnpm or yarn, install with `pnpm add -D -E @b00dea/cockpit` or `yarn add -D -E @b00dea/cockpit`
-and run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs` wherever this guide uses `npx --no`.
-The guard can prove that path under an agent, and refuses or asks about `pnpm exec cockpit` and
-`yarn cockpit`. `init` detects the lockfile and writes the matching commands.
+With pnpm or yarn, install with `pnpm add -D -E @b00dea/cockpit` or `yarn add -D -E @b00dea/cockpit` and
+run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs` wherever this guide uses `npx --no`. The guard can
+prove that path under an agent, and refuses `pnpm exec cockpit` and `yarn cockpit`. `init` detects the
+lockfile and writes the matching commands.
 
-Replace `claudecode` with `codexcli` or `opencode`, or list several, yours first
-(`--target claudecode,opencode`). `init` records them as `[surfaces] tools` and installs the
-`cockpit-setup` skill for each. The default tools are `claudecode`, `codexcli` and `opencode`;
-`cursor` and `grokcli` are written only when listed, and nobody has confirmed they load the files
-([capability matrix](capability-matrix.md)). `cockpit tool add|remove <tool>` changes the list
-later.
+**Your agent tools.** `--target` says which to set up: replace `claudecode` with `codexcli` or
+`opencode`, or list several, yours first (`--target claudecode,opencode`). Without it `init` proposes
+those of the three it finds on `PATH`, or all three when it finds none. One tool is a complete setup,
+grading included ([Choose the tools](harness-surfaces.md#choose-the-tools)). `init` records them as
+`[surfaces] tools` and installs the `cockpit-setup` skill for each. `cursor` and `grokcli` are written
+only when listed, and nobody has confirmed they load the files ([capability
+matrix](capability-matrix.md)). `cockpit tool add|remove <tool>` changes the list later.
 
 A single product repository gets an in-repo cockpit: `cockpit.toml`, the instructions and the guard
 live in the repository itself, with `siblings_root = "."`. `init` previews every file, then asks
 for each fact it cannot read from the repository ([The init interview](#the-init-interview)).
+
+One question is about reach: may agents write outside this cockpit, such as in another repository? Yes
+writes these two lines, and no leaves
+[those writes refused](safety-and-autonomy.md#writes-outside-the-roots):
+
+```toml
+[guards.rules]
+outside-write = "allow"
+```
 
 To adopt the instructions and guards before the runtime, answer `environment.compose_files` with
 `[]`, even if the repository has Compose files. `init` skips the machine floor and runtime posture
@@ -91,13 +101,11 @@ A clean-looking configuration with invented values in it is the failure cockpit 
 The agent follows these rules for the whole setup:
 
 1. **Ask the human first, and wait for a yes,** before creating a Git remote or hosted repository,
-   running a destructive command (`reset`, deleting files), moving a
-   team's settings file under `cockpit/adopted/`, or changing a product repository in any way
-   the next sentences do not allow (adopting a test framework or a dependency, for example). A
-   person approves or runs staging and the commit of the cockpit: the agent hands them the command.
-   A Dockerfile, Compose file or `.env.schema` the product needs goes on a new branch in that
-   sibling's checkout, started with no uncommitted changes, and the hand-back shows its diff against
-   the branch it started from. Nothing is pushed.
+   running a destructive command (`reset`, deleting files), moving a team's settings file under
+   `cockpit/adopted/`, or changing a product repository in any way the next sentences do not allow
+   (adopting a test framework or a dependency, for example). A Dockerfile, Compose file or `.env.schema`
+   the product needs goes on a new branch in that sibling's checkout, started with no uncommitted
+   changes, and the hand-back shows its diff against the branch it started from. Nothing is pushed.
 2. **Show the exact preview before asking:** the `sync --dry-run` listing, the `init` preview and
    the answers file.
 3. **Never invent a configuration value.** A port, image, command, health check, purpose or name
@@ -116,9 +124,9 @@ The agent follows these rules for the whole setup:
    explicit yes to that exact change, and a product file goes on a branch as rule 1 says. Every
    answer the agent chose itself is marked `"agent-default"` (below), and its report ends with each
    default, its field and its value.
-7. **A person reviews the diff before the commit.** `init` writes only inside the cockpit root. A
-   widening of what agents may do waits for the person's `npx --no cockpit approve` yes
-   ([Safety and autonomy](safety-and-autonomy.md#who-decides)).
+7. **A person reviews the diff before the commit.** Then the agent stages and commits the cockpit
+   itself. `init` writes only inside the cockpit root. A widening of what agents may do waits for the
+   person's `npx --no cockpit approve` yes ([Safety and autonomy](safety-and-autonomy.md#who-decides)).
 
 These rules are instructions, not enforcement. The guard cockpit installs later blocks some
 commands; see [Safety and autonomy](safety-and-autonomy.md).
@@ -156,7 +164,7 @@ file records its free disk or cold start time.
 
 An agent can write an answers file, so the file cannot show that a person made a trust decision. Every
 trust answer it supplies (`sibling`, `environment.install_policies`, `environment.posture`,
-`testing`, `guards`, `work.grading`) is named in the same comment whatever its `[provenance]` says.
+`testing`, `guards`, `outside_write`, `work.grading`) is named in the same comment whatever its `[provenance]` says.
 
 A field whose `interview.outstanding` entry says `confirmedBy = "agent"` can instead be marked
 `"derived"`, with or without a value: `init` answers it with the value it read, refuses
@@ -192,7 +200,7 @@ break proves nothing about that behaviour, and the report says so. Adopting a ne
 a product repository stays the human's call.
 
 The cockpit directory must be a Git working tree with at least one commit before `preflight` passes; a
-new one reports `GIT_STATE_UNHEALTHY` until a person stages and commits it. Later uncommitted changes
+new one reports `GIT_STATE_UNHEALTHY` until its first commit. Later uncommitted changes
 only warn, with `GIT_WORKING_TREE_DIRTY`.
 
 ## The init interview
@@ -226,7 +234,7 @@ invalidates earlier answers. What you get depends on what it finds:
 - **A declared runtime** adds questions about the machine floor and posture the product needs.
 
 Each outstanding field lists its `proposals`, and `confirmedBy` says who settles it: `"agent"` when
-a `derived` proposal answers the whole field (today `cockpit.name`, `ports.bases` and
+a `derived` proposal answers the whole field (today `surfaces.tools`, `cockpit.name`, `ports.bases` and
 `environment.compose_files`, when the files leave no gap and `check` accepts the Compose file as
 written), `"person"` otherwise. A source `init`
 could not read, or two that disagree, leaves the field to the person.
@@ -256,7 +264,7 @@ the answers as a file instead.
 
 1. Run the `--json` preview. Under `interview.outstanding` it lists every field the interview will
    still ask, each with a `why`, its `proposals` and `confirmedBy`.
-2. Write the answers as TOML keyed by field.
+2. Write the answers as TOML keyed by field, with `outside_write` above the first table.
 3. Rerun with `--answers <file>`. The run stops at the first unanswered field, with
    `interview.outstanding` listing only the fields the file still lacks; once all are answered it
    writes.
@@ -271,6 +279,8 @@ The person reviews the written diff before committing; answers no person stated 
 For a directory with one library and nothing runnable, the whole answers file is:
 
 ```toml
+outside_write = false
+
 [cockpit]
 name = "library"
 
@@ -296,17 +306,19 @@ grading = "independent"
 | Field | Answer |
 |---|---|
 | `cockpit.root` | `"dedicated"` or `"in-repo"`; asked only where both are possible, and an answers file without it takes `"in-repo"` |
+| `surfaces.tools` | the agent tools to set up, such as `["codexcli"]`; proposed only without `--target`, which wins over it. Left out, `init` takes the ones it proposed; `[provenance]` accepts only `"derived"` for it |
 | `cockpit.name` | always asked; the root directory's name is proposed. It scopes Compose projects, state and generated files ([Rename a cockpit](#rename-a-cockpit)) |
 | `sibling` | one `[[sibling]]` table per repository |
 | `estate.runnable` | one table per repository whose run command was unknown, keyed by its slug |
 | `ports.bases` | the host-published base port map; `{}` means none |
-| `environment.install_policies` | asked when a sibling declares a toolchain other than `"none"`; the build and test commands per toolchain and lockfile, `[]` for none |
+| `environment.install_policies` | asked when a sibling declares a toolchain other than `"none"`; the lockfiles to watch that are not a common name at the sibling root, one row per toolchain and lockfile, `[]` for none |
 | `environment.test_data` | exactly the boolean keys `seeded_data` and `signed_in_users`; `false` states it is not needed |
 | `environment.compose_files` | the Compose files that run the product, relative to the cockpit root; `[]` defers runtime adoption as in [chapter 1](#chapter-1-one-repository-one-tool-no-docker) |
 | `environment.machine` | asked when Compose files are declared; the runtime floor: `runtime_memory_mb`, `runtime_cpus`, `free_disk_mb`, `cold_start_seconds` |
-| `environment.posture` | asked when Compose files are declared; `addressing`, `authentication` and `posture_requirements` ([Declare environment postures](environment.md#declare-environment-postures)) |
+| `environment.posture` | asked when Compose files are declared; `addressing` and `authentication` ([Declare environment postures](environment.md#declare-environment-postures)) |
 | `testing` | the product's `[testing]` stages and gates; `"none"` records that it has no tests yet, so no work can be graded PASS and `doctor` warns (`TESTING_GATE_UNDECLARED`) |
 | `guards` | `hosted_db_hosts` and `vendor_endpoint_hosts` of every non-local environment; `[]` for both records that none exists |
+| `outside_write` | always asked; may agents write outside this cockpit, such as in another repository, `true` or `false`? `true` writes `outside-write = "allow"` under [`[guards.rules]`](safety-and-autonomy.md#writes-outside-the-roots); `false` writes nothing, and those writes stay refused. Reads are not asked about: the agent tool's own permissions already decide them |
 | `work.grading` | always asked; how an order earns done ([the choices](work-and-browser.md#how-grading-can-run)). Init proposes `independent` when a listed tool is on `PATH` (with only one, a separate run of it, warned where the running tool is detected) and `checks`, which needs no agent tool, when none is. A person's decision: `off` is reasonable when tracking matters but grading is not wanted. An existing cockpit keeps its value |
 | `provenance` | optional; `"human"` (the default), `"agent-default"` or `"derived"` per field ([Mark the answers you chose](#mark-the-answers-you-chose)) |
 

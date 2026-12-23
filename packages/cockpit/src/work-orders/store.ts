@@ -33,13 +33,19 @@ const CheckResult = z.object({
     output: z.string().max(OUTPUT_TAIL_BYTES * 2),
     // The check did not run for a cause that is cockpit's or the machine's, not the product's, so it judged nothing.
     cockpitError: z.literal(true).optional(),
+    // The run did not judge the criterion: it never started or was stopped, or its gate ended neither PASS nor FAIL.
+    inconclusive: z.literal(true).optional(),
 }).strict()
 export type CheckResult = z.infer<typeof CheckResult>
+const FailedBeforePass = z.object({ criterion: z.string().max(64), at, output: CheckResult.shape.output }).strict()
 
 // The record lists this many paths outside scope; a large migration's full list would not fit its 1 MiB.
 export const MAX_RECORDED_OUT_OF_SCOPE = 512
 export const MAX_RECORDED_HELD_PATHS = 32
-export const MAX_RETRIES = 16
+/** How often an order at its attempt cap gets fresh attempts, so an agent's retries end. */
+export const MAX_RETRIES = 3
+// The most a record holds: an earlier release granted this many.
+const MAX_RECORDED_RETRIES = 16
 export const MAX_RETRY_FAILURES = 64
 export const MAX_RETRY_FAILURE_TEXT = 300
 const Verdict = z.object({ id: z.string().max(64), verdict: z.enum(['met', 'unmet', 'unclear']), note: z.string().max(4_096), unquoted: z.literal(true).optional() }).strict()
@@ -76,6 +82,10 @@ export const WorkRecord = z.object({
     acknowledgements: z.array(z.object({ at, by, digest: z.string().length(64), findings: z.array(z.string().max(1_100)).max(256), note }).strict()).max(256),
     attempts: z.number().int().min(0),
     checks: z.object({ at, digest: z.string().length(64), results: z.array(CheckResult).max(64) }).strict().optional(),
+    // The last run cockpit saw each criterion's check fail before it first saw it pass, which `checks` forgets, and the criteria
+    // whose check it has seen pass, whose failure is then settled. An amendment keeps both only where it left the check as it was.
+    failedBeforePass: z.array(FailedBeforePass).max(64).optional(),
+    seenPassing: z.array(z.string().max(64)).max(64).optional(),
     grade: Grade.optional(),
     // A grade found the agent's amendments lowered the bar. It outlives the grade a later check or grade
     // replaces, and only an amendment a person or CI accepts clears it, so the next amendment stays theirs.
@@ -93,10 +103,10 @@ export const WorkRecord = z.object({
     notes: z.array(z.object({ at, by, kind: z.enum(['note', 'question', 'answer', 'decision', 'resolution']), text: note,
         answers: z.number().int().min(1).optional(), resolves: z.number().int().min(1).optional(), record: z.string().max(1_100).optional() }).strict()).max(1_024),
     closure: z.object({ at, by, how: z.enum(['graded', 'subagent-reported', 'checks-passed', 'self-reported', 'ungraded', 'partial', 'abandoned']), note: note.optional() }).strict().optional(),
-    // Each time a person granted an order at its attempt cap fresh attempts: how many had failed, why, and in brief what failed last,
+    // Each time an order at its attempt cap was given fresh attempts: by whom, how many had failed, why, and in brief what failed last,
     // which the next grade or check replaces. Bounded so repeated retries keep the record within its size.
-    retries: z.array(z.object({ at, by: z.literal('person'), attempts: z.number().int().min(1), note,
-        failed: z.array(z.object({ id: z.string().max(128), text: z.string().max(MAX_RETRY_FAILURE_TEXT) }).strict()).max(MAX_RETRY_FAILURES) }).strict()).max(MAX_RETRIES).optional(),
+    retries: z.array(z.object({ at, by, attempts: z.number().int().min(1), note,
+        failed: z.array(z.object({ id: z.string().max(128), text: z.string().max(MAX_RETRY_FAILURE_TEXT) }).strict()).max(MAX_RETRY_FAILURES) }).strict()).max(MAX_RECORDED_RETRIES).optional(),
     // Each lock `work recover --apply` removed: the holder it named and what was checked to call it gone.
     recoveries: z.array(z.object({ at, holder: z.string().max(1_024), checked: z.array(z.string().max(1_024)).max(16) }).strict()).max(256).optional(),
 }).strict()
@@ -106,6 +116,19 @@ export type WorkRecord = z.infer<typeof WorkRecord>
 export function outputTail(value: string): string {
     const bytes = Buffer.from(value)
     return bytes.byteLength <= OUTPUT_TAIL_BYTES ? value : `[...]${bytes.subarray(bytes.byteLength - OUTPUT_TAIL_BYTES).toString('utf8')}`
+}
+
+/** The record once `results` count toward what each criterion's check did before it first passed, or the same record when they add nothing. */
+export function keepCheckHistory(record: WorkRecord, results: readonly CheckResult[], at: string): WorkRecord {
+    const { failedBeforePass = [], seenPassing = [] } = record
+    // The order's own gates run beside the criteria's checks and belong to no criterion.
+    const unsettled = results.filter(row => !row.inconclusive && !seenPassing.includes(row.criterion)
+        && record.accepted.order.criteria.some(criterion => criterion.id === row.criterion))
+    if (!unsettled.length) return record
+    // The last failure replaces an earlier one: a check run before its test exists fails for the missing file, not on the criterion.
+    const failed = unsettled.filter(row => !row.passed).map(row => ({ criterion: row.criterion, at, output: row.output }))
+    return { ...record, failedBeforePass: [...failedBeforePass.filter(before => !failed.some(row => row.criterion === before.criterion)), ...failed],
+        seenPassing: [...seenPassing, ...unsettled.filter(row => row.passed).map(row => row.criterion)] }
 }
 
 /** Another cockpit command holds the order's lock, so nothing about the order can be recorded now. */

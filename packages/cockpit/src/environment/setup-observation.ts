@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { lstat, open, readFile, readdir, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { isProxy } from 'node:util/types'
 import { EnvironmentFile, type EnvironmentFile as EnvironmentFileValue } from '../schema.js'
 import { loadCockpitConfig } from '../config/load.js'
@@ -32,6 +33,7 @@ import { createGitRunner } from './sibling-checkouts.js'
 import { checkoutId as deriveCheckoutId } from './identity.js'
 import { cockpitId as deriveCockpitId } from './identity.js'
 import { confinedPath, sameSource } from './application/shared.js'
+import { readCheckoutFiles, type CheckoutFiles } from './checkout-files.js'
 
 const OWNER = 'setup-observation'
 
@@ -571,6 +573,8 @@ interface SetupCheckoutBinding {
     readonly sourceIdentity: FileIdentity
     readonly directoryIdentities: Readonly<Record<string, DirectoryIdentity>>
     readonly fileIdentities: Readonly<Record<string, StableFile>>
+    /** What Git's files said, for an observation that read them itself. */
+    readonly gitFiles?: CheckoutFiles
 }
 
 export type SetupCheckoutObservation = Readonly<{
@@ -1008,6 +1012,48 @@ export async function observeSetupCheckout(input: unknown): Promise<SetupCheckou
     }
 }
 
+/**
+ * The checkout observation the guard makes before every call: the same as `observeSetupCheckout`, read from Git's own
+ * files instead of several Git commands in sequence. Where the files do not settle which checkout this is, Git is asked,
+ * so whatever Git would refuse is refused by Git, in its words.
+ */
+export async function observeSetupCheckoutFromFiles(input: unknown): Promise<SetupCheckoutObservation> {
+    const value = snapshotSetupCheckoutInput(input)
+    const issuedAt = Date.now()
+    const observedAt = value ? Date.parse(value.observedAt) : NaN
+    const source = value && observedAt <= issuedAt && issuedAt - observedAt <= SETUP_CHECKOUT_OBSERVATION_LIFETIME_MS
+        ? await stableFile(value.source.path) : undefined
+    const gitFiles = value && source?.byteLength === value.source.byteLength && source.sha256 === value.source.sha256
+        ? readCheckoutFiles(dirname(value.source.path)) : undefined
+    if (!value || !source || !gitFiles) return observeSetupCheckout(input)
+    return issueSetupCheckoutObservation(value, source, gitFiles.topLevel, gitFiles.mainCheckoutPath, { directoryIdentities: {}, fileIdentities: {}, gitFiles })
+}
+
+function issueSetupCheckoutObservation(
+    value: SetupCheckoutInput,
+    source: StableFile,
+    currentCheckoutPath: string,
+    mainCheckoutPath: string,
+    evidence: Pick<SetupCheckoutBinding, 'directoryIdentities' | 'fileIdentities' | 'gitFiles'>,
+): SetupCheckoutObservation {
+    const validThrough = new Date(Date.parse(value.observedAt) + SETUP_CHECKOUT_OBSERVATION_LIFETIME_MS).toISOString()
+    const binding: SetupCheckoutBinding = {
+        source: value.source,
+        cockpitName: value.cockpitName,
+        currentCheckoutPath,
+        mainCheckoutPath,
+        cockpitId: deriveCockpitId({ name: value.cockpitName, mainCheckoutPath }),
+        checkoutId: deriveCheckoutId({ checkoutPath: currentCheckoutPath }),
+        observedAt: value.observedAt,
+        validThrough,
+        sourceIdentity: source.identity,
+        ...evidence,
+    }
+    const observation: SetupCheckoutObservation = { state: 'available', producer: OWNER, observedAt: value.observedAt, validThrough }
+    issuedSetupCheckoutObservations.set(observation, binding)
+    return observation
+}
+
 async function attemptSetupCheckout(value: SetupCheckoutInput): Promise<CheckoutAttempt> {
     const issuedAt = Date.now()
     const observedAt = Date.parse(value.observedAt)
@@ -1185,23 +1231,7 @@ async function attemptSetupCheckout(value: SetupCheckoutInput): Promise<Checkout
         ...configurationPaths.map((path, index): [string, StableFile] => [path, configurationFiles[index] as StableFile]),
         ...administrativeFiles,
     ])
-    const validThrough = new Date(observedAt + SETUP_CHECKOUT_OBSERVATION_LIFETIME_MS).toISOString()
-    const binding: SetupCheckoutBinding = {
-        source: value.source,
-        cockpitName: value.cockpitName,
-        currentCheckoutPath: current.topLevel,
-        mainCheckoutPath: main.topLevel,
-        cockpitId: deriveCockpitId({ name: value.cockpitName, mainCheckoutPath: main.topLevel }),
-        checkoutId: deriveCheckoutId({ checkoutPath: current.topLevel }),
-        observedAt: value.observedAt,
-        validThrough,
-        sourceIdentity: source.identity,
-        directoryIdentities,
-        fileIdentities,
-    }
-    const observation: SetupCheckoutObservation = { state: 'available', producer: OWNER, observedAt: value.observedAt, validThrough }
-    issuedSetupCheckoutObservations.set(observation, binding)
-    return observation
+    return issueSetupCheckoutObservation(value, source, current.topLevel, main.topLevel, { directoryIdentities, fileIdentities })
 }
 
 function snapshotSetupCheckoutContext(value: unknown): SetupCheckoutObservationContext | undefined {
@@ -1264,6 +1294,8 @@ async function checkoutBindingCurrent(binding: SetupCheckoutBinding, publication
     const source = await stableFile(binding.source.path)
     if (!source || !sameFileIdentity(source.identity, binding.sourceIdentity)
         || source.byteLength !== binding.source.byteLength || source.sha256 !== binding.source.sha256) return false
+    // Read again from the start: every rule holds once more, and it is the same repository under the same configuration.
+    if (binding.gitFiles) return isDeepStrictEqual(readCheckoutFiles(dirname(binding.source.path)), binding.gitFiles)
     for (const [path, identity] of Object.entries(binding.directoryIdentities)) {
         // Publishing files changes the checkout's timestamps and any Git command that locks the index
         // changes the Git directory's, so a publication binds directories by node. Git's configuration

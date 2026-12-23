@@ -9,44 +9,25 @@ budget: uncapped
 
 ## Running cockpit
 
-- Run every command from the cockpit root, the directory holding `cockpit.toml`, through the
-  installed package entrypoint, for example `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml`.
-  This path resolves to the installed package even when pnpm writes a shell shim in `node_modules/.bin`.
-  `npx --no cockpit <command>` and the `.bin` launcher count only where the guard can prove they
-  start that same package. If the entrypoint is missing, stop and ask the person to install cockpit;
-  a runner that downloads a package is never a substitute.
-- Take flags from each command's `--help`. With `--json`, read `result`, `diagnostics[].code`,
-  `guidance[]` and `invocation.exitCode`. A diagnostic's remedy is the `guidance` entry with its
-  `code` and `target`; `diagnostics[].fix` appears only for a command safe to run as printed, and
-  `./node_modules/@b00dea/cockpit/docs/troubleshooting.md` covers the codes that need more; the
-  other user-guide pages cited here sit beside it.
-- When the guard refuses a command, follow the spelling its reason names; a cockpit command it does
-  not admit to an agent is the person's, so hand them the exact command to run in a terminal. A refusal that holds every
-  guarded tool call (a guard message saying so, `GUARD_AUTHORITY_UNAVAILABLE` or `GUARD_CONFIG_UNSYNCED`)
-  follows a reinstall of cockpit or Node, or an edit to `cockpit.toml` the guard cannot build a policy
-  from, and clears only when a person acts on its fix in a terminal. Any other edit to `cockpit.toml`
-  holds nothing. One that does not widen what agents may do is judged as written, so run
-  `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml` yourself; one that widens
-  is judged under the configuration last synced, and each refusal says so, until a person approves
-  it: they run `npx --no cockpit approve` in a terminal outside the agent and answer its one yes.
-  Never answer it for them. When the guard refuses a
-  command, read the reason. To read a file, use your tool's own file reading instead of the shell. A
-  refusal for secrets, writes outside the cockpit, protected branches, declared hosts or the guard
-  itself is the person's: hand them the exact command and why. A command refused as an unknown
-  program or inline code is the person's too, or a reason to propose a `[[guards.allow]]` rule for
-  that program. Do not reword, wrap or re-spell a command to get past the guard. If a harmless
-  command of a known development tool is refused, report it as a cockpit gap (the command, the reason
-  text, why it is harmless) and continue with other work rather than asking the person to run it.
-- In Codex's sandbox `check`, `sync --dry-run` and `--help` work as it stands, unless `[browser]` is
-  declared, which makes the first two read cockpit's state too. Other cockpit commands need what the
-  sandbox withholds: write access to the state root, which `STATE_ROOT_UNAVAILABLE` names and a person
-  can grant on that directory alone, or on its nearest existing parent before it exists; the Docker
-  socket; and on macOS `/bin/ps`. First inspect the named failure and request only the missing
-  access through the native approval mechanism. Prepare the concrete command and reason before
-  asking; preserve existing grants. Under `codex exec`, which cannot ask, hand that command to the
-  person. A sandbox refusal does not establish product failure.
-- Ask, never invent. A port, image, command, host, purpose, name, version, role or credential comes
-  from a file you read or from the person; with neither, name the gap and ask.
+- Run every command from the cockpit root, the directory holding `cockpit.toml`, through the installed
+  package, as in `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml`. If that
+  file is missing, ask the person to install cockpit.
+- Take flags from each command's `--help`. With `--json`, a diagnostic's remedy is the `guidance[]`
+  entry with its `code` and `target`; `./node_modules/@b00dea/cockpit/docs/troubleshooting.md` covers
+  the codes that need more, and the other guide pages cited here sit beside it.
+- When the guard refuses a command and its reason names a command or spelling, run that. When it names
+  none, that route is closed: finish the rest and report it. A step is a person's only when the refusal
+  or the command says so. When every guarded call is held (`GUARD_AUTHORITY_UNAVAILABLE`), run the
+  command the refusal offers an agent, or hand the person its fix.
+- After editing `cockpit.toml`, run `sync` yourself. `GUARD_CONFIG_WIDENED` means the edit widens what
+  agents may do: hand the person `npx --no cockpit approve` for a terminal outside the agent, and carry
+  on without the edit. Never answer it for them.
+- The system temporary directories and Claude Code's scratchpad are yours to fill and clear. A person
+  can allow other writes outside the cockpit with `outside-write = "allow"` under `[guards.rules]`.
+- In Codex's sandbox, first read *Run cockpit outside the Codex sandbox* in
+  `./node_modules/@b00dea/cockpit/docs/harness-surfaces.md`.
+- Take every value (a port, image, command, host, purpose, version or credential) from a file you read
+  or from the person; with neither, name the gap and ask.
 
 ## Work
 
@@ -78,14 +59,17 @@ not the thinking: reuse the planning skills the harness already has.
    then against `scope`, so first ask the person what to do with uncommitted changes already in the
    checkout. Past
    `work.wip_cap` it refuses until an open order closes. Done when `work status` reports it accepted.
-3. **Work test-first inside scope.** Write the failing test for a criterion, then the code, changing
+3. **Work test-first inside scope.** Write the failing test for a criterion, run `work check` (step 4)
+   before writing its code so the record shows its check failing before it passes, then write the code, changing
    only what `scope` names; a file outside it that the change needs (a lockfile, a regenerated
-   reference, a changeset) is judged at grading, so change nothing else. If the work needs more, edit
+   reference, a changeset) is judged at grading, so change nothing else. Build the behaviour the
+   criterion names for every input: code that recognises a test's inputs, returns its expected values
+   or branches on a test run is graded unmet, so when a criterion cannot be met as written, ask as
+   below instead of making its check pass. If the work needs more, edit
    the order and run `work accept` again to accept the amendment: dropping a criterion or gate always
    needs a person, a rewritten criterion or widened scope needs one under `checks` grading, and
    otherwise the next grade judges whether your amendment lowered the bar. A person's step answers
-   `WORK_PERSON_REQUIRED`: stop, and ask the person to run `npx --no cockpit approve` in a
-   terminal outside the agent. Never answer it for them. When you
+   `WORK_PERSON_REQUIRED`: stop, and ask the person to run `npx --no cockpit approve`. When you
    need a person's input, run
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work note --config cockpit.toml --work-order WO-001 --ask --text "<question>"`
    and stop: the order is blocked until it is answered with `work answer`. When `work accept` or `work status` lists `relatedDecisions`,
@@ -111,43 +95,44 @@ not the thinking: reuse the planning skills the harness already has.
    each finding your change caused: a living document citing a path or `make` target you removed, or
    a decision record out of step with its index. Done when no blocking finding is open, `work check`
    still exits 0 and `docs check` reports nothing your change caused.
-6. **Grade** with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work grade --config cockpit.toml --work-order WO-001 --json`.
-   Under the default `independent` grading a fresh read-only evaluator grades each criterion, in
-   another listed agent tool when there is one; never grade your own work. When no evaluator can run
+6. **Grade** with
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work grade --config cockpit.toml --work-order WO-001 --json`.
+   Under the default `independent` grading a fresh read-only evaluator grades each criterion, in another
+   listed agent tool when there is one; never grade your own work. When no evaluator can run
    (`EVALUATOR_UNAVAILABLE` or `EVALUATOR_RUN_FAILED` in the refusal: none on `PATH`, signed out,
-   rate-limited or timed out), the refusal names each tool's cause and the command that fixes it:
-   report that to the person instead of retrying. A warning
-   `EVALUATOR_FELL_BACK_TO_RUNNING_TOOL` means the tool doing the work graded it; pass it on. Under
-   `checks`, the checks decide, and any change outside scope fails. Under `self`, pass
-   `--verdict met` or `unmet` and a `--note` saying what you checked, naming each path in
-   `result.outOfScope` and each flagged test file with why its change is needed; the checks still run
-   and a failed one fails the grade. Under `subagent`, spawn the generated `evaluator` subagent
-   read-only with the order's objective, criteria, scope, the `work check` results and the diff since
-   acceptance, and none of your own account of the work. Then submit what it answered with
+   rate-limited or timed out), the refusal names each tool's cause and the command that fixes it: report
+   that to the person instead of retrying. A warning `EVALUATOR_FELL_BACK_TO_RUNNING_TOOL` means the
+   tool doing the work graded it; pass it on. Under `checks`, the checks decide, and any change outside
+   scope fails. Under `self`, pass `--verdict met` or `unmet` and a `--note` saying what you checked,
+   naming each path in `result.outOfScope` and each flagged test file with why its change is needed; the
+   checks still run and a failed one fails the grade. Under `subagent`, spawn the generated `evaluator`
+   subagent read-only with the order's objective, criteria, scope, the `work check` results and the diff
+   since acceptance, and none of your own account of the work. Then submit what it answered with
    `--from-subagent --verdict met|unmet --note <what it checked>`: `met` only when every verdict it
    returned is `met`, and the note names what `self`'s must. Report that cockpit cannot verify a
    subagent answered. If you cannot spawn one, run `work grade` with none of those flags: cockpit runs
-   the separate evaluator, which is stronger, and the record says so. Never submit your own verdict
-   as a subagent's. Cockpit adds standing criteria for changes outside scope
-   (`scope-changes-necessary`), flagged test changes (`test-changes-justified`) and your amendments
-   (`amendments-hold-bar`), and with `[docs]` declared for recorded decisions
-   (`decisions-recorded`) and updated documentation (`docs-updated`). Anything short of passing
-   (`WORK_GRADE_UNSATISFIED`) lists each criterion's verdict and note under `result.criteria` and
-   failed checks under `result.checks`: go back to step 3 for each, reverting a change outside scope
-   or a test change the grade calls unneeded. `WORK_TEST_WEAKENED` means a test change was not accepted: restore the test, or under
-   `checks` grading report a legitimate change for a person to acknowledge: run `work acknowledge --note <why>` yourself, which records it, then they run `npx --no cockpit approve`. When
-   `amendments-hold-bar` is unmet, the next amendment is a person's: report it. When the person names a grader ("use Codex to
-   grade", "use Claude for everything"), pass `--evaluator <tool>` (`codexcli`, `claudecode` or
-   `opencode`) on every grade for the rest of the session; only that tool runs, with no fallback.
-   Done when the grade passes.
-7. **Attempt cap.** Each grade that reaches a failing verdict on the product counts an attempt; one that answers
-   `WORK_GRADE_INTERRUPTED` hit a cockpit error before any verdict and counts none: follow the fix it
-   names, rerun, and report it if it returns. At `work.attempt_cap` the order is
-   blocked. Record the root cause with `work note`, then do what the refusal names: close it with
-   `work signoff --partial` or `--abandon`, yourself; or, when the contract is right and the cause is fixed,
-   run `work retry --note <the root cause>`, which records it, and hand the person `npx --no cockpit approve`: a retry is always theirs. An
-   amendment you accept keeps the count. Done when the order is closed or given fresh attempts, or
-   the person has the cause and the command.
+   the separate evaluator, which is stronger, and the record says so. Never submit your own verdict as a
+   subagent's. Cockpit adds standing criteria for changes outside scope (`scope-changes-necessary`),
+   flagged test changes (`test-changes-justified`) and your amendments (`amendments-hold-bar`), and with
+   `[docs]` declared for recorded decisions (`decisions-recorded`) and updated documentation
+   (`docs-updated`). Anything short of passing (`WORK_GRADE_UNSATISFIED`) lists each criterion's verdict
+   and note under `result.criteria` and failed checks under `result.checks`: go back to step 3 for each,
+   reverting a change outside scope or a test change the grade calls unneeded. `WORK_TEST_WEAKENED`
+   means a test change was not accepted: restore the test, or under `checks` grading run
+   `work acknowledge --note <why>` for a legitimate change, which records it for the person's
+   `npx --no cockpit approve`. When `amendments-hold-bar` is unmet, the next amendment is a person's:
+   report it. When the person names a grader ("use Codex to grade", "use Claude for everything"), pass
+   `--evaluator <tool>` (`codexcli`, `claudecode` or `opencode`) on every grade for the rest of the
+   session; only that tool runs, with no fallback. Done when the grade passes.
+7. **Attempt cap.** Each grade that reaches a failing verdict on the product counts an attempt; one that
+   answers `WORK_GRADE_INTERRUPTED` hit a cockpit error before any verdict and counts none: follow the
+   fix it names, rerun, and report it if it returns. At `work.attempt_cap` the order is blocked. When
+   the contract is right and the cause is fixed, run
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work retry --config cockpit.toml --work-order WO-001 --note "<cause>"`
+   yourself, naming the root cause: it records it and gives fresh attempts at once, a limited number of
+   times per order. Otherwise, or when it answers that no retry is left, close the order with
+   `work signoff --partial` or `--abandon` and report what keeps failing. An amendment you accept keeps
+   the count. Done when the order has fresh attempts or is closed.
 8. **Close** with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config cockpit.toml --work-order WO-001`
    once graded, or under `off` when the work is finished: it closes as `ungraded`, listing any check that
    failed or never ran, so report those, and pass a `--note` saying why if one failed (expected, not

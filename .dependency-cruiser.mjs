@@ -17,7 +17,6 @@ const exact = (...paths) => `^(?:${paths.map((path) => path.replaceAll('.', '\\.
 const KERNEL_LEAVES = exact(...[
     'diagnostics.ts', 'command-table.ts', 'schema.ts', 'registry-resolve/registry.ts', 'config/load.ts',
     'environment/contract.ts', 'environment/runtime.ts', 'environment/logs.ts', 'environment/lifecycle.ts',
-    'environment/install-policy.ts', 'environment/install-policy-observation.ts',
 ].map((path) => `${SRC}/${path}`))
 
 const forbid = (name, comment, from, to) => ({ name, comment, severity: 'error', from, to })

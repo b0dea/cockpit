@@ -39,7 +39,7 @@ const otherStackId = stackFor('second')
 const checkoutId = `checkout:${'8'.repeat(64)}` as CheckoutId
 const firstHolder = `holder:${'9'.repeat(64)}:session` as HolderId
 const now = new Date().toISOString()
-const validConfigSource = `[cockpit]\nname = "fixture"\n\n[[sibling]]\nslug = "service"\ndir = "service"\nremote = "https://example.invalid/service.git"\nmount = "always"\nacquire = "manual"\nvar = "SERVICE_DIR"\npurpose = "synthetic service"\n\n[ports.bases]\nWEB = 3000\n\n[environment]\naddressing = "hostname"\nauthentication = "real"\nposture_requirements = [{ requirement = "synthetic-route", addressing = "hostname", authentication = "real" }]\n`
+const validConfigSource = `[cockpit]\nname = "fixture"\n\n[[sibling]]\nslug = "service"\ndir = "service"\nremote = "https://example.invalid/service.git"\nmount = "always"\nacquire = "manual"\nvar = "SERVICE_DIR"\npurpose = "synthetic service"\n\n[ports.bases]\nWEB = 3000\n\n[environment]\naddressing = "hostname"\nauthentication = "real"\n`
 const revision = createHash('sha256').update(validConfigSource).digest('hex')
 const temporaryPaths: string[] = []
 
@@ -174,75 +174,14 @@ describe('observation contract and applicability', () => {
 
         const omitted = await context(otherStackId, 'always', validConfigSource
             .replace('addressing = "hostname"\n', '')
-            .replace('authentication = "real"\n', '')
-            .replace('posture_requirements = [{ requirement = "synthetic-route", addressing = "hostname", authentication = "real" }]\n', ''))
+            .replace('authentication = "real"\n', ''))
         expect(omitted.authorities[0]).toEqual(expect.objectContaining({
             environmentPostures: { addressing: null, authentication: null },
         }))
-    })
-
-    it('fails preflight when selected postures lack exact bidirectional requirement tags', async () => {
-        const complete = await context()
-        const completeResult = aggregateObservations([[]], complete)
-        expect(completeResult.checks.filter(({ owner }) => owner === 'posture-requirements')).toEqual([
-            expect.objectContaining({ verdict: 'pass', measured: 'hostname' }),
-            expect.objectContaining({ verdict: 'pass', measured: 'real' }),
-        ])
-
-        const missing = await context(otherStackId, 'always', validConfigSource
-            .replace('posture_requirements = [{ requirement = "synthetic-route", addressing = "hostname", authentication = "real" }]\n', ''))
-        const missingResult = aggregateObservations([[]], missing)
-        expect(missingResult.verdict).toBe('fail')
-        expect(missingResult.checks.filter(({ owner }) => owner === 'posture-requirements')).toEqual([
-            expect.objectContaining({ verdict: 'fail', reason: 'posture requirement catalog is not declared' }),
-            expect.objectContaining({ verdict: 'fail', reason: 'posture requirement catalog is not declared' }),
-        ])
-
-        const cases = [
-            {
-                source: validConfigSource.replace(
-                    'posture_requirements = [{ requirement = "synthetic-route", addressing = "hostname", authentication = "real" }]',
-                    'posture_requirements = [{ requirement = "synthetic-route", authentication = "real" }]',
-                ),
-                reason: 'addressing posture hostname is not named by a requirement',
-            },
-            {
-                source: validConfigSource.replace(
-                    'addressing = "hostname"\n',
-                    'addressing = "port"\n',
-                ),
-                reason: 'addressing requirement tags do not match selected posture port',
-            },
-            {
-                source: validConfigSource.replace('addressing = "hostname"\n', ''),
-                reason: 'addressing posture is not declared',
-            },
-        ]
-        for (const testCase of cases) {
-            const issued = await context(stackId, 'always', testCase.source)
-            expect(aggregateObservations([[]], issued).checks).toEqual(expect.arrayContaining([
-                expect.objectContaining({ owner: 'posture-requirements', verdict: 'fail', reason: testCase.reason }),
-            ]))
-        }
-    })
-
-    it('passes a stack with no authentication without inventing a requirement that depends on it', async () => {
-        const open = validConfigSource
-            .replace('authentication = "real"\n', 'authentication = "none"\n')
-            .replace('posture_requirements = [{ requirement = "synthetic-route", addressing = "hostname", authentication = "real" }]',
-                'posture_requirements = [{ requirement = "synthetic-route", addressing = "hostname" }]')
-        const passed = aggregateObservations([[]], await context(stackId, 'always', open))
-        expect(passed.checks.filter(({ owner }) => owner === 'posture-requirements')).toEqual([
-            expect.objectContaining({ verdict: 'pass', measured: 'hostname' }),
-            expect.objectContaining({ verdict: 'pass', measured: 'none', reason: 'no authentication is declared, and no requirement depends on one' }),
-        ])
-
-        // A requirement tagged with a sign-in posture contradicts a stack that has none.
-        const contradicted = aggregateObservations([[]], await context(otherStackId, 'always', open.replace(
-            'posture_requirements = [{ requirement = "synthetic-route", addressing = "hostname" }]',
-            'posture_requirements = [{ requirement = "synthetic-route", addressing = "hostname", authentication = "real" }]')))
-        expect(contradicted.checks).toEqual(expect.arrayContaining([expect.objectContaining({ owner: 'posture-requirements',
-            verdict: 'fail', reason: 'authentication requirement tags do not match selected posture none' })]))
+        // Neither is a health check: only the browser commands read them, and they refuse without them.
+        const omittedChecks = aggregateObservations([[]], omitted).checks
+        expect(omittedChecks.map(({ code, verdict }) => ({ code, verdict }))).toEqual(aggregateObservations([[]], declared).checks.map(({ code, verdict }) => ({ code, verdict })))
+        expect(omittedChecks.some(({ verdict }) => verdict === 'fail')).toBe(false)
     })
 
     it('rejects posture authority after the authoritative config changes', async () => {
@@ -654,8 +593,7 @@ describe('deterministic preflight and doctor', () => {
     it('reports every omitted required declaration as unavailable', async () => {
         const result = aggregateObservations([[]], await context())
         expect(result.verdict).toBe('unavailable')
-        expect(result.checks.length).toBe(allObservationDeclarations.length + 2)
-        expect(result.checks.filter(({ owner }) => owner === 'posture-requirements').every(({ verdict }) => verdict === 'pass')).toBe(true)
+        expect(result.checks.length).toBe(allObservationDeclarations.length)
         expect(result.checks.filter(({ verdict }) => verdict === 'unavailable').length).toBeGreaterThan(0)
     })
 
@@ -773,7 +711,7 @@ describe('deterministic preflight and doctor', () => {
         expect(await evaluateFixture([first, second])).toEqual(await evaluateFixture([second, first]))
         const orderedStacks = [stackId, otherStack].sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
         expect((await evaluateFixture([first, second])).checks.map((check) => check.stackId)).toEqual(
-            orderedStacks.flatMap((value) => Array(allObservationDeclarations.length + 2).fill(value)),
+            orderedStacks.flatMap((value) => Array(allObservationDeclarations.length).fill(value)),
         )
     })
 
@@ -796,7 +734,7 @@ describe('deterministic preflight and doctor', () => {
         try {
             expect(aggregateObservations([[await observation() ]], {
                 ...await context(),
-            }).checks).toHaveLength(allObservationDeclarations.length + 2)
+            }).checks).toHaveLength(allObservationDeclarations.length)
         } finally {
             String.prototype.localeCompare = original
         }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { runInitOperatorCommand, type InitCommandIo } from './command.js'
+import { parseSurfaceTools } from '../schema.js'
 import type { InitApplicationInput, InitApplicationOutcome } from '../environment/init-application.js'
 
 const pending = (): InitApplicationOutcome => ({
@@ -232,6 +233,31 @@ describe('init operator command', () => {
         expect(written).toEqual(['/synthetic/cockpit.toml'])
         expect(outcome).toMatchObject({ kind: 'complete', status: 0 })
     })
+    it('sets up the proposed tools unless a person or the answers file names others, and --target wins over both', async () => {
+        const run = async (input: { target?: 'codexcli' }, given: { answers?: Record<string, unknown>; typed?: string }) => {
+            const applied: (readonly string[])[] = []
+            const outcome = await runInitOperatorCommand({ root: '/synthetic', ...input },
+                { interactive: given.typed !== undefined, json: false, ...(given.answers ? { unattended: { answers: given.answers } } : {}) }, {
+                    terminal: given.typed !== undefined, writeArtifact: async () => undefined, answerQuestion: async () => given.typed,
+                    tools: { propose: async () => ({ value: ['claudecode'], source: 'PATH', reason: 'found on PATH here' }), parse: parseSurfaceTools },
+                }, async request => {
+                    if (request.accepted) applied.push(request.tools)
+                    return request.accepted ? { ...pending(), kind: 'complete', status: 0 } : pending()
+                })
+            return applied[0] ?? outcome.diagnostics.map(row => row.message)
+        }
+        const named = { surfaces: { tools: ['opencode', 'cursor'] } }
+        expect(await run({}, { answers: {} })).toEqual(['claudecode'])
+        expect(await run({}, { answers: { provenance: { surfaces: { tools: 'derived' } } } })).toEqual(['claudecode'])
+        expect(await run({}, { answers: named })).toEqual(['opencode', 'cursor'])
+        expect(await run({ target: 'codexcli' }, { answers: named })).toEqual(['codexcli'])
+        expect(await run({}, { typed: '' })).toEqual(['claudecode'])
+        expect(await run({}, { typed: '["opencode"]' })).toEqual(['opencode'])
+        for (const given of [{ answers: { surfaces: { tools: ['cursor'] } } }, { typed: '["cursor"]' }]) {
+            expect(await run({}, given)).toEqual([expect.stringContaining('list at least one tool cockpit has a guard for')])
+        }
+    })
+
     describe('without a terminal', () => {
         const defaultsDigest = 'd'.repeat(64)
         const asking = (field: string, expectedSha256?: string): InitApplicationOutcome => ({ ...pending(), result: { ...pending().result!,
@@ -241,15 +267,15 @@ describe('init operator command', () => {
             writeArtifact: async () => undefined }
         const machine = { runtime_memory_mb: 2048, runtime_cpus: 2, free_disk_mb: 10240, cold_start_seconds: 120 }
         const guards = { hosted_db_hosts: ['db.staging.example.invalid'], vendor_endpoint_hosts: [] }
-        const posture = { addressing: 'port', authentication: 'none', posture_requirements: [{ requirement: 'leased-localhost-ports', addressing: 'port' }] }
+        const posture = { addressing: 'port', authentication: 'none' }
         const answers = { sibling: [{ slug: 'app' }], ports: { bases: {} },
             environment: { install_policies: [], test_data: { seeded_data: false, signed_in_users: false },
-                compose_files: ['compose.yml'], machine, posture }, guards, work: { grading: 'off' } }
+                compose_files: ['compose.yml'], machine, posture }, guards, outside_write: false, work: { grading: 'off' } }
         const walk = (given: string[]) => {
             const sent: string[] = []
             const questions = [asking('sibling'), asking('ports.bases'), asking('environment.install_policies'),
                 asking('environment.test_data'), asking('environment.compose_files'), asking('environment.machine'),
-                asking('environment.posture'), asking('guards'), asking('work.grading'),
+                asking('environment.posture'), asking('guards'), asking('outside_write'), asking('work.grading'),
                 asking('configuration.defaults', defaultsDigest)]
             const application = async (input: { accepted: boolean; greenfieldAnswer?: { bytes: string } }) => {
                 if (!input.accepted) return pending()
@@ -268,7 +294,7 @@ describe('init operator command', () => {
             expect(outcome.kind).toBe('complete')
             expect(sent).toEqual([
                 '[{"slug":"app"}]', '{}', '[]', '{"seeded_data":false,"signed_in_users":false}',
-                '["compose.yml"]', JSON.stringify(machine), JSON.stringify(posture), JSON.stringify(guards), '"off"',
+                '["compose.yml"]', JSON.stringify(machine), JSON.stringify(posture), JSON.stringify(guards), 'false', '"off"',
                 JSON.stringify({ confirmed: true, sha256: defaultsDigest }),
             ])
         })
@@ -310,9 +336,9 @@ describe('init operator command', () => {
                 environment: { machine: 'human' }, guards: 'agent-default', sibling: 'human', work: { grading: 'human' } } })
             expect(marked.outcome.kind).toBe('complete')
             // An agent can write the file, so its claim that a person chose a trust decision (sibling, install
-            // policies, posture, guards, grading) is not taken: cockpit.toml names each as no person's.
+            // policies, posture, guards, writes outside, grading) is not taken: cockpit.toml names each as no person's.
             expect(marked.recorded).toEqual(['unattributed', 'operator-confirmed', 'unattributed', 'operator-confirmed',
-                'agent-default', 'operator-confirmed', 'unattributed', 'agent-default', 'unattributed', 'operator-confirmed'])
+                'agent-default', 'operator-confirmed', 'unattributed', 'agent-default', 'unattributed', 'unattributed', 'operator-confirmed'])
             // cockpit proposes at most part of a machine floor, so an unmarked one is not attributed to the human.
             expect((await provenances(answers)).recorded[5]).toBe('unattributed')
 

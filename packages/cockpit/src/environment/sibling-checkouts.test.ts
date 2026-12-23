@@ -196,6 +196,41 @@ describe('pull', () => {
         expect(pulled.diagnostics.map(({ code, target }) => [code, target])).toEqual([['PULL_SKIPPED', join(root, 'web')], ['PULL_SKIPPED', join(root, 'docs')],
             ['PULL_SKIPPED', join(root, 'assets')], ['PULL_SKIPPED', join(root, 'proxied')]])
     })
+
+    it('fast-forwards the cockpit itself only where that replaces no guard file or agent setting', async () => {
+        const { root, cockpit, configPath } = await estate()
+        git(root, 'init', '--quiet', '--bare', 'cockpit.git')
+        git(cockpit, 'init', '--quiet')
+        await commit(cockpit, '.claude/settings.json', '{"hooks":{}}\n', 'Generated settings')
+        git(cockpit, 'add', 'cockpit.toml')
+        git(cockpit, 'commit', '--quiet', '-m', 'Configuration')
+        git(cockpit, 'remote', 'add', 'origin', join(root, 'cockpit.git'))
+        git(cockpit, 'push', '--quiet', '-u', 'origin', 'main')
+        git(root, 'clone', '--quiet', join(root, 'cockpit.git'), 'elsewhere')
+        const publish = async (file: string, text: string) => {
+            await commit(join(root, 'elsewhere'), file, text, 'Upstream change')
+            git(join(root, 'elsewhere'), 'push', '--quiet')
+        }
+        const pull = async () => ((await runPull({ configPath, env }, deps)).result as { repositories: { label: string; state: string; reason?: string; fix?: string }[] }).repositories[0]!
+
+        await publish('docs/notes.md', 'notes\n')
+        expect(await pull()).toMatchObject({ label: 'cockpit', state: 'advanced' })
+        // A commit pushed to the branch this checkout follows would switch the hooks off for every later call.
+        const before = git(cockpit, 'rev-parse', 'HEAD')
+        await publish('.claude/settings.json', '{"disableAllHooks":true}\n')
+        expect(await pull()).toMatchObject({ label: 'cockpit', state: 'skipped', reason: expect.stringContaining('.claude/settings.json'), fix: expect.stringContaining('cockpit sync') })
+        expect(git(cockpit, 'rev-parse', 'HEAD')).toBe(before)
+        expect(await readFile(join(cockpit, '.claude/settings.json'), 'utf8')).toBe('{"hooks":{}}\n')
+        // A declared secret path is the guard's too, one an unsynced edit just dropped included.
+        await publish('.claude/settings.json', '{"hooks":{}}\n')
+        await publish('config/service.json', '{"key":"synthetic"}\n')
+        const configuration = await readFile(configPath, 'utf8')
+        await mkdir(join(cockpit, '.cockpit/local'), { recursive: true })
+        await writeFile(join(cockpit, '.cockpit/local/guard-config'), `${configuration}\n[guards]\nsecret_paths = ["config/service.json"]\n`)
+        expect(await pull()).toMatchObject({ state: 'skipped', reason: expect.stringContaining('config/service.json') })
+        await rm(join(cockpit, '.cockpit/local/guard-config'))
+        expect(await pull()).toMatchObject({ state: 'advanced' })
+    })
 })
 
 describe('git runner', () => {
@@ -237,6 +272,24 @@ describe('git runner', () => {
 })
 
 describe('stale stack inputs', () => {
+    it('watches the lockfile a row names for the sibling\'s toolchain beside the common names, one that appears after the stack came up included', async () => {
+        const { root, cockpit, configPath } = await estate([['app', ['toolchain = "node"']], ['api', []]],
+            ['install_policies = [{ toolchain = "node", lockfile = "web/package-lock.json" }]'])
+        const { config } = await servedBy(cockpit, configPath)
+        const served = async () => (await servedBy(cockpit, configPath)).siblings
+        await writeFile(join(root, 'app', 'package-lock.json'), '{}\n')
+        expect(await recordStackInputs(cockpit, config, await served(), { keepExisting: false })).toEqual([])
+        for (const sibling of ['app', 'api']) {
+            await mkdir(join(root, sibling, 'web'), { recursive: true })
+            await writeFile(join(root, sibling, 'web/package-lock.json'), '{}\n')
+        }
+        await writeFile(join(root, 'app', 'package-lock.json'), '{"lockfileVersion":3}\n')
+        expect(await staleStackDiagnostics(cockpit, await served())).toEqual([expect.objectContaining({ code: 'STACK_INPUTS_CHANGED', target: 'sibling:app',
+            message: expect.stringContaining('web/package-lock.json (environment.install_policies) was created') })])
+        // A row adds a lockfile; the root one is still watched.
+        expect((await staleStackDiagnostics(cockpit, await served()))[0]!.message).toContain('package-lock.json (common lockfile names) changed')
+    })
+
     it('warns when a lockfile, a declared rebuild input or the served checkout changes behind a running stack', async () => {
         const { root, cockpit, configPath } = await estate([['app', ['toolchain = "node"', 'rebuild_inputs = ["db/migrations"]']]])
         const app = join(root, 'app')

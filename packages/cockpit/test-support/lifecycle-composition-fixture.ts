@@ -114,7 +114,6 @@ async function stackFixture(options: Readonly<{ seed?: readonly string[]; memory
         ...(options.seed ? [`seed = { argv = ${JSON.stringify(options.seed)}, timeout_seconds = 30 }`] : []),
         'addressing = "hostname"',
         'authentication = "bypassed"',
-        'posture_requirements = [{ requirement = "synthetic-route", addressing = "hostname", authentication = "bypassed" }]',
         '',
         '[environment.machine]',
         `runtime_memory_mb = ${options.memoryMb ?? 1024}`,

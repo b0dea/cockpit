@@ -911,7 +911,6 @@ async function healthSourceFixture(
                 source: loaded.result.source.path,
                 postures: Object.freeze(['environment']),
                 environmentPostures: Object.freeze({ addressing: null, authentication: null }),
-                postureRequirements: Object.freeze([]),
             })]),
             stages: Object.freeze([stage.authority]),
         })

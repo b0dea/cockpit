@@ -13,4 +13,4 @@ template = ".env.example"
 instance = ".env.local"
 
 [sibling.derives]
-mcp_sources = [{ path = ".mcp.json", provenance = { source = "synthetic-row.toml", observed_on = "2026-10-12", kind = "declared", reason = "Synthetic MCP source" } }]
+mcp_sources = [{ path = ".mcp.json" }]

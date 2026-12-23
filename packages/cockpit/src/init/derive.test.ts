@@ -279,10 +279,10 @@ describe('inferred interview answers', () => {
             { id: 'full-api', tier: 'full', stages: ['test-api'], changes: 'Shared or cross-system behavior in api' },
         ] }, provenance: { kind: 'inferred', source: 'api/package.json', reason: expect.stringMatching(
             /pnpm-lock\.yaml selects pnpm.*targeted gate runs the same command.*test:e2e are not proposed.*requires_stack is false/) } })
-        // The same lockfile proposes the node toolchain, naming the install policy row setup then needs.
+        // The same lockfile proposes the node toolchain, which needs no install policy row for that lockfile.
         expect(byTarget(facts, 'api.toolchain')).toEqual({ fields: ['sibling', 'environment.install_policies'], target: 'api.toolchain',
             value: 'node', provenance: { kind: 'inferred', source: 'api/pnpm-lock.yaml',
-                reason: expect.stringMatching(/toolchain "node" and lockfile "pnpm-lock\.yaml".*INSTALL_POLICY_MISSING/) } })
+                reason: expect.stringMatching(/pnpm-lock\.yaml is pnpm's lockfile.*without an environment\.install_policies row/) } })
     })
 
     it('proposes the affected run of a build tool as the targeted gate', async () => {

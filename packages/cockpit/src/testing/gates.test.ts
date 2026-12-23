@@ -97,13 +97,11 @@ describe('product-owned gates', () => {
         expect((await runGate(registry(), { gate: 'focused' }, { ...dependencies(), subject: async () => drift.shift()! })).verdict).toBe('VOID')
     })
 
-    it('rejects invalid selection before dispatch and deduplicates a requested subset', async () => {
+    it('rejects an unknown gate before dispatch and an empty registry', async () => {
         let calls = 0
         const deps = { ...dependencies(), runProductTool: async (invocation: ProductGateInvocation) => { calls++; return dependencies().runProductTool(invocation) } }
-        for (const stages of [[], ['unknown']]) await expect(runGate(registry(), { gate: 'release', stages }, deps)).rejects.toThrow('selection')
+        await expect(runGate(registry(), { gate: 'unknown' }, deps)).rejects.toThrow('selection')
         expect(calls).toBe(0)
-        expect((await runGate(registry(), { gate: 'release', stages: ['unit', 'unit'] }, deps))).toMatchObject({ verdict: 'PARTIAL', executed: 1 })
-        expect(calls).toBe(1)
         expect(() => createGateRegistry({ stages: [], gates: [] })).toThrow('registry')
     })
 

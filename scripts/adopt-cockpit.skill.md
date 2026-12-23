@@ -46,12 +46,10 @@ ask when scope is missing or an exact preview still needs review:
    `init` writes, that scope is the `writes` list of the preview the human reviews. Mark every answer you chose as `"agent-default"` in the answers file's
    `[provenance]` table, and end your report with every default you chose, its field and value.
 8. Every trust answer the answers file supplies (`sibling`, `environment.install_policies`,
-   `environment.posture`, `testing`, `guards`, `work.grading`) is named in a `# Not stated by a
+   `environment.posture`, `testing`, `guards`, `outside_write`, `work.grading`) is named in a `# Not stated by a
    person: …` comment in `cockpit.toml`. Prepare one review of those values and their consequences;
    the person reads it in the diff before committing. A change that widens what agents may do waits
-   for the person's one yes at
-   `npx --no cockpit approve` in a
-   terminal outside the agent.
+   for the person's one yes at `npx --no cockpit approve`, which they run in their own terminal.
 
 ## Install cockpit if it is missing
 
@@ -94,7 +92,7 @@ Look at the directory before asking. Several cases can apply; bootstrap first.
 | Repositories scattered across the disk | Moving them is the human's call. Otherwise declare each with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config cockpit.toml --from <path> --purpose "<purpose>" --json`, then run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config cockpit.toml --json`. | *Other situations* |
 | An existing Compose file | Answer `environment.compose_files = ["compose.yml"]`. For a Compose file inside a product repository, declare that repository as a sibling and point `compose_files` at the file in its checkout. Ask the human for the `environment.machine` floors and the `environment.posture` (how the product is reached and signed into) that `init` asks next. | *Chapter 2* |
 | A service with no local setup | Follow **Create a local setup** below. | *Other situations* |
-| An existing PreToolUse guard hook with test cases, or Makefile targets that run Compose | Show the human `interview.takesOver` and `interview.staysYours` from the `init` preview. The human runs `./node_modules/@b00dea/cockpit/bin/cockpit.mjs adopt --config cockpit.toml --import-guard <hook> --cases <file>` after `sync`, since it runs their hook; turn its proposed `[[guards.deny]]` entries into one review. | `docs/migrating-an-existing-setup.md` |
+| An existing PreToolUse guard hook with test cases, or Makefile targets that run Compose | Show the human `interview.takesOver` and `interview.staysYours` from the `init` preview. After `sync`, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs adopt --config cockpit.toml --import-guard <hook> --cases <file>` and turn its proposed `[[guards.deny]]` entries into one review. | `docs/migrating-an-existing-setup.md` |
 | Committed `.claude/settings.json`, `.codex/config.toml` or `.codex/hooks.json` | `sync` refuses with `SURFACE_STATE_CONFLICT`. With the human's yes, they move it to `cockpit/adopted/<path>`, then run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml --json`. | *Adopt existing agent settings* |
 | A repository joins or leaves an existing cockpit | Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config cockpit.toml` or `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling remove <slug> --config cockpit.toml`, then `sync --dry-run`, `sync` and `check`. | *Add or remove a repository* |
 | A repository has dotenv files, environment templates or a `.env.schema` | Follow **Secret handling** below. | *Other situations* |
@@ -113,16 +111,9 @@ has been cleared or reported to the human. Cockpit is usable once `check` passes
   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs down --config cockpit.toml` removes its containers, keeping data
   volumes, from the local Docker daemon fixed at the start of the run.
 - **Upgrade:** `./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml` does the move (`--dry-run`
-  previews); an agent's run records the install for the person's `npx --no cockpit approve`. By hand, install the new version, then run
-  `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml`,
-  `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml --dry-run` and
-  `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`. The guard trusts only the cockpit
-  and `cockpit.toml` it was generated for, so after an upgrade or a `cockpit.toml`
-  edit it can hold tool calls. Follow the refusal as **Running cockpit** describes: a restrictive
-  configuration edit can be synced under existing agent authority; a changed executable or widened
-  authority needs the person. After the sync, run
-  `./node_modules/@b00dea/cockpit/bin/cockpit.mjs guard prove --config cockpit.toml` to re-prove the guard's answers.
-  Guide: *Upgrade cockpit*.
+  previews). Your run records the install, and the person applies it with `npx --no cockpit approve`.
+  Then run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs guard prove --config cockpit.toml` to
+  re-prove the guard's answers. Guide: *Upgrade cockpit*.
 
 ## Shipped procedure
 

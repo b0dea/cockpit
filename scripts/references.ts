@@ -263,6 +263,10 @@ function renderCapabilityMatrix(cells: readonly CapabilityCell[], manifestSha256
     // harness the guard covers, and no command can run or record the paired call that would measure them.
     unmeasured.push(`- Browser native transports (the playwright MCP tools and the pinned Playwright CLI) in ${listed(GUARD_SURFACE_TARGETS.map(target => cell(name(target))))}: `
         + 'cockpit declares them and the browser skill says each still needs a person\'s paired call beside a broken control; no cockpit command runs or records that call, so the browser commands drive the browser through cockpit\'s own project client instead.\n')
+    // A hosted session is no matrix column either: no local run can reproduce one, and the tool's own
+    // reference is the only evidence, which this page never counts as a measurement.
+    unmeasured.push('- Guard firing in a Claude Code session that Anthropic hosts and that holds several repositories: '
+        + 'Claude Code\'s settings reference says such a session starts above the clones and reads no hooks or permission rules from a repository\'s settings file; no run has shown whether a dedicated cockpit\'s guard loads there, so treat that session as unguarded until one does.\n')
     // Readers have no use for the manifest, but it changes with any shipped skill or guard byte, so
     // the CI diff shows the page stale until it is regenerated.
     return documentHeading('Capability matrix')

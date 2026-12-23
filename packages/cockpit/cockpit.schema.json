@@ -99,7 +99,7 @@
           },
           "toolchain": {
             "default": "none",
-            "description": "Toolchain that installs and tests the sibling; none for a directory of data.",
+            "description": "Toolchain whose install_policies rows name more lockfiles to watch in the sibling, beside the common lockfile names.",
             "type": "string",
             "enum": [
               "node",
@@ -194,45 +194,6 @@
                       "maxLength": 4096,
                       "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$",
                       "description": "JSON file in the sibling with a top-level mcpServers object, as agent tools read from .mcp.json."
-                    },
-                    "provenance": {
-                      "description": "Where this MCP source declaration came from.",
-                      "type": "object",
-                      "properties": {
-                        "source": {
-                          "type": "string",
-                          "maxLength": 4096,
-                          "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$",
-                          "description": "File or place the value came from, relative to the repository."
-                        },
-                        "observed_on": {
-                          "description": "Date the source was looked at, for the reviewer.",
-                          "type": "string",
-                          "format": "date",
-                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
-                        },
-                        "kind": {
-                          "description": "How the value was established: declared by this file, measured, or inferred.",
-                          "type": "string",
-                          "enum": [
-                            "declared",
-                            "measured",
-                            "inferred"
-                          ]
-                        },
-                        "reason": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 4096,
-                          "pattern": "\\S",
-                          "description": "Why the value is what it is."
-                        }
-                      },
-                      "required": [
-                        "source",
-                        "reason"
-                      ],
-                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -298,10 +259,16 @@
                     "enum": [
                       "host"
                     ]
+                  },
+                  "gate": {
+                    "enum": [
+                      "operator"
+                    ]
                   }
                 },
                 "required": [
-                  "host_reason"
+                  "host_reason",
+                  "gate"
                 ]
               },
               {
@@ -313,44 +280,6 @@
                       ]
                     }
                   }
-                }
-              }
-            ]
-          },
-          {
-            "anyOf": [
-              {
-                "properties": {
-                  "gate": {
-                    "enum": [
-                      "operator"
-                    ]
-                  }
-                },
-                "required": [
-                  "gate"
-                ]
-              },
-              {
-                "not": {
-                  "anyOf": [
-                    {
-                      "properties": {
-                        "mount": {
-                          "enum": [
-                            "host"
-                          ]
-                        }
-                      }
-                    },
-                    {
-                      "properties": {
-                        "purpose": {
-                          "pattern": "\\b(?:[lL][iI][vV][eE]|[pP][rR][oO][dD][uU][cC][tT][iI][oO][nN]|[hH][aA][rR][dD][wW][aA][rR][eE]|[sS][iI][mM][uU][lL][aA][tT][oO][rR])\\b"
-                        }
-                      }
-                    }
-                  ]
                 }
               }
             ]
@@ -435,7 +364,7 @@
         },
         "allow": {
           "default": [],
-          "description": "Exceptions that admit a command the guard would otherwise refuse for want of proof, such as a program it does not know or inline interpreter code; an entry never admits a blocked command, such as a secret read, a write outside the cockpit, a protected-branch or force push, or a change to the guard.",
+          "description": "Exact commands to admit that the guard otherwise refuses: git clean of untracked files, a git config read that can print a credential and, under external_reads = \"grant\", a read of a named file outside the cockpit. Every other built-in refusal stands whatever an entry says.",
           "maxItems": 64,
           "type": "array",
           "items": {
@@ -753,7 +682,7 @@
         },
         "related_checkouts": {
           "default": [],
-          "description": "Other checkouts agents may read, search and inspect with read-only Git, such as the upstream of a tool this cockpit installs: an absolute path, a ~/ path or a path relative to the cockpit. Writes there, Git commands that change them, and secret names stay refused.",
+          "description": "Other checkouts agents may read, search and inspect with read-only Git, such as the upstream of a tool this cockpit installs: an absolute path, a ~/ path or a path relative to the cockpit. Writes there and Git commands that change them are refused unless [guards.rules] outside-write allows them; secret names and agent settings are always refused.",
           "maxItems": 16,
           "type": "array",
           "items": {
@@ -1503,57 +1432,6 @@
             "none"
           ]
         },
-        "posture_requirements": {
-          "description": "Posture facts the product relies on, each tagged with the posture it depends on.",
-          "minItems": 1,
-          "maxItems": 128,
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "requirement": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 64,
-                "pattern": "^[a-z][a-z0-9-]*$",
-                "description": "Name of the posture requirement the product relies on."
-              },
-              "addressing": {
-                "description": "Addressing posture this requirement depends on; set at least one of addressing and authentication.",
-                "type": "string",
-                "enum": [
-                  "hostname",
-                  "port"
-                ]
-              },
-              "authentication": {
-                "description": "Authentication posture this requirement depends on; set at least one of addressing and authentication.",
-                "type": "string",
-                "enum": [
-                  "real",
-                  "bypassed",
-                  "none"
-                ]
-              }
-            },
-            "required": [
-              "requirement"
-            ],
-            "additionalProperties": false,
-            "anyOf": [
-              {
-                "required": [
-                  "addressing"
-                ]
-              },
-              {
-                "required": [
-                  "authentication"
-                ]
-              }
-            ]
-          }
-        },
         "machine": {
           "description": "Least the container runtime must offer before the stack starts.",
           "type": "object",
@@ -1704,7 +1582,7 @@
         },
         "install_policies": {
           "default": [],
-          "description": "The build and test commands the guard admits for each toolchain and lockfile.",
+          "description": "Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale.",
           "type": "array",
           "items": {
             "type": "object",
@@ -1719,32 +1597,12 @@
                   "rust",
                   "dotnet"
                 ],
-                "description": "Toolchain of the siblings this policy applies to."
+                "description": "Toolchain of the siblings whose lockfile this row names."
               },
               "lockfile": {
                 "type": "string",
                 "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$",
-                "description": "Lockfile, relative to the sibling, that selects this policy."
-              },
-              "build": {
-                "description": "Build command, as an argument list, when the product owns one.",
-                "minItems": 1,
-                "maxItems": 32,
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\uD800-\\uDFFF]{1,128}(?![\\s\\S])"
-                }
-              },
-              "test": {
-                "description": "Test command, as an argument list, when the product owns one.",
-                "minItems": 1,
-                "maxItems": 32,
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\uD800-\\uDFFF]{1,128}(?![\\s\\S])"
-                }
+                "description": "Lockfile, relative to the sibling, whose change leaves a running stack stale."
               }
             },
             "required": [
@@ -1997,10 +1855,6 @@
       "rule": "unique"
     },
     {
-      "path": "environment.posture_requirements[].requirement",
-      "rule": "unique"
-    },
-    {
       "path": "environment.entrypoint_derivatives[].port",
       "rule": "declared_in_ports.bases"
     },
@@ -2089,10 +1943,6 @@
     },
     {
       "path": "environment.install_policies[].toolchain+lockfile",
-      "rule": "unique"
-    },
-    {
-      "path": "environment.posture_requirements[].requirement",
       "rule": "unique"
     },
     {

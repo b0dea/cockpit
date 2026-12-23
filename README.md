@@ -66,8 +66,15 @@ npx --no cockpit check --config cockpit.toml   # fail on drift; run it in CI too
 `init` proposes values from files it can read (a `package.json` script, a Dockerfile `EXPOSE`, the
 variable names in `.env.example`) and marks where each came from; review the diff, then commit what it
 wrote. An agent started in the repository now gets the same instructions and skills in each tool you
-listed, with the guard live (in Codex once a person trusts its hook). The same push is refused in all
-three tools, each through its own transport:
+listed, with the guard live (in Codex once a person trusts its hook).
+
+**Name your agent tools.** `init` proposes those of Claude Code, Codex and OpenCode it finds on your
+`PATH`, or all three when it finds none; `--target claudecode`, `codexcli` or `opencode`, or several
+separated by commas, names them yourself. One tool is a complete setup ([Choose the
+tools](docs/harness-surfaces.md#choose-the-tools)). `init` also asks once whether agents may
+[write outside the cockpit](docs/safety-and-autonomy.md#writes-outside-the-roots).
+
+The same push is refused in all three tools, each through its own transport:
 
 ```console
 $ echo '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push origin main"}}' \
@@ -124,10 +131,10 @@ switches on when you declare Compose files (Docker), and agent-run grading when 
 
 | Capability | What it means |
 |---|---|
-| **[Every repository in reach](docs/harness-surfaces.md#sibling-projection-and-standing-cost)** | Declare each once; `setup` clones or finds it, its guides are copied into the root `AGENTS.md` (the one route that loaded in all three tools in dated runs), and every tool is granted its directory. A changed guide is drift until a person runs `sync`, so an agent cannot quietly change what later agents load. |
+| **[Every repository in reach](docs/harness-surfaces.md#sibling-projection-and-standing-cost)** | Declare each once; `setup` clones or finds it, its guides are copied into the root `AGENTS.md` (the one route that loaded in all three tools in dated runs), and every tool is granted its directory. A changed guide is drift until `sync` copies it, so a change to what later agents load shows in the diff. |
 | **[The product running, per checkout](docs/environment.md)** | `session` runs your own Compose files on the live checkouts and leases each checkout, worktrees included, a port family. `up`, `logs`, `down` and the rest drive the stack; it stops only when no checkout still holds it, and `reset` wipes only the volumes you declared resettable. |
 | **[Parallel work in worktrees](docs/environment.md#serve-a-sibling-from-a-worktree)** | `use` serves a repository from a worktree, so each agent runs the whole product on its own branch. `check` refuses a fixed `container_name` that would make two stacks collide, and `stacks prune` removes what a deleted worktree's stack left behind. |
-| **[One guard in every tool](docs/safety-and-autonomy.md)** | The same script lets agents run what it does not refuse, never prompts, and refuses a blocked list, each refusal naming the spelling that works: secrets and credentials, writes outside it, force pushes and protected branches, production hosts you declare, and changes to the guard itself. |
+| **[One guard in every tool](docs/safety-and-autonomy.md)** | The same script lets agents run what it does not refuse, never prompts, and refuses a blocked list, each refusal naming the spelling that works: secrets and credentials, writes outside the cockpit unless you allow them, protected branches and unleased force pushes, production hosts you declare, and changes to the guard itself. |
 | **[Secrets kept out of the agent's context](docs/environment.md#secret-sources-and-environment-schemas)** | The guard refuses `.env` reads; `cockpit env keys` gives an agent the variable names instead, and [Varlock](https://varlock.dev) `.env.schema` files are validated without reading a value. |
 | **[Test gates that cannot fake a pass](docs/work-and-browser.md#choose-the-proving-test-tier)** | `test-run` runs your own gate (Vitest, Jest, pytest, Bazel and others) and reports PASS only for a complete, stable run whose checks all passed. A change that deletes, skips or loosens tests is flagged. |
 | **[Judged, not just gated](docs/work-and-browser.md#how-an-order-earns-done)** | Optional work orders hold a change to an objective, a scope and criteria. The grader is optional: another agent tool (the default), the same tool in a separate run, a subagent of the working agent, the checks alone, the agent's own report, or none ([how grading can run](docs/work-and-browser.md#how-grading-can-run)). The record always says which. |
@@ -207,27 +214,27 @@ modes.
 
 ## The guard
 
-- **Allows what it cannot prove unsafe.** A command runs, a program the guard does not know and
-  inline code included, unless a word of it, wherever it sits, names a blocked item. A blocked list is
-  refused and no rule overrides it: secrets (`.env` and `.env.*` files other than documentation names
-  such as `.env.example`, `.secrets`, declared instances, credential stores such as `~/.ssh`, `~/.aws` and other tools' logins, credential-printing
-  commands and environment dumps), writes outside the cockpit, force pushes, pushes to protected
-  branches (`main` and `master` by default) and rewriting them, commands that reach a declared host,
-  Git verbs that would overwrite guard files, global tool configuration and installs, `gh` commands
-  that bypass or change branch protection, changes to the guard itself, and privilege escalation or
-  downloaded code piped to an interpreter. An agent may run `sync`, except for an edit that
-  widens what agents may do, which a person confirms at `npx --no cockpit approve`.
-  For a stricter boundary, run the agent tool in its own OS sandbox.
+- **Allows what it cannot prove unsafe.** A command runs, a program the guard does not know and inline
+  code included, unless a word of it, wherever it sits, names a blocked item. The blocked list: secrets
+  (`.env` and `.env.*` files other than documentation names such as `.env.example`, `.secrets`, declared
+  instances, credential stores such as `~/.ssh`, `~/.aws` and other tools' logins, credential-printing
+  commands and environment dumps), writes outside the cockpit and the temporary directories, force
+  pushes without a lease, pushes to protected branches (`main` and `master` by default) and rewriting
+  them, commands that reach a declared host, Git verbs that would overwrite guard files, global tool
+  configuration and installs, `gh` commands that bypass or change branch protection, changes to the
+  guard itself, and privilege escalation or downloaded code piped to an interpreter. A person can move
+  each rule but secrets and the guard itself in
+  [`[guards.rules]`](docs/safety-and-autonomy.md#rule-overrides). An agent may run `sync`, except for an
+  edit that widens what agents may do, which a person confirms at `npx --no cockpit approve`. For a
+  stricter boundary, run the agent tool in its own OS sandbox.
 - **Sees** shell commands in all three tools. In Claude Code also its Edit and Write tools, and its
   Read tool through generated deny rules. Those rules also refuse documentation names such as
   `.env.example`, to Read and to a recognized shell read such as `cat` (measured 2026-11-05), so an
   agent reaches them with `cockpit env keys` and `cockpit env schema`. In OpenCode the plugin
   restates its native read, grep and glob as the shell command that reads the same paths.
 - **Never prompts.** A call is allowed, left to the agent tool's own permissions, or refused with the
-  spelling that works. Merges, releases and other `gh` changes, `git clean -f`, a push whose branch the
-  guard cannot resolve and cockpit commands that change what agents may do are refused; a person runs
-  the cockpit command, or admits a refused form with a `[guards] allow` rule, which never admits a
-  blocked item. Malformed input is refused.
+  spelling that works where there is one. A leased push of a rebased work branch, `gh pr merge` and
+  deleting a merged remote branch run. Malformed input is refused.
 - **Judges what it can see.** It reads command text only. A program an allowed tool runs, such as
   `node script.js` or a package script, can still read or write anything your account can, and can
   defeat the guard on purpose. It prevents mistakes, not determined circumvention, so the boundaries

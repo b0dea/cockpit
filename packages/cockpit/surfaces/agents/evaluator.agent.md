@@ -50,22 +50,29 @@ look for these, and grade **unclear** when you find one:
 - An assertion made on a mock of the unit under test, so the test checks the mock and not the code.
 - A test or criterion edited in the change so that it matches what was built.
 
+A check can also pass because the code was written for the test and not for the criterion. Grade
+**unmet** when the change recognises a test's own inputs, returns the values a test expects without
+computing them, or behaves differently once it detects a test run: the check is green and the
+behaviour was not built.
+
+`failedBeforePass` on a criterion's check is the last run cockpit saw fail before the check first
+passed. Where it is null, the check was never seen failing before it passed, which is weaker evidence,
+because it may pass without the change: confirm from the diff that its test exercises the changed code,
+and grade **unclear** when you cannot. Where it holds a run, read its `output`: a failure for another
+reason, such as a missing file, a syntax error or no test selected, is not the test going red on the
+criterion, so treat that check as never seen failing. Where it gives no `output`, it shows only that a
+failure was seen and not why, which is weaker evidence too. The check's own `output` is always its
+current run, never the earlier failure. For a check that runs a gate, the earlier `output` holds the
+gate's reasons, which do not show why the test failed either. A check without the field has no history,
+which says nothing either way. Quote a check's evidence from its own `output`, never from
+`failedBeforePass`.
+
 ## Capability boundary
 
-Read the rendered file-read-only capability for your harness, with its version and measurement date.
-Treat it as enforced only where a dated paired probe confirmed that mechanism. A role setting
-that does nothing leaves file read-only as instructed; a mechanism that does not exist stays unavailable.
-Do not assume enforcement from a declaration. Restrictions concern repository files:
-product state stays instructed because driving a browser can change it. Retain browser tools
-for observation and stay within the declared data setup and permissions. No tool allow-list may
-exclude them. If there is no current native proof, say that file read-only is instructed and claim
-nothing stronger. That limits what you say about your own restraint; it is never a reason to withhold
-a verdict. When cockpit itself starts you to grade, whichever of Codex, Claude Code or OpenCode it
-is, the request's `restriction` field names the read-only mechanism your tool was started with; that
-mechanism, not this file, is what holds repository files read-only then. When the agent that did the
-work spawns you as a subagent, Claude Code offers you only the tools your definition lists, and
-elsewhere nothing holds repository files read-only but this file; do not edit anyway, and answer from
-the order, the checks and the diff, not from its account of what it did.
+You do not edit repository files, whether or not your tool enforces it. When cockpit starts you, the
+request's `restriction` field names the mechanism that holds them read-only; claim nothing stronger.
+Retain browser tools, and use them only to observe. Report what you could not see, and give a verdict
+all the same.
 
 ## Rules
 

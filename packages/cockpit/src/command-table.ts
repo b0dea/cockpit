@@ -116,7 +116,6 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     'instruction-pointer': 'Offer a marked AGENTS.md link for this separate sibling',
     interactive: 'Ask the init questions in a terminal',
     json: 'Emit one machine-readable JSON response',
-    mode: 'Declared gate execution mode',
     mount: 'How the stack uses the sibling: always, none or profile:<name>',
     note: 'What was checked, or what was and was not done',
     path: 'The schema to print: <slug>:<relative directory>/.env.schema in a sibling, or .env.schema in the cockpit root, as env keys prints it',
@@ -161,16 +160,12 @@ export function describePublicOption(name: string): string {
 
 /**
  * What keeps an agent from running a command unprompted: it changes what agents may do, or it waits for
- * a person. The guard asks a person for such a spelling; it treats every other cockpit command as an
+ * a person. The guard refuses such a spelling; it treats every other cockpit command as an
  * ordinary program, judged by the words it spells.
  */
 type AgentLimits = Readonly<{
     /** Why the command is never an agent's. */
     person?: string
-    /** The only subcommand words an agent may run; another is a person's. */
-    operations?: readonly string[]
-    /** Flags only a person passes. */
-    personFlags?: readonly string[]
     // Admitted only where cockpit.toml grants it: browser preapproval, on by default for and allowed
     // only on isolated data that cannot reach production, or the fixed rule: reset only where a seed is
     // declared. A dry run writes nothing, so no grant gates it.
@@ -225,7 +220,7 @@ const sources = [
         usage: '[<root>] [options]',
         handler: 'init',
         visibility: 'public',
-        agent: { personFlags: ['interactive', 'answers', 'scaffold-compose', 'command', 'port', 'with'] },
+        // init never overwrites cockpit.toml, and the sync it runs refuses a widening as the agent's own sync does.
         flags: { target: str(),
             interactive: bool(), json: jsonFlag,
             answers: str(),
@@ -256,8 +251,7 @@ const sources = [
         summary: 'Replay guard cases through an existing PreToolUse hook and cockpit\'s guard, and propose deny rules for the gaps',
         handler: 'adopt',
         visibility: 'public',
-        // It runs the named hook program, which no guard judges first.
-        agent: { person: 'adopt runs the hook program it names' },
+        // It runs the hook program it names, as the agent may run any script, and writes nothing.
         flags: { config: configFlag, 'import-guard': str(), cases: str(), json: jsonFlag },
     },
     {
@@ -286,9 +280,8 @@ const sources = [
         usage: `add|remove <${SURFACE_TARGETS.join('|')}> [options]`,
         handler: 'tool',
         visibility: 'public',
-        // tool add edits only [surfaces] tools, and an added tool never widens what agents may do, so the
-        // agent syncs it. tool remove deletes that tool's guard, so it is a person's.
-        agent: { operations: ['add'] },
+        // Both edit only [surfaces] tools. Removing a tool deletes its guard, which widens, so sync leaves that
+        // removal for a person at approve.
         flags: { config: configFlag, 'dry-run': bool(), json: jsonFlag },
     },
     {
@@ -470,7 +463,7 @@ const sources = [
     // A gate runs only the stages a person declared in the reviewed cockpit.toml, which is the trust
     // `up` already has; a selector reaches a stage only through the arguments that stage declares.
     { name: 'test-run', handler: 'test-run', stage: 'test-and-grade', summary: 'Run a declared product test gate and report which tests it selected', visibility: 'public',
-        flags: { ...configured, gate: str(), mode: str('canonical'), select: str() } },
+        flags: { ...configured, gate: str(), select: str() } },
     // A step that would let the agent lower the bar its own work is held to waits for a person at approve.
     { name: 'work status', handler: 'work-status', stage: 'test-and-grade', summary: 'Report each work order, its state and how it closed', visibility: 'public',
         flags: { ...configured, 'work-order': str() } },
@@ -494,8 +487,8 @@ const sources = [
         flags: { ...configured, 'work-order': workOrderFlag, verdict: str(), note: str(), 'from-subagent': bool(), evaluator: str() } },
     { name: 'work signoff', handler: 'work-signoff', stage: 'test-and-grade', summary: 'Close a graded order as done, or any open one as partial or abandoned', visibility: 'public',
         flags: { ...configured, 'work-order': workOrderFlag, partial: bool(), abandon: bool(), note: str() } },
-    // The attempt cap stops an agent retrying its own failed work, so fresh attempts at an unchanged contract are always a person's.
-    { name: 'work retry', handler: 'work-retry', stage: 'test-and-grade', summary: 'Ask a person to grant an order at its attempt cap fresh attempts', visibility: 'public',
+    // Its own bound keeps an agent's retries finite, and the record names each one and its cause.
+    { name: 'work retry', handler: 'work-retry', stage: 'test-and-grade', summary: 'Give an order at its attempt cap fresh attempts, recording the root cause of the failed ones', visibility: 'public',
         flags: { ...configured, 'work-order': workOrderFlag, note: str() } },
     // Inspection only reports the holder. --apply removes the lock only once the command has shown its
     // holder gone where a pid probe cannot see: the lock's host and the containers cockpit labels.
@@ -557,10 +550,11 @@ export function commandConfiguration(args: readonly string[], cwd: string): stri
 
 /**
  * Whether an agent may run the cockpit command `args` spell (the words after the launcher) in `cwd`
- * without a person. `grants` is what cockpit.toml grants an agent; `profiles` the Compose profiles an
- * agent may name with --profile, since any other starts services no person declared for it. A spelling the table does not know is an ordinary program, which the CLI refuses itself.
+ * without a person. `grants` is what cockpit.toml grants an agent; `operatorProfiles` the Compose profiles
+ * only a person names with --profile, since each mounts an operator-gated sibling. A spelling the table does not
+ * know is an ordinary program, which the CLI refuses itself.
  */
-export function agentMayRun(args: readonly string[], authority: Readonly<{ grants: readonly OrdinaryGrant[]; profiles: readonly string[] }>): boolean {
+export function agentMayRun(args: readonly string[], authority: Readonly<{ grants: readonly OrdinaryGrant[]; operatorProfiles: readonly string[] }>): boolean {
     const spelling = commandSpelling(args)
     const definition = [...commands, ...internalCommands].find(row => row.name === spelling.name)
     if (!definition) return true
@@ -573,10 +567,8 @@ export function agentMayRun(args: readonly string[], authority: Readonly<{ grant
     const profiles = values.profile === undefined ? [] : [values.profile].flat()
     return limits.person === undefined
         && (!WRAPPING_COMMANDS.has(definition.name) || separator >= 0 && positionals.length === 0)
-        && (limits.operations === undefined || limits.operations.includes(String(positionals[0])))
-        && !(limits.personFlags ?? []).some(name => values[name] !== undefined && values[name] !== false)
         && (limits.requires === undefined || values['dry-run'] === true || authority.grants.includes(limits.requires))
         && (limits.flagGrant === undefined || !limits.flagGrant.flags.some(name => values[name] !== undefined && values[name] !== false)
             || authority.grants.includes(limits.flagGrant.grant))
-        && (!('profile' in definition.options) || profiles.every(profile => typeof profile === 'string' && authority.profiles.includes(profile)))
+        && (!('profile' in definition.options) || profiles.every(profile => typeof profile === 'string' && !authority.operatorProfiles.includes(profile)))
 }

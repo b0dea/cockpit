@@ -31,7 +31,7 @@ async function fixture(authentication: 'real' | 'bypassed' = 'bypassed', preappr
     const stack = stackId({ cockpitId: id, checkoutId: checkout, variant: { kind: 'shared' } })
     const configPath = join(root, 'cockpit.toml')
     const addressing = localHostname || remoteHostname ? 'hostname' : 'port'
-    await writeFile(configPath, `[cockpit]\nname = "fixture"\n[[sibling]]\nslug = "web"\ndir = "web"\nmount = "none"\nacquire = "none"\nvar = "WEB_DIR"\npurpose = "Synthetic web"\n[ports.bases]\nWEB = 3000\n[environment]\naddressing = "${addressing}"\nauthentication = "${authentication}"\nposture_requirements = [{ requirement = "synthetic-browser", addressing = "${addressing}", authentication = "${authentication}" }]\n`)
+    await writeFile(configPath, `[cockpit]\nname = "fixture"\n[[sibling]]\nslug = "web"\ndir = "web"\nmount = "none"\nacquire = "none"\nvar = "WEB_DIR"\npurpose = "Synthetic web"\n[ports.bases]\nWEB = 3000\n[environment]\naddressing = "${addressing}"\nauthentication = "${authentication}"\n`)
     const now = new Date().toISOString()
     const configuration = (await observeConfiguration({ path: configPath, stackId: stack, observedAt: now })).find(row => row.code === 'CONFIG_STALE')!
     const authority = await resolveObservationPostures({ configuration, cockpitId: id, checkoutPath: root, variant: { kind: 'shared' } })

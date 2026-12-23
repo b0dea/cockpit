@@ -124,7 +124,7 @@ describe('invocation publication', () => {
 })
 
 describe('agent admission', () => {
-    const authority = { grants: ['browser-preapproval', 'seeded-reset'] as const, profiles: ['jobs'] }
+    const authority = { grants: ['browser-preapproval', 'seeded-reset'] as const, operatorProfiles: ['ops'] }
 
     it('keeps the guard-only command out of the public table', () => {
         expect(internalCommands).toMatchObject([{ name: 'guard-evaluate', visibility: 'internal' }])
@@ -135,21 +135,21 @@ describe('agent admission', () => {
     // The guard asks a person only for a cockpit command that changes what agents may do or waits for a
     // person; every other spelling, malformed ones included, is an ordinary program the CLI judges itself.
     it('holds exactly the commands that change what agents may do or wait for a person', () => {
-        for (const args of [['check'], ['up', '--profile', 'jobs'], ['session', '--profile=jobs', '--', 'npm', 'test'], ['logs', '--service', 'undeclared'],
-            ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', '--dry-run', 'add', 'opencode'],
+        for (const args of [['check'], ['up', '--profile', 'jobs'], ['up', '--profile', 'jobs', '--profile', 'mail'], ['session', '--profile=jobs', '--', 'npm', 'test'], ['logs', '--service', 'undeclared'],
+            ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', 'remove', 'codexcli'], ['adopt', '--import-guard', 'old-guard.sh', '--cases', 'cases.json'],
             // use refuses a directory that is not a checkout of the sibling, so a worktree anywhere is the agent's.
             ['use', 'app', '/workspace/app/.worktrees/feature'], ['use', 'app', 'app/feature'], ['use', 'app', '--clear'], ['use', 'app', '/private/tmp/app-feature'], ['use', 'app', '../app/feature'],
             ['sibling', 'add', 'api'], ['sibling', 'remove', 'api'], ['exec', '--service', 'api', '--', 'psql'],
+            ...['--interactive', '--answers=a.toml', '--scaffold-compose=app', '--command=x', '--port=1', '--with=redis']
+                .map(flag => ['init', '.', '--target', 'codexcli', flag]),
             ['init', '.', '--target', 'codexcli'], ['work', 'signoff', '--work-order', 'WO-1'], ['work'], ['unknown'], ['sync'], ['upgrade', '1.2.3'], ['reset', '--apply'],
             ['browser', 'drive'], ['setup', '--write-instruction-files']]) {
             expect(agentMayRun(args, authority), args.join(' ')).toBe(true)
         }
-        for (const args of [['tool', 'remove', 'codexcli'], ['guard-evaluate', '--harness', 'claudecode'],
+        for (const args of [['guard-evaluate', '--harness', 'claudecode'],
             ['approve'], ['approve', '--config', 'cockpit.toml'],
-            ...['--interactive', '--answers=a.toml', '--scaffold-compose=app', '--command=x', '--port=1', '--with=redis']
-                .map(flag => ['init', '.', '--target', 'codexcli', flag]),
             // A profile that mounts an operator-gated sibling never starts without a person.
-            ['up', '--profile', 'ops'], ['session', '--profile', 'jobs', '--profile', 'ops', '--', 'npm', 'test'],
+            ['up', '--profile', 'ops'], ['up', '--profile'], ['session', '--profile', 'jobs', '--profile', 'ops', '--', 'npm', 'test'],
             // The CLI runs a wrapper's positionals before `--` too, which the evaluator would not judge.
             ['session', 'cockpit', 'tool', 'remove', 'codexcli', '--', '--config', 'cockpit.toml'], ['session', 'rm', '--', '-rf', '/elsewhere'],
             ['exec', '--service', 'api', 'sh', '--', '-c', 'id'], ['session', 'npm', 'test']]) {
@@ -401,7 +401,7 @@ describe('CLI help', () => {
             '  acknowledge  Acknowledge that an order weakened tests\n' +
             '  grade        Grade an accepted order the way [work] grading says\n' +
             '  signoff      Close a graded order as done, or any open one as partial or abandoned\n' +
-            '  retry        Ask a person to grant an order at its attempt cap fresh attempts\n' +
+            '  retry        Give an order at its attempt cap fresh attempts, recording the root cause of the failed ones\n' +
             "  recover      Inspect or remove a crashed command's work-order lock\n" +
             '  verify       Check every record against its order\n\n' +
             "Run 'cockpit work <subcommand> --help' for its options.\n")
@@ -1080,7 +1080,7 @@ describe('setup process contract', () => {
         expect(result.stderr).toBe('')
     })
 
-    it('composes seed and install-policy owners without exposing environment values', () => {
+    it('seeds an environment instance without exposing environment values', () => {
         const testRoot = mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-seed-'))
         scratch.push(testRoot)
         const checkout = join(testRoot, 'checkout')
@@ -1094,8 +1094,7 @@ describe('setup process contract', () => {
         const canary = 'seed-value-canary'
         writeFileSync(join(siblingRoot, '.gitignore'), '.env\n!.env.example\n')
         writeFileSync(join(siblingRoot, '.env.example'), `TOKEN=${canary}\n`)
-        writeFileSync(join(siblingRoot, 'package-lock.json'), '{}\n')
-        execFileSync('git', ['-C', siblingRoot, 'add', '.gitignore', '.env.example', 'package-lock.json'])
+        execFileSync('git', ['-C', siblingRoot, 'add', '.gitignore', '.env.example'])
         const configPath = join(checkout, 'cockpit.toml')
         writeFileSync(configPath, renderSetupConfig({
             siblingsRoot: 'repositories',
@@ -1106,14 +1105,8 @@ describe('setup process contract', () => {
                 'mount = "always"',
                 'acquire = "manual"',
                 'var = "API_DIR"',
-                'toolchain = "node"',
                 'purpose = "Synthetic API"',
                 'environment_files = [{ template = ".env.example", instance = ".env" }]',
-            ],
-            sections: [
-                '[environment]',
-                'install_policies = [{ toolchain = "node", lockfile = "package-lock.json", build = ["npm", "run", "build"] }]',
-                '',
             ],
         }))
 
@@ -1125,10 +1118,6 @@ describe('setup process contract', () => {
         expect(JSON.parse(result.stdout)).toEqual(expect.objectContaining({
             result: expect.objectContaining({
                 siblings: [expect.objectContaining({ sibling: 'api', action: 'report', changed: false })],
-                installPolicies: [expect.objectContaining({
-                    siblingSlug: 'api',
-                    policy: expect.objectContaining({ toolchain: 'node', lockfile: 'package-lock.json' }),
-                })],
                 execution: expect.objectContaining({ mutationMayHaveOccurred: true, completedStepIds: [] }),
             }),
             diagnostics: [],
@@ -1534,8 +1523,8 @@ describe('work command routing', () => {
             ['browser-drive', ['--route', 'settings', '--fail-on-findings'], { operation: 'browser-drive', route: 'settings', failOnFindings: true }],
             ['browser-screenshot', ['--role', '1worker'], { operation: 'browser-screenshot', role: '1worker' }],
             ['browser-screenshot', [], { operation: 'browser-screenshot' }],
-            ['test-run', ['--gate', 'unit', '--mode', 'canonical', '--select', 'file:src/example.ts'], { operation: 'test-run', gate: 'unit', mode: 'canonical', select: { kind: 'file', value: 'src/example.ts' } }],
-            ['test-run', ['--gate', 'unit', '--mode', 'canonical', '--select', 'test:' + 'é'.repeat(2048)], { operation: 'test-run', gate: 'unit', mode: 'canonical', select: { kind: 'test', value: 'é'.repeat(2048) } }],
+            ['test-run', ['--gate', 'unit', '--select', 'file:src/example.ts'], { operation: 'test-run', gate: 'unit', select: { kind: 'file', value: 'src/example.ts' } }],
+            ['test-run', ['--gate', 'unit', '--select', 'test:' + 'é'.repeat(2048)], { operation: 'test-run', gate: 'unit', select: { kind: 'test', value: 'é'.repeat(2048) } }],
         ]
         for (const [operation, args, request, evaluator] of cases) {
             let stdout = '', stderr = ''
@@ -1583,12 +1572,12 @@ describe('work command routing', () => {
             ['work-signoff', '--work-order', 'WO-1', '--partial', '--abandon'], ['work-recover'],
             ['grade-criteria'], ['grade-criteria', '--criteria', '../outside.md'], ['grade-criteria', '--criteria', '/absolute.md'],
             ['test-run', '--gate', 'unit', '--select', 'unknown:value'],
-            ['test-run', '--gate', 'unit', '--mode', 'arbitrary'],
-            ['test-run', '--gate', 'unit', '--mode', 'canonical', '--select', 'test:' + 'é'.repeat(2049)],
+            ['test-run'], ['test-run', '--gate', 'unit', '--mode', 'canonical'],
+            ['test-run', '--gate', 'unit', '--select', 'test:' + 'é'.repeat(2049)],
             ['browser-drive', '--role', 'bad\nrole'], ['browser-drive', '--route', 'Not A Route'], ['browser-drive', '--route', '//outside.test/'],
             ...['Bad', 'bad role', '../outside', 'x'.repeat(65)].flatMap(value => [
                 ['browser-drive', '--role', value],
-                ['test-run', '--gate', value, '--mode', 'canonical'],
+                ['test-run', '--gate', value],
             ]),
         ]
         for (const args of cases) {
@@ -1700,7 +1689,6 @@ describe('init command admission', () => {
             ...GUARD_SURFACE_TARGETS.map(tool => [['--target', tool], tool, [tool]] as const),
             [['--target', 'claudecode,cursor'], 'claudecode', ['claudecode', 'cursor']],
             [['--target', 'cursor,opencode'], 'cursor', ['cursor', 'opencode']],
-            [[], DEFAULT_SURFACE_TOOLS[0], DEFAULT_SURFACE_TOOLS],
         ] as const) {
             let stdout = ''
             const application = vi.fn(async (input: import('./environment/init-application.js').InitApplicationInput) => ({
@@ -1717,13 +1705,25 @@ describe('init command admission', () => {
             expect(JSON.parse(stdout).result).toMatchObject({ root: process.cwd(), target })
             expect(stdout.split('\n')).toHaveLength(2)
         }
-        // A bare `cockpit init` sets up the current directory for the default tools.
+        // A bare `cockpit init` sets up the current directory for the tools found on PATH, or every guarded one.
         const bare = vi.fn(async (input: import('./environment/init-application.js').InitApplicationInput) => ({
             kind: 'pending' as const, status: 0 as const, artifact: null, destination: null, diagnostics: [],
             result: { stage: 'surface-previewed' as const, root: input.root, target: input.target, previewSha256: 'a'.repeat(64), files: [] },
         }))
-        expect(await runCli(['init', '--json'], { stdout: { write: () => true }, stderr: { write: () => true } }, { init: bare })).toBe(0)
-        expect(bare.mock.calls[0]![0]).toMatchObject({ root: realpathSync(process.cwd()), target: DEFAULT_SURFACE_TOOLS[0], tools: [...DEFAULT_SURFACE_TOOLS] })
+        const bin = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-init-path-')))
+        try {
+            const init = async () => {
+                let stdout = ''
+                expect(await runCli(['init', '--json'], { stdout: { write: value => ((stdout += value), true) }, stderr: { write: () => true } }, { init: bare }, { env: { PATH: bin } })).toBe(0)
+                return JSON.parse(stdout).result.interview.outstanding
+            }
+            expect(await init()).toEqual([expect.objectContaining({ field: 'surfaces.tools', confirmedBy: 'agent', proposals: [{ target: 'surfaces.tools', value: [...DEFAULT_SURFACE_TOOLS],
+                provenance: { kind: 'derived', source: 'PATH', reason: `none of ${DEFAULT_SURFACE_TOOLS.join(', ')} was found on PATH here, so all of them are proposed` } }] })])
+            expect(bare.mock.calls[0]![0]).toMatchObject({ root: realpathSync(process.cwd()), target: DEFAULT_SURFACE_TOOLS[0], tools: [...DEFAULT_SURFACE_TOOLS] })
+            writeFileSync(join(bin, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+            expect(await init()).toEqual([expect.objectContaining({ field: 'surfaces.tools', proposals: [expect.objectContaining({ value: ['codexcli'] })] })])
+            expect(bare.mock.calls[1]![0]).toMatchObject({ target: 'codexcli', tools: ['codexcli'] })
+        } finally { rmSync(bin, { recursive: true, force: true }) }
     })
 
     it('routes a structured configuration question through the interactive CLI hook', async () => {

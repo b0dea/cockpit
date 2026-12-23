@@ -16,10 +16,10 @@ import {
     snapshotJson,
     tryParseJson,
 } from '../contract.js'
-import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutable } from '../executable.js'
+import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutable, type ResolvedExecutable } from '../executable.js'
 import { CockpitConfig } from '../../schema.js'
 import { instructionFrontmatterDenial } from '../../guards/instruction-frontmatter.js'
-import { readBoundedFile } from '../../bounded-read.js'
+import { readAnchoredBoundedFile, readBoundedFile } from '../../bounded-read.js'
 import { policyChange } from '../../guards/policy-change.js'
 import { guardRuleAction } from '../../guards/rules.js'
 import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from '../../guards/related-checkouts.js'
@@ -36,7 +36,11 @@ import {
     gitStagingPathspecs,
     type GitStagedListing,
     GIT_GLOB,
+    globComponents,
+    globDirectory,
     GUARD_BRANCH_VERBS,
+    printsRemoteUrl,
+    spelledAccess,
     gitTreeTargets,
     worktreeAddTarget,
     foldGuardSpelling,
@@ -47,16 +51,17 @@ import {
     type GuardEvaluationPolicy,
     type GuardProtectedIdentity,
     type GuardInvocationProfile,
-    type GuardProjectCommand,
     type GitTreeTarget,
     guardExtraction,
     gitBranchLosses,
     gitDiscards,
+    gitForcedWorktreeRemoval,
+    gitRemoteBranchDeletion,
     guardRootHazard,
 } from '../../guards/evaluator.js'
 import { agentMayRun, commandConfiguration, commandSpelling, type OrdinaryGrant } from '../../command-table.js'
-import { GUARD_INPUT_LIMITS, leavesCdpathAlone, parseGuardInput, type ParsedInvocation } from '../../guards/invocation-parser.js'
-import { readAnchoredFile, readAnchoredBatches, nodeAuthority } from '../../generated-environment/transaction.js'
+import { GUARD_INPUT_LIMITS, leavesCdpathAlone, parseGuardInput, unreadInner, type ParsedInvocation } from '../../guards/invocation-parser.js'
+import { nodeAuthority } from '../../generated-environment/transaction.js'
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
 import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, handlerVersion, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity } from '../../guards/local-identity.js'
@@ -70,25 +75,23 @@ import {
     guardCarriedPathsBelow,
     guardBranchFacts,
     guardBranchHeld,
+    guardRemoteBranch,
     guardPackageManifest,
     guardPatchTargets,
     guardRemoteCredentials,
     guardWorktreeChanges,
     guardArchiveEntries,
-    guardCommittedSensitivePaths,
-    guardTrackedSensitivePaths,
+    guardPrintedSensitivePaths,
     guardUnignoredSensitivePaths,
     guardStagedPaths,
 } from '../../guards/protected-locations.js'
-import { classifyReadOnlyInvocation } from '../../guards/read-only.js'
+import { classifyReadOnlyInvocation, gitPrintedFiles } from '../../guards/read-only.js'
 import { fileFingerprint, recordVerifiedDigest } from '../../environment-exec/verified-digest.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS, isGuardSurfaceTarget, type GuardSurfaceTarget } from '../../surfaces/harness-registry.js'
 import { formatShellCommand, oneCommandLine, type FixContext } from '../../fix-catalogue.js'
 import { guardRecovery, installedSyncCommand } from '../../surfaces/guard-recovery.js'
 import { redactSensitiveMessage } from '../sensitive.js'
-import { observeInstallPolicyLockfiles, withInstallPolicyProjection } from '../install-policy-observation.js'
-import { resolveInstallPolicies, renderGuardProjectCommand } from '../install-policy.js'
-import { checkoutId as deriveCheckoutId, publicationCockpitId } from '../identity.js'
+import { publicationCockpitId } from '../identity.js'
 import {
     consumeSetupCheckoutProjection,
     observeSetupCheckout,
@@ -109,8 +112,6 @@ export interface GuardEvaluationApplicationInput {
     readonly payload: unknown
     readonly harness: GuardSurfaceTarget
     readonly cwd: string
-    /** Another checkout's guard handed this call over; it is judged here and never handed on. */
-    readonly delegated?: boolean
     readonly ripgrepConfigActive?: boolean
     /** The harness's command search path, whose directories inside the allowed roots the guard protects. */
     readonly searchPath?: string
@@ -136,14 +137,13 @@ interface GuardEvaluationApplicationResult {
     readonly decision: GuardDecision
     readonly diagnostics: readonly import('../contract.js').Diagnostic[]
     readonly fixContext?: FixContext
-    /** The checkout whose own hook check judges this call; the decision beside it refuses for a caller that cannot run it. */
-    readonly delegate?: string
 }
 
 // Every refusal below holds all of the agent's guarded calls, `git restore` included, so each says what
-// failed, why that blocks everything, and the human action that clears it. Regeneration is a human
-// step on purpose: guard policy comes from the configuration sync recorded, and an agent able to
-// record its own edit could loosen its guard.
+// failed, why that blocks everything, and the action that clears it. Regeneration there is a human step
+// on purpose: guard policy comes from the configuration sync recorded, and an agent able to record its
+// own edit could loosen its guard. The two holds an agent clears itself, a worktree's bind and the sync
+// of a pulled configuration that widens nothing, admit that one command alone.
 function recoveryFile(path: string, mode: number): boolean {
     try {
         if (!statSync(path).isFile()) return false
@@ -213,11 +213,11 @@ function versionDrift(identity: GuardHandlerIdentity, generated: string | undefi
 // checkout's own Node and cockpit, named by absolute path, and checks for itself that it grants nothing this checkout's
 // sync did not, so the agent runs it. Nothing from the worktree runs before its guard is bound: an install there runs
 // the worktree's own package scripts and settings, and its node_modules can hold any launcher.
-type WorktreeBootstrap = Readonly<{
+type GuardBootstrap = Readonly<{
     root: string
-    /** The one command that binds the worktree's guard, as argv. */
-    bind: readonly string[]
-    /** Why the bind is not admitted, when it is not. */
+    /** The one command a hold admits, as argv: a worktree's bind, or the guard's own sync. */
+    command: readonly string[]
+    /** Why the command is not admitted, when it is not. */
     refused?: string
 }>
 
@@ -246,16 +246,28 @@ function removedWorktreeOfRepository(cwd: string, root: string): boolean {
  * or an install that replaced the cockpit it ran. Only a linked worktree whose main checkout has its own identity has
  * one; the main checkout's upgrade is a person's sync, since binding new cockpit code is that approval.
  */
-function worktreeRebind(identity: GuardHandlerIdentity): WorktreeBootstrap | undefined {
+function worktreeRebind(identity: GuardHandlerIdentity): GuardBootstrap | undefined {
     const mainIdentity = mainCheckoutGuardIdentity(identity.root)
     return mainIdentity ? worktreeBind(identity.root, mainIdentity) : undefined
 }
 
 /** The bind of the worktree at `root` through the Node and cockpit package the main checkout's `identity` names. */
-function worktreeBind(root: string, identity: GuardHandlerIdentity): WorktreeBootstrap {
-    const bind = worktreeBindArgv(root, identity)
+function worktreeBind(root: string, identity: GuardHandlerIdentity): GuardBootstrap {
+    return guardBootstrap(root, worktreeBindArgv(root, identity), identity)
+}
+
+/**
+ * The sync of the checkout this guard is bound to, through the Node and cockpit package its `identity` names. After a pull
+ * brings a cockpit.toml another checkout synced, that sync is the agent's: it runs the cockpit the guard already
+ * authenticated and itself refuses a configuration that widens what this checkout last synced.
+ */
+function ownSync(identity: GuardHandlerIdentity): GuardBootstrap {
+    return guardBootstrap(identity.root, [identity.node, join(dirname(dirname(identity.module)), 'bin/cockpit.mjs'), 'sync', '--config', identity.configPath], identity)
+}
+
+function guardBootstrap(root: string, command: readonly string[], identity: GuardHandlerIdentity): GuardBootstrap {
     const packageRoot = dirname(dirname(identity.module))
-    const launcher = bind[1]!
+    const launcher = command[1]!
     let refused: string | undefined
     try {
         if (!confinedPath(packageRoot, realpathSync(launcher))) refused = `${launcher} leads out of the cockpit package at ${packageRoot}`
@@ -263,7 +275,7 @@ function worktreeBind(root: string, identity: GuardHandlerIdentity): WorktreeBoo
         if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES')) throw error
         refused = `${launcher} could not be resolved (${forwardedReason(errorCause(error))})`
     }
-    return { root, bind, ...refused === undefined ? {} : { refused } }
+    return { root, command, ...refused === undefined ? {} : { refused } }
 }
 
 /**
@@ -278,14 +290,38 @@ function pinsOtherCockpit(root: string, identity: GuardHandlerIdentity): string 
         ? `${root} pins @b00dea/cockpit ${pinned}, not ${running}, the cockpit the guard of ${identity.root} runs` : undefined
 }
 
-/** Whether the call is exactly the bind, alone and from the worktree root. */
-function bootstrapAdmits(parsed: Extract<ReturnType<typeof parseGuardInput>, { status: 'parsed' }>, bootstrap: WorktreeBootstrap): boolean {
+/**
+ * Whether what `before` described is another entry now, or a file that changed. A directory's times move with every file
+ * created in it, by an editor or another Git command, so only its replacement or a change of mode counts.
+ * Linux gives a freed inode number to the next directory made, so the number alone passed a directory removed and made
+ * again. Its creation time tells them apart; where the filesystem records none, its other times must hold as well.
+ */
+function replaced(before: Stats, after: Stats): boolean {
+    if (before.dev !== after.dev || before.ino !== after.ino || before.mode !== after.mode) return true
+    const timesMoved = before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs
+    if (before.isFile()) return timesMoved || before.size !== after.size
+    return before.birthtimeMs !== after.birthtimeMs || before.birthtimeMs === 0 && timesMoved
+}
+
+/** The real path of the directory at `path`, or undefined when there is none the guard can reach. */
+function existingDirectory(path: string): string | undefined {
+    try {
+        const real = realpathSync(path)
+        return lstatSync(real).isDirectory() ? real : undefined
+    } catch (error) {
+        if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES'].some(code => hasErrorCode(error, code))) return undefined
+        throw error
+    }
+}
+
+/** Whether the call is exactly the command, alone and from the checkout's root. */
+function bootstrapAdmits(parsed: Extract<ReturnType<typeof parseGuardInput>, { status: 'parsed' }>, bootstrap: GuardBootstrap): boolean {
     const call = parsed.invocations[0]
     if (bootstrap.refused !== undefined || parsed.tool !== 'Bash' || parsed.background || parsed.unreadable || parsed.loop || parsed.cdByName !== undefined
         || parsed.invocations.length !== 1 || !call || call.cwd !== bootstrap.root || call.executable === null || call.wrapped || call.dynamic || call.piped
         || call.background || call.expandsStatus || call.redirects.length || call.words.length !== call.argv.length + 1 || call.words.some(word => word.dynamic)) return false
     const spelled = [call.executable, ...call.argv]
-    return spelled.length === bootstrap.bind.length && spelled.every((word, index) => word === bootstrap.bind[index])
+    return spelled.length === bootstrap.command.length && spelled.every((word, index) => word === bootstrap.command[index])
 }
 
 /** `path` with its longest existing leading part resolved, as the system resolves it, and the missing rest kept as spelled. */
@@ -297,8 +333,14 @@ function canonicalAsFarAsExists(path: string): string {
     }
 }
 
+/** The cockpit command `args` spell when it syncs, or undefined: an init given its answers finishes with a sync. */
+function syncingCommand(args: readonly string[]): string | undefined {
+    const { name, rest } = commandSpelling(args)
+    return name === 'sync' || name === 'upgrade' || name === 'init' && rest.some(word => /^--(?:answers|interactive)(?:=|$)/.test(word)) ? name : undefined
+}
+
 /**
- * The refusal of a sync or upgrade, launched as `entry` spells it, that could bind the guard of a linked worktree no sync
+ * The refusal of a command that syncs, launched as `entry` spells it, that could bind the guard of a linked worktree no sync
  * has recorded a guard for to code an agent can write; undefined for any other call. Such a worktree is judged by another
  * checkout's guard, so the cockpit installed in it is no guard's package: an agent may install it and write into it, and
  * a sync run from it would bind the worktree's guard there, so every later call in the worktree ran the agent's code. The
@@ -306,8 +348,8 @@ function canonicalAsFarAsExists(path: string): string {
  * launches cockpit from it, and only a launcher inside the package its main checkout's guard runs is admitted.
  */
 function unboundWorktreeBind(entry: Readonly<{ executable: string; cwd: string; argv: readonly string[]; prefix: number }>, identity: GuardHandlerIdentity): string | undefined {
-    const command = commandSpelling(entry.argv.slice(entry.prefix)).name
-    if (command !== 'sync' && command !== 'upgrade') return undefined
+    const command = syncingCommand(entry.argv.slice(entry.prefix))
+    if (command === undefined) return undefined
     const word = entry.prefix === 0 ? entry.executable : entry.argv[entry.prefix - 1]!
     // A bare name runs whatever npx or the search path finds, which may be the worktree's own install.
     const launcher = word.includes('/') ? canonicalAsFarAsExists(resolve(entry.cwd, word)) : undefined
@@ -321,7 +363,7 @@ function unboundWorktreeBind(entry: Readonly<{ executable: string; cwd: string; 
         if (main !== undefined && launcher !== undefined && confinedPath(dirname(dirname(main.module)), launcher)) continue
         const bind = main && worktreeBind(top, main)
         const fix = bind && bind.refused === undefined && !pinsOtherCockpit(top, main)
-            ? `Bind its guard to the cockpit and configuration its main checkout synced instead, which an agent may run: \`${formatShellCommand(bind.bind)}\`.`
+            ? `Bind its guard to the cockpit and configuration its main checkout synced instead, which an agent may run: \`${formatShellCommand(bind.command)}\`.`
             : `A person reviews the worktree, reinstalls its dependencies with a clean install, and runs \`${installedSyncCommand(top, join(top, relative(identity.root, identity.configPath)))}\` in a terminal outside the agent.`
         return `Refusing cockpit ${command} in the linked worktree ${top}: no sync has recorded a guard there, so another checkout's guard judges it and the cockpit installed in it is code an agent can write; ${command} run from that copy would bind the worktree's guard to it. ${fix}`
     }
@@ -351,13 +393,12 @@ export async function runGuardEvaluationApplication(
         return { decision: { ...decision, reason }, diagnostics: [{ severity: 'error', code: 'GUARD_REFUSED', message: reason, target: 'guard' }] }
     }
     try {
-        const data = ownDataValues(snapshotJson(input), ['cwd', 'guardRoot', 'harness', 'identity', 'payload'], ['delegated', 'ripgrepConfigActive', 'searchPath', 'home', 'cdpath', 'xdgConfigHome', 'agentSession', 'agentEnvironment'])
+        const data = ownDataValues(snapshotJson(input), ['cwd', 'guardRoot', 'harness', 'identity', 'payload'], ['ripgrepConfigActive', 'searchPath', 'home', 'cdpath', 'xdgConfigHome', 'agentSession', 'agentEnvironment'])
         const directory = (value: unknown) => value === undefined || typeof value === 'string' && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value)
             && Buffer.byteLength(value) <= GUARD_INPUT_LIMITS.pathBytes
         if (!data || !directory(data.home) || !directory(data.xdgConfigHome)
             || data.searchPath !== undefined && (typeof data.searchPath !== 'string' || /[\x00-\x1f\x7f]/.test(data.searchPath) || Buffer.byteLength(data.searchPath) > GUARD_INPUT_LIMITS.inputBytes)
             || data.cdpath !== undefined && typeof data.cdpath !== 'string'
-            || data.delegated !== undefined && typeof data.delegated !== 'boolean'
             || data.ripgrepConfigActive !== undefined && typeof data.ripgrepConfigActive !== 'boolean'
             || !isGuardSurfaceTarget(data.harness)) return unavailable('Guard request is malformed.')
         const agentSession = data.agentSession === undefined ? {} : ownDataValues(data.agentSession, [], ['transcriptPath', 'sessionId', 'scratchpadDir', 'agentType'])
@@ -377,10 +418,11 @@ export async function runGuardEvaluationApplication(
         // of x.sh, `eval`, zsh's `emulate -c`, a `mapfile` callback or a loaded builtin. So the empty CDPATH holds only for
         // a call whose every command, nested ones included, is an external program or a builtin that evaluates nothing;
         // any other call is read with CDPATH unknown, from its first command.
+        let checkouts: readonly string[] = []
         const parseCall = (payload: unknown) => {
-            const parsed = parseGuardInput(payload, { home: homedir(), ...knownEmpty ? { cdpath: '' } : {} })
+            const parsed = parseGuardInput(payload, { home: homedir(), checkouts, ...knownEmpty ? { cdpath: '' } : {} })
             return knownEmpty && parsed.status === 'parsed' && (parsed.unreadable || !parsed.invocations.every(leavesCdpathAlone))
-                ? parseGuardInput(payload, { home: homedir() }) : parsed
+                ? parseGuardInput(payload, { home: homedir(), checkouts }) : parsed
         }
         const captured = ownDataValues(snapshotJson(data.identity), ['root', 'rootInode', 'configPath', 'configSha256', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'])
         if (!captured
@@ -394,17 +436,21 @@ export async function runGuardEvaluationApplication(
             || data.guardRoot !== identity.root
             ) return unavailable('Installed guard location does not match this application.')
         // A hold over a stale binding in a linked worktree admits exactly the bind through its main checkout's cockpit, and
-        // names it; every other hold stays a person's.
+        // names it; a hold over a pulled configuration in any other checkout admits exactly its own sync. Every other hold
+        // stays a person's.
         const rebind = worktreeRebind(identity)
-        const early = rebind && parseCall(data.payload)
+        const callIs = (bootstrap: GuardBootstrap) => {
+            const early = parseCall(data.payload)
+            return early.status === 'parsed' && bootstrapAdmits(early, bootstrap)
+        }
         const stale = (held: GuardEvaluationApplicationResult): GuardEvaluationApplicationResult => {
             if (!rebind) return held
-            if (early?.status === 'parsed' && early.cwd === data.cwd && bootstrapAdmits(early, rebind)) {
+            if (callIs(rebind)) {
                 return { decision: { decision: 'allow', reason: `Binds the guard of the linked worktree ${rebind.root} to the cockpit and configuration its main checkout synced.` }, diagnostics: [] }
             }
             const main = rebind.refused === undefined ? mainCheckoutGuardIdentity(rebind.root) : undefined
             return !main || pinsOtherCockpit(rebind.root, main) ? held : unavailable(`${held.decision.reason} Or, since this is a linked worktree, run alone from ${rebind.root} the command that binds its guard `
-                + `to its main checkout's cockpit and configuration: \`${formatShellCommand(rebind.bind)}\`.`)
+                + `to its main checkout's cockpit and configuration: \`${formatShellCommand(rebind.command)}\`.`)
         }
         const changed = (what: string) => unavailable(guardHeld(identity, `${what} since the guards were generated`,
             'the guard trusts only the cockpit and configuration it was generated for'))
@@ -422,32 +468,22 @@ export async function runGuardEvaluationApplication(
         if (fileFingerprint(running, lstatSync(running)) === identity.nodeFingerprint) recordVerifiedDigest(identity.nodeFingerprint, identity.nodeSha256)
         const node = await nodeAuthority()
         if (!node) return unavailable(`The Node executable ${process.execPath} could not be read.`)
-        const read = async (root: string, path: string, maxBytes: number) => {
-            const result = await readAnchoredFile(root, path, maxBytes, node, { execute: adapters.execute ?? executeProbe })
-            if (result.kind !== 'complete') throw new RefusalError('Guard authority file is missing, changed, oversized or crosses a symlink boundary.')
-            return result
+        const read = (root: string, path: string, maxBytes: number) => {
+            const result = readAnchoredBoundedFile(root, path, maxBytes)
+            if (result.kind === 'missing') throw new GuardFileMissing(path)
+            if (result.kind === 'too-large') throw new RefusalError(`${join(root, path)} is larger than ${maxBytes} bytes, more than cockpit writes there`)
+            return { bytes: result.bytes, sha256: createHash('sha256').update(result.bytes).digest('hex') }
         }
         const manifestPath = '.cockpit/generated-environment-ownership.json'
         const registration = { claudecode: '.claude/settings.json', codexcli: '.codex/hooks.json', opencode: '.opencode/plugin/cockpit-guards.js' }[harness]
-        const publicationRequests = [manifestPath, '.cockpit/guards/bash-guard.sh', registration, GUARD_LOCAL_PATHS.identity].map(path => ({
-            path, action: 'read-file' as const, maxBytes: path === manifestPath ? 1_048_576 : 65_536,
-        }))
-        const readPublication = async (requests = publicationRequests) => {
-            const batch = await readAnchoredBatches(identity.root, requests, node, { execute: adapters.execute ?? executeProbe })
-            if (batch?.kind !== 'complete' || batch.results.length !== requests.length) throw new RefusalError('Guard publication read could not be authenticated.')
-            return new Map(requests.map((request, index) => {
-                const result = batch.results[index]
-                if (result?.kind === 'missing') throw new GuardFileMissing(request.path)
-                if (result?.kind !== 'complete') throw new RefusalError('Guard authority file is missing, changed, oversized or crosses a symlink boundary.')
-                return [request.path, result] as const
-            }))
-        }
-        // The module, configuration and publication reads are independent and each costs a child
-        // process, so they run together. Results are consumed in the order the checks below need, so
-        // the first failing check is the one reported.
+        const publicationPaths = [manifestPath, '.cockpit/guards/bash-guard.sh', registration, GUARD_LOCAL_PATHS.identity]
+        const readPublication = async () => new Map(publicationPaths.map(path => [path, read(identity.root, path, path === manifestPath ? 1_048_576 : 65_536)] as const))
+        const readModule = async () => read(dirname(identity.module), basename(identity.module), 16_777_216)
+        // The module, configuration and publication are independent, so a failure in one is kept until the checks below,
+        // which run in the order that names the first cause.
         const settle = <T>(work: Promise<T>) => work.then(value => ({ value }), (error: unknown) => ({ error }))
         const unwrap = <T>(settled: { value: T } | { error: unknown }): T => { if ('error' in settled) throw settled.error; return settled.value }
-        const modulePending = settle(read(dirname(identity.module), basename(identity.module), 16_777_216))
+        const modulePending = settle(readModule())
         const configPending = settle(adapters.loadConfig(identity.configPath))
         const publicationPending = settle(readPublication())
         const checkoutsPending = settle(readSiblingCheckouts(identity.root))
@@ -486,11 +522,14 @@ export async function runGuardEvaluationApplication(
                 if (producer?.package === installedPackageMetadata.name && typeof producer.version === 'string' && producer.version !== installedPackageMetadata.version) {
                     return { held: stale(unavailable(versionDrift(identity, producer.version))) }
                 }
-                const generatedElsewhere = ownership.kind === 'complete'
-                const held = unavailable(`Installed guard publication is stale or unauthenticated: ${!generatedElsewhere
-                    ? 'its ownership manifest does not parse or does not authenticate'
-                    : 'it was generated from a different cockpit.toml than the one the guard identity records'}.`)
-                return { held: generatedElsewhere ? stale(held) : held }
+                if (ownership.kind !== 'complete') return { held: unavailable('Installed guard publication is stale or unauthenticated: its ownership manifest does not parse or does not authenticate.') }
+                const elsewhere = 'Installed guard publication is stale or unauthenticated: it was generated from a different cockpit.toml than the one the guard identity records.'
+                // With an edit that widens, or does not load, the way out is the person's approval the notice names.
+                const sync = rebind || notice !== '' ? undefined : ownSync(identity)
+                if (sync === undefined || sync.refused !== undefined) return { held: stale(unavailable(elsewhere)) }
+                const admitted: GuardEvaluationApplicationResult = { decision: { decision: 'allow', reason: `Syncs ${identity.configPath}, which widens nothing the last sync here granted.` }, diagnostics: [] }
+                return { held: callIs(sync) ? admitted
+                    : unavailable(`${elsewhere} An agent may run this sync, alone and from ${identity.root}: \`${formatShellCommand(sync.command)}\`.`) }
             }
             const producer = ownership.manifest.producer
             if (producer.package !== installedPackageMetadata.name
@@ -573,6 +612,7 @@ export async function runGuardEvaluationApplication(
         const widening = notice !== ''
         // A word the guard cannot expand is marked, not refused: the evaluator refuses it only where it
         // decides what is read, written or pushed.
+        if (prepared.kind === 'complete') checkouts = prepared.result.policy.allowedRoots
         const reported = parseCall(data.payload)
         if (reported.status !== 'parsed') return unavailable(reported.reason)
         // A shell left in a directory that was removed, such as a linked worktree kept inside the checkout, reaches nothing
@@ -581,13 +621,20 @@ export async function runGuardEvaluationApplication(
         // root is judged as reported: the shell resolves `cd ..` and `cd name` from it by its spelling, as the guard does.
         const outsideRoots = prepared.kind !== 'complete' || !prepared.result.policy.allowedRoots.some(root => confinedPath(root, reported.cwd))
         const removedCwd = reported.cwd !== data.cwd && !outsideRoots && lstatIfPresentSync(reported.cwd) === undefined
-        // The harness reports the agent's working directory and starts the guard in a canonical one; they differ when
-        // the agent's shell changed directory through a link or under another spelling, or when it was left in a
-        // directory outside every root that was then removed, such as a worktree kept beside the checkout. A call that
-        // runs nothing where the shell is, but changes to a directory it names in full or is a file tool given full
-        // paths, means the same from either, and is judged from the guard's directory; so is any call from a removed
-        // worktree of this repository that names no `..`, the one relative spelling that reaches past the removed
-        // directory, from where it was.
+        // The call runs in the directory the harness reports, which need not be the one it starts the guard in: a tool
+        // call can name its own working directory, as Codex's `workdir` does. So a directory that exists is where the
+        // call's paths are judged from, whatever root or temporary checkout it lies in. One spelled through a link is
+        // judged from where the link leads, unless the call holds a `..`, which a shell resolves by the spelling and a
+        // program by where the link leads.
+        const standing = existingDirectory(reported.cwd)
+        // Read without quotes and escapes, which join the two dots `'.'.` splits.
+        const climbs = typeof data.payload === 'object' && data.payload !== null && 'tool_input' in data.payload
+            && /(^|[^\w.])\.\.($|[^\w.])/.test(JSON.stringify(data.payload.tool_input ?? null).replace(/\\[nrt]/g, ' ').replace(/['"\\]/g, ''))
+        // Any other call reports a directory that is gone, outside every root, such as a worktree kept beside the checkout,
+        // or climbs out of one reached through a link. One that runs nothing where the shell is, but changes to a directory
+        // it names in full or is a file tool given full paths, means the same from anywhere, and is judged from the guard's
+        // directory; so is any call from a removed worktree of this repository that names no `..`, the one relative
+        // spelling that reaches past the removed directory, from where it was.
         const guardCwd = data.cwd
         const relocated = (): typeof reported | string | undefined => {
             if (prepared.kind !== 'complete' || typeof data.payload !== 'object' || data.payload === null || Array.isArray(data.payload)) return undefined
@@ -602,8 +649,7 @@ export async function runGuardEvaluationApplication(
                     && !words[0]!.dynamic && isAbsolute(words[0]!.value))
                 : reported.tool === 'Edit' || reported.tool === 'Write' || reported.tool === 'NotebookEdit'
             if (leaves) return moved
-            if (!outsideRoots || lstatIfPresentSync(reported.cwd) !== undefined || !removedWorktreeOfRepository(reported.cwd, identity.root)
-                || /(^|[^\w.])\.\.($|[^\w.])/.test(JSON.stringify(payload.tool_input ?? null))) return undefined
+            if (!outsideRoots || lstatIfPresentSync(reported.cwd) !== undefined || !removedWorktreeOfRepository(reported.cwd, identity.root) || climbs) return undefined
             // A worktree moved rather than removed, by `git worktree move` or `mv`, keeps its checked-out branch, which a
             // push, commit, reset or rebase acts on while the guard would read the branch of the checkout it runs in. So a
             // Git command whose decision turns on the branch runs only where it names an existing directory in full, as with
@@ -619,15 +665,17 @@ export async function runGuardEvaluationApplication(
                 + `been moved rather than removed, and still hold another branch than ${JSON.stringify(guardCwd)}. Start the command with `
                 + `\`cd ${formatShellCommand([guardCwd])} && \`, or name an existing checkout in full with \`git -C\`.` : moved
         }
-        const judgedFrom = reported.cwd === data.cwd || removedCwd ? reported : relocated()
+        const landed = standing !== undefined && standing !== reported.cwd && !climbs ? parseCall({ ...data.payload as object, cwd: standing }) : undefined
+        const judgedFrom = reported.cwd === standing || removedCwd ? reported : landed ?? relocated()
         if (typeof judgedFrom === 'string') return unavailable(judgedFrom)
         const parsed = judgedFrom
         if (parsed === undefined) {
             const from = reported.tool === 'Bash' || reported.tool === 'Monitor'
-                ? `Start the command with \`cd ${formatShellCommand([data.cwd])} && \` so it runs from there.` : 'Name every path in full, from /.'
-            return unavailable(`The call reports the working directory ${JSON.stringify(reported.cwd)}, but the guard runs in ${JSON.stringify(data.cwd)}: `
-                + `paths are judged from one directory only. ${from}`)
+                ? `Start the command with \`cd ${formatShellCommand([standing ?? data.cwd])} && \` so it runs from there.` : 'Name every path in full, from /.'
+            return unavailable(`The call reports the working directory ${JSON.stringify(reported.cwd)}, which ${standing === undefined ? 'does not exist'
+                : `leads through a link to ${JSON.stringify(standing)}, so its \`..\` can lead to two places`}. ${from}`)
         }
+        if (parsed.status !== 'parsed') return unavailable(parsed.reason)
         if (prepared.kind !== 'complete') {
             return unavailable(checkout.state === 'available'
                 ? `Guard policy authority could not be authenticated: ${prepared.diagnostics[0]?.message ?? 'no reason given'}`
@@ -672,11 +720,9 @@ export async function runGuardEvaluationApplication(
         }
         // Each entry starts as the answer for Git not answering and is replaced by Git's.
         const unignored = new Map<string, readonly string[] | null | undefined>()
-        const tracked = new Map<string, readonly string[] | null>()
-        // What history ever held, asked only for a command that can print a commit: it walks every commit.
-        const committed = new Map<string, readonly string[] | null>()
-        // The commits each repository's history commands name, walked beside every ref.
-        const walkedRevisions = new Map<string, Set<string>>()
+        const searchKey = (path: string, glob: string, hiddenHere: boolean) => `${path}\0${glob}\0${hiddenHere}`
+        const printed = new Map<string, readonly string[] | null>()
+        const printedKey = (cwd: string, listing: readonly string[]) => JSON.stringify([cwd, listing])
         const queries: Array<() => Promise<void>> = []
         // Which branch a push or a history rewrite acts on is Git's to say, in a repository inside the roots.
         // Git's answers rest on the person's global configuration too, as the agent's own Git commands do.
@@ -685,13 +731,13 @@ export async function runGuardEvaluationApplication(
         // Whether a remote URL Git prints carries a credential, for `git remote -v` and a read of `.git/config`.
         const remotes = new Map<string, boolean | null>()
         const askRemotes = (repository: string) => {
-            if (!allowed(repository) || remotes.has(repository)) return
+            if (remotes.has(repository)) return
             remotes.set(repository, null)
             queries.push(async () => { remotes.set(repository, await guardRemoteCredentials(repository, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
         }
         // What a merge, checkout, reset, pick, rebase, stash or pull writes into a work tree holding a
         // guard control: Git compares the revisions before the command runs.
-        const protectedPaths = [...GUARD_ROOT_PROTECTIONS.map(item => join(policy.canonicalRoot, item.path)), ...watchedPaths]
+        const protectedPaths = guardProtectedPaths(policy)
         const trees = new Map<string, Awaited<ReturnType<typeof guardWorktreeChanges>>>()
         const treeKey = (cwd: string, target: GitTreeTarget) => `${cwd}\0${JSON.stringify([target.revision, target.from ?? null, target.paths ?? null, target.fallback ?? null, target.remote ?? null, target.optional ?? null, target.keepsLocal ?? null])}`
         for (const [at, invocation] of parsed.invocations.entries()) {
@@ -750,6 +796,8 @@ export async function runGuardEvaluationApplication(
         // the index the staged ones; and whether HEAD, its upstream or the default branch holds what a deleted branch changed.
         const held = new Map<string, boolean | null>()
         const heldKey = (cwd: string, branch: string) => `${cwd}\0${branch}`
+        // What origin itself says of the branch a push deletes, asked only where the answer decides the call.
+        const remoteBranches = new Map<string, Awaited<ReturnType<typeof guardRemoteBranch>>>()
         for (const invocation of parsed.invocations) {
             const command = gitInvocation(invocation)
             if (!command || command.uncertain || !allowed(command.cwd)) continue
@@ -760,6 +808,23 @@ export async function runGuardEvaluationApplication(
                 staged.set(key, undefined)
                 queries.push(async () => { staged.set(key, await guardStagedPaths(command.cwd, discards!.path, false, git.value, adapters.execute ?? executeProbe, tracked)) })
             }
+            // Git takes the operand as the end of a worktree's path before it reads it as a path, so only an operand that is
+            // the top of a linked worktree of this repository says which one goes.
+            const worktree = gitForcedWorktreeRemoval(command)
+            const linked = worktree !== undefined && allowed(worktree) && lstatIfPresentSync(worktree)?.isDirectory() && realpathSync(worktree) === worktree ? checkoutOf(worktree) : undefined
+            if (linked && linked.top === worktree && linked.main !== worktree && linked.main === checkoutOf(command.cwd)?.main) {
+                const key = stagedKey(worktree, ':/', false, 'status')
+                if (!staged.has(key)) {
+                    staged.set(key, undefined)
+                    queries.push(async () => { staged.set(key, await guardStagedPaths(worktree, ':/', false, git.value, adapters.execute ?? executeProbe, 'status')) })
+                }
+            }
+            const deletion = parsed.invocations.length === 1 && guardRuleAction('remote-branch-delete', config.guards.rules) !== 'allow' ? gitRemoteBranchDeletion(command) : undefined
+            if (deletion && !policy.protectedBranches.some(name => name.toLowerCase() === deletion.branch.toLowerCase())) {
+                const { SSH_AUTH_SOCK } = process.env
+                queries.push(async () => { remoteBranches.set(heldKey(command.cwd, deletion.branch), await guardRemoteBranch(command.cwd, deletion.branch, git.value, adapters.execute ?? executeProbe,
+                    { ...gitEnvironment, ...SSH_AUTH_SOCK === undefined ? {} : { SSH_AUTH_SOCK } })) })
+            }
             for (const branch of gitBranchLosses(command)) {
                 const key = heldKey(command.cwd, branch)
                 if (held.has(key)) continue
@@ -769,7 +834,7 @@ export async function runGuardEvaluationApplication(
         }
         for (const invocation of parsed.invocations) {
             const command = gitInvocation(invocation)
-            if ((command?.verb === 'remote' || command?.verb === 'ls-remote') && !command.uncertain) askRemotes(command.cwd)
+            if (command && printsRemoteUrl(command)) askRemotes(command.cwd)
             for (const path of classifyReadOnlyInvocation(invocation, { ripgrepConfigActive: data.ripgrepConfigActive === true })?.reads ?? []) {
                 const read = resolve(invocation.cwd, path)
                 if (foldGuardSpelling(basename(read)) === 'config' && foldGuardSpelling(basename(dirname(read))) === '.git') askRemotes(dirname(dirname(read)))
@@ -779,32 +844,28 @@ export async function runGuardEvaluationApplication(
             queries.push(async () => { branches.set(command.cwd, await guardBranchFacts(command.cwd, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
         }
         for (const invocation of parsed.invocations) {
-            const access = classifyReadOnlyInvocation(invocation, { ripgrepConfigActive: data.ripgrepConfigActive === true })
-            // A Git command that prints committed content outside the roots is the agent tool's to permit in either
-            // external_reads mode and in any call, so its repository is listed for secrets in every case: under grant, or
-            // piped on, `git -C <repo> show HEAD` printing a committed .env was otherwise left to the agent tool. A secret
-            // found refuses the call; finding none admits nothing outside the roots. The listing runs no hook or fsmonitor.
-            if (access?.trackedContent) {
-                if (!tracked.has(access.cwd)) {
-                    tracked.set(access.cwd, null)
-                    queries.push(async () => { tracked.set(access.cwd, await guardTrackedSensitivePaths(access.cwd, watchedPaths, git.value, adapters.execute ?? executeProbe)) })
-                }
-                if (access.trackedContent.history) {
-                    const named = walkedRevisions.get(access.cwd) ?? new Set<string>()
-                    for (const revision of access.trackedContent.revisions ?? []) named.add(revision)
-                    walkedRevisions.set(access.cwd, named)
-                }
-            }
-            for (const tree of access?.skipsIgnored ? access.trees : []) {
-                const path = resolve(access!.cwd, tree)
-                if (!allowed(path) || unignored.has(path) || !present(path) || realpathSync(path) !== path) continue
-                unignored.set(path, undefined)
-                queries.push(async () => { unignored.set(path, await guardUnignoredSensitivePaths(path, watchedPaths, git.value, adapters.execute ?? executeProbe)) })
+            // Git lists the protected files a command that prints content prints, wherever its repository lies: one outside the
+            // roots is the agent tool's to permit, and a secret found there refuses the call all the same.
+            const command = gitInvocation(invocation)
+            const listing = command && gitPrintedFiles(command.verb, command.args)
+            if (listing && !printed.has(printedKey(command.cwd, listing))) {
+                printed.set(printedKey(command.cwd, listing), null)
+                queries.push(async () => { printed.set(printedKey(command.cwd, listing), await guardPrintedSensitivePaths(command.cwd, listing, watchedPaths, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
             }
         }
-        for (const [cwd, revisions] of walkedRevisions) {
-            committed.set(cwd, null)
-            queries.push(async () => { committed.set(cwd, await guardCommittedSensitivePaths(cwd, watchedPaths, git.value, adapters.execute ?? executeProbe, [...revisions].sort())) })
+        // Which files a search reads is Git's to say wherever the search is spelled, inside a shell form the guard does not read too.
+        const inner = parsed.unreadable ? unreadInner(parsed).commands.flatMap(call => call.status === 'parsed' ? call.invocations : []) : []
+        for (const invocation of [...parsed.invocations, ...inner]) {
+            const search = spelledAccess(invocation, { ripgrepConfigActive: data.ripgrepConfigActive === true })
+            for (const tree of search?.skipsIgnored ? search.trees : []) {
+                const path = resolve(search!.cwd, globDirectory(tree))
+                const glob = globComponents(tree)
+                const hiddenHere = search!.hiddenHere === true && tree === '.'
+                const key = searchKey(path, glob.join('/'), hiddenHere)
+                if (!allowed(path) || unignored.has(key) || !present(path) || realpathSync(path) !== path) continue
+                unignored.set(key, undefined)
+                queries.push(async () => { unignored.set(key, await guardUnignoredSensitivePaths(path, watchedPaths, git.value, adapters.execute ?? executeProbe, glob, hiddenHere)) })
+            }
         }
         // A query starts up to four Git processes, so a command naming many trees is asked about a few
         // at a time, and a failed one stops the rest from starting.
@@ -813,8 +874,8 @@ export async function runGuardEvaluationApplication(
         }
         await Promise.all([worker(), worker(), worker(), worker()])
         const walks = new Map<string, readonly string[] | null>()
-        const searched = (path: string, unignoredOnly: boolean, followsLinks: boolean): readonly string[] | null => {
-            const listed = unignoredOnly ? unignored.get(path) : undefined
+        const searched = (path: string, unignoredOnly: boolean, followsLinks: boolean, glob: string, hiddenHere: boolean): readonly string[] | null => {
+            const listed = unignoredOnly ? unignored.get(searchKey(path, glob, hiddenHere)) : undefined
             if (listed !== undefined) return listed
             const key = `${followsLinks}\0${path}`
             let walked = walks.get(key)
@@ -852,12 +913,21 @@ export async function runGuardEvaluationApplication(
                 return facts ? { status: 'resolved', path, ...facts } : { status: 'unavailable', path, symlink: false }
             }
             if (request.operation === 'held') {
-                const answer = request.revision === undefined ? undefined : held.get(heldKey(path, request.revision))
+                const key = request.revision === undefined ? undefined : heldKey(path, request.revision)
+                if (request.from !== undefined) {
+                    const remote = key === undefined ? undefined : remoteBranches.get(key)
+                    return remote ? { status: 'resolved', path, revision: request.revision, from: request.from, ...remote } : { status: 'unavailable', path, symlink: false }
+                }
+                const answer = key === undefined ? undefined : held.get(key)
                 return typeof answer === 'boolean' ? { status: 'resolved', path, revision: request.revision, held: answer } : { status: 'unavailable', path, symlink: false }
             }
             if (request.operation === 'remote') {
                 const credentials = remotes.get(path)
                 return typeof credentials === 'boolean' ? { status: 'resolved', path, credentials } : { status: 'unavailable', path, symlink: false }
+            }
+            if (request.operation === 'printed') {
+                const found = printed.get(printedKey(path, request.listing ?? []))
+                return found ? { status: 'resolved', path, printed: found } : { status: 'unavailable', path, symlink: false }
             }
             if (request.operation === 'patch') {
                 const targets = allowed(path) ? guardPatchTargets(path) : null
@@ -911,7 +981,7 @@ export async function runGuardEvaluationApplication(
             const declaredRead = !managedRoot && reading
                 && (policy.externalReads === 'native' || (policy.readPaths ?? []).some(root => confinedPath(root, path)))
             const externalRead = reading && (approvedReads.has(path) || approvedRequirements.has(path)) || declaredRead
-                || request.operation === 'cwd' && approvedDirectories.has(path) || request.operation === 'repository' && tracked.has(path)
+                || request.operation === 'cwd' && approvedDirectories.has(path)
             const root = managedRoot ?? relatedRoot ?? agentRoot ?? (externalRead ? '/' : undefined)
             if (!root) return { status: 'unavailable', path, symlink: false }
             if (leavesLink(request.cwd, request.path)) return { status: 'resolved', path, symlink: true }
@@ -935,11 +1005,11 @@ export async function runGuardEvaluationApplication(
                 }
                 if (status.isSymbolicLink()) {
                     // Package managers link installed packages into a store inside the checkout. A named
-                    // file read, or a search of a file or directory, follows that link to a target inside
-                    // the roots and is judged there, a search by the same secret walk as any other. A working
+                    // file read, or a listing or search of a file or directory, follows that link to a target
+                    // inside the roots and is judged there, a search by the same secret walk as any other. A working
                     // directory does not: its relative paths and program paths resolve where the link leads.
                     // External grants never follow one.
-                    if (managedRoot && ['read', 'search', 'unignored-search'].includes(request.operation)) {
+                    if (managedRoot && ['read', 'list', 'search', 'unignored-search'].includes(request.operation)) {
                         inspected.set(cursor, status)
                         // The link is resolved, not the whole path: a name below it that does not exist, as a
                         // glob's pattern does not, is judged as missing where the link leads.
@@ -959,13 +1029,12 @@ export async function runGuardEvaluationApplication(
             }
             // Outside the managed roots the walk recognises only `.env*` and `.secrets` names, not other
             // credential files, so an approved external read or search names a regular file, never a tree.
-            if (!managedRoot && !relatedRoot && !['cwd', 'repository'].includes(request.operation) && !approvedRequirements.has(path) && exists && !inspected.get(path)!.isFile()
+            if (!managedRoot && !relatedRoot && request.operation !== 'cwd' && !approvedRequirements.has(path) && exists && !inspected.get(path)!.isFile()
                 && !(request.operation === 'list' && inspected.get(path)!.isDirectory())) return { status: 'unavailable', path, symlink: false }
             const search = request.operation === 'search' || request.operation === 'unignored-search'
             return { status: 'resolved', path, symlink: false, identity: exists ? chain.at(-1)! : null, ancestors: exists ? chain.slice(0, -1) : chain,
-                ...(search ? { sensitive: exists ? searched(path, request.operation === 'unignored-search', request.followsLinks === true) : [] } : {}),
+                ...(search ? { sensitive: exists ? searched(path, request.operation === 'unignored-search', request.followsLinks === true, request.glob ?? '', request.hiddenHere === true) : [] } : {}),
                 ...(search && request.carries ? { carried: exists ? guardCarriedPathsBelow(path, undefined, request.followsLinks === true) : [] } : {}),
-                ...(request.operation === 'repository' ? { tracked: tracked.get(path) ?? null, ...request.history ? { committed: committed.get(path) ?? null } : {} } : {}),
                 ...(request.operation === 'write' && exists && inspected.get(path)!.isFile() ? { links: inspected.get(path)!.nlink } : {}) }
         }
         const searchPath = data.searchPath ?? ''
@@ -982,10 +1051,10 @@ export async function runGuardEvaluationApplication(
             const nestedPrefix = nested && cockpitLaunch(nested)
             if (nested && nestedPrefix !== undefined) launched.push({ ...nested, cwd: invocation.cwd, prefix: nestedPrefix, nested: true })
         }
-        // Sync or upgrade would apply what the configuration last synced does not grant, and a person reviews it first.
-        const applying = widening ? launched.find(entry => ['sync', 'upgrade'].includes(commandSpelling(entry.argv.slice(entry.prefix)).name ?? '')) : undefined
+        // A command that syncs would apply what the configuration last synced does not grant, and a person reviews it first.
+        const applying = widening ? launched.find(entry => syncingCommand(entry.argv.slice(entry.prefix)) !== undefined) : undefined
         // The widening hold protects the guard itself, so it is guard-integrity's, which no rule setting moves.
-        if (applying) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${commandSpelling(applying.argv.slice(applying.prefix)).name} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
+        if (applying) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${syncingCommand(applying.argv.slice(applying.prefix))} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         // A spelling that does not name cockpit, such as a path into the package through `/./` or another
         // case, still runs it: any cockpit-shaped command naming sync or upgrade is held too.
         const packages = [...policy.cockpitPackageDirectories ?? [], ...policy.executionDirectories]
@@ -994,7 +1063,7 @@ export async function runGuardEvaluationApplication(
         if (unproven) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${[unproven.executable ?? '', ...unproven.argv].find(word => /(?:^|:)upgrade$/.test(word)) ? 'upgrade' : 'sync'} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         const unbound = launched.map(entry => unboundWorktreeBind(entry, identity)).find(reason => reason !== undefined)
         if (unbound) return refused({ decision: 'deny', rule: 'guard-integrity', reason: unbound })
-        const authority = { grants: ordinaryGrants(config), profiles: agentProfiles(config) }
+        const authority = { grants: ordinaryGrants(config), operatorProfiles: operatorProfiles(config) }
         // A cockpit command acts on the configuration it loads, so an agent's runs only on this guard's own,
         // resolved as the CLI resolves it, links included. Another has no guard of this one's to judge an
         // edit against, and sync would publish guards and settings from a file the agent wrote.
@@ -1016,7 +1085,7 @@ export async function runGuardEvaluationApplication(
         // What only a person runs here, which `[guards.rules] cockpit-person-commands` decides.
         const personInvocations: GuardInvocationProfile[] = ownCockpit.filter(entry => !agentMayRun(entry.argv.slice(entry.prefix), authority))
             .map(({ executable, cwd, argv }) => ({ executable, cwd, argv }))
-        if (cockpitInvocations.length + prepared.result.policy.projectCommands.length > GUARD_INPUT_LIMITS.invocations) return unavailable('Guard candidates exceed the invocation bound.')
+        if (cockpitInvocations.length > GUARD_INPUT_LIMITS.invocations) return unavailable('Guard candidates exceed the invocation bound.')
         // The Node the hook runs is guard code wherever it lies: inside the roots too, where a sync older than its refusal may have bound it.
         const boundNode = [identity.node, node.canonicalPath].filter(path => prepared.result.policy.allowedRoots.some(root => confinedPath(root, path)))
         const decision = evaluateGuard(parsed, { ...prepared.result.policy, cockpitInvocations, ...personInvocations.length ? { personInvocations } : {},
@@ -1037,23 +1106,18 @@ export async function runGuardEvaluationApplication(
             try { const read = readBoundedFile(path, 1_048_576); return read.kind === 'complete' ? read.bytes.toString('utf8') : undefined }
             catch (error) { if (hasErrorCode(error, 'ENOENT')) return undefined; throw new CallPathUnreadable(path, error) }
         }) : undefined
-        // Each of these reads costs a child process, so they run together; their results are checked in the order below.
-        const publicationAfter = settle(readPublication())
-        const moduleAfter = settle(read(dirname(identity.module), basename(identity.module), 16_777_216))
         const current = await adapters.loadConfig(policySource.path)
         if (current.kind !== 'complete' || current.result.source.sha256 !== policySource.sha256) return unavailable('Guard configuration changed during evaluation.')
         for (const [path, before] of [...roots, ...inspected]) {
-            const after = lstatSync(path)
-            // Directories may receive unrelated leaves, but replacement and file changes invalidate evidence.
-            if (before.dev !== after.dev || before.ino !== after.ino || before.mode !== after.mode
-                || before.isFile() && (before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || before.size !== after.size)) return unavailable('Guard filesystem authority changed during evaluation.')
+            if (replaced(before, lstatSync(path))) return unavailable('Guard filesystem authority changed during evaluation.')
         }
         for (const [link, target] of readLinks) if (realpathSync(link) !== target) return unavailable('Guard read link target changed during evaluation.')
-        const currentPublication = unwrap(await publicationAfter)
+        // Read last, once the call is judged, so nothing the decision rested on was replaced meanwhile.
+        const currentPublication = await readPublication()
         for (const [path, hash] of [[manifestPath, manifestRead.sha256], [GUARD_LOCAL_PATHS.identity, publication.get(GUARD_LOCAL_PATHS.identity)!.sha256], ...published] as const) {
             if (currentPublication.get(path)!.sha256 !== hash) return unavailable('Guard publication changed during evaluation.')
         }
-        if (unwrap(await moduleAfter).sha256 !== identity.moduleSha256) return unavailable('Guard handler changed during evaluation.')
+        if ((await readModule()).sha256 !== identity.moduleSha256) return unavailable('Guard handler changed during evaluation.')
         const judged = instruction ? settleGuardDecision(instruction, config.guards.rules, identity.configPath) ?? decision : decision
         return refused(judged)
     } catch (error) {
@@ -1097,31 +1161,30 @@ function ordinaryGrants(config: CockpitConfig): readonly OrdinaryGrant[] {
         ...config.environment.seed ? ['seeded-reset' as const] : []]
 }
 
-// `up --profile` and `session --profile` start that profile's services for one run. Only the default
-// set a person declared is theirs to name, and a profile that mounts an operator-gated sibling, which
-// touches live data or local hardware, never starts without a person.
-function agentProfiles(config: CockpitConfig): readonly string[] {
-    return config.environment.profiles.filter(profile => !config.sibling.some(row => row.gate === 'operator' && row.mount === `profile:${profile}`))
+// `up --profile` and `session --profile` start that profile's services for one run. One that mounts an
+// operator-gated sibling, which touches live data or local hardware, never starts without a person.
+function operatorProfiles(config: CockpitConfig): readonly string[] {
+    return config.sibling.flatMap(row => row.gate === 'operator' && row.mount.startsWith('profile:') ? [row.mount.slice('profile:'.length)] : [])
 }
 
-type SiblingRoot = Readonly<{ sibling: CockpitConfig['sibling'][number]; index: number; root: string }>
+type SiblingRoot = Readonly<{ sibling: CockpitConfig['sibling'][number]; root: string }>
 
 /**
  * Every checkout the guard grants for a sibling: each declared directory, then each checkout `use`
  * recorded, which is where the agent works on that sibling. A recorded checkout that is gone grants
- * nothing. Allowed roots, instance protection and project commands all come from this one list.
+ * nothing. Allowed roots and instance protection both come from this one list.
  */
 function siblingRoots(config: CockpitConfig, siblingsRoot: string, served: ReadonlyMap<string, ServedSibling>, rootable: (path: string, trusted: readonly string[]) => boolean): readonly SiblingRoot[] {
-    const declared = config.sibling.map((sibling, index) => {
+    const declared = config.sibling.map(sibling => {
         const root = resolve(siblingsRoot, sibling.dir)
         if (!confinedPath(siblingsRoot, root)) throw new RefusalError('guard policy sibling escapes its declared root')
-        return { sibling, index, root }
+        return { sibling, root }
     })
-    const recorded = declared.flatMap(({ sibling, index }) => {
+    const recorded = declared.flatMap(({ sibling }) => {
         const entry = served.get(sibling.slug)
         if (!entry?.overridden) return []
         if (!lstatIfPresentSync(entry.served)?.isDirectory() || !rootable(entry.served, declared.map(row => row.root))) return []
-        return [{ sibling, index, root: entry.served }]
+        return [{ sibling, root: entry.served }]
     })
     return [...declared, ...recorded]
 }
@@ -1136,6 +1199,30 @@ class CallPathUnreadable extends RefusalError {
 
 class GuardFileMissing extends RefusalError {
     constructor(readonly path: string) { super(`${path} is missing`) }
+}
+
+/** What a Git update may not change: the guard's own files, every declared instance and every secret path. */
+function guardProtectedPaths(policy: GuardEvaluationPolicy): readonly string[] {
+    return [...GUARD_ROOT_PROTECTIONS.map(item => join(policy.canonicalRoot, item.path)), ...policy.instances.map(item => item.path), ...policy.secretPaths ?? []]
+}
+
+/**
+ * The same paths for the cockpit configured at the canonical `configPath`, which `cockpit pull` compares its own update
+ * with: under cockpit.toml as written and as last synced, since an edit that drops a path waits for a person there too.
+ */
+export async function configuredGuardProtectedPaths(configPath: string, gitExecutable: ResolvedExecutable,
+    adapters: Pick<GuardEvaluationApplicationAdapters, 'loadConfig' | 'observeCheckout'>): Promise<readonly string[] | Readonly<{ reason: string }>> {
+    const recorded = join(dirname(configPath), GUARD_LOCAL_PATHS.generatedConfig)
+    const paths = new Set<string>()
+    for (const source of [configPath, ...lstatIfPresentSync(recorded) ? [recorded] : []]) {
+        const loaded = await adapters.loadConfig(source)
+        if (loaded.kind !== 'complete') return { reason: `${source} does not load` }
+        const checkout = await adapters.observeCheckout({ source: loaded.result.source, cockpitName: loaded.result.config.cockpit.name, observedAt: new Date().toISOString(), env: {}, gitExecutable })
+        const prepared = await prepareGuardEvaluationPolicy({ configuration: loaded.result, checkout, configPath })
+        if (prepared.kind !== 'complete') return { reason: prepared.diagnostics[0]?.message ?? 'the guard\'s policy could not be built' }
+        for (const path of guardProtectedPaths(prepared.result.policy)) paths.add(path)
+    }
+    return [...paths]
 }
 
 interface PreparedGuardEvaluationPolicy {
@@ -1188,6 +1275,12 @@ export async function prepareGuardEvaluationPolicy(
     }
     try {
         const identities = new Map<string, Stats>()
+        // A protected entry that is not there is protected by name alone, so one that appears was missed by identity.
+        const absent = new Set<string>()
+        let secretFiles: ReturnType<typeof guardSecretFiles> | undefined
+        const evidenceHolds = () => [...identities].every(([path, before]) => !replaced(before, lstatSync(path)))
+            && [...absent].every(path => lstatIfPresentSync(path) === undefined)
+            && isDeepStrictEqual(guardSecretFiles(cockpitRoot), secretFiles)
         let checkoutRoots: readonly SiblingRoot[] | undefined
         const result = await withSetupCheckoutProjection(data.checkout, {
             source: loaded.source, cockpitName: loaded.config.cockpit.name, evaluatedAt: Date.parse(observed.observedAt),
@@ -1210,7 +1303,7 @@ export async function prepareGuardEvaluationPolicy(
                     let status: Stats
                     try { status = lstatSync(cursor) }
                     catch (error) {
-                        if (hasErrorCode(error, 'ENOENT')) { exists = false; break }
+                        if (hasErrorCode(error, 'ENOENT')) { exists = false; absent.add(cursor); break }
                         throw error
                     }
                     const last = index === segments.length - 1
@@ -1296,15 +1389,9 @@ export async function prepareGuardEvaluationPolicy(
             const executionDirectories = installed.filter(path => [...allowedRoots].some(root => confinedPath(root, path)))
             // Every spelling of the package itself, inside the roots or not, is how a command reaches cockpit's own code.
             const cockpitPackageDirectories = installed.filter(path => realpathSync(path) === realpathSync(packageRoot))
-            const secretFiles = guardSecretFiles(canonicalRoot)
+            secretFiles = guardSecretFiles(canonicalRoot)
             const protectedFilesLinked = secretFiles.linked || instances.some(item => (identities.get(item.path)?.nlink ?? 1) > 1)
-            for (const [path, before] of identities) {
-                const after = lstatSync(path)
-                if (before.dev !== after.dev || before.ino !== after.ino || before.mode !== after.mode
-                    || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || before.size !== after.size) {
-                    throw new RefusalError('guard policy root or instance identity changed during construction')
-                }
-            }
+            if (!evidenceHolds()) throw new RefusalError('guard policy root or instance identity changed during construction')
             // Each repository's checkouts among the roots, as Git records them: a secret copied to the same place in another
             // lands where the same denials keep it.
             const checkoutGroups = [...new Map([...allowedRoots].flatMap(top => {
@@ -1360,7 +1447,7 @@ export async function prepareGuardEvaluationPolicy(
                 secretPaths,
                 executionDirectories, cockpitPackageDirectories, searchDirectories: [],
                 secretFileIdentities: secretFiles.identities && [...secretFiles.identities], protectedFilesLinked,
-                cockpitInvocations: [], projectCommands: [],
+                cockpitInvocations: [],
                 ...checkoutGroups.length ? { checkoutGroups } : {},
             }
             return { kind: 'complete' as const, status: 0 as const, diagnostics: [],
@@ -1369,41 +1456,11 @@ export async function prepareGuardEvaluationPolicy(
         if (!result || result.kind !== 'complete' || !checkoutRoots) {
             return result ?? guardPolicyRefusal('guard policy checkout authority is copied, changed, expired or already consumed')
         }
-        const boundaries = result.result.policy
-        const projectCommands: GuardProjectCommand[] = []
-        for (const { index: siblingIndex, sibling, root: checkoutRoot } of checkoutRoots) {
-            const policies = guardConfig.environment.install_policies
-            if (!policies.some(policy => policy.toolchain === sibling.toolchain && (policy.build || policy.test))) continue
-            const checkoutId = deriveCheckoutId({ checkoutPath: checkoutRoot })
-            const evaluatedAt = Date.now()
-            const observation = await observeInstallPolicyLockfiles({ source: loaded.source, siblingIndex, siblingSlug: sibling.slug,
-                checkoutRoot, checkoutId, policies, observedAt: new Date(evaluatedAt).toISOString() })
-            const resolution = await withInstallPolicyProjection(observation, {
-                source: loaded.source, siblingIndex, siblingSlug: sibling.slug, checkoutRoot, checkoutId, policies, evaluatedAt,
-            }, projection => resolveInstallPolicies({ source: loaded.source, siblingIndex, sibling, checkoutRoot, checkoutId, policies, projection }))
-            if (resolution?.kind !== 'complete' || resolution.bindings.length !== 1) {
-                return guardPolicyRefusal(`guard project command policy is unavailable for ${sibling.slug}`)
-            }
-            for (const kind of ['build', 'test'] as const) {
-                const argv = resolution.bindings[0]!.policy[kind]
-                if (!argv) continue
-                if (renderGuardProjectCommand(argv).kind !== 'complete') return guardPolicyRefusal(`guard ${kind} command exceeds its rendering bound`)
-                projectCommands.push({ executable: argv[0]!, checkoutRoot, kind, argv: argv.slice(1) })
-            }
-        }
-        if (projectCommands.length > GUARD_INPUT_LIMITS.invocations) return guardPolicyRefusal('guard candidates exceed the invocation bound')
         const current = await loadCockpitConfig(loaded.source.path)
         const revalidated = current.kind === 'complete' ? consumeLoadedConfigProjection(current.result) : undefined
-        if (!revalidated || !sameSource(revalidated.source, loaded.source)) return guardPolicyRefusal('guard configuration source changed during command construction')
-        for (const [path, before] of identities) {
-            const after = lstatSync(path)
-            if (before.dev !== after.dev || before.ino !== after.ino || before.mode !== after.mode
-                || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || before.size !== after.size) {
-                return guardPolicyRefusal('guard root or instance identity changed during command construction')
-            }
-        }
-        const policy: GuardEvaluationPolicy = { ...boundaries, projectCommands }
-        return { kind: 'complete', status: 0, diagnostics: [], result: { policy } }
+        if (!revalidated || !sameSource(revalidated.source, loaded.source)) return guardPolicyRefusal('guard configuration source changed during policy construction')
+        if (!evidenceHolds()) return guardPolicyRefusal('guard root or instance identity changed during policy construction')
+        return { kind: 'complete', status: 0, diagnostics: [], result: { policy: result.result.policy } }
     } catch (error) {
         return guardPolicyRefusal(`guard policy construction failed: ${errorCause(error)}`)
     }

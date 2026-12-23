@@ -1,5 +1,5 @@
 # The synthetic cockpit the sync and check tests publish: one sibling with an environment file
-# and an install policy, and no runtime, so publication runs without a container runtime.
+# and a watched lockfile, and no runtime, so publication runs without a container runtime.
 [cockpit]
 name = "generated-environment"
 
@@ -25,5 +25,3 @@ APP_HOST_PORT = 4100
 [[environment.install_policies]]
 toolchain = "node"
 lockfile = "package-lock.json"
-build = [ "npm", "run", "build" ]
-test = [ "npm", "test", "--", "unit.test.ts" ]

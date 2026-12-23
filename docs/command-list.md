@@ -55,7 +55,7 @@ This generated index is for users choosing the command that owns their next oper
 - `cockpit work acknowledge`: Acknowledge that an order weakened tests.
 - `cockpit work grade`: Grade an accepted order the way [work] grading says.
 - `cockpit work signoff`: Close a graded order as done, or any open one as partial or abandoned.
-- `cockpit work retry`: Ask a person to grant an order at its attempt cap fresh attempts.
+- `cockpit work retry`: Give an order at its attempt cap fresh attempts, recording the root cause of the failed ones.
 - `cockpit work recover`: Inspect or remove a crashed command's work-order lock.
 - `cockpit work verify`: Check every record against its order.
 - `cockpit grade`: Independently grade uncommitted work against a criteria file, with no work order.

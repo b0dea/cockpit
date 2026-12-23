@@ -2424,13 +2424,10 @@ type StackStateRead = Readonly<{
     coordination: StateResult<StateRecord> | undefined
 }>
 
-/** The record files a stack has under one cockpit's namespace, read as bytes so an unparseable record is listed too. */
-export async function inspectStackState(value: StateNamespace, stackId: StackId): Promise<StateResult<readonly StackStateFile[]>> {
-    const read = await inspectStackRecords(value, stackId)
-    return read.kind === 'complete' || read.kind === 'indeterminate' ? { ...read, value: read.value.files } : read
-}
-
-/** `inspectStackState`, plus the coordination record decoded from the bytes it read rather than from a second read. */
+/**
+ * The record files a stack has under one cockpit's namespace, read as bytes so an unparseable record is listed too, and
+ * its coordination record decoded from those bytes rather than from a second read.
+ */
 export async function inspectStackRecords(value: StateNamespace, stackId: StackId): Promise<StateResult<StackStateRead>> {
     const authenticated = authenticateStateNamespace(value)
     if (!authenticated || !stackIdentity.test(stackId)) return refusal(ENVIRONMENT_CODES.STATE_RECORD_MALFORMED, 'stack state inspection requires an issued namespace and a stack id', 'stack state')

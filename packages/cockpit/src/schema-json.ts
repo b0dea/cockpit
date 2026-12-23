@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { CockpitConfig, OPERATOR_GATE_RISK_PATTERN, STRUCTURED_INPUT_ENTRY_LIMIT } from './schema.js'
+import { CockpitConfig, STRUCTURED_INPUT_ENTRY_LIMIT } from './schema.js'
 
 type JsonSchema = Record<string, unknown>
 
@@ -35,8 +35,6 @@ export function renderCockpitSchema(): string {
     const toolLists = mcpProperties.allowed_tools
     toolLists.maxProperties = 256
     for (const list of Object.values(toolLists.patternProperties as Record<string, JsonSchema>)) list.uniqueItems = true
-    const postureRequirement = environmentProperties.posture_requirements.items as JsonSchema
-    postureRequirement.anyOf = [{ required: ['addressing'] }, { required: ['authentication'] }]
 
     for (const field of ['resettable_volumes', 'generated_host_paths', 'compose_files']) {
         environmentProperties[field].uniqueItems = true
@@ -68,27 +66,11 @@ export function renderCockpitSchema(): string {
         {
             anyOf: [
                 {
-                    properties: { mount: { enum: ['host'] } },
-                    required: ['host_reason'],
+                    properties: { mount: { enum: ['host'] }, gate: { enum: ['operator'] } },
+                    required: ['host_reason', 'gate'],
                 },
                 {
                     properties: { mount: { not: { enum: ['host'] } } },
-                },
-            ],
-        },
-        {
-            anyOf: [
-                {
-                    properties: { gate: { enum: ['operator'] } },
-                    required: ['gate'],
-                },
-                {
-                    not: {
-                        anyOf: [
-                            { properties: { mount: { enum: ['host'] } } },
-                            { properties: { purpose: { pattern: OPERATOR_GATE_RISK_PATTERN } } },
-                        ],
-                    },
                 },
             ],
         },
@@ -104,7 +86,6 @@ export function renderCockpitSchema(): string {
         { path: 'environment.compose_files[]', rule: 'unique' },
         { path: 'environment.entrypoint_derivatives[].name', rule: 'unique' },
         { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-        { path: 'environment.posture_requirements[].requirement', rule: 'unique' },
         { path: 'environment.entrypoint_derivatives[].port', rule: 'declared_in_ports.bases' },
         { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
         { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
@@ -134,7 +115,6 @@ export function renderCockpitSchema(): string {
         { path: 'environment.entrypoint_derivatives[].name', rule: 'unique' },
         { path: 'environment.entrypoint_derivatives[].port', rule: 'declared_in_ports.bases' },
         { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-        { path: 'environment.posture_requirements[].requirement', rule: 'unique' },
         { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
         { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
         { path: 'browser.images', rule: 'mcp_driver_shares_major_minor_with_project_driver' },

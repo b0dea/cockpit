@@ -1,7 +1,7 @@
-import { askApproval, askNote, personAbsence, shown, type Approval } from './operator-confirmation.js'
-import { readPendingApprovals, recordPendingApproval, removePendingApproval, type PendingApproval } from './pending-approvals.js'
+import { askApproval, personAbsence, type Approval } from './operator-confirmation.js'
+import { dropRetiredApprovals, readPendingApprovals, recordPendingApproval, removePendingApproval, type PendingApproval } from './pending-approvals.js'
 import { randomUUID } from 'node:crypto'
-import { ComposeProfileName, EVALUATOR_COMMANDS, runningEvaluatorTool, type EvaluatorTool } from './schema.js'
+import { ComposeProfileName, EVALUATOR_COMMANDS, parseSurfaceTools, runningEvaluatorTool, type EvaluatorTool } from './schema.js'
 import { installedPackageMetadata } from './package-metadata.js'
 import { validateTeamMetadata, type TeamMetadataResult } from './team-metadata.js'
 import { renderComposeScaffold, SCAFFOLD_BACKING_SERVICES, writeComposeScaffold, type ScaffoldBackingService } from './init/scaffold.js'
@@ -57,7 +57,7 @@ import { runServiceExec, runServicePs, runServiceRestart } from './environment/a
 import { executeForegroundProcess, executePlan, executeProbe, foregroundTerminal, withExecutionSignal } from './environment-exec/execute.js'
 import { createDestructiveCommandAdapters, selectDestructiveDaemon } from './environment/destructive-composition.js'
 import { createHealthCommandAdapters } from './environment/health-composition.js'
-import { inspectInitReadiness, measureInitMachine, proposeInitGrading } from './environment/readiness-composition.js'
+import { inspectInitReadiness, measureInitMachine, proposeInitGrading, proposeInitTools } from './environment/readiness-composition.js'
 import { createLifecycleCommandAdapters } from './environment/lifecycle-composition.js'
 import { isProcessStart, listenerHost, observeProcessAncestry, observeProcessStart, processHost, type HolderProcess } from './environment/claims.js'
 import { createReadCommandAdapters } from './environment/read-composition.js'
@@ -92,11 +92,6 @@ import { resolvedGitExecutable, resolveExecutable, resolveGitExecutable } from '
 import { checkoutId, holderId, stackId } from './environment/identity.js'
 import { selectStateRoot } from './environment/state.js'
 import { planEnvironmentSeed, seedEnvironmentInstanceSync } from './environment/templates.js'
-import {
-    observeInstallPolicyLockfiles,
-    withInstallPolicyProjection,
-} from './environment/install-policy-observation.js'
-import { resolveInstallPolicies } from './environment/install-policy.js'
 import {
     prepareSelectedBootstrapSurface, resumeSelectedBootstrapSurface, applySelectedBootstrapSurface,
     checkGeneratedEnvironment,
@@ -152,7 +147,7 @@ interface HandlerInputById extends Record<WorkHandlerIdentifier, WorkCommandInpu
     'env-keys': Readonly<{ configPath: string }>
     'guard-prove': Readonly<{ configPath: string; casesPath?: string; realSessions: boolean }>
     'env-schema': Readonly<{ configPath: string; reference: string; replaceFrom?: string }>
-    init: InitApplicationInput & Readonly<{ unattended?: UnattendedInit }>
+    init: InitApplicationInput
     doctor: DoctorCommandInput
     down: DownCommandInput
     exec: Readonly<{ configPath: string; service: string; argv: readonly [string, ...string[]] }>
@@ -227,10 +222,14 @@ export interface ComposeScaffoldRequest {
 
 type OperatorHandlers = Pick<CliHandlerOverrides, 'beginOperatorReset' | 'beginOperatorWorkApplication' | 'beginStacksPrune' | 'loadPolicy'>
 
+// The init command settles the tools a request without --target leaves out before the application runs.
+type InitRequestInput = Omit<InitApplicationInput, 'target' | 'tools'> & Partial<Pick<InitApplicationInput, 'target' | 'tools'>>
+    & Readonly<{ unattended?: UnattendedInit }>
+
 type HandlerRequest = {
     [Identifier in HandlerIdentifier]: {
         handler: Identifier
-        input: HandlerInputById[Identifier]
+        input: Identifier extends 'init' ? InitRequestInput : HandlerInputById[Identifier]
     }
 }[HandlerIdentifier]
 
@@ -417,35 +416,6 @@ const defaultSetupAdapters: SetupCommandAdapters = {
         environmentFile,
     }),
     seed: seedEnvironmentInstanceSync,
-    observePolicy: ({ context, siblingIndex, sibling, checkoutRoot, checkoutId, observedAt }) => observeInstallPolicyLockfiles({
-        source: context.source,
-        policies: context.policyCatalog,
-        siblingIndex,
-        siblingSlug: sibling.slug,
-        checkoutRoot,
-        checkoutId,
-        observedAt,
-    }),
-    withPolicy: (observation, { context, siblingIndex, sibling, checkoutRoot, checkoutId, observedAt }, use) =>
-        withInstallPolicyProjection(observation, {
-            source: context.source,
-            policies: context.policyCatalog,
-            siblingIndex,
-            siblingSlug: sibling.slug,
-            checkoutRoot,
-            checkoutId,
-            evaluatedAt: Date.parse(observedAt),
-        }, use),
-    resolvePolicy: ({ context, siblingIndex, sibling, checkoutRoot, checkoutId, projection }) =>
-        resolveInstallPolicies({
-            source: context.source,
-            policies: context.policyCatalog,
-            siblingIndex,
-            sibling,
-            checkoutRoot,
-            checkoutId,
-            projection,
-        }),
 }
 
 // The budget for one runtime query or command step (a Docker listing, an inspection, a Compose
@@ -484,7 +454,7 @@ const STOPPING_HANDLERS: ReadonlySet<string> = new Set(['sleep', 'down', 'reset'
 function unsatisfiedWorkDiagnostic(operation: WorkApplicationRequest['operation'], message: string): Diagnostic {
     if (operation === 'test-run') return { severity: 'error', message,
         code: 'TEST_GATE_UNSATISFIED' satisfies typeof ENVIRONMENT_CODES.TEST_GATE_UNSATISFIED,
-        fix: 'the message gives the verdict and its reasons. FAIL: a check a stage ran failed, so fix the product. DEGRADED: start the stack with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config <your cockpit.toml> for a stage that needs it, make a stage command that could not start runnable from the cockpit root, raise testing.stages[].timeout_seconds for a stage that timed out, or declare testing.stages[].select.<kind> for a --select a stage lacks. VOID: stop changing the checkouts and run the gate again. PARTIAL: only the complete gate can PASS, so run it without --select or --mode staged' }
+        fix: 'the message gives the verdict and its reasons. FAIL: a check a stage ran failed, so fix the product. DEGRADED: start the stack with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config <your cockpit.toml> for a stage that needs it, make a stage command that could not start runnable from the cockpit root, raise testing.stages[].timeout_seconds for a stage that timed out, or declare testing.stages[].select.<kind> for a --select a stage lacks. VOID: stop changing the checkouts and run the gate again. PARTIAL: only the complete gate can PASS, so run it without --select' }
     if (operation === 'browser-drive') return { severity: 'error', message,
         code: 'BROWSER_ROUTE_FINDINGS' satisfies typeof ENVIRONMENT_CODES.BROWSER_ROUTE_FINDINGS,
         fix: 'this run asked for a clean route (--fail-on-findings). Read result.receipt.surfaces[].diagnostics, including excerpt.messages where present: fix the product for each console error, uncaught page error and failed request that matters, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs browser drive --config <your cockpit.toml> --route <name> --fail-on-findings; third-party traffic never counts' }
@@ -509,14 +479,13 @@ function weakenedTestsDiagnostic(operation: WorkApplicationRequest['operation'],
             : 'read result.testProtection: restore each deleted, skipped, suppressed or loosened test. A grade without an order has the evaluator judge the test changes; an order records the base they are compared with, and under [work] grading = "checks" a legitimate change is acknowledged with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work acknowledge --config <your cockpit.toml> --work-order <id> --note <why>, which a person approves with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent' }
 }
 
-type PersonHandler = 'work-accept' | 'work-signoff' | 'work-acknowledge' | 'work-retry'
-const PERSON_HANDLERS: ReadonlySet<string> = new Set<PersonHandler>(['work-accept', 'work-signoff', 'work-acknowledge', 'work-retry'])
+type PersonHandler = 'work-accept' | 'work-signoff' | 'work-acknowledge'
+const PERSON_HANDLERS: ReadonlySet<string> = new Set<PersonHandler>(['work-accept', 'work-signoff', 'work-acknowledge'])
 const isPersonHandler = (handler: string): handler is PersonHandler => PERSON_HANDLERS.has(handler)
 
 // A person's step never completes for an agent: the run records it, and `cockpit approve` asks a person.
 function personRequired(handler: PersonHandler, title: string): CommandOutcome {
-    const rule = handler === 'work-retry' ? 'always a person\'s step' : 'a person\'s step here, as it would let the agent lower the bar its own work is held to'
-    return { artifact: null, destination: null, result: { title }, status: 2, diagnostics: [{ severity: 'error', message: `${handler.slice('work-'.length)} is ${rule}; nothing changed`,
+    return { artifact: null, destination: null, result: { title }, status: 2, diagnostics: [{ severity: 'error', message: `${handler.slice('work-'.length)} is a person's step here, as it would let the agent lower the bar its own work is held to; nothing changed`,
         code: 'WORK_PERSON_REQUIRED' satisfies typeof ENVIRONMENT_CODES.WORK_PERSON_REQUIRED,
         fix: 'this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, which shows the step and asks them; never answer it for them' }] }
 }
@@ -1023,8 +992,6 @@ async function decodeRequest(
             request = { operation: handler, workOrderId: workOrderId!, question, text: answer }
         } else if (handler === 'work-acknowledge' || handler === 'work-retry') {
             const note = text('note')
-            // Retry is a person's in every case, so one without a note still waits for them: approve asks for it.
-            if (!note && handler === 'work-retry') return personRequired(handler, `Give ${workOrderId} fresh attempts`)
             if (!note) return usageOutcome('CLI_USAGE_INVALID', handler === 'work-retry' ? 'provide --note <the root cause of the failed attempts>' : 'provide --note <why this change to the tests is not a weakening>', '--note')
             request = { operation: handler, workOrderId: workOrderId!, note }
         } else if (handler === 'work-grade') {
@@ -1045,8 +1012,8 @@ async function decodeRequest(
                 `--criteria ${JSON.stringify(criteriaFile)} must be a file inside the repository; pass a path under ${dirname(resolve(values.config))}`, '--criteria')
             request = { operation: handler, criteriaFile: inside }
         } else if (handler === 'test-run') {
-            const gate = text('gate'), mode = values.mode
-            if (!gate || mode !== 'canonical' && mode !== 'full' && mode !== 'staged') return usageOutcome('CLI_USAGE_INVALID', 'provide --gate and --mode canonical|full|staged')
+            const gate = text('gate')
+            if (!gate) return usageOutcome('CLI_USAGE_INVALID', 'provide --gate <gate id>', '--gate')
             let select: Extract<WorkApplicationRequest, { operation: 'test-run' }>['select']
             if (values.select !== undefined) {
                 const selector = text('select'), separator = selector?.indexOf(':') ?? -1
@@ -1054,7 +1021,7 @@ async function decodeRequest(
                 if (!value || kind !== 'spec' && kind !== 'file' && kind !== 'test' && kind !== 'route') return usageOutcome('CLI_USAGE_INVALID', '--select requires spec|file|test|route:<value>')
                 select = { kind, value }
             }
-            request = { operation: handler, gate, mode, ...(select ? { select } : {}) }
+            request = { operation: handler, gate, ...(select ? { select } : {}) }
         } else {
             const role = text('role')
             if (values.role !== undefined && !role) return usageOutcome('CLI_USAGE_INVALID', '--role requires a bounded identifier')
@@ -1074,24 +1041,22 @@ async function decodeRequest(
     if (handler === 'init') {
         const [explicitRoot, ...extraRoots] = parsed.positionals
         if (parsed.values['scaffold-compose'] !== undefined) return decodeComposeScaffold(explicitRoot, extraRoots, parsed.values)
-        // A bare `cockpit init` sets up the current directory for the default tools.
+        // A bare `cockpit init` sets up the current directory; without --target the init command settles the tools.
         const root = explicitRoot ?? '.'
         const scaffoldOnly = ['command', 'port', 'with'].find(name => parsed.values[name] !== undefined)
         if (scaffoldOnly) return usageOutcome('CLI_USAGE_INVALID', `--${scaffoldOnly} belongs to --scaffold-compose`, `--${scaffoldOnly}`)
         // `--target a,b` chooses several tools; the first is the one whose setup skill init publishes
         // before the interview. One comma list rather than a repeated flag keeps the guard's
         // single-value grammar for --target.
-        const tools = typeof parsed.values.target === 'string' ? parsed.values.target.split(',')
-            : parsed.values.target === undefined ? [...DEFAULT_SURFACE_TOOLS] : []
-        if (extraRoots.length || tools.length === 0 || !tools.every(tool => SURFACE_TARGETS.some(value => value === tool))
-            || new Set(tools).size !== tools.length) {
-            return usageOutcome('CLI_USAGE_INVALID', `init takes at most one root (default: the current directory) and --target with one or more distinct tools, comma-separated: ${SURFACE_TARGETS.join('|')} (default: ${DEFAULT_SURFACE_TOOLS.join(',')})`)
+        const tools = typeof parsed.values.target === 'string' ? parsed.values.target.split(',') : undefined
+        if (extraRoots.length || tools === undefined && parsed.values.target !== undefined || tools && (!tools.every(tool => SURFACE_TARGETS.some(value => value === tool))
+            || new Set(tools).size !== tools.length)) {
+            return usageOutcome('CLI_USAGE_INVALID', `init takes at most one root (default: the current directory) and --target with one or more distinct tools, comma-separated: ${SURFACE_TARGETS.join('|')} (default: those of ${DEFAULT_SURFACE_TOOLS.join(',')} on PATH)`)
         }
-        if (!tools.some(tool => isGuardSurfaceTarget(tool))) {
+        if (tools && !tools.some(tool => isGuardSurfaceTarget(tool))) {
             return usageOutcome('CLI_USAGE_INVALID', `--target must include a tool cockpit has a guard for (${GUARD_SURFACE_TARGETS.join(', ')})`, '--target')
         }
-        const target = tools[0] as SurfaceTarget
-        const chosen = tools as SurfaceTarget[]
+        const named = tools ? { target: tools[0] as SurfaceTarget, tools: tools as SurfaceTarget[] } : {}
         const absoluteRoot = resolve(root)
         try {
             if (await realpath(absoluteRoot) !== absoluteRoot) return usageOutcome('CLI_USAGE_INVALID', 'init root must name its canonical directory')
@@ -1109,7 +1074,7 @@ async function decodeRequest(
             if (parsed.values.interactive || parsed.values.answers !== undefined) {
                 return usageOutcome('CLI_USAGE_INVALID', '--reset-answer is a standalone preview or exact acceptance operation')
             }
-            return { handler, input: { root: absoluteRoot, target, tools: chosen,
+            return { handler, input: { root: absoluteRoot, ...named,
                 accepted: false, sessionId: randomUUID(), platform: process.platform, home: runtimeEnv.HOME,
                 ...(runtimeEnv.XDG_STATE_HOME ? { xdgStateHome: runtimeEnv.XDG_STATE_HOME } : {}),
                 resetAnswer: { field: resetField, ...(typeof acceptedReset === 'string'
@@ -1117,7 +1082,7 @@ async function decodeRequest(
         }
         const unattended = await decodeUnattendedInit(parsed.values as { interactive?: boolean; answers?: string })
         if ('status' in unattended) return unattended
-        return { handler, input: { root: absoluteRoot, target, tools: chosen,
+        return { handler, input: { root: absoluteRoot, ...named,
             accepted: false, sessionId: randomUUID(), platform: process.platform, home: runtimeEnv.HOME,
             ...(runtimeEnv.XDG_STATE_HOME ? { xdgStateHome: runtimeEnv.XDG_STATE_HOME } : {}),
             ...(unattended.value ? { unattended: unattended.value } : {}) } }
@@ -1384,6 +1349,7 @@ async function dispatchHandler(
             || io.stdin?.isTTY === true && 'isTTY' in io.stdout && io.stdout.isTTY === true,
         writeArtifact: (destination, artifact) => writeFile(destination, artifact, { flag: 'wx', mode: 0o600 }),
         createCockpitRoot: path => createDedicatedCockpitRoot(path, options.env),
+        tools: { propose: () => proposeInitTools(options.env), parse: parseSurfaceTools },
         chooseCockpitRoot: async question => {
             if (!io.stdin) return undefined
             io.stderr.write(renderHumanValue(question))
@@ -1553,6 +1519,10 @@ async function runApprove(configPath: string, io: CliIo, overrides: CliHandlerOv
     }
     if (read.kind === 'refusal') return refused('PENDING_APPROVALS_INVALID', read.message,
         'delete that file; each step an agent runs again that needs a person is recorded again')
+    if (read.retired) {
+        const kept = await dropRetiredApprovals(root)
+        io.stderr.write(`Dropped the waiting \`cockpit work retry\`: an agent runs it without a person now.${kept === undefined ? '' : ` It stays listed: ${kept}`}\n`)
+    }
     const policy = await loadPolicy(config)
     if (!('configSha256' in policy)) return { artifact: null, destination: null, ...policy }
     // A step recorded under another configuration in this root is that configuration's to approve.
@@ -1566,15 +1536,7 @@ async function runApprove(configPath: string, io: CliIo, overrides: CliHandlerOv
     const dropped: string[] = []
     for (const [index, item] of items.entries()) {
         const approving: Approving = { progress: `${index + 1} of ${items.length}`, stopped: false }
-        let argv: readonly string[] = item.argv
-        let status: number = EXIT_CODES.cancelled
-        if (commandSpelling(argv).name === 'work retry' && !argv.some(word => word === '--note' || word.startsWith('--note='))) {
-            io.stderr.write(`\n${approving.progress}  ${shown(item.title)}\nA retry records why the earlier attempts failed.\n`)
-            const note = await askNote(io)
-            if (note === undefined) approving.stopped = true
-            argv = note ? [...argv, '--note', note] : []
-        }
-        if (argv.length && !approving.stopped) status = await runCli(argv, io, overrides, { ...runtime, approving })
+        const status = await runCli(item.argv, io, overrides, { ...runtime, approving })
         // Ctrl-C or the end of input keeps this step and the rest for the next approve.
         if (approving.stopped) {
             const left = items.length - index

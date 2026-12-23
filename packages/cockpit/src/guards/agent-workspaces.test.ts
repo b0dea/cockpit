@@ -36,14 +36,19 @@ describe('agent workspaces', () => {
             expect(claude.agentHomes).toEqual([{ tool: 'claude', path: join(home, '.claude') }])
             const scratchpad = join(realpathSync('/tmp'), `claude-${uid}`, '-synthetic-project', 'session-one', 'scratchpad')
             // Only the scratchpad is a workspace: temp directories are other programs' state.
-            expect(claude.agentWorkspaces).toEqual([{ kind: 'scratchpad', path: scratchpad }])
+            // The temporary directories are named by where they lead, as `/tmp` does to `/private/tmp` on macOS.
+            const temporary = [...new Set([tmpdir(), '/tmp'].map(path => realpathSync(path)))].map(path => ({ kind: 'temporary', path }))
+            expect(guardAgentAreas('opencode', {}, { home: '/srv/person', uid, env: {} }, [plain]).agentWorkspaces).toEqual(temporary)
+            // This home is itself in a temporary directory, which would admit its startup files, so that one is left out.
+            const apart = temporary.filter(({ path }) => !home.startsWith(`${path}/`))
+            expect(claude.agentWorkspaces).toEqual([...apart, { kind: 'scratchpad', path: scratchpad }])
             expect(claude.agentReadAreas).toEqual([join(home, '.claude/projects/-synthetic-project'), join(home, '.claude/file-history/session-one'), join(scratchpad, '..')])
             // The payload's scratchpad wins, and CLAUDE_CONFIG_DIR moves the home.
             const moved = guardAgentAreas('claudecode', { scratchpadDir: join(base, 'pad/scratchpad'), transcriptPath: transcript, sessionId: 'session-one' },
                 { home, uid, env: { CLAUDE_CONFIG_DIR: join(base, 'config') } }, [plain])
             expect(moved.agentHomes).toEqual([{ tool: 'claude', path: join(base, 'config') }])
             expect(moved.agentWorkspaces).toContainEqual({ kind: 'scratchpad', path: join(base, 'pad/scratchpad') })
-            expect(guardAgentAreas('codexcli', {}, { home, uid, env: {} }, [plain]).agentWorkspaces).toEqual([])
+            expect(guardAgentAreas('codexcli', {}, { home, uid, env: {} }, [plain]).agentWorkspaces).toEqual(apart)
             // Codex's home is CODEX_HOME, else where its rollout transcript lives, else ~/.codex.
             const rollout = join(base, 'codex-home/sessions/2026/11/13/rollout-2026-11-13T08-00-00-synthetic.jsonl')
             expect(guardAgentAreas('codexcli', { transcriptPath: rollout }, { home, uid, env: {} }, [plain]).agentHomes).toEqual([{ tool: 'codex', path: join(base, 'codex-home') }])

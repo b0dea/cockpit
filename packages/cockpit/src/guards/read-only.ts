@@ -19,19 +19,25 @@ export interface ReadOnlyAccess {
     readonly requires?: readonly string[]
     /** The `trees` are searched as ripgrep searches by default: what Git ignores below them is not read. */
     readonly skipsIgnored?: boolean
-    /**
-     * The command prints the content of files in the repository at `cwd`, its index or history: only
-     * below these paths, relative to `cwd`, or anywhere when null. With `history` it can print a commit,
-     * so a file the index no longer holds but some commit does is printed too; `revisions` are the
-     * commits it names, which no ref may reach, such as FETCH_HEAD or a dropped stash.
-     */
-    readonly trackedContent?: { readonly limitedTo: readonly string[] | null; readonly history?: true; readonly revisions?: readonly string[] }
+    /** ripgrep is given `.` itself with hidden files, and then reads some that only an ignore file above it ignores. */
+    readonly hiddenHere?: true
+    /** The file globs that choose which files below the `trees` are read. */
+    readonly globs?: SearchGlobs
     /** A `reads` operand may name a revision instead, so one that names no existing path reads nothing. */
     readonly revisionOperands?: boolean
     /** The command follows links below its `trees`, which a walk that does not follow them cannot vouch for. */
     readonly followsLinks?: true
     /** The command copies its `trees`, so what they carry to the destination is judged too. */
     readonly carries?: true
+}
+
+/**
+ * The globs of a search as spelled: with any `including`, only a file one matches is read, a hidden or ignored one too
+ * (`rg -g`, `grep --include`); an `excluding` one leaves out the files, directories or both it matches.
+ */
+export interface SearchGlobs {
+    readonly including: readonly string[]
+    readonly excluding: readonly Readonly<{ glob: string; of: 'files' | 'directories' | 'both' }>[]
 }
 
 type Classified = Omit<ReadOnlyAccess, 'cwd'> | undefined
@@ -48,8 +54,8 @@ interface OptionTable {
     readonly attachedOnly?: ReadonlySet<string>
     /** Value options whose operand must be a count, so it cannot smuggle a path or a program. */
     readonly countValues?: ReadonlySet<string>
-    /** Value options admitted only as a `!` exclusion, because any other value can widen what is read. */
-    readonly exclusionValues?: ReadonlySet<string>
+    /** Value options whose operand is a glob that chooses which files are read. */
+    readonly globValues?: ReadonlySet<string>
     /** Short flags that may be clustered, as in `-in`. */
     readonly cluster?: RegExp
     /** A short option whose count is optional and only ever attached, as in `-C3`. */
@@ -59,12 +65,13 @@ interface OptionTable {
 const set = (...values: string[]) => new Set(values)
 
 /** `terminator` is the index of the `--` that ends the options, or -1; a `--` taken as an option's value is not one. */
-interface Options { readonly positionals: string[]; readonly present: Set<string>; readonly files: string[]; readonly terminator: number }
+interface Options { readonly positionals: string[]; readonly present: Set<string>; readonly files: string[]; readonly globs: readonly (readonly [string, string])[]; readonly terminator: number }
 
 function parseOptions(argv: readonly string[], table: OptionTable): Options | undefined {
     const positionals: string[] = []
     const present = new Set<string>()
     const files: string[] = []
+    const globs: Array<readonly [string, string]> = []
     let options = true
     let terminator = -1
     for (let index = 0; index < argv.length; index++) {
@@ -77,9 +84,9 @@ function parseOptions(argv: readonly string[], table: OptionTable): Options | un
         const name = long ? (equals < 0 ? word : word.slice(0, equals)) : table.values.has(word.slice(0, 2)) ? word.slice(0, 2) : word
         if (table.values.has(name)) {
             const value = long ? (equals < 0 ? argv[++index] : word.slice(equals + 1)) : word.length > 2 ? word.slice(2) : argv[++index]
-            if (value === undefined || table.countValues?.has(name) && !/^[+-]?\d+[bkKmMgG]?$/.test(value)
-                || table.exclusionValues?.has(name) && !value.startsWith('!')) return undefined
+            if (value === undefined || table.countValues?.has(name) && !/^[+-]?\d+[bkKmMgG]?$/.test(value)) return undefined
             if (table.fileValues?.has(name)) files.push(value)
+            if (table.globValues?.has(name)) globs.push([name, value])
             present.add(name)
         } else if (long && table.attachedOnly?.has(name)) present.add(name)
         // BSD grep's `-C` takes an optional count, only ever attached, so a bare `-C` never takes the next word.
@@ -88,7 +95,7 @@ function parseOptions(argv: readonly string[], table: OptionTable): Options | un
         else if (equals < 0 && table.cluster?.test(word)) for (const flag of word.slice(1)) present.add(`-${flag}`)
         else return undefined
     }
-    return { positionals, present, files, terminator }
+    return { positionals, present, files, globs, terminator }
 }
 
 const LS: OptionTable = { flags: set('--all', '--almost-all', '--classify', '--human-readable', '--recursive', '--reverse'), values: set(), attachedOnly: set('--color'), cluster: /^-[1aAbBcCdFfghiklLmnopqrRsStTuUvwxX@]+$/ }
@@ -112,6 +119,7 @@ const GREP: OptionTable = {
     values: set('-e', '--regexp', '-f', '--file', '-A', '-B', '--after-context', '--before-context', '-m', '--max-count',
         '--include', '--exclude', '--exclude-dir'),
     fileValues: set('-f', '--file'),
+    globValues: set('--include', '--exclude', '--exclude-dir'),
     countValues: set('-A', '-B', '--after-context', '--before-context', '-m', '--max-count'),
     // A misread optional value would swallow the next word, so a file operand would go uninspected.
     // BSD grep, the macOS default, takes `-C` and `--context` values only attached, unlike GNU grep.
@@ -119,28 +127,20 @@ const GREP: OptionTable = {
     cluster: /^-[iIvwxclLnhHoqsrRFEGPaZz]+$/,
     optionalCount: /^-C\d*$/,
 }
-// Hidden, ignored, compressed and symlink-following searches widen what is read past what the
-// declared protections can see, and `--pre` and `--hostname-bin` run programs, so none is listed.
-// A glob that is not an exclusion overrides the hidden and ignore filters: `rg -g '.env*' KEY`
-// prints a hidden `.env.local`, and `rg -g '*.ts'` an ignored file.
+// Compressed and symlink-following searches read past what the declared protections can see, and `--pre` and
+// `--hostname-bin` run programs, so none is listed. A search that reads what Git ignores (`-u`, `--no-ignore`) has its
+// whole tree walked for secrets instead of only what Git leaves unignored.
 const RG: OptionTable = {
     flags: set('--ignore-case', '--smart-case', '--case-sensitive', '--word-regexp', '--line-regexp', '--invert-match', '--line-number',
         '--no-line-number', '--files-with-matches', '--files-without-match', '--count', '--count-matches', '--fixed-strings', '--with-filename',
-        '--no-filename', '--only-matching', '--quiet', '--files', '--no-heading', '--heading', '--vimgrep', '--json', '--column', '--trim', '--stats'),
+        '--no-filename', '--only-matching', '--quiet', '--files', '--no-heading', '--heading', '--vimgrep', '--json', '--column', '--trim', '--stats',
+        '--hidden', '--unrestricted', '--no-ignore', '--no-ignore-vcs', '--no-ignore-dot', '--no-ignore-parent', '--no-ignore-global', '--multiline', '--pcre2'),
     values: set('-e', '--regexp', '-f', '--file', '-g', '--glob', '--iglob', '-t', '--type', '-T', '--type-not', '-A', '-B', '-C',
         '--after-context', '--before-context', '--context', '-m', '--max-count', '-d', '--max-depth', '--max-filesize', '-M', '--max-columns',
         '--sort', '--sortr', '--color', '--colors'),
     fileValues: set('-f', '--file'),
     countValues: set('-A', '-B', '-C', '--after-context', '--before-context', '--context', '-m', '--max-count', '-d', '--max-depth'),
-    exclusionValues: set('-g', '--glob', '--iglob'),
-    cluster: /^-[iSswxvnNlcFHIoqp]+$/,
-}
-// Under the allow default a search may also read hidden and ignored files and take any glob: the
-// evaluator then walks the whole tree for secrets instead of only what Git leaves unignored.
-const RG_WIDE: OptionTable = {
-    ...RG,
-    flags: new Set([...RG.flags, '--hidden', '--no-ignore', '--no-ignore-vcs', '--no-ignore-dot', '--no-ignore-parent', '--no-ignore-global', '--multiline', '--pcre2']),
-    exclusionValues: set(),
+    globValues: set('-g', '--glob', '--iglob'),
     cluster: /^-[iSswxvnNlcFHIoqpuU.P]+$/,
 }
 const FD: OptionTable = {
@@ -219,7 +219,7 @@ function find(argv: readonly string[], cwd: string, environment: { readonly ripg
                 { ripgrepConfigActive: environment.ripgrepConfigActive })
             const found = (paths: readonly string[]) => paths.filter(path => path !== FOUND)
             // `-execdir` runs in each found path's directory, where any other path the command names resolves.
-            if (!ran || ran.requires || ran.trackedContent || ran.followsLinks || word.endsWith('dir') && found([...ran.reads, ...ran.trees, ...ran.listings]).length) return undefined
+            if (!ran || ran.requires || ran.followsLinks || word.endsWith('dir') && found([...ran.reads, ...ran.trees, ...ran.listings]).length) return undefined
             access.reads.push(...found(ran.reads))
             access.trees.push(...found(ran.trees))
             // find lists a link without following it, but the program it hands the link to reads what it names.
@@ -235,6 +235,15 @@ function find(argv: readonly string[], cwd: string, environment: { readonly ripg
     return access
 }
 
+function searchGlobs(options: Options): SearchGlobs | undefined {
+    if (!options.globs.length) return undefined
+    // grep names what a glob is for in its option; ripgrep marks an exclusion with `!`, and one for directories with a last `/`.
+    const excluded = (name: string, value: string) => name === '--exclude' ? { glob: value, of: 'files' as const } : name === '--exclude-dir' ? { glob: value, of: 'directories' as const }
+        : name !== '--include' && value.startsWith('!') ? { glob: value.slice(1).replace(/^\*\*\//, '').replace(/\/$/, ''), of: value.endsWith('/') ? 'directories' as const : 'both' as const } : undefined
+    return { including: options.globs.flatMap(([name, value]) => excluded(name, value) ? [] : [value]),
+        excluding: options.globs.flatMap(([name, value]) => excluded(name, value) ?? []) }
+}
+
 function search(argv: readonly string[], table: OptionTable, recursiveByDefault: boolean, piped = false): Classified {
     const parsed = parseOptions(argv, table)
     if (!parsed) return undefined
@@ -248,7 +257,12 @@ function search(argv: readonly string[], table: OptionTable, recursiveByDefault:
     // ripgrep given no path searches its standard input when that is a pipe, not the working directory.
     const paths = operands.length ? operands : recursive && !(recursiveByDefault && piped) ? ['.'] : []
     if (listOnly) return { reads: parsed.files, trees: [], listings: paths }
-    return recursive ? { reads: parsed.files, trees: paths, listings: [], ...followsLinks ? { followsLinks: true as const } : {} } : { reads: [...parsed.files, ...paths], trees: [], listings: [] }
+    const globs = searchGlobs(parsed)
+    // ripgrep keeps its ignore rules until an option such as `-u` or `--no-ignore-vcs` drops one.
+    const skipsIgnored = recursiveByDefault && ![...parsed.present].some(name => name === '-u' || name === '--unrestricted' || name.startsWith('--no-ignore'))
+    const hiddenHere = operands.includes('.') && ['--hidden', '-.'].some(name => parsed.present.has(name))
+    return recursive ? { reads: parsed.files, trees: paths, listings: [], ...followsLinks ? { followsLinks: true as const } : {},
+        ...skipsIgnored ? { skipsIgnored, ...hiddenHere ? { hiddenHere: true as const } : {} } : {}, ...globs ? { globs } : {} } : { reads: [...parsed.files, ...paths], trees: [], listings: [] }
 }
 
 // Only `p` and `d` commands on line-number, last-line or pattern addresses, and `s` substitutions whose
@@ -335,7 +349,8 @@ const abbreviates = (word: string, option: string, shortest: number) => word.len
 const GIT_GREP_IGNORED = (word: string) => abbreviates(word, '--no-index', 8) || abbreviates(word, '--untracked', 3) || abbreviates(word, '--no-exclude-standard', 8)
 /** Whether git grep reads files Git ignores: `--no-index`, or `--untracked` with `--no-exclude-standard`. */
 export function gitGrepReadsIgnored(args: readonly string[]): boolean {
-    return args.some(arg => abbreviates(arg, '--no-index', 8)) || args.some(arg => abbreviates(arg, '--untracked', 3)) && args.some(arg => abbreviates(arg, '--no-exclude-standard', 8))
+    const { options } = gitGrepOptions(args)
+    return options.some(arg => abbreviates(arg, '--no-index', 8)) || options.some(arg => abbreviates(arg, '--untracked', 3)) && options.some(arg => abbreviates(arg, '--no-exclude-standard', 8))
 }
 const GIT_GREP: OptionTable = {
     flags: set('--line-number', '--ignore-case', '--word-regexp', '--invert-match', '--count', '--files-with-matches', '--name-only', '--files-without-match',
@@ -363,11 +378,11 @@ const GIT_MERGE_BASE = set('--all', '-a', '--is-ancestor', '--independent', '--o
 const GIT_LS_FILES = set('-z', '-c', '--cached', '-d', '--deleted', '-m', '--modified', '-o', '--others', '-s', '--stage', '-u', '--unmerged',
     '--exclude-standard', '--directory', '--no-empty-directory', '--full-name', '--error-unmatch')
 // Diff output that names files or counts lines; any other diff output prints file content.
-const GIT_NAME_ONLY = set('--stat', '--numstat', '--shortstat', '--name-only', '--name-status', '--summary', '--raw', '--dirstat', '-s', '--no-patch', '--quiet')
+const GIT_NAME_ONLY = set('--stat', '--compact-summary', '--numstat', '--shortstat', '--name-only', '--name-status', '--summary', '--raw', '--dirstat', '-s', '--no-patch', '--quiet')
 // Options that print changed lines: patch output, and `--check`, which quotes each line it flags. Git
-// also accepts some short options bundled, so any single-dash word holding one of these letters
-// counts, at the cost of asking for an attached `-S` pickaxe value.
-const GIT_PATCH = /^(?:--patch(?:-with-(?:stat|raw))?|--cc|--dd|--remerge-diff|--diff-merges|--word-diff|--color-words|--function-context|--unified|--binary|--check)$/
+// also accepts some short options bundled, so any single-dash word holding one of their letters counts. `-m`, `-W` and
+// `--word-diff` only shape a patch another option asks for (measured with Git 2.54).
+const GIT_PATCH = /^(?:--patch(?:-with-(?:stat|raw))?|--cc|--dd|--remerge-diff|--diff-merges|--unified|--binary|--check)$/
 
 // Options of `git diff`, `log` and `show` that take the next word as their value, a pattern, date,
 // count or object name and never a path; measured with Git 2.54, where each left that word out of the
@@ -376,7 +391,20 @@ const GIT_SEPARATE_VALUES = set('--grep', '--author', '--committer', '--since', 
     '--diff-filter', '--word-diff-regex', '--stat-width', '--anchored', '--output-indicator-new', '--output-indicator-old', '--output-indicator-context', '--find-object',
     '-I', '-S', '-G', '-n', '-l', '-L')
 // The same for `git grep`, whose `-f` value is a file it reads, so it is not listed.
-const GIT_GREP_SEPARATE_VALUES = set('-e', '--regexp', '-A', '-B', '-C', '--after-context', '--before-context', '--context', '-m', '--max-count', '--max-depth')
+const GIT_GREP_SEPARATE_VALUES = set('-e', '--regexp', '-A', '-B', '-C', '--after-context', '--before-context', '--context', '-m', '--max-count', '--max-depth', '--threads')
+
+/** The options of `git grep`, without the values they take in the next word, and where they end: Git reads none after its first operand. */
+function gitGrepOptions(args: readonly string[]): { readonly options: readonly string[]; readonly end: number } {
+    const options: string[] = []
+    let at = 0
+    for (; at < args.length && (/^-(?!-$|-end-of-options$)./.test(args[at]!) || ['(', ')'].includes(args[at]!)); at++) {
+        const arg = args[at]!
+        options.push(arg)
+        // A cluster ends in the short option that takes the next word, and Git takes a long option by any unique prefix.
+        if (/^-[^-efABCmO]*[efABCm]$/.test(arg) || [...GIT_GREP_SEPARATE_VALUES].some(option => option.startsWith('--') && abbreviates(arg, option, 4))) at++
+    }
+    return { options, end: Math.min(at, args.length) }
+}
 
 /**
  * The words of a Git command that prints content which can name a revision or a path: before the
@@ -399,14 +427,6 @@ export function gitContentOperands(verb: string, args: readonly string[]): { rea
 }
 
 /**
- * The commits a revision expression names, each as a positive revision: a range's two ends, and an
- * excluded `^rev` as the rev itself, so a walk of them can only cover more. `rev:path` names `rev`.
- */
-function namedCommits(expression: string): readonly string[] {
-    return expression.replace(/:.*$/s, '').split(/\.{2,3}/).map(end => end.replace(/^\^+/, '').replace(/\^(?:!|@|-\d*)$/, '')).filter(Boolean)
-}
-
-/**
  * The path a `rev:path` object name names, from the work tree's top, which `requires` makes the
  * working directory; '' for the revision's whole tree. Undefined for a form the inspection cannot
  * place: `:path` and `:N:path` name the index, `:/text` a commit, `./` and `../` are relative to a
@@ -420,28 +440,46 @@ function committedPath(object: string): string | undefined {
     return file
 }
 
-/** What file content `git diff`, `show` or `log` prints, or undefined when it prints none. */
-function gitTrackedContent(verb: string, args: readonly string[]): ReadOnlyAccess['trackedContent'] {
+// Options of the verbs below that choose what a listing of names looks like, or keep a printed file out of it: how each
+// file is shown, a filter that hides a renamed file's old name, and rename detection, which lists only the new one.
+const GIT_LISTING_DROPS = /^(?:-[pusWq]|-U\d*|-[MCB][\d%/]*|--(?:patch|patch-with-stat|patch-with-raw|unified|function-context|binary|full-index|check|no-patch|name-only|name-status|raw|stat|numstat|shortstat|summary|compact-summary|dirstat|cumulative|graph|quiet|exit-code|ext-diff|textconv|color|color-words|word-diff|color-moved|find-renames|find-copies|find-copies-harder|break-rewrites|relative|line-prefix|show-signature|format|pretty|oneline|output|diff-filter|i-still-use-this)(?:=.*)?)$/s
+const GIT_LISTING = ['--name-only', '-z', '--format=', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative', '--no-color', '--no-show-signature', '--ignore-submodules']
+
+/**
+ * The Git words that list the files whose content `git <verb> <args>` prints, by asking the same command for names: the
+ * same revisions, limits and pathspecs, for `git grep` the files it matches. Undefined for a command that prints no file
+ * content, or only a file it names, which is judged by that name: a blob, a blame or a line-range log. Run beside Git's
+ * own configuration, it starts no program: no external diff, text conversion, signature check or pager.
+ */
+export function gitPrintedFiles(verb: string, args: readonly string[]): readonly string[] | undefined {
     const end = args.indexOf('--')
     const options = end < 0 ? args : args.slice(0, end)
     const name = (arg: string) => arg.split('=')[0]!
-    const patch = options.some(arg => GIT_PATCH.test(name(arg)) || /^-[^-]/.test(arg) && /[pucmWU]/.test(arg.slice(1)))
-    const named = gitContentOperands(verb, args).revisions
-    const revisions = named.length > 0
-    const nameOnly = options.some(arg => GIT_NAME_ONLY.has(name(arg)))
-    // Only a plain diff, of the work tree against the index, prints no commit: log and show print
-    // commits, and a revision or `--cached` compares with one, which can hold a file the index no longer does.
-    const history = verb !== 'diff' || revisions || options.some(arg => ['--cached', '--staged', '--merge-base'].includes(name(arg)))
-    // `git show` prints a named blob whatever its options, and `diff` and `show` print a named blob
-    // whatever pathspec follows, so only a revision-free command is limited by its pathspecs.
-    if (!(verb === 'log' ? patch : patch || !nameOnly || verb === 'show' && revisions)) return undefined
-    const pathspecs = end < 0 ? null : args.slice(end + 1)
-    // Magic and wildcard pathspecs match more than their spelling, so they limit nothing.
-    // `--full-diff` prints every file a commit the pathspec selects changed, and `--follow` the file
-    // under every name it had, an environment file's included.
-    return { limitedTo: pathspecs === null || verb !== 'log' && revisions || pathspecs.length === 0 || options.includes('--full-diff') || options.includes('--follow')
-        || pathspecs.some(spec => spec.startsWith(':') || /[*?[\\]/.test(spec)) ? null : pathspecs,
-        ...history ? { history: true as const, revisions: named.flatMap(namedCommits) } : {} }
+    if (verb === 'grep') {
+        const { options: chosen, end: operands } = gitGrepOptions(args)
+        // `-O` opens a pager on every file it finds, whatever else is asked. `-l`, `-L`, `-c` and `-q` print no line unless a
+        // later option undoes them, and `--no-index` is judged as a search of its trees.
+        if (gitGrepReadsIgnored(args) || !chosen.some(arg => /^-[^-efABCm]*O|^--(?:no-(?:files|na|cou|q)|op)/.test(arg))
+            && chosen.some(arg => /^-[^-efABCmO]*[lLcq]/.test(arg) || /^--(?:files-with|name-only|count|quiet)/.test(arg))) return undefined
+        // The last of two options that disagree wins, so these follow the command's own, and no pager or filter starts.
+        return ['grep', ...args.slice(0, operands), '-l', '-z', '--full-name', '--no-color', '--no-textconv', '--no-open-files-in-pager', ...args.slice(operands)]
+    }
+    const stash = verb === 'stash' && args[0] === 'show'
+    if (!stash && !['diff', 'log', 'show', 'whatchanged', 'diff-tree', 'diff-index', 'diff-files'].includes(verb)
+        || options.some(arg => /^-L|^--no-index$/.test(arg))) return undefined
+    // The rest of a word after `-S`, `-G`, `-O` or `-I` is that option's value.
+    const patch = options.some(arg => GIT_PATCH.test(name(arg)) || /^-[^-SGOI]*[pucU]/.test(arg))
+    // `diff` and `show` print a patch unless told to print something else, as `stash show` does given any option of theirs;
+    // the others only when asked for one.
+    const prints = stash ? options.some(arg => arg.startsWith('-') && !/^--(?:include|only)-untracked$/.test(arg)) : ['diff', 'show'].includes(verb)
+    if (!patch && (!prints || options.some(arg => GIT_NAME_ONLY.has(name(arg))))) return undefined
+    // Only `--diff-filter=M` means the same without rename detection: such a file has one name on both sides.
+    const kept = (stash ? options.slice(1) : options).filter((arg, at, all) => (arg === '--diff-filter=M' || !GIT_LISTING_DROPS.test(arg)) && !['--output', '--diff-filter', '--line-prefix'].includes(all[at - 1] ?? ''))
+    // Revisions a command reads from standard input are not here to list, so every ref stands for them.
+    const piped = ['log', 'show', 'whatchanged'].includes(verb) && kept.includes('--stdin')
+    // `show` prints each commit it names as `log --cc` does; given a blob, it would print the content itself.
+    const listing = stash ? ['stash', 'show'] : verb === 'show' && !piped ? ['log', '--no-walk=unsorted', '--cc'] : ['show', 'whatchanged'].includes(verb) ? ['log'] : verb === 'diff-tree' ? ['diff-tree', '-r'] : [verb]
+    return [...listing, ...GIT_LISTING, ...kept.map(arg => piped && arg === '--stdin' ? '--all' : arg), ...end < 0 ? [] : args.slice(end)]
 }
 
 // Git discovers an implicit bare repository in any directory holding HEAD, objects and refs, and runs
@@ -497,12 +535,10 @@ function git(argv: readonly string[], cwd: string): ReadOnlyAccess | undefined {
         const [mode, object, ...rest] = args
         if (!['-t', '-s', '-e', '-p'].includes(mode ?? '') || object === undefined || object.startsWith('-') || rest.length) return undefined
         if (!object.includes(':')) {
-            if (mode !== '-p') return { cwd: directory, reads: [], trees: [], listings: [], requires }
-            return /^(?:HEAD|@)(?:[~^]\d*)*$/.test(object) ? { cwd: directory, reads: [], trees: [], listings: [], requires, trackedContent: { limitedTo: null, history: true, revisions: [object] } } : undefined
+            return mode !== '-p' || /^(?:HEAD|@)(?:[~^]\d*)*$/.test(object) ? { cwd: directory, reads: [], trees: [], listings: [], requires } : undefined
         }
         const file = committedPath(object)
-        return !file ? undefined : { cwd: directory, reads: [file], trees: [], listings: [], requires, revisionOperands: true,
-            ...(mode === '-p' ? { trackedContent: { limitedTo: [file], history: true, revisions: namedCommits(object) } } : {}) }
+        return !file ? undefined : { cwd: directory, reads: [file], trees: [], listings: [], requires, revisionOperands: true }
     }
     // grep prints matching lines of tracked files, and blame one tracked file's lines: committed content,
     // limited to the pathspecs after `--` or the blamed file. `--untracked` and `--no-index` read files
@@ -520,28 +556,25 @@ function git(argv: readonly string[], cwd: string): ReadOnlyAccess | undefined {
         }
         const parsed = parseOptions(args, GIT_GREP)
         if (!parsed) return undefined
-        const pathspecs = parsed.terminator < 0 ? null : args.slice(parsed.terminator + 1)
         const operands = parsed.positionals.slice(parsed.present.has('-e') || parsed.present.has('-f') ? 0 : 1)
         if (operands.some(spec => spec.startsWith(':') || /[*?[\\]/.test(spec))) return undefined
         const reads = operands.map(word => word.includes(':') ? committedPath(word) : word)
         if (reads.some(read => read === undefined)) return undefined
         const searched = reads.filter(read => read !== '') as string[]
-        const revisions = operands.slice(0, operands.length - (pathspecs?.length ?? 0))
-        return { cwd: directory, reads: [...parsed.files, ...searched], trees: [], listings: [], requires, revisionOperands: true,
-            trackedContent: { limitedTo: pathspecs?.length ? pathspecs : null, ...revisions.length ? { history: true as const, revisions: revisions.flatMap(namedCommits) } : {} } }
+        return { cwd: directory, reads: [...parsed.files, ...searched], trees: [], listings: [], requires, revisionOperands: true }
     }
     if (verb === 'blame') {
         const parsed = parseOptions(args, GIT_BLAME)
         const file = parsed?.positionals.at(-1)
         if (!parsed || file === undefined || parsed.positionals.length > 2 || file.includes(':')) return undefined
-        return { cwd: directory, reads: [file], trees: [], listings: [], requires, revisionOperands: true, trackedContent: { limitedTo: [file] } }
+        return { cwd: directory, reads: [file], trees: [], listings: [], requires, revisionOperands: true }
     }
     // `git show REV:PATH` prints one committed file, judged by its path; the work tree's top is the
     // working directory, which `requires` proves, so the path resolves from there.
     if (verb === 'show' && args.length === 1 && /^[^-:][^:]*:[^:/]/.test(args[0]!) && !/(?:^|[^\w])stash(?:@|$|\^|~|:)/.test(args[0]!)) {
         const file = committedPath(args[0]!)
         if (file === undefined) return undefined
-        return { cwd: directory, reads: [file], trees: [], listings: [], requires, revisionOperands: true, trackedContent: { limitedTo: [file], history: true, revisions: namedCommits(args[0]!) } }
+        return { cwd: directory, reads: [file], trees: [], listings: [], requires, revisionOperands: true }
     }
     if (verb === undefined || !GIT_READ_VERBS.has(verb)) return undefined
     // --output writes a file, an external diff driver runs a program, and --no-index prints any file.
@@ -556,8 +589,7 @@ function git(argv: readonly string[], cwd: string): ReadOnlyAccess | undefined {
     // trees, and `requires` makes the directory the repository's top, so no operand may leave it.
     if (operands.some(arg => /^\.\.(?:\/|$)/.test(posix.relative(directory, posix.resolve(directory, arg))))) return undefined
     // Operands may be pathspecs whose content is printed, so every operand is inspected as a read.
-    const trackedContent = verb === 'status' ? undefined : gitTrackedContent(verb, args)
-    return { cwd: directory, reads: operands, trees: [], listings: [], requires, revisionOperands: true, ...(trackedContent ? { trackedContent } : {}) }
+    return { cwd: directory, reads: operands, trees: [], listings: [], requires, revisionOperands: true }
 }
 
 /**
@@ -581,7 +613,7 @@ export function cockpitLauncherPrefix(executable: string, argv: readonly string[
 }
 
 // gh commands that only read the repository's host. Every option they take formats or selects what is printed; `--web`
-// starts a browser instead, so it is left out. `pr diff` prints committed content, judged below as `git diff` is.
+// starts a browser instead, so it is left out.
 const GH_READS = new Set(['pr view', 'pr list', 'pr checks', 'pr status', 'pr diff', 'run view', 'run list', 'run watch', 'issue view', 'issue list', 'issue status', 'repo view', 'auth status'])
 // gh's options that take the next word, as they appear on its read commands.
 const GH_VALUES = new Set(['-R', '--repo', '-q', '--jq', '-t', '--template', '--json', '-s', '--state', '-L', '--limit', '-A', '--author', '-a', '--assignee', '--color', '--exclude',
@@ -621,13 +653,6 @@ function gh(argv: readonly string[]): Classified {
     // `-w` names a workflow on `run list` and starts a browser everywhere else.
     if (!GH_READS.has(command) || flags.includes('-w') && command !== 'run list') return undefined
     if (command === 'auth status' && argv.some((word) => /^-[a-zA-Z]*t/.test(word) && !word.startsWith('--'))) return undefined
-    if (command === 'pr diff' && !flags.includes('--name-only')) {
-        // A pull request's diff prints committed changes as `git diff` does, so it is judged by what this
-        // checkout's repository tracks and once committed, from its top. Another repository's, named by
-        // `--repo` or a URL, is not this checkout's to describe.
-        if (flags.some(flag => ['-R', '--repo'].includes(flag)) || operands.slice(2).some(word => word.includes(':'))) return undefined
-        return { reads: [], trees: [], listings: [], requires: ['.git'], trackedContent: { limitedTo: null, history: true } }
-    }
     return { reads: [], trees: [], listings: [] }
 }
 
@@ -700,13 +725,7 @@ function classify(invocation: ParsedInvocation, environment: { readonly ripgrepC
             return parsed && shape({ reads: parsed.positionals, trees: [], listings: [] })
         }
         case 'grep': return shape(search(argv, GREP, false))
-        // Every option ripgrep is admitted with keeps its ignore filters, which the trees are then judged by.
-        case 'rg': {
-            if (environment.ripgrepConfigActive) return undefined
-            const narrow = shape(search(argv, RG, true, invocation.piped === true))
-            if (narrow) return { ...narrow, skipsIgnored: true }
-            return shape(search(argv, RG_WIDE, true, invocation.piped === true))
-        }
+        case 'rg': return environment.ripgrepConfigActive ? undefined : shape(search(argv, RG, true, invocation.piped === true))
         case 'fd': {
             const parsed = parseOptions(argv, FD)
             return parsed && shape({ reads: [], trees: [], listings: parsed.positionals.length > 1 ? parsed.positionals.slice(1) : ['.'] })

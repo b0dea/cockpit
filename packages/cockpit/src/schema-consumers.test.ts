@@ -22,11 +22,6 @@ const AUTHORING_MODULES = ['schema.ts', 'schema-json.ts', 'init/']
 const REASSEMBLY_MODULE = 'registry-derivation.ts'
 // Leaves no code reads, each a decision with its reason. A stale entry fails the test.
 const UNREAD_BY_DESIGN: Readonly<Record<string, string>> = {
-    // A provenance tells the person reviewing cockpit.toml where a value came from.
-    'sibling.[].derives.mcp_sources.[].provenance.kind': 'how the declaration was established, for its reviewer',
-    'sibling.[].derives.mcp_sources.[].provenance.source': 'where the declaration came from, for its reviewer',
-    'sibling.[].derives.mcp_sources.[].provenance.reason': 'why the declaration is there, for its reviewer',
-    'sibling.[].derives.mcp_sources.[].provenance.observed_on': 'when the declaration was observed, for its reviewer',
     'guards.read_paths.[].reason': 'why a person lets agents read the location, recorded for the reviewer of cockpit.toml',
     'guards.write_paths.[].reason': 'why a person lets agents write the location, recorded for the reviewer of cockpit.toml',
 }

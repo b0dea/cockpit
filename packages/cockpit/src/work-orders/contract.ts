@@ -132,6 +132,12 @@ export function contractAmendment(accepted: WorkOrder, changed: WorkOrder): Cont
     return { removed, review }
 }
 
+/** Whether both contracts give a criterion the same check. */
+export function sameCheck(accepted: WorkOrder, changed: WorkOrder, criterion: string): boolean {
+    const [before, after] = [accepted, changed].map(order => order.criteria.find(row => row.id === criterion)?.check)
+    return before !== undefined && JSON.stringify(canonical(before)) === JSON.stringify(canonical(after))
+}
+
 /** The review fields a `checks` grade enforces: the criteria's checks and the scope. Objective and non-goals bind only where a model grades. */
 export const checksBindsField = (field: string) => field === 'scope' || field.startsWith('criteria.')
 
@@ -150,5 +156,3 @@ export function scopeMatcher(scope: readonly string[]): (path: string) => boolea
     })
     return path => tests.some(test => test(path))
 }
-
-export const scopeMatches = (scope: readonly string[], path: string): boolean => scopeMatcher(scope)(path)

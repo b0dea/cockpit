@@ -23,9 +23,9 @@ bind-mounts it, `profile:<name>` mounts it only while that Compose profile is ac
 but never mounted, and `host` runs it outside the stack for the reason given in `host_reason`.
 `acquire` says how it reaches disk: `auto` clones `remote` during `setup`, `manual` expects a
 person to clone it, and `none` never clones it, so it must already be there. The two are
-[independent](architecture.md#two-axes-mount-and-acquire). `var` carries the checkout's path and
-`toolchain` picks the install policy. `cockpit sibling add` writes these tables for you. Full
-entries: [`[[sibling]]`](configuration-reference.md#sibling) and
+[independent](architecture.md#two-axes-mount-and-acquire). `var` carries the checkout's path, and
+`toolchain` is needed only for a [lockfile row](#environmentinstall_policies). `cockpit sibling add`
+writes these tables for you. Full entries: [`[[sibling]]`](configuration-reference.md#sibling) and
 [`[[sibling.environment_files]]`](configuration-reference.md#siblingenvironment_files).
 
 ```toml
@@ -36,7 +36,6 @@ mount = "always"
 acquire = "auto"
 remote = "git@example.com:team/api.git"
 var = "API_DIR"
-toolchain = "node"
 purpose = "HTTP API for orders"
 
 [[sibling.environment_files]]
@@ -60,18 +59,16 @@ API_HOST_PORT = 4100
 ## `[environment]`: posture and machine floor
 
 How the product is reached and signed in to locally, and the least the container runtime must
-offer. `preflight` refuses a runtime until the posture is declared, and runtime commands refuse to
-start on a machine below the floor;
-[Declare environment postures](environment.md#declare-environment-postures) covers the tags. Full
-entries: [`[environment]`](configuration-reference.md#environment),
-[`[[environment.posture_requirements]]`](configuration-reference.md#environmentposture_requirements)
-and [`[environment.machine]`](configuration-reference.md#environmentmachine).
+offer. The browser commands read the posture
+([Declare environment postures](environment.md#declare-environment-postures)), and runtime commands
+refuse to start on a machine below the floor. Full entries:
+[`[environment]`](configuration-reference.md#environment) and
+[`[environment.machine]`](configuration-reference.md#environmentmachine).
 
 ```toml
 [environment]
 addressing = "port"
 authentication = "none"
-posture_requirements = [{ requirement = "leased-localhost-ports", addressing = "port" }]
 
 [environment.machine]
 runtime_memory_mb = 512
@@ -102,17 +99,16 @@ seed = { argv = ["npm", "run", "db:seed"], timeout_seconds = 300 }
 
 ## `[[environment.install_policies]]`
 
-The project build and test commands for one toolchain, selected by the lockfile a sibling
-checkout holds. `setup` needs exactly one matching row for each sibling whose `toolchain` is not
-`none`, and the guard allows the declared `build` and `test` argument vectors in that checkout.
-Full entry: the [`install_policies` shape](configuration-reference.md#environmentinstall_policies).
+A lockfile `doctor` and `preflight` watch behind a running stack
+([When a sibling changes](environment.md#when-a-sibling-changes-under-a-running-stack)), for each
+sibling with the same `toolchain`. A sibling without a row has the common lockfile names at its root
+watched, so only a lockfile elsewhere needs one. Full entry: the
+[`install_policies` shape](configuration-reference.md#environmentinstall_policies).
 
 ```toml
 [[environment.install_policies]]
 toolchain = "node"
-lockfile = "package-lock.json"
-build = ["npm", "run", "build"]
-test = ["npm", "test"]
+lockfile = "web/package-lock.json"
 ```
 
 ## `[testing]`

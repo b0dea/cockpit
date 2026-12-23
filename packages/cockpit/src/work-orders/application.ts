@@ -5,14 +5,13 @@
 // test-gate operations that share the work composition. Decisions, grading and closure are owned by the
 // application-* modules beside it, on the shared steps application-context.ts binds.
 import { executeBrowserCommand, type BrowserCommandReceipt, type BrowserCommandResult } from '../browser/commands.js'
-import { evaluateUiGate } from '../browser/ui-gate.js'
 import { errorCause, RefusalError } from '../environment/contract.js'
 import { GRADING, isGradeMode } from '../schema.js'
 import { describeWeakening, testWeakeningDigest } from '../testing/weakening.js'
-import { checksBindsField, contractAmendment, workOrderDigest, type Decider } from './contract.js'
+import { checksBindsField, contractAmendment, sameCheck, workOrderDigest, type Decider } from './contract.js'
 import { MAX_RETRIES, MAX_RETRY_FAILURE_TEXT, MAX_RETRY_FAILURES, type WorkRecord } from './store.js'
 import { isWorkApplicationComposition, type WorkApplicationComposition } from './composition.js'
-import { captureWorkApplicationRequest, complete, displayState, now, openQuestions, refusal, TERMINAL, unsatisfied, workContext,
+import { captureWorkApplicationRequest, complete, displayState, now, openQuestions, recordCheckHistory, refusal, TERMINAL, unsatisfied, workContext,
     type WorkApplicationOutcome, type WorkApplicationRequest, type WorkRequest } from './application-context.js'
 import { signoff, verify } from './application-closure.js'
 import { decideOrder, DECISIONS_UNDECLARED, relatedDecisions, unresolvedDecisions } from './application-decisions.js'
@@ -46,8 +45,6 @@ export async function runWorkApplication(request: WorkApplicationRequest, compos
 // Findings are evidence for the agent and the grader to weigh, so they fail the command only for a criterion that demands a clean route.
 export function browserOutcome(operation: 'browser-drive' | 'browser-screenshot', result: BrowserCommandResult, failOnFindings: boolean): WorkApplicationOutcome {
     if (result.kind === 'refusal') return refusal(operation, result.reason)
-    const gate = evaluateUiGate({ activating: operation === 'browser-screenshot' ? 'screenshot' : 'drive', receipts: [result.receipt] })
-    if (gate.kind === 'refusal') return refusal(operation, gate.reason)
     if (failOnFindings && result.receipt.verdict === 'findings') return unsatisfied(operation, result, browserFindingsReason(result.receipt))
     return complete(operation, result)
 }
@@ -127,6 +124,8 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
             if (!existing || existing.accepted.digest !== record.accepted.digest) throw new RefusalError(`${order.id} changed while this step waited; rerun work accept`)
             // An amendment the agent accepts keeps the attempt count, or reordering a list in its own contract would undo the cap.
             const next: WorkRecord = { ...existing, state: 'accepted', attempts: by === 'agent' ? existing.attempts : 0, checks: undefined, grade: undefined,
+                failedBeforePass: existing.failedBeforePass?.filter(row => sameCheck(existing.accepted.order, order, row.criterion)),
+                seenPassing: existing.seenPassing?.filter(criterion => sameCheck(existing.accepted.order, order, criterion)),
                 ...by === 'agent' ? {} : { amendmentsFailedReview: undefined, evaluatorFailed: undefined },
                 accepted: { at: now(), by, digest, order, sources, base: existing.accepted.base },
                 amendments: [...existing.amendments, { at: now(), by, from: existing.accepted.digest, to: digest, weakened: [...weakened], review: [...review] }] }
@@ -138,9 +137,13 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
         const { order, record } = await current(request.workOrderId)
         const results = await runChecks(order)
         if (!results.length) return refusal(operation, `${order.id} declares no check on any criterion and no gates; add a check, or close it under [work] grading = "self" or "off"`)
-        // A check is feedback for the agent: it records nothing and spends no attempt, since a failure may be cockpit's own.
+        // A check is feedback for the agent: it spends no attempt, since a failure may be cockpit's own, and records only
+        // how each criterion's check failed before it first passed.
+        const { record: kept, unrecorded } = await recordCheckHistory(store, record, results)
         const passed = results.every(row => row.passed)
-        const value = { id: order.id, state: record.state, results }
+        const failedBeforePass = (criterion: string) => { const failure = kept.failedBeforePass?.find(row => row.criterion === criterion); return failure ? { at: failure.at } : null }
+        const value = { id: order.id, state: record.state, results: results.map(row => order.criteria.some(criterion => criterion.id === row.criterion)
+            ? { ...row, failedBeforePass: failedBeforePass(row.criterion) } : row), ...unrecorded ? { unrecorded } : {} }
         return passed ? complete(operation, value) : unsatisfied(operation, value, `${results.filter(row => !row.passed).map(row => `${row.criterion}: ${row.outcome}`).join('; ')}`)
     }
     if (request.operation === 'work-note') {
@@ -200,23 +203,21 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
             + `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work accept --config <your cockpit.toml> --work-order ${id} accepts the change, which resets its attempts`)
         if (attemptCap === Infinity) return refusal(operation, `[work] grading = "${policy.grading}" sets no attempt cap, so ${id} has nothing to retry`)
         if (record.attempts < attemptCap) return refusal(operation, `${id} has ${attemptCap - record.attempts} of its ${attemptCap} attempts left; work retry is for an order at its attempt cap`)
-        // What failed last, from the grade and from checks run on this contract: the person reads it in full, and the record keeps
-        // each in brief, since the next grade or check replaces them.
+        // What failed last, from the grade and from checks run on this contract: the record keeps each in brief, since the next
+        // grade or check replaces them.
         const failed = [...record.grade && !record.grade.passed ? record.grade.criteria.filter(row => row.verdict !== 'met').map(row => ({ id: row.id, text: `${row.verdict}: ${row.note}` })) : [],
             ...record.checks?.digest === record.accepted.digest ? record.checks.results.filter(row => !row.passed).map(row => ({ id: `check ${row.criterion}`, text: row.outcome })) : []]
         const retried = record.retries?.length ?? 0
-        if (retried >= MAX_RETRIES) return refusal(operation, `${id} was already granted fresh attempts ${MAX_RETRIES} times; close it with work signoff, or a person or CI amends its contract`)
-        return gated('person', { title: `Give ${id} ${attemptCap} fresh attempts after ${record.attempts} failed`,
-            why: 'only a person grants fresh attempts after failures, or an agent could retry its own failed work forever',
-            details: [], notes: [`Root cause given: ${request.note}`,
-                ...failed.length ? failed.map(row => `Failed ${row.id}: ${row.text}`) : ['No failed grade or check is recorded on this contract; an amendment cleared them']] }, async () => store.update(id, async existing => {
+        if (retried >= MAX_RETRIES) return refusal(operation, `${id} was already given fresh attempts ${MAX_RETRIES} times; `
+            + `close it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config <your cockpit.toml> --work-order ${id} --partial|--abandon --note <why> and report what keeps failing`)
+        return store.update(id, async existing => {
             if (!existing || existing.accepted.digest !== record.accepted.digest || existing.attempts !== record.attempts || (existing.retries?.length ?? 0) !== retried) {
-                throw new RefusalError(`${id} changed while this step waited; rerun work retry`)
+                throw new RefusalError(`${id} changed while this command ran; rerun work retry`)
             }
-            return { record: { ...existing, attempts: 0, retries: [...existing.retries ?? [], { at: now(), by: 'person' as const, attempts: existing.attempts, note: request.note,
+            return { record: { ...existing, attempts: 0, retries: [...existing.retries ?? [], { at: now(), by: 'agent' as const, attempts: existing.attempts, note: request.note,
                 failed: failed.slice(0, MAX_RETRY_FAILURES).map(row => ({ id: row.id.slice(0, 128), text: row.text.slice(0, MAX_RETRY_FAILURE_TEXT) })) }] },
-                value: complete(operation, { id, attempts: 0, cap: attemptCap, failedBefore: existing.attempts, by: 'person' }) }
-        }))
+                value: complete(operation, { id, attempts: 0, cap: attemptCap, failedBefore: existing.attempts, by: 'agent', retriesLeft: MAX_RETRIES - retried - 1 }) }
+        })
     }
     if (request.operation === 'work-recover') {
         // A pid probe sees only this machine's processes, so the command looks where it cannot first: the

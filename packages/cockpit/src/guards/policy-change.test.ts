@@ -21,7 +21,8 @@ const declared: Declared = {
     cockpit: { name: 'my-app' },
     sibling: [
         { slug: 'web', dir: 'web', remote: 'https://git.example.test/web.git', mount: 'always', acquire: 'auto', var: 'WEB_DIR',
-            toolchain: 'node', purpose: 'the web application', environment_files: [{ template: '.env.example', instance: '.env' }] },
+            toolchain: 'node', purpose: 'the web application', environment_files: [{ template: '.env.example', instance: '.env' }],
+            derives: { mcp_sources: [{ path: '.mcp.json' }] } },
         { slug: 'api', dir: 'api', mount: 'none', acquire: 'none', var: 'API_DIR', purpose: 'the API', gate: 'operator' },
     ],
     ports: { bases: { WEB_PORT: 3000 } },
@@ -34,14 +35,14 @@ const declared: Declared = {
         secret_paths: ['var/sessions'], related_checkouts: ['../upstream'], external_reads: 'grant',
     },
     mcp: { approved: { docs: 'a'.repeat(64) } },
-    work: { attempt_cap: 1 },
+    work: { attempt_cap: 1, wip_cap: 2 },
     testing: {
         stages: [{ id: 'unit', command: ['npm', 'test'], requires_stack: false }],
         gates: [{ id: 'quick', tier: 'targeted', stages: ['unit'], changes: 'any change' }],
     },
     environment: {
         compose_files: ['compose.yml'], resettable_volumes: ['db-data'], profiles: ['jobs'],
-        install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json', test: ['npm', 'test'] }],
+        install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json' }],
     },
     surfaces: { tools: ['claudecode', 'codexcli'] },
     docs: { living: ['README.md'], decisions: 'docs/adr' },
@@ -72,11 +73,10 @@ describe('policyChange', () => {
         ['weaker grading', config => { config.work.grading = 'self' }, ['work.grading']],
         ['relayed grading', config => { config.work.grading = 'subagent' }, ['work.grading']],
         ['no grading', config => { config.work.grading = 'off' }, ['work.grading']],
-        ['a raised attempt cap', config => { config.work.attempt_cap = 2 }, ['work.attempt_cap']],
+        ['a raised attempt cap and work-in-progress cap', config => { config.work = { attempt_cap: 2, wip_cap: 3 } }, ['work.attempt_cap', 'work.wip_cap']],
+        ['another evaluator', config => { config.work.evaluators = ['claudecode'] }, ['work.evaluators']],
         ['a new MCP approval and a changed digest', config => { config.mcp.approved = { docs: 'b'.repeat(64), search: 'c'.repeat(64) } },
             ['mcp.approved.docs', 'mcp.approved.search']],
-        ['an install policy that admits a build', config => { config.environment.install_policies[0].build = ['npm', 'run', 'build'] },
-            ['environment.install_policies.node:package-lock.json.build']],
         ['a new Compose file', config => config.environment.compose_files.push('extra.yml'), ['environment.compose_files']],
         ['a new Compose profile', config => config.environment.profiles.push('mail'), ['environment.profiles']],
         ['moved decision records', config => { config.docs.decisions = 'src' }, ['docs.decisions']],
@@ -93,6 +93,16 @@ describe('policyChange', () => {
         ['a moved siblings root', config => { config.cockpit.siblings_root = '../..' }, ['cockpit.siblings_root']],
         ['a removed guarded tool', config => { config.surfaces.tools = ['claudecode'] }, ['surfaces.tools']],
         ['a changed test stage', config => { config.testing.stages[0].command = ['npm', 'run', 'anything'] }, ['testing.stages']],
+        // A timeout or gate text beside such a change admits nothing else in the row.
+        ['a stage that now needs the stack', config => {
+            Object.assign(config.testing.stages[0], { requires_stack: true, timeout_seconds: 60 })
+        }, ['testing.stages']],
+        ['a stage given arguments to select by', config => { config.testing.stages[0].select = { test: ['-t', '{value}'] } }, ['testing.stages']],
+        ['a gate counted as the full suite', config => { Object.assign(config.testing.gates[0], { tier: 'full', changes: 'a release' }) }, ['testing.gates']],
+        ['a gate that runs another stage', config => {
+            config.testing.stages.push({ id: 'lint', command: ['npm', 'run', 'lint'], requires_stack: false })
+            config.testing.gates[0].stages = ['lint']
+        }, ['testing.stages', 'testing.gates']],
         // test-run runs a declared stage unprompted, so a new one is a new command.
         ['an added test stage and gate', config => {
             config.testing.stages.push({ id: 'e2e', command: ['npx', 'playwright', 'test'], requires_stack: true })
@@ -133,11 +143,20 @@ describe('policyChange', () => {
         }],
         ['a removed MCP approval', config => { config.mcp.approved = {} }],
         ['a reworded purpose', config => { config.sibling[0].purpose = 'the storefront' }],
+        ['an instruction pointer', config => { config.sibling[0].instruction_pointer = true }],
+        ['another gate text and longer or shorter timeouts', config => {
+            config.testing.gates[0].changes = 'a change to one module'
+            config.testing.stages[0].timeout_seconds = 30
+            config.work.verification_timeout_seconds = 900
+            config.work.evaluator_timeout_seconds = 1200
+        }],
+        ['a lowered work-in-progress cap', config => { config.work.wip_cap = 1 }],
         ['a new derived route', config => { config.environment.entrypoint_derivatives = [{ name: 'app', kind: 'origin', port: 'WEB_PORT', path: '/' }] }],
         ['a moved port base and a raised machine floor', config => {
             config.ports.bases.WEB_PORT = 4000
             config.environment.machine = { runtime_memory_mb: 4096, runtime_cpus: 2, free_disk_mb: 10_000, cold_start_seconds: 600 }
         }],
+        ['another lockfile to watch', config => { config.sibling[1].toolchain = 'go'; config.environment.install_policies.push({ toolchain: 'go', lockfile: 'services/go.sum' }) }],
         ['an added operator gate', config => { config.sibling[0].gate = 'operator' }],
         ['new living documents, rebuild inputs and a removed profile', config => {
             config.docs.living.push('docs/**/*.md')
@@ -170,6 +189,12 @@ describe('policyChange', () => {
         expect(policyChange(before, CockpitConfig.parse(restricted))).toEqual({ kind: 'non-widening' })
     })
 
+    it('lowers the attempt cap without a person', () => {
+        const high = structuredClone(declared)
+        high.work.attempt_cap = 2
+        expect(policyChange(CockpitConfig.parse(high), before)).toEqual({ kind: 'non-widening' })
+    })
+
     it('treats a field it has no rule for as widening', () => {
         const after = { ...before, cockpit: { ...before.cockpit, future: { enabled: true } } } as unknown as CockpitConfig
         expect(policyChange(before, after)).toEqual({ kind: 'widening', fields: ['cockpit.future'] })
@@ -191,7 +216,7 @@ describe('policyChange', () => {
         const steps = (path: string) => path.replace('[]', '.[]').split('.')
         expect(POLICY_CHANGE_RULE_PATHS.filter(path => !field(CockpitConfig, steps(path)))).toEqual([])
         // The walk stops at the first rule on a path, so a rule beneath another is never consulted.
-        const root = POLICY_CHANGE_RULE_PATHS.filter(path => !path.startsWith('sibling[].'))
+        const root = POLICY_CHANGE_RULE_PATHS.filter(path => !path.includes('[].'))
         expect(root.filter(path => root.some(other => path.startsWith(`${other}.`)))).toEqual([])
     })
 })
@@ -265,6 +290,38 @@ describe('inspectGuardConfigChange', () => {
             // Bytes the record does not hold, though in the same format and naming the same configuration, show nothing.
             writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), previous.replace('"rootInode":"1"', '"rootInode":"3"'))
             expect(await reports()).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('is not one sync recorded') })])
+        } finally { rmSync(root, { recursive: true, force: true }) }
+    })
+
+    // The first sync after an upgrade compares cockpit.toml, with the removed setting deleted, with the record the older
+    // release wrote. A record that no longer loaded held that edit, and every other, as one nothing could be compared with.
+    it.each<[string, (config: Declared) => void]>([
+        ['environment.posture_requirements', config => { config.environment.posture_requirements = [{ requirement: 'local-route', addressing: 'port' }] }],
+        ['environment.install_policies[].build', config => { config.environment.install_policies[0].build = ['npm', 'run', 'build'] }],
+        ['environment.install_policies[].test', config => { config.environment.install_policies[0].test = ['npm', 'test'] }],
+        ['sibling[].derives.mcp_sources[].provenance', config => {
+            config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
+        }],
+    ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
+        try {
+            const older = structuredClone(declared)
+            add(older)
+            expect(CockpitConfig.safeParse(older).success).toBe(false)
+            const recorded = stringify(older)
+            mkdirSync(join(root, GUARD_LOCAL_PATHS.directory), { recursive: true })
+            const identity = Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256',
+                'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'].map(key => [key, 'synthetic']))
+            writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root, configPath: join(root, 'cockpit.toml'),
+                configSha256: sha256Hex(Buffer.from(recorded)) } as never))
+            writeFileSync(join(root, GUARD_LOCAL_PATHS.generatedConfig), recorded)
+            mkdirSync(join(root, '.cockpit/guards'))
+            writeFileSync(join(root, GUARD_SCRIPT_PATH), '#!/bin/sh\n')
+            expect(await writeGuardRecord(root)).toEqual({ kind: 'complete' })
+            const reports = (config: CockpitConfig) => inspectGuardConfigChange(join(root, 'cockpit.toml'), { sha256: 'f'.repeat(64), config })
+            expect(await reports(CockpitConfig.parse(declared))).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED' })])
+            expect(await reports(edited(config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }))))
+                .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('guards.allow') })])
         } finally { rmSync(root, { recursive: true, force: true }) }
     })
 })

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { ENTRYPOINT_KINDS } from './entrypoint-kinds.js'
 import { browserPreapprovalRequested } from './config/load.js'
-import { Browser, Docs, EntrypointDerivative, Environment, InstallPolicy, Sibling, Testing, Work } from './schema.js'
+import { Browser, Docs, EntrypointDerivative, Environment, Sibling, Testing, Work } from './schema.js'
 import { CockpitConfig, Guards, SurfaceDeclaration, SurfaceOverlay } from './schema.js'
 import { renderCockpitSchema } from './schema-json.js'
 import { compileDraft04Schema } from '../test-support/draft04-validator.js'
@@ -38,20 +38,6 @@ describe('bounded exact project command declarations', () => {
             expect(Sibling.safeParse({ ...sibling, var: variable }).success, variable).toBe(false)
         }
         expect(Sibling.safeParse({ ...sibling, var: 'SIBLING_COMPOSE_PRODUCT_DIR' }).success).toBe(true)
-    })
-
-    it('bounds build and test by Unicode scalars', () => {
-        const base = { toolchain: 'node', lockfile: 'package-lock.json', build: ['npm', 'run', 'build'] }
-        expect(InstallPolicy.safeParse(base).success).toBe(true)
-        expect(InstallPolicy.safeParse({ toolchain: 'node', lockfile: 'package-lock.json' }).success).toBe(false)
-        for (const field of ['build', 'test']) {
-            for (const word of ['a'.repeat(127), 'a'.repeat(128), '😀'.repeat(128), "'".repeat(128)]) {
-                expect(InstallPolicy.safeParse({ ...base, [field]: Array(32).fill(word) }).success, `${field}: ${word.length}`).toBe(true)
-            }
-            for (const argv of [[], [''], Array(33).fill('x'), ['a'.repeat(129)], ['😀'.repeat(129)], ['\ud800'], ['\udfff'], ['x\0'], ['x\n'], ['x\x7f'], ['x\x80'], ['x\x9f']]) {
-                expect(InstallPolicy.safeParse({ ...base, [field]: argv }).success, `${field}: ${JSON.stringify(argv)}`).toBe(false)
-            }
-        }
     })
 })
 
@@ -116,13 +102,13 @@ describe('declared guard hosts', () => {
 const stackConfig = {
     cockpit: { name: 'synthetic' },
     sibling: [{ slug: 'app', dir: 'app', mount: 'always', acquire: 'none', var: 'APP_DIR', toolchain: 'node', purpose: 'Synthetic service', environment_files: [{ template: '.env.example', instance: '.env' }],
-        derives: { mcp_sources: [{ path: '.mcp.json', provenance }] } }],
+        derives: { mcp_sources: [{ path: '.mcp.json' }] } }],
     ports: { bases: { WEB_PORT: 4100 } },
     environment: {
         compose_files: ['compose.yml'],
         resettable_volumes: ['product-data'],
         seed: { argv: ['npm', 'run', 'seed'], timeout_seconds: 300 },
-        install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json', test: ['node', 'synthetic-probe.mjs'] }],
+        install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json' }],
     },
 }
 
@@ -308,27 +294,6 @@ describe('environment declarations', () => {
         expect(parsed.success, parsed.success ? '' : parsed.error.message).toBe(true)
         expect(validate(minimal), JSON.stringify(validate.errors)).toBe(true)
     })
-
-    // Nothing reads a provenance; it is there for the person reviewing the diff, so it is optional.
-    it('accepts an inferred provenance, one that names only its source and reason, or none', async () => {
-        const directory = await mkdtemp(join(tmpdir(), 'cockpit-provenance-'))
-        try {
-            const path = join(directory, 'cockpit.toml')
-            const config = structuredClone(stackConfig)
-            config.sibling[0]!.derives.mcp_sources[0]!.provenance = { source: 'docs/runtime.md', reason: 'Written in the runtime notes' } as typeof provenance
-            await writeFile(path, stringify(config))
-            expect((await loadCockpitConfig(path)).kind).toBe('complete')
-            expect(publishedCockpitValidator(config), JSON.stringify(publishedCockpitValidator.errors)).toBe(true)
-            config.sibling[0]!.derives.mcp_sources[0]!.provenance = { source: 'docs/runtime.md', reason: 'Guessed', kind: 'inferred' } as typeof provenance
-            expect(CockpitConfig.safeParse(config).success).toBe(true)
-            expect(publishedCockpitValidator(config), JSON.stringify(publishedCockpitValidator.errors)).toBe(true)
-            Reflect.deleteProperty(config.sibling[0]!.derives.mcp_sources[0]!, 'provenance')
-            expect(CockpitConfig.safeParse(config).success).toBe(true)
-            expect(publishedCockpitValidator(config), JSON.stringify(publishedCockpitValidator.errors)).toBe(true)
-        } finally {
-            await rm(directory, { recursive: true, force: true })
-        }
-    })
 })
 
 describe('entrypoint kind ownership', () => {
@@ -380,31 +345,6 @@ describe('entrypoint kind ownership', () => {
     })
 })
 
-describe('posture requirement declarations', () => {
-    it('accepts exact posture requirement tags without inventing missing declarations', () => {
-        const tags = [
-            { requirement: 'browser-addressing', addressing: 'hostname' },
-            { requirement: 'local-authentication', authentication: 'bypassed' },
-            { requirement: 'authenticated-route', addressing: 'port', authentication: 'real' },
-        ]
-        expect(Environment.parse({ posture_requirements: tags }).posture_requirements).toEqual(tags)
-        expect(Environment.parse({})).not.toHaveProperty('posture_requirements')
-    })
-
-    it('rejects malformed and duplicate posture requirement declarations', () => {
-        for (const tags of [
-            [{ requirement: 'unmarked-requirement' }],
-            [{ requirement: 'invalid/identifier', addressing: 'hostname' }],
-            [{ requirement: 'x'.repeat(65), addressing: 'hostname' }],
-            [{ requirement: 'route', addressing: 'unknown' }],
-            [{ requirement: 'route', authentication: 'unknown' }],
-            [{ requirement: 'route', addressing: 'hostname', extra: true }],
-            [{ requirement: 'route', addressing: 'hostname' }, { requirement: 'route', authentication: 'real' }],
-            Array.from({ length: 129 }, (_, index) => ({ requirement: `route-${index}`, addressing: 'hostname' })),
-        ]) expect(Environment.safeParse({ posture_requirements: tags }).success).toBe(false)
-    })
-})
-
 describe('work and browser declarations', () => {
     const browser = {
         harnesses: [{ target: 'codexcli', version: '0.149.0' }],
@@ -428,7 +368,6 @@ describe('work and browser declarations', () => {
     it('refuses the rendered-runner fields through runtime and editor schemas', () => {
         const config = { ...stackConfig, environment: { ...stackConfig.environment,
             addressing: 'hostname', authentication: 'real', generated_host_paths: Object.values(browser.artifacts),
-            posture_requirements: [{ requirement: 'authenticated-route', addressing: 'hostname', authentication: 'real' }],
         } }
         const accepted = { ...config, browser }
         expect(CockpitConfig.safeParse(accepted).success).toBe(true)
@@ -445,10 +384,9 @@ describe('work and browser declarations', () => {
         }
     })
 
-    it('drives a browser signed out for a product with no sign-in, without a requirement tagged for it', () => {
+    it('drives a browser signed out for a product with no sign-in', () => {
         const environment = { ...stackConfig.environment,
             addressing: 'hostname', authentication: 'none', generated_host_paths: Object.values(browser.artifacts),
-            posture_requirements: [{ requirement: 'local-route', addressing: 'hostname' }],
         }
         const signedOut = { ...browser, authentication: { policy: 'none', states: [] } }
         expect(CockpitConfig.safeParse({ ...stackConfig, environment, browser: signedOut }).success).toBe(true)
@@ -495,7 +433,6 @@ describe('work and browser declarations', () => {
     it('refuses browser harnesses whose native transport has no measured support', () => {
         const environment = { ...stackConfig.environment,
             addressing: 'hostname', authentication: 'real', generated_host_paths: Object.values(browser.artifacts),
-            posture_requirements: [{ requirement: 'authenticated-route', addressing: 'hostname', authentication: 'real' }],
         }
         for (const target of ['cursor', 'grokcli']) {
             const declaration = { ...browser, harnesses: [{ target, version: '1.2.3' }] }

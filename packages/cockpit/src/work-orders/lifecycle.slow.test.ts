@@ -209,13 +209,15 @@ describe('work-order lifecycle', () => {
         expect((await work(root, ['work', 'accept', '--work-order', 'WO-2'])).status).toBe(0)
         expect((await work(root, ['work', 'grade', '--work-order', 'WO-2'])).diagnostics[0]?.message).toMatch(/pass --verdict met\|unmet and --note/)
         // A check cockpit can run is a fact, not the agent's judgement: its own `met` does not cover it.
-        writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a - b\n')
         writeFileSync(join(root, 'README.md'), 'outside the scope\n')
         const grade = (note: string) => work(root, ['work', 'grade', '--work-order', 'WO-2', '--verdict', 'met', '--note', note])
         // Whether a change outside scope was needed is the agent's verdict, so its note must at least name it.
         expect((await grade('read the diff')).diagnostics[0]?.message).toMatch(/--note must name each path changed outside scope .* it does not name README\.md/)
+        writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a - b\n')
         expect(await grade('read the diff; README.md documents add')).toMatchObject({ status: 2,
             diagnostics: [{ code: 'WORK_GRADE_UNSATISFIED' }], result: { state: 'accepted', mode: 'self', checks: [{ criterion: 'AC2', passed: false }], outOfScope: ['README.md'] } })
+        // The refused grade had already seen the check pass, so this failure did not come before the first pass.
+        expect(record(root, 'WO-2')).toMatchObject({ seenPassing: ['AC2'], failedBeforePass: [] })
         writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a + b\n')
         expect((await grade('read the diff; README.md documents add')).result).toMatchObject({ state: 'graded', mode: 'self', outOfScope: ['README.md'],
             criteria: [{ id: 'AC1' }, { id: 'AC2' }, { id: 'scope-changes-necessary', verdict: 'met', note: 'read the diff; README.md documents add' }] })
@@ -370,15 +372,14 @@ describe('work-order lifecycle', () => {
         expect((await work(root, ['work', 'status'])).diagnostics[0]?.message)
             .toMatch(/cockpit\.toml changes work\.grading since the guards were generated, which widens what agents may do; this needs a person: they run `cd .+ && npx --no cockpit approve` in a terminal outside the agent/)
         // test-run reads the grading to judge test weakening, so it waits for that sync too.
-        expect((await work(root, ['test-run', '--gate', 'quick', '--mode', 'canonical'])).diagnostics[0]?.message).toMatch(/changes work\.grading since the guards were generated/)
+        expect((await work(root, ['test-run', '--gate', 'quick'])).diagnostics[0]?.message).toMatch(/changes work\.grading since the guards were generated/)
         // [testing] says which files hold tests and what each stage runs, so an edit of it waits as well.
         writeFileSync(join(root, 'cockpit.toml'), `${checksToml}\n[testing]\ntest_files = ["nothing/**"]\n\n[[testing.stages]]\nid = "unit"\ncommand = ["node", "--version"]\nrequires_stack = false\n\n[[testing.gates]]\nid = "quick"\ntier = "targeted"\nstages = ["unit"]\nchanges = "any change"\n`)
-        for (const args of [['work', 'status'], ['test-run', '--gate', 'quick', '--mode', 'canonical']]) {
+        for (const args of [['work', 'status'], ['test-run', '--gate', 'quick']]) {
             expect((await work(root, args)).diagnostics[0]?.message, args.join(' ')).toMatch(/cockpit\.toml changes testing\S* since the guards were generated/)
         }
         // [browser] decides what a browser command reaches, so browser commands wait for that sync as well.
         const browserToml = [checksToml, '[environment]', 'addressing = "port"', 'authentication = "bypassed"',
-            'posture_requirements = [{ requirement = "synthetic-browser", addressing = "port", authentication = "bypassed" }]',
             'generated_host_paths = [".browser/mcp", ".browser/cli", ".browser/auth"]', '', '[browser]',
             'harnesses = [{ target = "codexcli", version = "0.149.0" }]',
             `images = { mcp = { reference = "synthetic.invalid/mcp@sha256:${'b'.repeat(64)}", driver_version = "1.2.3" } }`,
@@ -563,7 +564,7 @@ describe('work-order lifecycle', () => {
         writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a + b\n// sums two numbers\n')
         rmSync(join(root, 'test/extra.test.mjs'))
         // Where a model grades, a test-run reports the weakening for the grade to judge instead of failing on it.
-        expect(await run(['test-run', '--gate', 'quick', '--mode', 'canonical'])).toMatchObject({ status: 0, result: { testProtection: {
+        expect(await run(['test-run', '--gate', 'quick'])).toMatchObject({ status: 0, result: { testProtection: {
             orders: [{ id: 'WO-7', findings: [expect.stringContaining('test/extra.test.mjs: test-file-removed')] }], note: expect.stringContaining('test-changes-justified') } } })
         // A deleted file whose name is now a directory holding a credential file: the file's own diff must not carry it.
         rmSync(join(root, 'src/notes')); mkdirSync(join(root, 'src/notes')); writeFileSync(join(root, 'src/notes/.env'), 'SYNTHETIC_TOKEN=never-shown\n')
@@ -588,9 +589,9 @@ describe('work-order lifecycle', () => {
         writeFileSync(join(tools, 'verdict'), 'unmet')
         expect(await run(['work', 'grade', '--work-order', 'WO-7'])).toMatchObject({ status: 2, diagnostics: [{ code: 'WORK_TEST_WEAKENED' },
             { code: 'WORK_GRADE_UNSATISFIED', message: expect.stringContaining('the next amendment of WO-7 is a person\'s') }] })
-        // The agent may close a capped order as partial or abandoned; fresh attempts are a person's. An agent's amendment keeps the count, so it is not offered.
+        // The agent may retry a capped order or close it as partial or abandoned. Its own amendment keeps the count, so it is not offered.
         expect((await run(['work', 'check', '--work-order', 'WO-7'])).diagnostics[0]?.message)
-            .toMatch(/attempt cap \(1\); record the root cause with work note, then close it with .*--partial\|--abandon --note <why>, or ask a person for fresh attempts: run .*work retry /)
+            .toMatch(/attempt cap \(1\); fix the root cause and take fresh attempts with .*work retry .*--note <the root cause>, or close it with .*--partial\|--abandon --note <why>$/)
         // A grade that found the agent's amendments lower the bar makes the next amendment a person's.
         writeFileSync(join(root, 'workorders/WO-7.md'), order('WO-7'))
         expect((await run(['work', 'accept', '--work-order', 'WO-7'])).diagnostics[0]?.code).toBe('WORK_PERSON_REQUIRED')
@@ -667,7 +668,7 @@ describe('work-order lifecycle', () => {
         expect(await run(['work', 'grade', '--work-order', 'WO-20'])).toMatchObject({ status: 0, result: { state: 'graded', outOfScope: [],
             testProtection: { findings: [] }, otherOrders: { 'WO-21': held } } })
         expect((await run(['work', 'acknowledge', '--work-order', 'WO-20', '--note', 'not this order\'s'])).diagnostics[0]?.message).toContain('WO-20 weakens no tests since its base')
-        expect(await run(['test-run', '--gate', 'quick', '--mode', 'canonical'])).toMatchObject({ status: 2,
+        expect(await run(['test-run', '--gate', 'quick'])).toMatchObject({ status: 2,
             diagnostics: [{ code: 'WORK_TEST_WEAKENED', message: expect.stringMatching(/^WO-21: tests were weakened since the base \(lib\/legacy\.test\.mjs: test-file-removed/) }],
             result: { testProtection: { orders: [{ id: 'WO-20', findings: [] }, { id: 'WO-21', findings: [expect.stringContaining('lib/legacy.test.mjs: test-file-removed'), expect.stringContaining('lib/next.test.mjs: test-skipped')] }] } } })
         // The quick path with a scope leaves it to the open order too.
@@ -722,20 +723,75 @@ describe('work-order lifecycle', () => {
         expect(record(root, 'WO-32')).toMatchObject({ state: 'abandoned', closure: { by: 'person' } })
     }, 120_000)
 
-    it('counts only a grade whose verdict is unmet toward the attempt cap, and records nothing for a check', async () => {
+    it('counts only a grade whose verdict is unmet toward the attempt cap, and records only how a check failed before it passed', async () => {
         const root = await cockpit('[work]\ngrading = "self"\nattempt_cap = 1')
         const run = (args: readonly string[]) => work(root, args)
         writeFileSync(join(root, 'workorders/WO-16.md'), order('WO-16'))
         expect((await run(['work', 'accept', '--work-order', 'WO-16'])).status).toBe(0)
         // A failed check, or a grade failed only by a check, may be cockpit's own bug, so neither spends an attempt.
         writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a - b\n')
-        expect((await run(['work', 'check', '--work-order', 'WO-16'])).status).toBe(2)
-        expect(record(root, 'WO-16')).toMatchObject({ state: 'accepted', attempts: 0 })
+        // Another command holding the lock keeps the failure from being recorded, never the check from answering.
+        writeFileSync(join(root, '.cockpit/work-orders/WO-16.lock'), '{}\n')
+        expect(await run(['work', 'check', '--work-order', 'WO-16'])).toMatchObject({ status: 2, diagnostics: [{ code: 'WORK_CHECK_FAILED' }],
+            result: { results: [{ criterion: 'AC1', passed: false, failedBeforePass: null }], unrecorded: expect.stringContaining('is locked by another cockpit command') } })
+        rmSync(join(root, '.cockpit/work-orders/WO-16.lock'))
+        expect(await run(['work', 'check', '--work-order', 'WO-16'])).toMatchObject({ status: 2, result: { results: [{ criterion: 'AC1', failedBeforePass: { at: expect.any(String) } }] } })
+        expect(record(root, 'WO-16')).toMatchObject({ state: 'accepted', attempts: 0, failedBeforePass: [{ criterion: 'AC1' }] })
         expect(record(root, 'WO-16').checks).toBeUndefined()
         expect((await run(['work', 'grade', '--work-order', 'WO-16', '--verdict', 'met', '--note', 'read it'])).status).toBe(2)
         expect((await run(['work', 'status', '--work-order', 'WO-16'])).result).toMatchObject({ orders: [{ state: 'accepted', attempts: 0 }] })
         expect((await run(['work', 'grade', '--work-order', 'WO-16', '--verdict', 'unmet', '--note', 'add subtracts'])).status).toBe(2)
         expect((await run(['work', 'status', '--work-order', 'WO-16'])).result).toMatchObject({ orders: [{ state: 'blocked', attempts: 1 }] })
+    }, 120_000)
+
+    it('shows the evaluator how each check last failed before it first passed, until an amendment changes the check', async () => {
+        const root = await cockpit('[work]\nevaluators = ["claudecode"]')
+        const tools = syntheticEvaluator()
+        const env = { ...process.env, CLAUDECODE: undefined, CODEX_THREAD_ID: undefined, PATH: [tools, ...(process.env.PATH ?? '').split(':')].join(':') }
+        writeFileSync(join(tools, 'verdict'), 'met')
+        const run = (...args: string[]) => work(root, [...args, '--work-order', 'WO-18'], env)
+        const criteria = (sums: string) => ['  - id: AC1', '    text: add(2, 3) returns 5.', `    check: ${sums}`, '  - id: AC2', '    text: add takes 0.', '    check: [node, test/zero.test.mjs]',
+            '  - id: AC3', '    text: node runs.', '    check: [node, --version]'].join('\n')
+        const test = (path: string, a: number, b: number) => writeFileSync(join(root, path),
+            `import { add } from '../src/add.mjs'\nconst sum = add(${a}, ${b})\nconsole.log('add(${a}, ${b}) returned ' + sum)\nif (sum !== ${a + b}) process.exit(1)\n`)
+        const add = (operator: string) => writeFileSync(join(root, 'src/add.mjs'), `export const add = (a, b) => b ${operator} a\n`)
+        test('test/add.test.mjs', 2, 3)
+        writeFileSync(join(root, 'workorders/WO-18.md'), order('WO-18', criteria('[node, test/add.test.mjs]')))
+        expect((await run('work', 'accept')).status).toBe(0)
+        add('-')
+        const seen = { at: expect.any(String) }
+        const ZERO = 'add(4, 0) returned -4\n'
+        const kept = (criterion: string) => record(root, 'WO-18').failedBeforePass.find((row: { criterion: string }) => row.criterion === criterion)?.output
+        // AC2's test does not exist yet, so its check fails for a reason that is not the criterion; its real failure replaces that one.
+        expect((await run('work', 'check')).result).toMatchObject({ results: [{ failedBeforePass: seen }, { failedBeforePass: seen }, { failedBeforePass: null }] })
+        expect(kept('AC2')).toContain('Cannot find module')
+        test('test/zero.test.mjs', 4, 0)
+        expect((await run('work', 'check')).status).toBe(2)
+        expect(kept('AC2')).toBe(ZERO)
+        add('+')
+        expect(await run('work', 'check')).toMatchObject({ status: 0, result: { results: [{ failedBeforePass: seen }, { failedBeforePass: seen }, { failedBeforePass: null }] } })
+        // Once a check has passed its failure is settled: neither a later failure nor a later pass changes the record.
+        const settled = record(root, 'WO-18')
+        add('*')
+        expect((await run('work', 'check')).status).toBe(2)
+        add('+')
+        expect((await run('work', 'check')).status).toBe(0)
+        expect(record(root, 'WO-18')).toEqual(settled)
+        const graded = async () => {
+            await run('work', 'grade')
+            return (JSON.parse(readFileSync(join(tools, 'request.json'), 'utf8')) as { checks: readonly unknown[] }).checks
+        }
+        const row = (criterion: string, passed: boolean, output?: string) => expect.objectContaining({ criterion, passed,
+            failedBeforePass: output === undefined ? null : { criterion, at: expect.any(String), output } })
+        expect(await graded()).toEqual([row('AC1', true, 'add(2, 3) returned 1\n'), row('AC2', true, ZERO), row('AC3', true)])
+        // A new check for AC1 has not been seen failing; AC2 keeps the failure of the check it still has.
+        writeFileSync(join(root, 'workorders/WO-18.md'), order('WO-18', criteria('[node, --no-warnings, test/add.test.mjs]')))
+        expect((await run('work', 'accept')).result).toMatchObject({ amended: true })
+        add('*')
+        expect(await graded()).toEqual([row('AC1', false), row('AC2', false, ZERO), row('AC3', true)])
+        // A grade runs the checks too, so the failure it saw reaches the next one.
+        add('+')
+        expect((await graded())[0]).toEqual(row('AC1', true, 'add(2, 3) returned 6\n'))
     }, 120_000)
 
     it('spends no attempt on an independent grader\'s met read as unclear for its quote, and one on its own unclear', async () => {
@@ -836,31 +892,36 @@ describe('work-order lifecycle', () => {
         expect(record(root, 'WO-63').checks.results).toEqual([expect.objectContaining({ outcome: 'gate slow: DEGRADED' })])
         expect(record(root, 'WO-64').checks.results).toEqual([expect.objectContaining({ outcome: 'gate touch: VOID' })])
         for (const id of ['WO-63', 'WO-64']) expect(record(root, id)).toMatchObject({ attempts: 1 })
+        // Neither reached a result of its own, so neither shows the check failing.
+        for (const id of ['WO-63', 'WO-64']) expect(record(root, id).failedBeforePass).toBeUndefined()
     }, 120_000)
 
-    it('grants a capped order fresh attempts only on a person\'s word, keeping what failed, and an agent\'s amendment keeps the count', async () => {
+    it('gives a capped order fresh attempts a bounded number of times, keeping what failed, and an agent\'s amendment keeps the count', async () => {
         const root = await cockpit('[work]\ngrading = "self"\nattempt_cap = 1')
         const run = (args: readonly string[]) => work(root, args)
         writeFileSync(join(root, 'workorders/WO-14.md'), order('WO-14'))
         expect((await run(['work', 'accept', '--work-order', 'WO-14'])).status).toBe(0)
         writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a - b\n')
         expect((await run(['work', 'grade', '--work-order', 'WO-14', '--verdict', 'unmet', '--note', 'add subtracts'])).status).toBe(2)
-        expect((await run(['work', 'check', '--work-order', 'WO-14'])).diagnostics[0]?.message).toMatch(/attempt cap \(1\); record the root cause with work note, then close it with .*--partial\|--abandon --note <why>, or ask a person for fresh attempts: run .*work retry .*--note <the root cause>, then they run `cd \S+ && npx --no cockpit approve` in a terminal outside the agent$/)
+        expect((await run(['work', 'check', '--work-order', 'WO-14'])).diagnostics[0]?.message).toMatch(/^WO-14 reached the attempt cap \(1\); fix the root cause and take fresh attempts with .*work retry /)
         expect((await run(['work', 'accept', '--work-order', 'WO-14'])).diagnostics[0]?.message)
             .toMatch(/^WO-14 is already accepted and workorders\/WO-14\.md has not changed since, so there is nothing to amend; it is at its attempt cap \(1\): /)
         const retry = ['work', 'retry', '--work-order', 'WO-14', '--note', 'add subtracted; fixed in src/add.mjs']
-        expect((await run(retry)).diagnostics[0]?.code).toBe('WORK_PERSON_REQUIRED')
-        let shown = ''
-        expect(await asPerson(root, screen => { shown = screen; return true })).toBe(0)
-        expect(shown).toBe('Give WO-14 1 fresh attempts after 1 failed\nWhy you: only a person grants fresh attempts after failures, or an agent could retry its own failed work forever\n'
-            + 'Root cause given: add subtracted; fixed in src/add.mjs\nFailed AC1: unmet: add subtracts\nFailed check AC1: exit 1')
-        expect(record(root, 'WO-14')).toMatchObject({ attempts: 0, retries: [{ by: 'person', attempts: 1, note: 'add subtracted; fixed in src/add.mjs', failed: [{ id: 'AC1', text: 'unmet: add subtracts' }, { id: 'check AC1', text: 'exit 1' }] }] })
+        expect((await run(retry)).result).toMatchObject({ attempts: 0, failedBefore: 1, by: 'agent', retriesLeft: 2 })
+        expect(record(root, 'WO-14')).toMatchObject({ attempts: 0, retries: [{ by: 'agent', attempts: 1, note: 'add subtracted; fixed in src/add.mjs', failed: [{ id: 'AC1', text: 'unmet: add subtracts' }, { id: 'check AC1', text: 'exit 1' }] }] })
         expect((await run(retry)).diagnostics[0]?.message).toBe('WO-14 has 1 of its 1 attempts left; work retry is for an order at its attempt cap')
         // Rewording its contract does not hand the agent its attempts back.
         expect((await run(['work', 'grade', '--work-order', 'WO-14', '--verdict', 'unmet', '--note', 'add subtracts'])).status).toBe(2)
         writeFileSync(join(root, 'workorders/WO-14.md'), order('WO-14').replace('scope: [src/, test/]', 'scope: [test/, src/]'))
         expect((await run(['work', 'accept', '--work-order', 'WO-14'])).result).toMatchObject({ amended: true, by: 'agent' })
         expect((await run(['work', 'check', '--work-order', 'WO-14'])).diagnostics[0]?.message).toMatch(/^WO-14 reached the attempt cap \(1\)/)
+        // Retries end: past the bound the order can only close, and the record names each one.
+        for (const left of [1, 0]) {
+            expect((await run(retry)).result).toMatchObject({ retriesLeft: left })
+            expect((await run(['work', 'grade', '--work-order', 'WO-14', '--verdict', 'unmet', '--note', 'add subtracts'])).status).toBe(2)
+        }
+        expect((await run(retry)).diagnostics[0]?.message).toMatch(/^WO-14 was already given fresh attempts 3 times; close it with .*work signoff /)
+        expect(record(root, 'WO-14')).toMatchObject({ attempts: 1, retries: [{ by: 'agent' }, { by: 'agent' }, { by: 'agent' }] })
     }, 120_000)
 
     it('removes a crashed command\'s lock only once its holder is shown gone, and records what it checked', async () => {
@@ -903,7 +964,7 @@ describe('work-order lifecycle', () => {
         git(root, 'add', '-A'); git(root, 'commit', '-qm', 'checks')
         writeFileSync(join(root, 'workorders/WO-5.md'), order('WO-5'))
         expect((await work(root, ['work', 'accept', '--work-order', 'WO-5'])).status).toBe(0)
-        const run = () => work(root, ['test-run', '--gate', 'quick', '--mode', 'canonical'])
+        const run = () => work(root, ['test-run', '--gate', 'quick'])
         expect(await run()).toMatchObject({ status: 0, result: { testProtection: { comparedWith: ["WO-5's base"], orders: [{ id: 'WO-5', findings: [], testFiles: '[testing] test_files in cockpit.toml' }] } } })
 
         // test/ is no longer a test directory once test_files names another; checks/ is.

@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, t
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { isResolvedDockerExecutable, isResolvedExecutable, isResolvedGitExecutable, locateExecutable, observationSearchPath, resolveDiskCapacityExecutable, resolveDockerExecutable, resolveExecutable, resolveExecutablePath, resolveGitExecutable, resolvePathRemovalExecutable } from './executable.js'
+import { isResolvedDockerExecutable, locateExecutable, observationSearchPath, resolveDiskCapacityExecutable, resolveDockerExecutable, resolvedExecutable, resolvedGitExecutable, resolveExecutable, resolveExecutablePath, resolveGitExecutable, resolvePathRemovalExecutable } from './executable.js'
 
 const digest = 'a'.repeat(64)
 const scratch: string[] = []
@@ -49,12 +49,12 @@ describe('observation executable discovery', () => {
 
 describe('resolved executable identity', () => {
     it('separates canonical bytes from the bound invocation identity', () => {
-        expect(isResolvedExecutable({
+        expect(resolvedExecutable({
             canonicalPath: '/opt/runtime/docker-tools',
             invocationPath: '/usr/local/bin/docker',
             sha256: digest,
             executionMode: 'verified-path',
-        })).toBe(true)
+        })).toBeDefined()
     })
 
     it.each([
@@ -68,8 +68,7 @@ describe('resolved executable identity', () => {
         { canonicalPath: '/bin/tool', invocationPath: '/bin/tool', sha256: 'unbound' },
         { canonicalPath: '/bin/tool', invocationPath: '/bin/tool', sha256: digest, executionMode: 'ambient' },
     ])('rejects unresolved or inexact identity %#', (identity) => {
-        expect(() => isResolvedExecutable(identity)).not.toThrow()
-        expect(isResolvedExecutable(identity)).toBe(false)
+        expect(resolvedExecutable(identity)).toBeUndefined()
     })
 
     it('classifies specialized identities from one property read', () => {
@@ -108,24 +107,24 @@ describe('resolved executable identity', () => {
     })
 
     it('requires the Git invocation name independently of the canonical binary name', () => {
-        expect(isResolvedGitExecutable({
+        expect(resolvedGitExecutable({
             canonicalPath: '/opt/runtime/multicall-tool',
             invocationPath: '/usr/local/bin/git',
             sha256: digest,
             executionMode: 'verified-path',
-        })).toBe(true)
-        expect(isResolvedGitExecutable({
+        })).toBeDefined()
+        expect(resolvedGitExecutable({
             canonicalPath: '/opt/runtime/git',
             invocationPath: '/usr/local/bin/not-git',
             sha256: digest,
             executionMode: 'verified-path',
-        })).toBe(false)
+        })).toBeUndefined()
     })
 
     it('keeps specialized POSIX invocation names exact and lowercase', () => {
-        expect(isResolvedGitExecutable({
+        expect(resolvedGitExecutable({
             canonicalPath: '/synthetic/runtime-tool', invocationPath: '/synthetic/GIT', sha256: digest, executionMode: 'verified-path',
-        })).toBe(false)
+        })).toBeUndefined()
         expect(isResolvedDockerExecutable({
             canonicalPath: '/synthetic/runtime-tool', invocationPath: '/synthetic/DOCKER', sha256: digest, executionMode: 'verified-path',
         })).toBe(false)

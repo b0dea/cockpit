@@ -33,10 +33,9 @@ it('wipes produced browser artifacts through operator reset and preserves an und
         '[[sibling]]', 'slug = "web"', 'dir = "web"', 'mount = "always"', 'acquire = "none"', 'var = "WEB_DIR"', 'toolchain = "none"', 'purpose = "Synthetic web"',
         '[ports]', 'step = 10', 'count = 1', 'bases = { WEB_PORT = 61350 }',
         '[environment]', 'addressing = "port"', 'authentication = "real"',
-        'posture_requirements = [{ requirement = "synthetic-browser", addressing = "port", authentication = "real" }]',
         'compose_files = ["compose.yml"]', 'resettable_volumes = []',
         `generated_host_paths = ${JSON.stringify(declarations)}`,
-        'install_policies = [{ toolchain = "node", lockfile = "package-lock.json", build = ["npm", "run", "build"] }]',
+        'install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]',
         '[environment.machine]', 'runtime_memory_mb = 1024', 'runtime_cpus = 1', 'free_disk_mb = 1024', 'cold_start_seconds = 30', '',
     ].join('\n'))
     const siblingPath = join(root, 'siblings', 'web')

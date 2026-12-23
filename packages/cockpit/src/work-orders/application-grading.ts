@@ -9,9 +9,9 @@ import type { Decider } from './contract.js'
 import { runGate } from '../testing/gates.js'
 import { describeWeakening, testWeakeningDigest, type RepositoryWeakening } from '../testing/weakening.js'
 import { scopeMatcher, type AmendmentReview, type WorkOrderCriterion } from './contract.js'
-import { MAX_RECORDED_HELD_PATHS, MAX_RECORDED_OUT_OF_SCOPE, WorkOrderLockedError, type CheckResult, type WorkRecord } from './store.js'
+import { keepCheckHistory, MAX_RECORDED_HELD_PATHS, MAX_RECORDED_OUT_OF_SCOPE, WorkOrderLockedError, type CheckResult, type WorkRecord } from './store.js'
 import type { Attribution, WorkApplicationComposition } from './composition.js'
-import { complete, now, refusal, TERMINAL, unsatisfied, type Operation, type WorkApplicationOutcome, type WorkApplicationRequest, type WorkContext, type WorkRequest } from './application-context.js'
+import { complete, now, recordCheckHistory, refusal, TERMINAL, unsatisfied, type Operation, type WorkApplicationOutcome, type WorkApplicationRequest, type WorkContext, type WorkRequest } from './application-context.js'
 import { decisions } from './application-decisions.js'
 
 // A list in a criterion's text stays readable; the full list is in the grade's result beside it.
@@ -188,7 +188,7 @@ async function interrupt(operation: Operation, context: WorkContext, record: Wor
     let unrecorded: string | undefined
     try {
         unrecorded = await context.store.update(record.id, async existing => existing?.accepted.digest !== record.accepted.digest ? { value: `${record.id} changed while it was graded` }
-            : { record: { ...existing, interrupted: { at, code: cause.code, message: cause.message.slice(0, 4_096) },
+            : { record: { ...keepCheckHistory(existing, checks, at), interrupted: { at, code: cause.code, message: cause.message.slice(0, 4_096) },
                 ...checks.length ? { checks: { at, digest: record.accepted.digest, results: [...checks] } } : {} }, value: undefined })
     } catch (error) {
         if (!(error instanceof WorkOrderLockedError)) throw error
@@ -219,6 +219,8 @@ export async function gradeOrder(request: Extract<WorkRequest, { operation: 'wor
     // Checks bind in every mode, so an agent's own `met` never covers a failed check. Changes are read
     // after the checks, so files a check writes count too.
     const checks = await runChecks(order)
+    // A history another command's lock kept out here is still written with the grade or its interruption.
+    const { unrecorded } = await recordCheckHistory(store, record, checks)
     const unrun = unrunChecks(checks, RERUN.replace('<id>', order.id))
     // An evaluator that cannot run here blocks every grade, so it is named before a check that did not run.
     const blocked = unrun && mode === 'independent' ? await composition.evaluatorUnavailable() : undefined
@@ -241,7 +243,7 @@ export async function gradeOrder(request: Extract<WorkRequest, { operation: 'wor
         // The reported verdict covers the standing criteria too, so its note must at least name what they list.
         const missing = unaddressed(request.note!, [...outOfScope, ...weak.findings.map(weakeningPath)])
         if (missing.length) return refusal(operation, `[work] grading = "${mode}": --note must name each path changed outside scope and each flagged test file, or a directory above it, `
-            + `and say why its change is needed; it does not name ${listed(missing, ', ', 1_000)}`)
+            + `and say why its change is needed; it does not name ${listed(missing, ', ', 1_000)}${unrecorded ? `; ${unrecorded}` : ''}`)
         verdicts = [...order.criteria, ...standing].map(criterion => ({ id: criterion.id, verdict: request.verdict!, note: request.note! }))
     } else if (mode === 'checks') {
         verdicts = order.criteria.map(criterion => { const result = checks.find(row => row.criterion === criterion.id)!
@@ -255,7 +257,9 @@ export async function gradeOrder(request: Extract<WorkRequest, { operation: 'wor
         const contract = amendments.length && !changes.some(change => change.path === contractPath) ? [{ path: contractPath, status: 'amended',
             diff: amendments.map(row => `${row.field}\n- ${row.before}\n+ ${row.after}`).join('\n') }] : []
         const graded = await composition.evaluate({ objective: order.objective, criteria: [...order.criteria, ...standing], nonGoals: order.non_goals, scope: order.scope,
-            checks, changes: [...changes, ...contract], outOfScope })
+            checks: checks.map(row => order.criteria.some(criterion => criterion.id === row.criterion)
+                ? { ...row, failedBeforePass: record.failedBeforePass?.find(failure => failure.criterion === row.criterion) ?? null } : row),
+            changes: [...changes, ...contract], outOfScope })
         if ('refusal' in graded) return interrupt(operation, context, record, graded.refusal, checks)
         verdicts = graded.criteria
         evaluator = { tool: graded.evaluator.tool, fallbacks: graded.evaluator.fallbacks.map(row => ({ ...row })) }
@@ -272,7 +276,7 @@ export async function gradeOrder(request: Extract<WorkRequest, { operation: 'wor
         // Only a verdict the grader reached spends an attempt; a failed check or a refusal may be cockpit's own bug, and an
         // independent grader's met read as unclear for its quote says nothing about the work.
         const spends = verdicts.some(row => row.verdict !== 'met' && !(mode === 'independent' && row.unquoted))
-        return { record: { ...existing, state: passed ? 'graded' : 'accepted', attempts: existing.attempts + (spends ? 1 : 0), grade, interrupted: undefined,
+        return { record: { ...keepCheckHistory(existing, checks, grade.at), state: passed ? 'graded' : 'accepted', attempts: existing.attempts + (spends ? 1 : 0), grade, interrupted: undefined,
             ...loweredBar ? { amendmentsFailedReview: { at: grade.at, note: loweredBar.note } } : {},
             ...mode === 'independent' && !passed ? { evaluatorFailed: { at: grade.at } } : {},
             ...checks.length ? { checks: { at: now(), digest: record.accepted.digest, results: [...checks] } } : {} }, value: undefined }

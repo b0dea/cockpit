@@ -15,7 +15,7 @@ export type AnswerProvenance = typeof ANSWER_PROVENANCES[number]
 /** The interview answers a cockpit.toml records. */
 export const INTERVIEW_ANSWERS = ['cockpit.name', 'sibling', 'estate.runnable', 'ports.bases', 'environment.install_policies',
     'environment.test_data', 'environment.compose_files', 'environment.machine', 'environment.posture',
-    'testing', 'guards', 'work.grading'] as const
+    'testing', 'guards', 'outside_write', 'work.grading'] as const
 export type UnconfirmableAnswer = typeof INTERVIEW_ANSWERS[number]
 export type UnconfirmedAnswer = Readonly<{ field: UnconfirmableAnswer; provenance: 'agent-default' | 'unattributed' }>
 /** An answer accepted as read: the field and the file, as file:line where one line holds it, it was read from. */

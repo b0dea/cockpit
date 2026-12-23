@@ -5,7 +5,9 @@ afterAll(removeScratch)
 
 // The answers an agent writes after asking the person, as docs/getting-started.md "Without a
 // terminal" describes; compose_files = [] adopts the instructions and guards before the runtime.
-const ANSWERS = `[cockpit]
+const ANSWERS = `outside_write = false
+
+[cockpit]
 name = "shop"
 
 [[sibling]]

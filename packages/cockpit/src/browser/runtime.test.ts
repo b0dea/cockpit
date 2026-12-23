@@ -11,14 +11,14 @@ import { assertBrowserStorageStateCurrent, browserRuntimeControlAuthorities, bro
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))) })
 
-async function fixture(addressing = 'hostname', authentication = 'real', tags?: string) {
+async function fixture(addressing = 'hostname', authentication = 'real', omitted?: 'addressing' | 'authentication') {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-browser-')))
     roots.push(root)
     const id = cockpitId({ name: 'fixture', mainCheckoutPath: root })
     const checkout = checkoutId({ checkoutPath: root })
     const stack = stackId({ cockpitId: id, checkoutId: checkout, variant: { kind: 'shared' } })
     const configPath = join(root, 'cockpit.toml')
-    await writeFile(configPath, `[cockpit]\nname = "fixture"\n[[sibling]]\nslug = "web"\ndir = "web"\nmount = "none"\nacquire = "none"\nvar = "WEB_DIR"\npurpose = "Synthetic web"\n[ports.bases]\nWEB = 3000\n[environment]\naddressing = "${addressing}"\nauthentication = "${authentication}"\n${tags === "missing" ? "" : `posture_requirements = ${tags ?? `[{ requirement = "synthetic-browser", addressing = "${addressing}", authentication = "${authentication}" }]`}`}\n` )
+    await writeFile(configPath, `[cockpit]\nname = "fixture"\n[[sibling]]\nslug = "web"\ndir = "web"\nmount = "none"\nacquire = "none"\nvar = "WEB_DIR"\npurpose = "Synthetic web"\n[ports.bases]\nWEB = 3000\n[environment]\n${omitted === "addressing" ? "" : `addressing = "${addressing}"\n`}${omitted === "authentication" ? "" : `authentication = "${authentication}"\n`}`)
     const now = new Date().toISOString()
     const configuration = (await observeConfiguration({ path: configPath, stackId: stack, observedAt: now })).find(({ code }) => code === 'CONFIG_STALE')!
     const authority = await resolveObservationPostures({ configuration, cockpitId: id, checkoutPath: root, variant: { kind: 'shared' } })
@@ -64,7 +64,6 @@ describe('shared browser runtime', () => {
         expect(runtime.mcp).toEqual({ image: input.images.mcp.reference, endpoint: input.endpoint })
         expect(runtime.server).toMatchObject({ maxClients: 1, bind: '127.0.0.1', publish: false })
         expect(runtime.addressing).toEqual({ posture: 'hostname', resolverRules: ['MAP app.example.invalid 127.0.0.1'] })
-        expect(runtime.requirements).toEqual([{ requirement: 'synthetic-browser', addressing: 'hostname', authentication: 'real' }])
     })
 
     it('retains an optional exact issued coordination namespace with the authenticated authority stack', async () => {
@@ -141,10 +140,10 @@ describe('shared browser runtime', () => {
         for (const maxClients of [0, -1, 1.5, Number.NaN, 65]) await expect(attempt({ ...input, maxClients })).rejects.toThrow('cap')
     })
 
-    it('uses the owner checker for missing, mismatched and stale posture authority', async () => {
-        for (const tags of ['missing', '[{ requirement = "synthetic-browser", addressing = "port", authentication = "real" }]']) {
-            const { input } = await fixture('hostname', 'real', tags)
-            await expect(attempt(input)).rejects.toThrow('posture')
+    it('refuses an undeclared posture and a stale posture authority', async () => {
+        for (const omitted of ['addressing', 'authentication'] as const) {
+            const { input } = await fixture('hostname', 'real', omitted)
+            await expect(attempt(input)).rejects.toThrow('declared addressing and authentication')
         }
         const { input, configPath } = await fixture()
         await writeFile(configPath, '# changed')
@@ -179,7 +178,7 @@ describe('shared browser runtime', () => {
         expect((await attempt(input)).authentication).toEqual({ posture: 'bypassed', policy: 'none', states: [] })
         await expect(attempt({ ...input, authentication: { policy: 'serialized', states: [] } })).rejects.toThrow('bypassed')
         // A product with no sign-in drives the browser signed out, like a bypassed one, and says which it is.
-        const open = await fixture('port', 'none', '[{ requirement = "synthetic-browser", addressing = "port" }]')
+        const open = await fixture('port', 'none')
         expect((await attempt(open.input)).authentication).toEqual({ posture: 'none', policy: 'none', states: [] })
     })
 

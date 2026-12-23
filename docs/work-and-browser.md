@@ -88,16 +88,17 @@ judges, so there is no cap. At `work.attempt_cap` the order is blocked until it 
 fresh attempts. An amendment a person accepts resets the count. One the agent accepts keeps it, or
 reordering a list in its own contract would undo the cap. When the contract is right and the
 attempts failed for a cause now fixed, the agent runs
-`work retry --work-order <id> --note <the root cause>`, which records the step, and a person runs
-`npx --no cockpit approve`: it shows what failed last and
-the cause, and once the person answers yes it grants a fresh set of attempts at the same
-contract and base. The record keeps the failed count, the cause and, in brief, what failed.
-`work retry` is always a person's step.
+`work retry --work-order <id> --note <the root cause>`, which gives a fresh set of attempts at the same
+contract and base. The record keeps who retried, the failed count, the cause and, in brief, what
+failed. The number of retries is bounded, by `MAX_RETRIES` in
+[the record store](../packages/cockpit/src/work-orders/store.ts); past it the agent closes the order
+as partial or abandoned and reports what keeps failing.
 
 - **accept** records the contract. Run it again after editing an accepted order to accept the change
   (an [amendment](#amendments)). The check base stays the commits recorded at first acceptance.
 - **check** runs every criterion's check and the order's gates, in the order the contract lists
-  them. It records nothing: it is feedback before a grade.
+  them. It is feedback before a grade, so it records only how each criterion's check
+  [failed before it first passed](#checks-seen-failing), and reports when under `failedBeforePass`.
 - **grade** grades the order the way [`[work] grading`](#how-an-order-earns-done) says, and reports
   every changed file outside `scope` since the base commits under `outOfScope` (the order's record
   keeps the first 512 and, past them, the count as `outOfScopeTotal`). Where a model
@@ -122,7 +123,7 @@ contract and base. The record keeps the failed count, the cause and, in brief, w
 
 <!-- cockpit:ref path=packages/cockpit/src/guards/evaluator.ts --> cockpit keeps what happened in
 `.cockpit/work-orders/<id>.json`, committed with the work: who passed each step, each check's
-result, the grade with the evaluator that answered and those passed over, notes, and how the order
+result, how a criterion's check failed before it first passed, the grade with the evaluator that answered and those passed over, notes, and how the order
 closed. The guard denies an agent's writes there as
 [guard controls](safety-and-autonomy.md#configuration-git-and-guard-controls). That holds only for
 the tool calls the guard inspects; a process outside the guard can still replace a record.
@@ -146,7 +147,7 @@ only through a person.
 
 ## Who passes each gate
 
-The agent accepts, amends, answers and signs off its own work orders; the grade still judges the
+The agent accepts, amends, answers, retries and signs off its own work orders; the grade still judges the
 work. A few steps lower the bar the agent's own work is held to, so they are a person's. The command
 refuses with `WORK_PERSON_REQUIRED` and records the step; a person runs `npx --no cockpit approve` in a terminal
 outside the agent, which re-checks the step, shows what is being decided and applies it only on a
@@ -155,8 +156,7 @@ yes. Nothing is typed back.
 - an amendment that removes a criterion or gate, or that no model can judge under `checks` grading,
   or that follows a grade finding the agent's amendments lowered the bar ([Amendments](#amendments));
 - a signoff after such a finding, or one that would leave another order's changes ungraded;
-- acknowledging a test weakening under `checks` grading ([Test protection](#test-protection));
-- `work retry`.
+- acknowledging a test weakening under `checks` grading ([Test protection](#test-protection)).
 
 These steps are best-effort. The guard keeps an agent's tool call from running `approve`, and
 `approve` needs a terminal on both standard input and error, but cockpit cannot tell a person
@@ -302,6 +302,11 @@ A diff cannot prove a replacement keeps its force, so a removal is flagged as a 
 something that reads the change decides. The detection is textual, for JavaScript and TypeScript
 first and the common Python forms; it is not a parser.
 
+Test protection reads tests only. Code written to satisfy a test without building the behaviour
+(recognising its inputs, returning the values it expects, branching on a test run) changes no test,
+so only a grader that reads the change can find it: the evaluator's instructions name it and grade
+the criterion unmet, and `checks` grading cannot see it.
+
 Which files are tests comes from `[testing] test_files`, globs relative to each checkout, when
 declared. Otherwise cockpit uses its built-in patterns for common layouts (`*.test.*`, `*.spec.*`,
 `__tests__/`, `tests/`, `test/`, `e2e/`, `test_*.py`, `*_test.py`, `conftest.py`, and a few others).
@@ -445,6 +450,27 @@ or those `[mcp.allowed_tools]` lists), so Claude Code refuses its file writes an
 [capability matrix](capability-matrix.md) dates that measurement. In Codex and OpenCode a subagent's
 read-only is instructed, not enforced. Either way the working agent relays the verdict, which is the
 `grading = "subagent"` path, and why it never reads as independent.
+
+### Checks seen failing
+
+A check that passes proves little if it would have passed before the work too. So during an order,
+`work check` and `work grade` keep the last run in which each criterion's check failed before it
+first passed: when, and the end of its output, under `failedBeforePass` in the order's record. A
+later failure replaces an earlier one, so a run made before the test file existed gives way to the
+test's own failure. The first pass settles it, and nothing after that changes it. A run that reached no
+result (a command that could not start, a timeout, a gate that ended neither PASS nor FAIL) counts as
+neither. For a check that runs a gate, the output kept is the gate's reasons, which name the stage that
+failed and not why its test did. An accepted amendment that changes a criterion's check starts that
+criterion afresh.
+
+The grader is given it beside the check's result, or null when the check was never seen failing
+before it passed. Its instructions treat such a check as weaker evidence, and a failure for another
+reason, such as a missing file, as no evidence that the test covers the criterion. So run
+`work check` once a criterion's tests exist and before its code.
+
+Only a grader that reads the change uses this: a check never seen failing refuses nothing and fails
+no grade by itself, and under `checks`, `self` and `off` it decides nothing. An evaluator spawned
+under `subagent` sees only what `work check` reports, which is when the check failed and not its output.
 
 ## Browser evidence
 
@@ -610,7 +636,7 @@ keep the stage shape and change the command:
 <!-- cockpit:ref path=packages/cockpit/src/testing/verdict.ts --> Only a complete, stable declared
 gate whose checks all pass can report PASS. If a check ran and failed, the result is FAIL. If
 results are unavailable or malformed, it is DEGRADED. Otherwise, if the listed files changed or are
-stale, it is VOID. Otherwise, a subset or staged run is PARTIAL. A target selector passes your
+stale, it is VOID. Otherwise, a run narrowed with `--select` is PARTIAL. A selector passes your
 selection to the product's own tool and never substitutes a made-up pass. Every verdict returns the
 same result, with each stage's observation; any verdict but PASS also exits non-zero with
 `TEST_GATE_UNSATISFIED`.

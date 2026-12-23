@@ -140,7 +140,6 @@ const DEFAULT_BRANCH_WORK = ':default-branch'
 interface WorkApplicationGateRequest {
     readonly operation: 'test-run'
     readonly gate: string
-    readonly mode: 'canonical' | 'full' | 'staged'
     readonly select?: Readonly<{ kind: 'spec' | 'file' | 'test' | 'route'; value: string }>
 }
 type VerificationObservation =
@@ -785,16 +784,15 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
     }
     const gate = async (request: WorkApplicationGateRequest) => {
         if (!authorities.testing || !config.testing) throw new RefusalError('testing gate projection is unavailable')
-        const declared = authorities.testing.registry.gates.find(row => row.id === request.gate); const stages = request.mode === 'full' ? declared?.stages : undefined
-        const selected = stages ?? declared?.stages ?? []
-        const needsStack = selected.some(id => authorities.testing!.registry.stages.find(stage => stage.id === id)?.requiresStack)
+        const declared = authorities.testing.registry.gates.find(row => row.id === request.gate)
+        const needsStack = (declared?.stages ?? []).some(id => authorities.testing!.registry.stages.find(stage => stage.id === id)?.requiresStack)
         const runtime = needsStack ? await authorities.testing.runtime?.() : undefined
         const stack = needsStack ? runtime?.stack ?? { state: 'unavailable' as const, reason: 'authenticated runtime observation is unavailable' } : undefined
         const dependencies: GateDependencies = runtime?.evidence
             ? { ...authorities.testing.dependencies, runtime: runtime.evidence }
             : authorities.testing.dependencies
-        return { registry: authorities.testing.registry, request: { gate: request.gate, ...(stages ? { stages } : {}),
-            ...(request.select ? { select: request.select } : {}), staged: request.mode === 'staged', ...(stack ? { stack } : {}) }, dependencies }
+        return { registry: authorities.testing.registry, request: { gate: request.gate,
+            ...(request.select ? { select: request.select } : {}), ...(stack ? { stack } : {}) }, dependencies }
     }
     const orderIds = async () => {
         let names: string[]
@@ -816,16 +814,16 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
             return observed.kind === 'executed'
                 ? { criterion, kind: 'argv', passed: observed.exitCode === 0, outcome: `exit ${observed.exitCode}${observed.truncated ? ' (output truncated to its end)' : ''}`,
                     output: outputTail(`${observed.stdout}${observed.stderr}`) }
-                : { criterion, kind: 'argv', passed: false, outcome: `did not run: ${observed.reason}`.slice(0, 256), output: '', ...productFailure(check, observed) ? {} : { cockpitError: true as const } }
+                : { criterion, kind: 'argv', passed: false, outcome: `did not run: ${observed.reason}`.slice(0, 256), output: '', inconclusive: true, ...productFailure(check, observed) ? {} : { cockpitError: true as const } }
         }
         try {
-            const prepared = await gate({ operation: 'test-run', gate: check.gate, mode: 'canonical',
+            const prepared = await gate({ operation: 'test-run', gate: check.gate,
                 ...check.select ? { select: { kind: check.select.slice(0, check.select.indexOf(':')) as 'spec', value: check.select.slice(check.select.indexOf(':') + 1) } } : {} })
             const run = await runGate(prepared.registry, prepared.request, prepared.dependencies)
             return { criterion, kind: 'gate', passed: run.satisfiesGate, outcome: `gate ${check.gate}: ${run.verdict}`.slice(0, 256), output: outputTail(run.reasons.join('\n') || run.verdict),
-                ...run.environmental ? { cockpitError: true as const } : {} }
+                ...run.verdict === 'PASS' || run.verdict === 'FAIL' ? {} : { inconclusive: true as const }, ...run.environmental ? { cockpitError: true as const } : {} }
         } catch (error) {
-            return { criterion, kind: 'gate', passed: false, outcome: `gate ${check.gate} did not run`, output: outputTail(errorCause(error)), cockpitError: true }
+            return { criterion, kind: 'gate', passed: false, outcome: `gate ${check.gate} did not run`, output: outputTail(errorCause(error)), inconclusive: true, cockpitError: true }
         }
     }
     const heads = async () => Object.fromEntries(await Promise.all(repositories.map(async repository => {

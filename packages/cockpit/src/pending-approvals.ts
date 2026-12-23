@@ -19,10 +19,12 @@ export const PENDING_APPROVALS_PATH = `${GUARD_LOCAL_PATHS.directory}/${NAME}`
 const MAX_ITEMS = 20
 const MAX_BYTES = 262_144
 /** The commands approve runs; any other in the record means cockpit did not write it. */
-const APPROVABLE = new Set(['sync', 'reset', 'stacks', 'upgrade', 'work accept', 'work signoff', 'work acknowledge', 'work retry'])
+// A list an earlier release wrote may still hold this one, which an agent now runs itself.
+const RETIRED = 'work retry'
+const APPROVABLE = new Set([RETIRED, 'sync', 'reset', 'stacks', 'upgrade', 'work accept', 'work signoff', 'work acknowledge'])
 
 export type PendingApproval = Readonly<{ argv: readonly string[]; config: string; title: string; at: string }>
-type Read = Readonly<{ kind: 'complete'; items: readonly PendingApproval[] }> | Readonly<{ kind: 'refusal'; message: string }>
+type Read = Readonly<{ kind: 'complete'; items: readonly PendingApproval[]; retired?: true }> | Readonly<{ kind: 'refusal'; message: string }>
 
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max && !/[\x00-\x1f\x7f]/.test(value)
 const valid = (row: unknown): row is PendingApproval => {
@@ -35,6 +37,8 @@ const valid = (row: unknown): row is PendingApproval => {
         // The command runs on the configuration it names last, which is the one recorded.
         && item.argv.at(-2) === '--config' && item.argv.at(-1) === item.config
 }
+
+const retired = (item: PendingApproval) => commandSpelling(item.argv).name === RETIRED
 
 /** What waits for a person under `root`; none when nothing was recorded. A record cockpit did not write is refused, never ignored. */
 export function readPendingApprovals(root: string): Read {
@@ -53,7 +57,8 @@ export function readPendingApprovals(root: string): Read {
     if (value === null || typeof value !== 'object' || value.format !== FORMAT || !Array.isArray(value.items) || !value.items.every(valid)) {
         return refused(`it does not carry the ${FORMAT} format`)
     }
-    return { kind: 'complete', items: value.items }
+    const items = value.items.filter(item => !retired(item))
+    return { kind: 'complete', items, ...items.length < value.items.length ? { retired: true as const } : {} }
 }
 
 const same = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((word, index) => word === right[index])
@@ -67,11 +72,17 @@ async function write(root: string, items: readonly PendingApproval[]): Promise<s
 export async function recordPendingApproval(root: string, item: PendingApproval): Promise<string | undefined> {
     // Never write what the reader refuses: one such entry would stop every later approve.
     const command = item.argv.join(' ').slice(0, 200)
-    if (!valid(item)) return `the command ${JSON.stringify(command)} cannot be kept for a person: a word is over 4096 characters, `
+    if (!valid(item) || retired(item)) return `the command ${JSON.stringify(command)} cannot be kept for a person: a word is over 4096 characters, `
         + 'holds a control character, or the command is not one approve runs'
     const read = readPendingApprovals(root)
     if (read.kind === 'refusal') return read.message
     return write(root, [...read.items.filter(row => !same(row.argv, item.argv)), item].slice(-MAX_ITEMS))
+}
+
+/** Writes the list back without the entries a release retired, so they are named once; the reason when it could not. */
+export async function dropRetiredApprovals(root: string): Promise<string | undefined> {
+    const read = readPendingApprovals(root)
+    return read.kind === 'refusal' ? read.message : write(root, read.items)
 }
 
 /** Removes a command a person answered; the reason when it could not. */

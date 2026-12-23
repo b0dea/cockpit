@@ -40,9 +40,8 @@ export const AddressingPosture = z.enum(['hostname', 'port'])
 // and `none` is a product with no sign-in at all, so nothing can depend on one.
 export const AuthPosture = z.enum(['real', 'bypassed', 'none'])
 
-// What installs and tests a sibling. The cockpit owns the environment; the toolchain owns
-// the commands, and they are delegated rather than reimplemented. `none` is a real answer —
-// a directory of data has no install step and must not acquire one by default.
+// Which lockfile rows a sibling's dependencies are watched by. `none` is a real answer: a directory of data
+// has no dependencies, and any other sibling's common lockfile names are watched without one.
 const Toolchain = z.enum(['node', 'python', 'ruby', 'go', 'rust', 'dotnet', 'none'])
 
 const SafeRelativePath = z
@@ -146,50 +145,28 @@ export const GuardCommandArgv = z.array(z.string().regex(new RegExp(GUARD_COMMAN
 
 export const InstallPolicy = z
     .object({
-        toolchain: Toolchain.exclude(['none']).describe('Toolchain of the siblings this policy applies to.'),
-        lockfile: SafeRelativePath.describe('Lockfile, relative to the sibling, that selects this policy.'),
-        build: GuardCommandArgv.optional().describe('Build command, as an argument list, when the product owns one.'),
-        test: GuardCommandArgv.optional().describe('Test command, as an argument list, when the product owns one.'),
+        toolchain: Toolchain.exclude(['none']).describe('Toolchain of the siblings whose lockfile this row names.'),
+        lockfile: SafeRelativePath.describe('Lockfile, relative to the sibling, whose change leaves a running stack stale.'),
     })
     .strict()
-    // A row with neither admits nothing; it would only satisfy setup's lookup for the lockfile.
-    .refine(row => row.build !== undefined || row.test !== undefined, { message: 'an install policy declares a build command, a test command or both' })
 
 function hasDuplicate(values: readonly string[]): boolean {
     return new Set(values).size !== values.length
 }
 
-const PostureRequirement = z.object({
-    requirement: z.string().min(1).max(64).regex(/^[a-z][a-z0-9-]*$/).describe('Name of the posture requirement the product relies on.'),
-    addressing: AddressingPosture.optional().describe('Addressing posture this requirement depends on; set at least one of addressing and authentication.'),
-    authentication: AuthPosture.optional().describe('Authentication posture this requirement depends on; set at least one of addressing and authentication.'),
-}).strict().refine((requirement) => requirement.addressing !== undefined || requirement.authentication !== undefined, {
-    message: 'posture requirement must tag addressing or authentication',
-})
-
 const DeclarationReason = z.string().min(1).max(4096).regex(/\S/)
 const EnvironmentName = z.string().regex(/^[A-Z][A-Z0-9_]*$/).max(128)
-// Where a declared value came from, for the person reviewing the diff. Nothing reads it.
-export const Provenance = z.object({
-    source: SafeRelativePath.max(4096).describe('File or place the value came from, relative to the repository.'),
-    observed_on: z.string().date().optional().describe('Date the source was looked at, for the reviewer.'),
-    kind: z.enum(['declared', 'measured', 'inferred']).optional().describe('How the value was established: declared by this file, measured, or inferred.'),
-    reason: DeclarationReason.describe('Why the value is what it is.'),
-}).strict()
-
-
 export const Environment = z
     .object({
         addressing: AddressingPosture.optional().describe('How the product is reached locally: by host name or by leased port.'),
         authentication: AuthPosture.optional().describe('How the product signs in locally: real sign-in, bypassed, or none.'),
-        posture_requirements: z.array(PostureRequirement).min(1).max(128).optional().describe('Posture facts the product relies on, each tagged with the posture it depends on.'),
         machine: MachineFloor.optional().describe('Least the container runtime must offer before the stack starts.'),
         resettable_volumes: z.array(ResettableVolumeId).default([]).describe('Compose volumes that reset may delete and recreate, named by their Compose key.'),
         generated_host_paths: z.array(GeneratedHostPath).default([]).describe('Host paths cockpit generates and owns, relative to the cockpit.'),
         compose_files: z.array(LocalComposePath).default([]).describe('Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written.'),
         profiles: z.array(ComposeProfileName).max(64).default([]).describe('Compose profiles every up and session activates; up --profile adds more for one run.'),
         entrypoint_derivatives: z.array(EntrypointDerivative).default([]).describe('Addresses derived from leased ports, such as application origins and callback URLs.'),
-        install_policies: z.array(InstallPolicy).default([]).describe('The build and test commands the guard admits for each toolchain and lockfile.'),
+        install_policies: z.array(InstallPolicy).default([]).describe('Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale.'),
         // Product data lives in the resettable volumes, so the seed reruns exactly when one of them is
         // new: after `reset`, a `docker volume rm`, or the first start.
         seed: z.object({
@@ -205,7 +182,6 @@ export const Environment = z
             compose_files: environment.compose_files,
             profiles: environment.profiles,
             entrypoint_derivatives: environment.entrypoint_derivatives.map((row) => row.name),
-            posture_requirements: environment.posture_requirements?.map((row) => row.requirement) ?? [],
         }
 
         for (const [field, values] of Object.entries(identities)) {
@@ -234,7 +210,6 @@ export const Environment = z
 const McpSourceReference = z.object({
     // A JSON file with a top-level `mcpServers` object, the shape agent tools read from `.mcp.json`.
     path: SafeRelativePath.max(4096).describe('JSON file in the sibling with a top-level mcpServers object, as agent tools read from .mcp.json.'),
-    provenance: Provenance.optional().describe('Where this MCP source declaration came from.'),
 }).strict()
 
 const SiblingDerives = z.object({
@@ -248,13 +223,6 @@ const SiblingDerives = z.object({
 // A lane that touches live data or local hardware. Never in a default bring-up, never in CI,
 // and it asks before it acts.
 const Gate = z.enum(['operator'])
-
-export const OPERATOR_GATE_RISK_PATTERN = String.raw`\b(?:[lL][iI][vV][eE]|[pP][rR][oO][dD][uU][cC][tT][iI][oO][nN]|[hH][aA][rR][dD][wW][aA][rR][eE]|[sS][iI][mM][uU][lL][aA][tT][oO][rR])\b`
-const OPERATOR_GATE_RISK_RE = new RegExp(OPERATOR_GATE_RISK_PATTERN)
-
-export function requiresOperatorGate(sibling: { mount: Mount; purpose: string }): boolean {
-    return sibling.mount === 'host' || OPERATOR_GATE_RISK_RE.test(sibling.purpose)
-}
 
 // Runtime supplies sibling variables to Compose, so declarations must never overlap variables
 // that can change Docker, Compose or the host process before cockpit's authenticated plan runs.
@@ -292,7 +260,7 @@ export const Sibling = z
         // `renderer` sibling may export ENGINE_DIR, and deriving RENDERER_DIR instead would
         // leave every consumer reading an unset variable.
         var: SiblingVariable.describe('Name of the exported *_DIR environment variable that points at the checkout.'),
-        toolchain: Toolchain.default('none').describe('Toolchain that installs and tests the sibling; none for a directory of data.'),
+        toolchain: Toolchain.default('none').describe('Toolchain whose install_policies rows name more lockfiles to watch in the sibling, beside the common lockfile names.'),
         gate: Gate.optional().describe('Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it.'),
         // Why this repository cannot join the stack. Required on a host lane, because that
         // is a constraint someone had to discover and it will otherwise be rediscovered as a
@@ -330,8 +298,8 @@ export const Sibling = z
             'or the next reader treats a hard constraint as a gap to close',
         path: ['host_reason'],
     })
-    .refine((s) => (!requiresOperatorGate(s) ? true : s.gate === 'operator'), {
-        message: 'a live, production, hardware, simulator, or host lane needs gate = "operator"',
+    .refine((s) => (s.mount === 'host' ? s.gate === 'operator' : true), {
+        message: 'mount "host" needs gate = "operator"',
         path: ['gate'],
     })
     .refine((s) => !s.instruction_pointer || s.dir !== '.', {
@@ -457,13 +425,13 @@ export const Guards = z
         hosted_db_hosts: GuardHosts.default([]).describe('Hosted database host names the guards keep agents away from.'),
         vendor_endpoint_hosts: GuardHosts.default([]).describe('Real vendor endpoint host names the guards keep agents away from.'),
         protected_branches: z.array(z.string()).default(['main', 'master']).describe('Branches the guards keep agents from pushing to or rewriting.'),
-        allow: z.array(GuardAllow).max(64).default([]).describe('Exceptions that admit a command the guard would otherwise refuse for want of proof, such as a program it does not know or inline interpreter code; an entry never admits a blocked command, such as a secret read, a write outside the cockpit, a protected-branch or force push, or a change to the guard.'),
+        allow: z.array(GuardAllow).max(64).default([]).describe('Exact commands to admit that the guard otherwise refuses: git clean of untracked files, a git config read that can print a credential and, under external_reads = "grant", a read of a named file outside the cockpit. Every other built-in refusal stands whatever an entry says.'),
         deny: z.array(GuardDeny).max(64).default([]).describe('Commands refused in addition to the built-in rules, whatever [guards.rules] says.'),
         approve: z.array(GuardApprove).max(64).default([]).describe('Commands the guard leaves to the agent tool\'s own approval, so Claude Code prompts and Codex asks through its approval policy; a built-in or declared denial still refuses them.'),
         rules: GuardRules.default({}).describe(`The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are ${GUARD_RULE_NAMES.join(', ')}; ${GUARD_RULE_NAMES.filter(name => guardRuleActions(name).length === 1).join(' and ')} are fixed at "deny". Moving a rule toward allow waits for a person at approve.`),
         read_paths: z.array(GuardReadPath).max(64).default([]).describe('Files and directories outside the cockpit whose named files agents may read, list and search; never written, searched recursively or used as a working directory.'),
         secret_paths: z.array(GuardSecretPath).max(64).default([]).describe('Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code\'s own file tools are denied them too.'),
-        related_checkouts: z.array(GuardRelatedCheckout).max(16).default([]).describe('Other checkouts agents may read, search and inspect with read-only Git, such as the upstream of a tool this cockpit installs: an absolute path, a ~/ path or a path relative to the cockpit. Writes there, Git commands that change them, and secret names stay refused.'),
+        related_checkouts: z.array(GuardRelatedCheckout).max(16).default([]).describe('Other checkouts agents may read, search and inspect with read-only Git, such as the upstream of a tool this cockpit installs: an absolute path, a ~/ path or a path relative to the cockpit. Writes there and Git commands that change them are refused unless [guards.rules] outside-write allows them; secret names and agent settings are always refused.'),
         write_paths: z.array(GuardWritePath).max(64).default([]).describe('Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool\'s or the shell\'s configuration, or a secret name.'),
         external_reads: z.enum(['grant', 'native']).default('native').describe('Who admits a shell read outside the cockpit, of a named file or by a read-only Git command run alone in another repository: grant needs its complete command under allow; native leaves it to the agent tool\'s own permissions. Secret names, recursive searches and writes stay guarded either way.'),
         cases: z.string().min(1).max(4096).regex(/^[^\x00-\x1f\x7f]+$/).optional().describe('A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow or refuse and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do.'),
@@ -804,13 +772,21 @@ export const SurfaceOverlay = SurfaceDeclaration.safeExtend({
     feature: z.enum(['rules', 'subagents', 'skills', 'hooks']).describe('Kind of surface the overlay provides.'),
 })
 
+// A list rather than per-tool switches so `tool add` and `tool remove` edit one line. A cockpit with
+// no guarded tool would render instructions and skills and enforce nothing, so one must be listed.
+const SurfaceTools = z.array(z.enum(SURFACE_TARGETS)).min(1).max(SURFACE_TARGETS.length)
+    .refine(tools => !hasDuplicate(tools), 'each tool is listed once')
+    .refine(tools => tools.some(tool => (GUARD_SURFACE_TARGETS as readonly string[]).includes(tool)),
+        `list at least one tool cockpit has a guard for (${GUARD_SURFACE_TARGETS.join(', ')})`)
+
+/** Reads a tool list given to init the way the [surfaces] tools key is read, or says what is wrong with it. */
+export function parseSurfaceTools(value: unknown): { tools: z.infer<typeof SurfaceTools> } | { problem: string } {
+    const parsed = SurfaceTools.safeParse(value)
+    return parsed.success ? { tools: parsed.data } : { problem: parsed.error.issues.map(issue => issue.message).join('; ') }
+}
+
 const Surfaces = z.object({
-    // A list rather than per-tool switches so `tool add` and `tool remove` edit one line. A cockpit with
-    // no guarded tool would render instructions and skills and enforce nothing, so one must be listed.
-    tools: z.array(z.enum(SURFACE_TARGETS)).min(1).max(SURFACE_TARGETS.length).default([...DEFAULT_SURFACE_TOOLS])
-        .refine(tools => !hasDuplicate(tools), 'each tool is listed once')
-        .refine(tools => tools.some(tool => (GUARD_SURFACE_TARGETS as readonly string[]).includes(tool)),
-            `list at least one tool cockpit has a guard for (${GUARD_SURFACE_TARGETS.join(', ')})`)
+    tools: SurfaceTools.default([...DEFAULT_SURFACE_TOOLS])
         .describe(`Agent tools whose instructions, skills and settings sync writes and check compares. Defaults to the tools whose guard is measured (${DEFAULT_SURFACE_TOOLS.join(', ')}); the other shipped targets are written only when listed.`),
     overlays: z.array(SurfaceOverlay).max(256).default([]).describe('Team-owned rules, subagents, skills and hooks added to the generated surfaces.'),
 }).strict().superRefine((surfaces, ctx) => {
@@ -914,15 +890,9 @@ export const CockpitConfig = z
             if (artifacts.length !== declared.length || artifacts.some((path) => !declared.includes(path))) {
                 ctx.addIssue({ code: 'custom', path: ['browser', 'artifacts'], message: 'browser artifact roots must exactly match generated host path ownership' })
             }
-            if (!cfg.environment.addressing || !cfg.environment.authentication || !cfg.environment.posture_requirements) {
+            if (!cfg.environment.addressing || !cfg.environment.authentication) {
                 ctx.addIssue({ code: 'custom', path: ['browser'], message: 'browser declarations require explicit environment posture declarations' })
             } else {
-                // A stack with no sign-in has no requirement that depends on one, so the row may leave it untagged.
-                if (!cfg.environment.posture_requirements.some((row) => row.addressing === cfg.environment.addressing
-                    && (row.authentication === cfg.environment.authentication
-                        || cfg.environment.authentication === 'none' && row.authentication === undefined))) {
-                    ctx.addIssue({ code: 'custom', path: ['browser'], message: 'browser posture requirements must cover the selected environment declarations' })
-                }
                 if (cfg.environment.addressing === 'hostname' && cfg.browser.resolver.length === 0
                     || cfg.environment.addressing === 'port' && cfg.browser.resolver.length !== 0) {
                     ctx.addIssue({ code: 'custom', path: ['browser', 'resolver'], message: 'browser resolver declarations must match the environment addressing posture' })
@@ -1008,7 +978,6 @@ export type InstallPolicy = z.infer<typeof InstallPolicy>
 export type Browser = z.infer<typeof Browser>
 export type Testing = z.infer<typeof Testing>
 export type Docs = z.infer<typeof Docs>
-export type Provenance = z.infer<typeof Provenance>
 type SurfaceSource = z.infer<typeof SurfaceSource>
 type SurfaceOverrideReference = z.infer<typeof SurfaceOverrideReference>
 export type SurfaceDeclaration = z.infer<typeof SurfaceDeclaration>
@@ -1027,18 +996,17 @@ export function mounted<Row extends Readonly<Pick<Sibling, 'mount'>>>(cfg: Reado
 const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'instruction_pointer', 'remote', 'branch', 'acquire', 'host_reason', 'gate', 'rebuild_inputs'])
 
 // What the host checks or reports around the containers: the machine floor and cold-start budget
-// `up` and preflight hold the host to, the posture preflight reads, the volumes `reset` may delete,
+// `up` and preflight hold the host to, the posture the browser commands read, the volumes `reset` may delete,
 // the host command that seeds them, and the URLs derived from leased ports. Hashing them made raising cold_start_seconds strand a
 // healthy stack behind a demand to run `down`.
 const ENVIRONMENT_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set([
-    'machine', 'addressing', 'authentication', 'posture_requirements', 'resettable_volumes', 'entrypoint_derivatives', 'seed',
+    'machine', 'addressing', 'authentication', 'resettable_volumes', 'entrypoint_derivatives', 'seed',
 ])
 
-// What a declaration says to its reader: why it is so, where it came from, what a probe proves, how
-// long a start once took. Rendering keeps all of it out of the Compose file and the work a running
-// stack is bound to, so rewording a health property or a provenance note left a healthy stack
-// behind a demand to run `down`.
-const DESCRIPTIVE_FIELDS: ReadonlySet<string> = new Set(['provenance', 'reason', 'property', 'measurement', 'alternative'])
+// What a declaration says to its reader: why it is so, what a probe proves, how long a start once
+// took. Rendering keeps all of it out of the Compose file and the work a running stack is bound to,
+// so rewording a health property left a healthy stack behind a demand to run `down`.
+const DESCRIPTIVE_FIELDS: ReadonlySet<string> = new Set(['reason', 'property', 'measurement', 'alternative'])
 
 function canonicalJson(value: unknown): string {
     return JSON.stringify(value, (_key, item: unknown) => item !== null && typeof item === 'object' && !Array.isArray(item)
@@ -1055,9 +1023,8 @@ function canonicalJson(value: unknown): string {
  *
  * It covers everything except what is known not to reach a container: comments and formatting,
  * guards, MCP, work orders, surfaces, testing, the guide settings, the descriptive sibling fields,
- * the host-only environment fields, siblings with mount "none", and descriptive prose and provenance
- * anywhere. A new field is therefore counted
- * as runtime until someone decides otherwise: the failure is a needless down, never a stack running
+ * the host-only environment fields, siblings with mount "none", and descriptive prose anywhere.
+ * A new field is therefore counted as runtime until someone decides otherwise: the failure is a needless down, never a stack running
  * an older declaration than the one on disk. The contents of `environment.compose_files` are
  * outside it: only their paths are declared here, and `up` hands the files to Compose as they are.
  */

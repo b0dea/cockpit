@@ -21,6 +21,8 @@ export interface GuardParseOptions {
     readonly home?: string
     /** CDPATH of that process; when empty, `cd name` resolves from the working directory. */
     readonly cdpath?: string
+    /** The agent's own checkouts: a `cd` that enters one is read, whatever its name starts with. */
+    readonly checkouts?: readonly string[]
 }
 export interface ParsedInvocation {
     readonly executable: string | null
@@ -859,15 +861,59 @@ const fetches = (item: ParsedInvocation) => item.executable !== null && (FETCHER
 // `.` sources what a pipe feeds it as `source` does; as any other word, such as jq's filter, it is only a word.
 const interprets = (item: ParsedInvocation) => item.executable !== null && (namesInterpreter(item.executable) || item.executable === '.')
 
+/** Where the `--` before the command of a `varlock run`, or `varlock proxy run`, stands in Varlock's own words. */
+export function varlockRun(argv: readonly string[]): number | undefined {
+    const separator = argv.indexOf('--')
+    return separator >= 0 && argv.slice(0, separator).includes('run') ? separator : undefined
+}
+
+// The commands of yarn's own, classic and modern, and the scripts it runs by a lifecycle name. As pnpm does, yarn runs
+// any other word, and any word after `run`, as the package's script or program of that name.
+const yarnCommands = new Set(['access', 'add', 'audit', 'autoclean', 'bin', 'cache', 'check', 'config', 'constraints', 'create', 'dedupe', 'explain',
+    'generate-lock-entry', 'global', 'help', 'import', 'info', 'init', 'install', 'licenses', 'link', 'list', 'login', 'logout', 'outdated', 'owner', 'pack',
+    'patch', 'patch-commit', 'plugin', 'policies', 'prune', 'publish', 'rebuild', 'remove', 'restart', 'search', 'set', 'stage', 'start', 'stop', 'tag', 'team',
+    'test', 'unlink', 'unplug', 'up', 'upgrade', 'upgrade-interactive', 'version', 'versions', 'why', 'workspace', 'workspaces'])
+// The package manager binaries Corepack runs by name, at a version or not.
+const COREPACK = /^(npm|npx|pnpm|pnpx|yarn|yarnpkg)(?:@.+)?$/
+
+/** Where a Python run as `python -m <installer>` names pip, pipx or uv, which it then runs as the command of that name. */
+function pythonInstaller(words: readonly string[], at: number): { readonly index: number; readonly program: string } | undefined {
+    for (let index = at + 1; index < words.length; index++) {
+        // Flags group until an option that takes the rest of its word, or the next one. `-c` holds the program, and a word
+        // that is no short option is a script.
+        const [option, letter, attached] = /^-[a-zA-Z]*?(?:([cmWX])(.*))?$/s.exec(words[index]!) ?? []
+        if (option === undefined || option === '-' || letter === 'c') return undefined
+        if (letter !== undefined && !attached) index++
+        if (letter !== 'm') continue
+        const program = attached || words[index]
+        return program !== undefined && ['pip', 'pipx', 'uv'].includes(program) ? { index, program } : undefined
+    }
+    return undefined
+}
+
 /**
- * Where the program a launcher at `at` runs starts, or undefined when the words there launch nothing the guard unwraps. A
- * cockpit launcher stays whole: the evaluator reads which of its words are cockpit's own.
+ * Where the program a launcher at `at` runs starts, or undefined when the words there launch nothing the guard unwraps;
+ * `program` is its name where the word there spells more. A cockpit launcher stays whole: the evaluator reads which of its
+ * words are cockpit's own.
  */
-function launchedCommand(args: readonly Token[], at: number): { readonly index: number; readonly dropped?: number } | undefined {
+function launchedCommand(args: readonly Token[], at: number): { readonly index: number; readonly dropped?: number; readonly program?: string } | undefined {
     const words = args.map((token) => token.value)
-    const manager = posix.basename(words[at]!)
+    const manager = posix.basename(words[at]!).replace(/^yarnpkg$/, 'yarn')
     let index = at + 1
+    if (manager === 'yarn') while (['-s', '--silent'].includes(words[index]!)) index++
+    // Another option before `exec` or `dlx` is refused with every manager's.
+    const launches = (word: string | undefined) => word === 'exec' || word === 'dlx'
+    if (manager === 'corepack') {
+        const program = COREPACK.exec(words[index] ?? '')?.[1]
+        return program === undefined ? undefined : { index, program }
+    }
+    if (/^python[\d.]*$/.test(manager)) return pythonInstaller(words, at)
     let spelling = Object.hasOwn(launchers, manager) ? manager : undefined
+    if (manager === 'varlock') {
+        // `varlock run <options> -- <command>` takes no command without the `--`, so every word before it is Varlock's own.
+        const separator = varlockRun(words.slice(index))
+        return separator === undefined || index + separator + 1 >= words.length ? undefined : { index: index + separator + 1 }
+    }
     if (manager === 'pnpm') {
         let directory = false
         while (index < words.length && (words[index]!.startsWith('-') || pnpmFlags.has(words[index]!))) {
@@ -889,6 +935,13 @@ function launchedCommand(args: readonly Token[], at: number): { readonly index: 
         if (verb === 'exec' || verb === 'dlx') spelling = `pnpm ${verb}`
         // Any other word is the program itself.
         if (spelling) index++
+    } else if (manager === 'yarn' && !launches(words[index]) && !(words[index]?.startsWith('-') && words.slice(index).some(launches))) {
+        if (words[index] === 'run') index++
+        const name = words[index]
+        // A name such as `watch` or `export` is a script's, not the program or shell word the guard does not read. A bare
+        // `yarn run env` stays whole: with no script of that name yarn prints its environment itself.
+        if (name === 'env' && index === words.length - 1) return undefined
+        if (name === undefined || name.startsWith('-') || args[index]!.dynamic || [yarnCommands, dynamicExecutables, reserved, SHELL_BUILTINS].some(names => names.has(name))) return undefined
     } else if (spelling === undefined) {
         const verbs = launcherVerbs.get(manager)
         if (!verbs) return undefined
@@ -945,7 +998,7 @@ function gitShellRefusal(argv: readonly string[]): string | undefined {
         return 'git rebase --exec runs its command with a shell from the top of the working tree after each commit, which the guard does not follow. Rebase without --exec, then run the command yourself.'
     }
     if (verb === 'bisect' && rest[0] === 'run') {
-        return 'git bisect run runs its command from the top of the working tree at each step, which the guard does not follow. Run the command yourself, then mark the step with git bisect good or git bisect bad.'
+        return 'git bisect run runs its command from the top of the working tree at each step, which the guard does not follow. Run the command yourself on a commit you choose: `git worktree add --detach <directory> <commit>`.'
     }
     if (verb === 'submodule' && rest.includes('foreach')) {
         return 'git submodule foreach runs its command with a shell inside each submodule, which the guard does not follow. Run it in each submodule with git -C <path>, or cd ./<path> && <command>.'
@@ -1150,7 +1203,8 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
     // follows it as a wrapped invocation carrying the launcher's words, as a `sh -c` string's commands do.
     const launched = executableToken && !executableToken.dynamic ? launchedCommand(args, cursor) : undefined
     if (launched !== undefined) {
-        const [program, ...rest] = invocation([...assigned, ...args.slice(launched.index).filter((_, at) => launched.index + at !== launched.dropped)], cwd, context)
+        const [first, ...operands] = args.slice(launched.index).filter((_, at) => launched.index + at !== launched.dropped)
+        const [program, ...rest] = invocation([...assigned, { ...first!, value: launched.program ?? first!.value }, ...operands], cwd, context)
         const launcherWords = args.slice(cursor + 1, launched.index).map((token) => ({ role: 'wrapper-option-value' as const, value: token.value }))
         nested = [{ ...program!, wrapped: true, words: [...launcherWords, ...program!.words] }, ...rest]
     }
@@ -1223,8 +1277,8 @@ function climbsOutOfName(directory: string): boolean {
     return directory.split('/').some((name, index, names) => name === '..' && names.slice(0, index).some((before) => !['', '.', '..'].includes(before)))
 }
 
-/** The directory a command that is exactly `cd <dir>` moves to, as written, or undefined for any other command. */
-function changedDirectory(tokens: readonly Token[], context: Context): string | undefined {
+/** The directory a command that is exactly `cd <dir>` moves to, as written, from each of `directories`, or undefined for any other command. */
+function changedDirectory(tokens: readonly Token[], context: Context, directories: readonly string[]): string | undefined {
     if (tokens[0]?.kind !== 'word' || tokens[0].value !== 'cd' || context.definitions.has('cd')) return undefined
     const operands = tokens.slice(1).filter((token) => token.kind !== 'comment')
     if (operands[0]?.kind === 'word' && operands[0].value === '--') operands.shift()
@@ -1237,7 +1291,11 @@ function changedDirectory(tokens: readonly Token[], context: Context): string | 
     // starts with no dot is judged as the directory below; the evaluator holds it to one that exists there and whose
     // names reach no credential store from the home directory, which is where a CDPATH entry could send it instead.
     // What it reads after the cd holds a single name to the same climb, expansion and trailing-run checks as several.
-    const byName = context.options.cdpath === undefined && !context.cdSteered && !target.startsWith('.')
+    // A name such as `.worktrees/topic` that enters another of the agent's checkouts from here is read the same way, since a
+    // CDPATH entry holding the same path would send it elsewhere.
+    const inside = (path: string, root: string) => path === root || path.startsWith(`${root}/`)
+    const enters = !context.cdSteered && directories.length > 0 && directories.every((from) => context.options.checkouts?.some((checkout) => !inside(from, checkout) && inside(posix.resolve(from, target), checkout)))
+    const byName = context.options.cdpath === undefined && !context.cdSteered && (enters || !target.startsWith('.'))
     const explicit = /^(?:\/|\.\.?(?:\/|$))/.test(target)
     if (context.options.cdpath !== '' && !explicit && !byName) refuse(CD_REFUSAL)
     // Both shells resolve `cd` by spelling unless set to follow links (`set -P`, zsh's chase_links),
@@ -1449,7 +1507,7 @@ function parseTokens(tokens: readonly Token[], cwd: string, context: Context, cd
         // named before the stage is read, so a bare `| bash` is refused for what it runs.
         const words = compound ? compoundTokens(compound) : current
         if (gate === '|' && fetched && words.some((token) => token.kind === 'word' && namesInterpreter(token.value))) forbid(FETCHED_CODE)
-        const target = current.length ? changedDirectory(current, context) : undefined
+        const target = current.length ? changedDirectory(current, context, states.filter((state) => gate === undefined || state.ok === (gate === '&&')).map((state) => state.directory)) : undefined
         if (target !== undefined && !cdAllowed) refuse(`${CD_REFUSAL} A cd inside a loop or an if is not.`)
         // Every directory state assumes a cd's own status, which `!` flips.
         if (target !== undefined && negated) refuse(`${CD_REFUSAL} A cd after ! is not.`)

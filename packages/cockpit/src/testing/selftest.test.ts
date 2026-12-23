@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { createGateRegistry, runGate } from './gates.js'
 
-it('uses the same stage aggregate for staged and complete selftest without early stopping', async () => {
+it('runs every declared stage of a gate, in order, and passes when each does', async () => {
     const registry = createGateRegistry({
         stages: ['contracts', 'surfaces', 'runtime'].map(id => ({ id, command: ['product-selftest', id] as const, requiresStack: false, timeoutSeconds: 60 })),
         gates: [{ id: 'selftest', tier: 'full', stages: ['contracts', 'surfaces', 'runtime'], changes: 'Harness behavior' }],
@@ -14,7 +14,6 @@ it('uses the same stage aggregate for staged and complete selftest without early
             return { kind: 'executed' as const, exitCode: 0, signal: null, outputBytes: 1, assertion: 'passed' as const }
         },
     }
-    expect((await runGate(registry, { gate: 'selftest', staged: true }, deps)).verdict).toBe('PARTIAL')
-    expect(calls).toEqual(['contracts', 'surfaces', 'runtime'])
     expect((await runGate(registry, { gate: 'selftest' }, deps))).toMatchObject({ verdict: 'PASS', satisfiesGate: true, executed: 3 })
+    expect(calls).toEqual(['contracts', 'surfaces', 'runtime'])
 })

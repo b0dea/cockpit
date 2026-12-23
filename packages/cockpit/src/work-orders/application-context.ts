@@ -3,12 +3,12 @@
 // checks), bound to one composition.
 import { z } from 'zod'
 
-import { RefusalError } from '../environment/contract.js'
+import { errorCause, RefusalError } from '../environment/contract.js'
 import type { Approval } from '../operator-confirmation.js'
 import { REPOSITORY_FILE } from '../repository-path.js'
 import { GRADING } from '../schema.js'
 import { WORK_ORDER_ID, workOrderDigest, type Decider, type WorkOrder } from './contract.js'
-import type { CheckResult, WorkRecord, WorkStore } from './store.js'
+import { keepCheckHistory, type CheckResult, type WorkRecord, type WorkStore } from './store.js'
 import type { WorkApplicationComposition } from './composition.js'
 
 const id = z.string().regex(WORK_ORDER_ID)
@@ -35,7 +35,7 @@ const Request = z.discriminatedUnion('operation', [
     z.object({ operation: z.enum(['browser-drive', 'browser-screenshot']), role: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/).optional(),
         route: z.string().regex(/^(?:[a-z0-9][a-z0-9_-]{0,63}|\/(?!\/)[^\s#\x00-\x1f\x7f]{0,511})$/).optional(),
         failOnFindings: z.boolean().optional() }).strict(),
-    z.object({ operation: z.literal('test-run'), gate: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), mode: z.enum(['canonical', 'full', 'staged']),
+    z.object({ operation: z.literal('test-run'), gate: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
         select: z.object({ kind: z.enum(['spec', 'file', 'test', 'route']), value: z.string().min(1).refine(value => Buffer.byteLength(value) <= 4_096 && !/[\x00-\x1f\x7f]/.test(value)) }).strict().optional() }).strict(),
 ])
 export type WorkApplicationRequest = z.infer<typeof Request>
@@ -82,6 +82,22 @@ export function openQuestions(record: WorkRecord): readonly number[] {
 }
 // The id each check an order declares is recorded under: its criterion's, or its gate's with a prefix.
 const gateCheckId = (gate: string) => `gate:${gate}`
+/**
+ * Records what a completed check run adds to the order's check history, as soon as it ran, so no later refusal loses it. The
+ * results stand whether or not that could be written: `record` is the record as it now reads, and `unrecorded` says why not.
+ */
+export async function recordCheckHistory(store: WorkStore, record: WorkRecord, results: readonly CheckResult[]): Promise<Readonly<{ record: WorkRecord; unrecorded?: string }>> {
+    const at = now()
+    const kept = keepCheckHistory(record, results, at)
+    if (kept === record) return { record }
+    try {
+        await store.update(record.id, async existing => {
+            if (!existing || existing.accepted.digest !== record.accepted.digest) throw new RefusalError(`${record.id} changed while its checks ran`)
+            return { record: keepCheckHistory(existing, results, at), value: undefined }
+        })
+        return { record: kept }
+    } catch (error) { return { record, unrecorded: `what these checks showed is not recorded: ${errorCause(error)}` } }
+}
 export type WorkRequest = Exclude<WorkApplicationRequest, { operation: 'test-run' | `browser-${string}` }>
 
 export interface WorkContext {
@@ -138,11 +154,10 @@ export function workContext(composition: WorkApplicationComposition, operation: 
             return apply('person')
         } } }
     }
-    // Fresh attempts are a person's: an amendment the agent accepts keeps the count, or the cap would not
-    // stop an agent retrying its own failed work.
+    // An amendment the agent accepts keeps the count, so only a retry, which is bounded and records its cause, gives fresh attempts.
     const capRemedy = (orderId: string) => [
-        `record the root cause with work note, then close it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config <your cockpit.toml> --work-order ${orderId} --partial|--abandon --note <why>`,
-        `ask a person for fresh attempts: run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work retry --config <your cockpit.toml> --work-order ${orderId} --note <the root cause>, then they run \`cd <the cockpit root> && npx --no cockpit approve\` in a terminal outside the agent`].join(', or ')
+        `fix the root cause and take fresh attempts with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work retry --config <your cockpit.toml> --work-order ${orderId} --note <the root cause>`,
+        `close it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config <your cockpit.toml> --work-order ${orderId} --partial|--abandon --note <why>`].join(', or ')
     const current = async (orderId: string): Promise<Readonly<{ row: Observed; record: WorkRecord; order: WorkOrder }>> => {
         const row = await observe(orderId)
         if (!row.record) throw new RefusalError(`${orderId} is not accepted yet; run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work accept --config <your cockpit.toml> --work-order ${orderId}`)

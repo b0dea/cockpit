@@ -11,6 +11,7 @@ import {
     MachineFloor,
     Mount,
     ResettableVolumeId,
+    Guards,
     InstallPolicy,
     type Sibling,
 } from './schema.js'
@@ -18,11 +19,10 @@ import { renderCockpitSchema } from './schema-json.js'
 
 const publishedCockpitValidator = compileDraft04Schema(JSON.parse(renderCockpitSchema()))
 
-describe('project command scalar schema parity', () => {
+describe('guard command scalar schema parity', () => {
     it('enforces every string format emitted by the published schema', () => {
         const ajv = draft04Validator()
         const cases = [
-            ['date', ['2024-02-29', '2023-02-28'], ['2023-02-29', '2026-99-99']],
             ['uri', ['https://example.invalid/%20?x=y#part', 'urn:isbn:978'], [
                 'not a URI', ' https://example.invalid/', 'https://example.invalid/\n',
                 'https://example.invalid/%zz', 'https://exämple.invalid/',
@@ -50,8 +50,7 @@ describe('project command scalar schema parity', () => {
 
     it('uses the same scalar pattern through runtime, emitted draft-04 and checked-in draft-04 schemas', () => {
         const schemas = [JSON.parse(renderCockpitSchema()), JSON.parse(readFileSync(new URL('../cockpit.schema.json', import.meta.url), 'utf8'))]
-        const validators = schemas.map(schema => compileDraft04Schema(schema.properties.environment.properties.install_policies.items))
-        const base = { toolchain: 'node', lockfile: 'package-lock.json' }
+        const validators = schemas.map(schema => compileDraft04Schema(schema.properties.guards.properties.allow.items))
         const cases: Array<[string[], boolean]> = [
             [['a'.repeat(127)], true], [['a'.repeat(128)], true], [['a'.repeat(129)], false],
             [['😀'.repeat(127)], true], [['😀'.repeat(128)], true], [['😀'.repeat(129)], false],
@@ -59,14 +58,11 @@ describe('project command scalar schema parity', () => {
             [['\ud800'], false], [['\udfff'], false], [['a\x00'], false], [['a\x1f'], false],
             [['a\x7f'], false], [['a\x80'], false], [['a\x9f'], false],
         ]
-        for (const field of ['build', 'test']) for (const [argv, expected] of cases) {
-            const policy = { ...base, [field]: argv }
-            expect(InstallPolicy.safeParse(policy).success, JSON.stringify(policy)).toBe(expected)
-            for (const validate of validators) expect(validate(policy), JSON.stringify({ policy, errors: validate.errors })).toBe(expected)
+        for (const [argv, expected] of cases) {
+            const allow = { argv, reason: 'Synthetic reason.' }
+            expect(Guards.safeParse({ allow: [allow] }).success, JSON.stringify(allow)).toBe(expected)
+            for (const validate of validators) expect(validate(allow), JSON.stringify({ allow, errors: validate.errors })).toBe(expected)
         }
-        const emitted = schemas[0].properties.environment.properties.install_policies.items.properties
-        expect(emitted.build.items.pattern).toBe(emitted.test.items.pattern)
-        expect(schemas[1].properties.environment.properties.install_policies.items.properties.build).toEqual(emitted.build)
     })
 })
 
@@ -244,45 +240,6 @@ describe('the published cockpit schema', () => {
         }
     })
 
-    it('validates posture requirement structure in both runtime and editor schemas', () => {
-        const config = { ...structuredClone(validConfig), environment: {
-            addressing: 'hostname', authentication: 'real',
-            posture_requirements: [{ requirement: 'local-route', addressing: 'hostname', authentication: 'real' }],
-        } }
-        expect(CockpitConfig.safeParse(config).success).toBe(true)
-        expect(editorAccepts(config)).toBe(true)
-        for (const tag of [
-            { requirement: 'unmarked-route' },
-            { requirement: 'invalid/identifier', addressing: 'hostname' },
-            { requirement: 'x'.repeat(65), authentication: 'real' },
-            { requirement: 'local-route', addressing: 'unknown' },
-            { requirement: 'local-route', authentication: 'unknown' },
-            { requirement: 'local-route', addressing: 'hostname', extra: true },
-        ]) {
-            const invalid = { ...config, environment: { ...config.environment, posture_requirements: [tag] } }
-            expect(CockpitConfig.safeParse(invalid).success).toBe(false)
-            expect(editorAccepts(invalid)).toBe(false)
-        }
-    })
-
-    it('rejects an explicitly empty posture requirement catalog in both schemas', () => {
-        const config = { ...structuredClone(validConfig), environment: { posture_requirements: [] } }
-        expect(CockpitConfig.safeParse(config).success).toBe(false)
-        expect(editorAccepts(config)).toBe(false)
-    })
-
-    it('reports posture requirement identifier uniqueness as a runtime editor limitation', () => {
-        const config = { ...structuredClone(validConfig), environment: { posture_requirements: [
-            { requirement: 'local-route', addressing: 'hostname' },
-            { requirement: 'local-route', authentication: 'real' },
-        ] } }
-        expect(CockpitConfig.safeParse(config).success).toBe(false)
-        expect(editorAccepts(config)).toBe(true)
-        expect(JSON.parse(renderCockpitSchema())['x-cockpit-editor-limitations']).toContainEqual({
-            path: 'environment.posture_requirements[].requirement', rule: 'unique',
-        })
-    })
-
     it('validates strict environment declarations', () => {
         expect(EnvironmentFile.safeParse({ template: '.env.example', instance: '.env' }).success).toBe(true)
         expect(ResettableVolumeId.safeParse('api-session-data').success).toBe(true)
@@ -352,11 +309,8 @@ describe('the published cockpit schema', () => {
         ['query in path-only entrypoint field', {
             entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/api?next=/' }],
         }],
-        ['empty build command', {
-            install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json', build: [] }],
-        }],
-        ['an install command, which nothing runs', {
-            install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json', install: ['npm', 'ci'] }],
+        ['a command on a lockfile row, which nothing runs', {
+            install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json', test: ['npm', 'test'] }],
         }],
         ['incomplete machine floor', { machine: { runtime_memory_mb: 4096 } }],
         ['machine floor with an unknown field', {
@@ -423,7 +377,7 @@ describe('the published cockpit schema', () => {
     })
 
     it('requires a non-none toolchain and rejects duplicate toolchain-lockfile selectors', () => {
-        const valid = { toolchain: 'node', lockfile: 'package-lock.json', build: ['npm', 'run', 'build'] }
+        const valid = { toolchain: 'node', lockfile: 'package-lock.json' }
 
         expect(InstallPolicy.safeParse(valid).success).toBe(true)
         expect(InstallPolicy.safeParse({ ...valid, toolchain: 'none' }).success).toBe(false)
@@ -431,10 +385,7 @@ describe('the published cockpit schema', () => {
         expect(InstallPolicy.safeParse(missingToolchain).success).toBe(false)
 
         const environment = {
-            install_policies: [
-                valid,
-                { ...valid, test: ['npm', 'test'] },
-            ],
+            install_policies: [valid, { ...valid }],
         }
         const config = { ...structuredClone(validConfig), environment }
         expect(CockpitConfig.safeParse(config).success).toBe(false)
@@ -513,30 +464,17 @@ describe('the published cockpit schema', () => {
         expect(policy.required).toEqual(['toolchain', 'lockfile'])
     })
 
-    it('publishes the exact risky-lane implication instead of an advisory gate field', () => {
+    it('publishes the host-lane implication instead of an advisory gate field', () => {
         const schema = object(JSON.parse(renderCockpitSchema()))
         const sibling = object(object(object(schema.properties).sibling).items)
 
-        expect((sibling.allOf as unknown[])[2]).toEqual({
+        expect((sibling.allOf as unknown[])[1]).toEqual({
             anyOf: [
                 {
-                    properties: { gate: { enum: ['operator'] } },
-                    required: ['gate'],
+                    properties: { mount: { enum: ['host'] }, gate: { enum: ['operator'] } },
+                    required: ['host_reason', 'gate'],
                 },
-                {
-                    not: {
-                        anyOf: [
-                            { properties: { mount: { enum: ['host'] } } },
-                            {
-                                properties: {
-                                    purpose: {
-                                        pattern: '\\b(?:[lL][iI][vV][eE]|[pP][rR][oO][dD][uU][cC][tT][iI][oO][nN]|[hH][aA][rR][dD][wW][aA][rR][eE]|[sS][iI][mM][uU][lL][aA][tT][oO][rR])\\b',
-                                    },
-                                },
-                            },
-                        ],
-                    },
-                },
+                { properties: { mount: { not: { enum: ['host'] } } } },
             ],
         })
     })
@@ -669,17 +607,11 @@ describe('the published cockpit schema', () => {
         expect(validate(config), JSON.stringify(validate.errors)).toBe(false)
     })
 
-    it.each([
-        ['host mount', { mount: 'host', host_reason: 'requires a host display' }],
-        ['live purpose', { purpose: 'Connects to a live service' }],
-        ['production purpose', { purpose: 'PRODUCTION maintenance runner' }],
-        ['hardware purpose', { purpose: 'Controls local hardware' }],
-        ['simulator purpose', { purpose: 'Starts the simulator' }],
-    ])('requires the operator gate for a %s in both runtime and editor schemas', (_name, siblingPatch) => {
+    it('requires the operator gate for a host mount in both runtime and editor schemas', () => {
         const schema = JSON.parse(renderCockpitSchema())
         const validate = compileDraft04Schema(schema)
         const missingGate = structuredClone(validConfig)
-        Object.assign(missingGate.sibling[0], siblingPatch)
+        Object.assign(missingGate.sibling[0], { mount: 'host', host_reason: 'requires a host display' })
         const invalidGate = structuredClone(missingGate) as typeof missingGate & {
             sibling: Array<(typeof missingGate.sibling)[number] & { gate?: string }>
         }
@@ -696,6 +628,16 @@ describe('the published cockpit schema', () => {
         expect(CockpitConfig.safeParse(operatorGated).success).toBe(true)
         expect(validate(operatorGated), JSON.stringify(validate.errors)).toBe(true)
     })
+
+    it.each(['Live chat widget', 'Production dashboard', 'Hardware shop storefront', 'Flight simulator game'])(
+        'accepts the ungated purpose "%s" in both runtime and editor schemas', (purpose) => {
+            const config = structuredClone(validConfig)
+            Object.assign(config.sibling[0], { purpose })
+            const validate = compileDraft04Schema(JSON.parse(renderCockpitSchema()))
+
+            expect(CockpitConfig.safeParse(config).success).toBe(true)
+            expect(validate(config), JSON.stringify(validate.errors)).toBe(true)
+        })
 
     it.each(['slug', 'dir', 'var'] as const)(
         'declares the runtime-only sibling %s uniqueness constraint',
@@ -722,7 +664,6 @@ describe('the published cockpit schema', () => {
                 { path: 'environment.compose_files[]', rule: 'unique' },
                 { path: 'environment.entrypoint_derivatives[].name', rule: 'unique' },
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-                { path: 'environment.posture_requirements[].requirement', rule: 'unique' },
                 { path: 'environment.entrypoint_derivatives[].port', rule: 'declared_in_ports.bases' },
                 { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
                 { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
@@ -744,7 +685,6 @@ describe('the published cockpit schema', () => {
                 { path: 'environment.entrypoint_derivatives[].name', rule: 'unique' },
                 { path: 'environment.entrypoint_derivatives[].port', rule: 'declared_in_ports.bases' },
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-                { path: 'environment.posture_requirements[].requirement', rule: 'unique' },
                 { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
                 { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
                 { path: 'browser.images', rule: 'mcp_driver_shares_major_minor_with_project_driver' },

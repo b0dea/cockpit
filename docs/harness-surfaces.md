@@ -35,7 +35,7 @@ it generated before ([Check and sync](environment.md#check-and-sync)). A team's 
 **Root instructions** are written once, in the region of **AGENTS.md** cockpit owns; Claude's region
 contains only `@AGENTS.md`. When a team's **CLAUDE.md** already has that exact import, cockpit
 leaves it alone; removing the import makes `check` report drift. Because which file imports which
-decides what every agent session loads, a person approves those changes and runs `sync`.
+decides what every agent session loads, review those changes in the diff `sync` leaves.
 
 **Overlays.** Core declarations and `[surfaces].overlays` merge by name;
 [Extending cockpit](extending.md) lists every extension point. An overlay reusing a core name must
@@ -79,8 +79,18 @@ verified either tool loads those files, and neither gets a guard hook.
 `[surfaces] tools` lists the agent tools `sync` writes and `check` compares; it defaults to
 `claudecode`, `codexcli` and `opencode`, the tools whose guard is measured, and must name at least
 one of them. A tool left out gets no files, and doctor and check give no advice about it.
+
+`init` takes the list from `--target`, comma-separated. Without it, `init` proposes the guarded tools it
+finds on `PATH`, or all three when it finds none, as the `surfaces.tools` answer: `--interactive` asks
+you to accept or change it, and an answers file can name others. One tool is a complete setup: the
+instructions, skills and guard are written for that tool alone. Grading works with one tool too: a
+separate, read-only run of the same tool grades, with a warning where cockpit detects that it also did
+the work. With several, another listed tool grades first when the work ran in Claude Code or Codex ([How
+grading can run](work-and-browser.md#how-grading-can-run)).
+
 `./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add <tool> --config <your cockpit.toml>` and `tool remove` edit only that
-line (`--dry-run` previews). A removed tool's files are deleted by the next `sync`.
+line (`--dry-run` previews). A removed tool's files are deleted by the `sync` that applies the removal,
+which waits for a person's `npx --no cockpit approve` because it deletes that tool's guard.
 
 ### Trust the Codex hook
 
@@ -167,8 +177,10 @@ succeeded while the home directory stayed read-only, and without the grant they 
 2026-11-06). `/bin/ps` stays refused there, and so does the Docker socket.
 
 Run every other cockpit command, and `git commit` in the cockpit, outside the sandbox: from a
-terminal, or by approving Codex's request. A `codex exec` run cannot ask, so a person runs those
-commands.
+terminal, or by approving Codex's request. An agent runs the command first, reads which access the
+failure names, and requests only that access through Codex's own approval, with the command and the
+reason; existing grants stay. A sandbox refusal does not show that the product failed. A `codex exec`
+run cannot ask, so a person runs those commands.
 
 cockpit grants nothing more on purpose. Docker socket access controls the whole machine, which would
 defeat the sandbox; the [state root](troubleshooting.md#clear-cockpit-state) differs by host and
@@ -177,16 +189,15 @@ user, so no committed path fits every clone.
 ### Claude Code command rules
 
 Claude Code's default mode runs no shell command without an allow rule, so the generated
-`.claude/settings.json` allows, by prefix, the cockpit commands the shipped skills tell an agent to
-run and the [guard admits](safety-and-autonomy.md#cockpit-commands-an-agent-can-run), spelled as
+`.claude/settings.json` allows, by prefix, the cockpit commands the shipped skills tell an agent to run
+and the [guard admits](safety-and-autonomy.md#cockpit-commands-an-agent-can-run), spelled as
 `./node_modules/@b00dea/cockpit/bin/cockpit.mjs <command>`, `npx --no cockpit <command>` or
-`./node_modules/.bin/cockpit <command>`. Commands that are
-always a person's, such as `init` and `sibling add`, have no rule. A command the policy decides,
-such as `sync`, has one: the guard hook still runs first, and its deny wins. Claude Code
-ignores a project's allow rules until a person has trusted the workspace by starting Claude Code
-there once. Measured with Claude Code 2.1.316 on 2026-11-02 beside a command with no rule. The same
-file denies `Edit(...)` on the [guard files](safety-and-autonomy.md#guard-files-and-the-agent-tool);
-deny rules apply in an untrusted workspace too.
+`./node_modules/.bin/cockpit <command>`. A command with no rule makes Claude Code ask first. A command
+the policy decides, such as `sync`, has one: the guard hook still runs first, and its deny wins. Claude
+Code ignores a project's allow rules until a person has trusted the workspace by starting Claude Code
+there once. Measured with Claude Code 2.1.316 on 2026-11-02 beside a command with no rule. The same file
+denies `Edit(...)` on the [guard files](safety-and-autonomy.md#guard-files-and-the-agent-tool); deny
+rules apply in an untrusted workspace too.
 
 OpenCode allows shell commands unless configured otherwise, and Codex runs them inside its sandbox
 without asking, so cockpit writes no command rules for either.
@@ -372,12 +383,12 @@ refuses a guide that changes while it is read, resolves outside its root, or con
 instruction region or owner markers.
 
 A copy goes stale when the guide changes: `check` and `preflight` report `GENERATED_ARTIFACT_DRIFT`
-naming each `<sibling>/<guide>`, and a person runs `sync` and commits **AGENTS.md**. That is
-deliberate: an agent editing a sibling's guide cannot change what every later agent loads until a
-person has reviewed the new text. A Claude Code `@` import inside a copied guide would resolve from
-the cockpit root, and no other tool follows one, so when it names a file the sibling holds, the copy
-names that file by its plain path from the cockpit root instead, in backticks, which every agent can
-read and none imports. Other `@` tokens, such as package names and handles, are copied as written.
+naming each `<sibling>/<guide>`, until `sync` copies it, which an agent may run. Commit **AGENTS.md**
+with the guide change, so the new text every later agent loads is reviewed in the diff. A Claude Code
+`@` import inside a copied guide would resolve from the cockpit root, and no other tool follows one, so
+when it names a file the sibling holds, the copy names that file by its plain path from the cockpit root
+instead, in backticks, which every agent can read and none imports. Other `@` tokens, such as package
+names and handles, are copied as written.
 
 **Codex grants** are `sandbox_workspace_write.writable_roots` entries under
 `sandbox_mode = "workspace-write"`, written relative to `.codex/` (`../../api` for a sibling at
@@ -500,7 +511,7 @@ ride along. The guard
 refuses an agent's `upgrade` (`GUARD_CONFIG_WIDENED`) while an unsynced widening waits. `--dry-run`
 is never gated. Until
 `sync` finishes, the guard holds every guarded agent tool call, because it trusts only the cockpit
-and `cockpit.toml` it was generated for. A second Node install does not hold calls, since the hook
+it was generated for. A second Node install does not hold calls, since the hook
 runs Node by the path sync found on the search path, but a change to that Node file does, a Node
 upgrade included, until a person runs sync. A built-in that one of your overlays replaces and the
 release changed is reported as `OVERRIDDEN_CORE_CHANGED`. Then follow the `next:` lines.

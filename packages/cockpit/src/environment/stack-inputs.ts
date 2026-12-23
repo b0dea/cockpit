@@ -82,9 +82,10 @@ async function watchedInputs(config: Pick<CockpitConfig, 'environment'>,
     const declared = (sibling.rebuild_inputs ?? []).map(path => ({ path, source: 'rebuild_inputs' as const }))
     const policies = config.environment.install_policies.filter(policy => policy.toolchain === sibling.toolchain)
         .map(policy => ({ path: policy.lockfile, source: 'environment.install_policies' as const }))
-    // Without a policy only the lockfiles present at up are watched; one created later is a new
-    // toolchain, which a person adds to install_policies.
-    const common = policies.length > 0 ? [] : (await Promise.all(COMMON_LOCKFILES.map(async path =>
+    // Of the common names only the lockfiles present at up are watched; one created later is a new
+    // toolchain, which a person adds to install_policies. A policy adds a lockfile and never replaces
+    // these: a row for `web/package-lock.json` that stopped the root lockfile being watched hid a stale stack.
+    const common = (await Promise.all(COMMON_LOCKFILES.map(async path =>
         await exists(join(served, path)) ? [{ path, source: 'common lockfile names' as const }] : []))).flat()
     const seen = new Set<string>()
     return [...declared, ...policies, ...common].filter(row => !seen.has(row.path) && seen.add(row.path))

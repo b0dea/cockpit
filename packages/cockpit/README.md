@@ -15,7 +15,7 @@ npm install --save-dev --save-exact @b00dea/cockpit
 
 With pnpm or yarn, use `pnpm add -D -E @b00dea/cockpit` or `yarn add -D -E @b00dea/cockpit`, and run
 `./node_modules/@b00dea/cockpit/bin/cockpit.mjs` in place of running it through `npx --no`. The guard can prove that
-path under an agent, and refuses or asks about `pnpm exec cockpit` and `yarn cockpit`.
+path under an agent, and refuses `pnpm exec cockpit` and `yarn cockpit`.
 
 Start with the [repository README](https://github.com/b0dea/cockpit#readme) and
 [Getting started](https://github.com/b0dea/cockpit/blob/main/docs/getting-started.md#install-cockpit).

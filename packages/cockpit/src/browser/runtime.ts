@@ -57,16 +57,14 @@ function browserClientLimit(maxClients: number, policy: BrowserRuntimeInput['aut
 }
 
 export function resolveBrowserRuntime(input: BrowserRuntimeInput, coordinationNamespace?: StateNamespace) {
-    // The existing owner authenticates source, freshness and both directions of the catalog.
+    // The existing owner authenticates source and freshness.
     const checked = authenticateObservationPostureContext(input.postures)
-    const checks = checked.checks
-    if (input.postures.authorities.length !== 1 || checks.length !== 2 || checks.some(({ verdict }) => verdict !== 'pass')) {
-        throw new RefusalError('browser posture requirements must match the selected declarations')
-    }
+    if (input.postures.authorities.length !== 1) throw new RefusalError('browser runtime requires one posture authority')
     const authority = checked.authorities.values().next().value!
     const namespace = coordinationNamespace === undefined ? undefined : authenticateStateNamespace(coordinationNamespace)
     if (coordinationNamespace !== undefined && !namespace) throw new RefusalError('browser runtime coordination namespace must be an issued canonical state namespace')
     const { addressing, authentication } = authority.environmentPostures
+    if (!addressing || !authentication) throw new RefusalError('browser runtime requires declared addressing and authentication')
     const proxy = resolveBrowserProxy(input.proxy)
     if (!Number.isSafeInteger(input.maxClients) || input.maxClients < 1 || input.maxClients > 64) {
         throw new RefusalError('browser client cap must be an integer from 1 through 64')
@@ -167,7 +165,6 @@ export function resolveBrowserRuntime(input: BrowserRuntimeInput, coordinationNa
         server: { ...proxy.server, maxClients: browserClientLimit(input.maxClients, input.authentication.policy), engine, headless: true as const },
         proxy: proxy.proxy,
         addressing: { posture: addressing, resolverRules: addressing === 'hostname' ? input.resolver.map(({ hostname, address }) => `MAP ${hostname} ${address}`) : null },
-        requirements: authority.postureRequirements,
         authentication: signedOut
             ? { posture: signedOut, policy: 'none' as const, states: [] }
             : { posture: 'real' as const, policy: input.authentication.policy, states: states.map((state) => ({ ...state })), claim: input.authentication.policy === 'serialized' ? 'exclusive' as const : 'per-worker' as const },

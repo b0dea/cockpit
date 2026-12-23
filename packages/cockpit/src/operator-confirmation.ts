@@ -13,7 +13,7 @@ export type PersonIo = Readonly<{ stdin?: NodeJS.ReadStream; stderr: Pick<NodeJS
 // Agent tools mark the commands they run: Claude Code sets CLAUDECODE, Codex CODEX_THREAD_ID and
 // OpenCode OPENCODE. A pseudo-terminal an agent opens passes for a person's, so approval also
 // refuses inside a session marked by one of these.
-const AGENT_SESSION_VARIABLES = ['CLAUDECODE', 'CODEX_THREAD_ID', 'OPENCODE'] as const
+export const AGENT_SESSION_VARIABLES = ['CLAUDECODE', 'CODEX_THREAD_ID', 'OPENCODE'] as const
 
 /** The variable that marks `env` as an agent tool's session, or undefined outside one. */
 export function agentSessionVariable(env: Readonly<Record<string, string | undefined>>): string | undefined {
@@ -36,7 +36,7 @@ export function personAbsence(io: PersonIo | undefined, env: Readonly<Record<str
 
 // Agent-written text is shown to a person with its control and bidirectional-override characters
 // replaced, so it can neither drive their terminal nor read in an order other than the one recorded.
-export const shown = (value: string) => value.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, '�')
+const shown = (value: string) => value.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]/g, '�')
 
 // A stored word may hold a newline or a tab; on screen each line stays one line.
 const line = (text: string) => shown(text.replaceAll('\n', '\\n').replaceAll('\t', '\\t'))
@@ -72,9 +72,4 @@ export async function askApproval(io: PersonIo, approval: Approval, progress: st
         if (answer !== 'd') return answer === 'y' || answer === 'yes'
         io.stderr.write(notes.map(note => `  ${line(note)}\n`).join(''))
     }
-}
-
-/** A note the step records, typed by the person: empty when they give none, undefined when they stopped. */
-export async function askNote(io: PersonIo): Promise<string | undefined> {
-    return (await question(io, 'Note: '))?.trim()
 }
