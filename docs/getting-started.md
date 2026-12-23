@@ -156,7 +156,7 @@ file records its free disk or cold start time.
 
 An agent can write an answers file, so the file cannot show that a person made a trust decision. Every
 trust answer it supplies (`sibling`, `environment.install_policies`, `environment.posture`,
-`testing`, `guards`, `work.grading`) is named in the same comment whatever its `[provenance]` says.
+`testing`, `guards`, `outside_write`, `work.grading`) is named in the same comment whatever its `[provenance]` says.
 
 A field whose `interview.outstanding` entry says `confirmedBy = "agent"` can instead be marked
 `"derived"`, with or without a value: `init` answers it with the value it read, refuses
@@ -256,7 +256,7 @@ the answers as a file instead.
 
 1. Run the `--json` preview. Under `interview.outstanding` it lists every field the interview will
    still ask, each with a `why`, its `proposals` and `confirmedBy`.
-2. Write the answers as TOML keyed by field.
+2. Write the answers as TOML keyed by field, with `outside_write` above the first table.
 3. Rerun with `--answers <file>`. The run stops at the first unanswered field, with
    `interview.outstanding` listing only the fields the file still lacks; once all are answered it
    writes.
@@ -271,6 +271,8 @@ The person reviews the written diff before committing; answers no person stated 
 For a directory with one library and nothing runnable, the whole answers file is:
 
 ```toml
+outside_write = false
+
 [cockpit]
 name = "library"
 
@@ -307,6 +309,7 @@ grading = "independent"
 | `environment.posture` | asked when Compose files are declared; `addressing`, `authentication` and `posture_requirements` ([Declare environment postures](environment.md#declare-environment-postures)) |
 | `testing` | the product's `[testing]` stages and gates; `"none"` records that it has no tests yet, so no work can be graded PASS and `doctor` warns (`TESTING_GATE_UNDECLARED`) |
 | `guards` | `hosted_db_hosts` and `vendor_endpoint_hosts` of every non-local environment; `[]` for both records that none exists |
+| `outside_write` | always asked; may agents write outside this cockpit, such as in another repository, `true` or `false`? `true` writes `outside-write = "allow"` under [`[guards.rules]`](safety-and-autonomy.md#writes-outside-the-roots); `false` writes nothing, and those writes stay refused. Reads are not asked about: the agent tool's own permissions already decide them |
 | `work.grading` | always asked; how an order earns done ([the choices](work-and-browser.md#how-grading-can-run)). Init proposes `independent` when a listed tool is on `PATH` (with only one, a separate run of it, warned where the running tool is detected) and `checks`, which needs no agent tool, when none is. A person's decision: `off` is reasonable when tracking matters but grading is not wanted. An existing cockpit keeps its value |
 | `provenance` | optional; `"human"` (the default), `"agent-default"` or `"derived"` per field ([Mark the answers you chose](#mark-the-answers-you-chose)) |
 

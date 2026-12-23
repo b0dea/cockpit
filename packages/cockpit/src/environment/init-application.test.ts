@@ -468,7 +468,7 @@ describe('init application', () => {
             question: { field: 'testing' } } })
         expect(pending.result!.interview!.answered).toEqual(['cockpit.name', 'sibling', 'ports.bases',
             'environment.test_data', 'environment.compose_files'])
-        expect(pending.result!.interview!.outstanding.map(row => row.field)).toEqual(['testing', 'guards', 'work.grading'])
+        expect(pending.result!.interview!.outstanding.map(row => row.field)).toEqual(['testing', 'guards', 'outside_write', 'work.grading'])
         const beforeResume = measurements
         expect(await run(answers)).toMatchObject({ kind: 'pending', result: { question: pending.result!.question } })
         expect(measurements).toBe(beforeResume)
@@ -491,13 +491,13 @@ describe('init application', () => {
         const testing = { stages: [{ id: 'unit', command: ['make', 'test'], requires_stack: false }],
             gates: [{ id: 'full', tier: 'full', stages: ['unit'], changes: 'Any behavior' }] }
         const completeAnswers = { ...answers, testing,
-            guards: { hosted_db_hosts: ['db.shared.example.invalid'], vendor_endpoint_hosts: ['api.vendor.example.invalid'] }, work: { grading: 'independent' } }
+            guards: { hosted_db_hosts: ['db.shared.example.invalid'], vendor_endpoint_hosts: ['api.vendor.example.invalid'] }, outside_write: true, work: { grading: 'independent' } }
         const completed = await run(completeAnswers)
         expect(completed, JSON.stringify(completed.diagnostics)).toMatchObject({ kind: 'complete', status: 0,
             diagnostics: [{ severity: 'info', code: 'ENVIRONMENT_NOT_DECLARED' }] })
         const loaded = await loadCockpitConfig(f.destination)
         expect(loaded).toMatchObject({ kind: 'complete', result: { config: {
-            environment: { compose_files: [], install_policies: [] }, testing, guards: completeAnswers.guards,
+            environment: { compose_files: [], install_policies: [] }, testing, guards: { ...completeAnswers.guards, rules: { 'outside-write': 'allow' } },
         } } })
         expect(await adapters.preflight({ configPath: f.destination })).toMatchObject({ kind: 'blocked', status: 2,
             diagnostics: [{ severity: 'error', code: 'ENVIRONMENT_NOT_DECLARED' }] })
@@ -525,7 +525,7 @@ describe('init application', () => {
             return { run, seen, preview: () => runInitApplication(f.input, adapters) }
         }
         const answers = { cockpit: { name: 'synthetic' }, sibling: [{ slug: 'app', dir: 'app', mount: 'none', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic application' }],
-            ports: { bases: {} }, guards: { hosted_db_hosts: [], vendor_endpoint_hosts: [] } }
+            ports: { bases: {} }, guards: { hosted_db_hosts: [], vendor_endpoint_hosts: [] }, outside_write: false }
         const complete = async (run: ReturnType<typeof interview>['run'], file: Record<string, unknown>) => run(file)
         const first = interview()
         const asked = (await first.preview()).result!.interview!.outstanding.find(row => row.field === 'work.grading')!
@@ -541,7 +541,7 @@ describe('init application', () => {
         const chosen = interview()
         const byAgent = await complete(chosen.run, { ...answers, work: { grading: 'independent' }, provenance: { 'work.grading': 'agent-default' } })
         expect(byAgent, JSON.stringify(byAgent.diagnostics)).toMatchObject({ kind: 'complete', result: { unconfirmed: [{ field: 'sibling', provenance: 'unattributed' },
-            { field: 'guards', provenance: 'unattributed' }, { field: 'work.grading', provenance: 'agent-default' }] } })
+            { field: 'guards', provenance: 'unattributed' }, { field: 'outside_write', provenance: 'unattributed' }, { field: 'work.grading', provenance: 'agent-default' }] } })
         expect(parseToml(chosen.seen.written)).toMatchObject({ work: { grading: 'independent' } })
         expect(chosen.seen.written).toContain('# Not stated by a person: work.grading was chosen by the setup agent as a default; no person stated it; review it in this diff.')
 
@@ -576,7 +576,7 @@ describe('init application', () => {
         expect(Object.fromEntries(outstanding.map(row => [row.field, row.confirmedBy]))).toEqual({ 'cockpit.name': 'agent', sibling: 'person',
             'ports.bases': 'agent', 'environment.install_policies': 'person', 'environment.test_data': 'person',
             'environment.compose_files': 'agent', 'environment.machine': 'person', 'environment.posture': 'person', testing: 'person',
-            guards: 'person', 'work.grading': 'person', 'configuration.defaults': 'person' })
+            guards: 'person', outside_write: 'person', 'work.grading': 'person', 'configuration.defaults': 'person' })
         expect(outstanding.find(row => row.field === 'ports.bases')!.proposals).toEqual([{ target: 'ports.bases', value: { APP_PORT: 4100 },
             provenance: { kind: 'derived', source: 'app/compose.yml:4', reason: expect.stringContaining('app/compose.yml publishes APP_PORT') } }])
         // Memory comes from the Compose limit; nothing records the CPUs, so this machine's runtime is measured for them.
@@ -589,7 +589,7 @@ describe('init application', () => {
             environment: { test_data: { seeded_data: false, signed_in_users: false },
                 machine: { runtime_memory_mb: 768, runtime_cpus: 4, free_disk_mb: 2048, cold_start_seconds: 120 },
                 posture: { addressing: 'port', authentication: 'none', posture_requirements: [{ requirement: 'leased-localhost-ports', addressing: 'port' }] } },
-            testing: 'none', guards: { hosted_db_hosts: [], vendor_endpoint_hosts: [] }, work: { grading: 'independent' },
+            testing: 'none', guards: { hosted_db_hosts: [], vendor_endpoint_hosts: [] }, outside_write: false, work: { grading: 'independent' },
             // A derived field needs no value: init answers it with what it read.
             provenance: { cockpit: { name: 'derived' }, 'ports.bases': 'derived', 'environment.compose_files': 'derived' },
         }
@@ -611,7 +611,7 @@ describe('init application', () => {
                 { field: 'environment.compose_files', source: 'app/compose.yml' }],
             // The machine floor holds a free disk and cold start no file records, and an answers file cannot show a
             // person made a trust decision, so cockpit.toml names each as no person's for the review.
-            unconfirmed: ['sibling', 'environment.machine', 'environment.posture', 'testing', 'guards', 'work.grading']
+            unconfirmed: ['sibling', 'environment.machine', 'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading']
                 .map(field => ({ field, provenance: 'unattributed' })) } })
         expect(written).toContain('# Derived: ports.bases was read from app/compose.yml:4 and accepted by the setup agent; bring-up proves it.')
         expect(written).toContain('# Not stated by a person: environment.machine came from an answers file')
@@ -924,7 +924,7 @@ describe('init application', () => {
         // The name is asked even when the directory name is a valid one: agents renamed cockpits by hand
         // afterwards, and a rename after sync is a migration, not an edit.
         expect(planned.map(row => row.field)).toEqual(['cockpit.name', 'sibling', 'ports.bases', 'environment.install_policies',
-            'environment.test_data', 'environment.compose_files', 'environment.machine', 'environment.posture', 'testing', 'guards', 'work.grading', 'configuration.defaults'])
+            'environment.test_data', 'environment.compose_files', 'environment.machine', 'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading', 'configuration.defaults'])
         expect(planned.find(row => row.field === 'cockpit.name')!.proposals).toEqual([{ target: 'cockpit.name', value: 'checkout',
             provenance: { kind: 'derived', source: f.root, reason: 'the cockpit root directory name' } }])
         expect(planned.find(row => row.field === 'ports.bases')!.proposals).toEqual([{ target: 'app.container_ports', value: [3000],
@@ -942,7 +942,7 @@ describe('init application', () => {
         // No sibling declares a toolchain an install policy could name, so policies are no longer listed.
         expect(second.result!.interview!.outstanding.map(row => row.field)).toEqual(['ports.bases',
             'environment.test_data', 'environment.compose_files', 'environment.machine',
-            'environment.posture', 'testing', 'guards', 'work.grading', 'configuration.defaults'])
+            'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading', 'configuration.defaults'])
     })
 
     it('refuses a different target after bootstrap state is bound', async () => {

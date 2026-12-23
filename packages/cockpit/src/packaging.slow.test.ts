@@ -661,7 +661,7 @@ it('keeps a verified local-archive pin through installed init, check and npm ci'
     })}\n`)
     const answers = join(packScratch, 'source-install-answers.toml')
     writeFileSync(answers, [
-        '[cockpit]', 'name = "synthetic"', '',
+        'outside_write = false', '', '[cockpit]', 'name = "synthetic"', '',
         '[[sibling]]', 'slug = "library"', 'dir = "library"', 'mount = "always"', 'acquire = "none"',
         'var = "LIBRARY_DIR"', 'purpose = "Synthetic library"', '', '[ports]', 'bases = {}', '',
         '[guards]', 'hosted_db_hosts = []', 'vendor_endpoint_hosts = []', '', '[work]', 'grading = "independent"', '',
@@ -765,6 +765,7 @@ it.each(initEstates)('runs installed init on $target for a $classification estat
             })))
             if (question.field === 'ports.bases') return '{}'
             if (question.field === 'guards') return JSON.stringify({ hosted_db_hosts: [], vendor_endpoint_hosts: [] })
+            if (question.field === 'outside_write') return 'false'
             if (question.field === 'work.grading') return JSON.stringify('independent')
             if (question.field === 'environment.test_data') return JSON.stringify({ seeded_data: false, signed_in_users: false })
             // The interview now continues past the local test-data decision, so the fifth question is
@@ -780,7 +781,7 @@ it.each(initEstates)('runs installed init on $target for a $classification estat
     if (classification === 'no-runnable-product') {
         // A surfaces-only interview has no environment questions, so the answers complete it and init writes cockpit.toml.
         expect(status, stderr).toBe(0)
-        expect(questions.map(question => question.field)).toEqual(['cockpit.name', 'sibling', 'ports.bases', 'guards', 'work.grading'])
+        expect(questions.map(question => question.field)).toEqual(['cockpit.name', 'sibling', 'ports.bases', 'guards', 'outside_write', 'work.grading'])
         expect(readFileSync(join(root, 'cockpit.toml'), 'utf8')).toContain('[[sibling]]')
     } else {
         expect(existsSync(join(root, 'cockpit.toml'))).toBe(false)
@@ -866,7 +867,7 @@ it('lists every outstanding headless init question with the values it proposes',
     const listed = JSON.parse(first.stdout).result
     expect(listed.interview.outstanding.map((row: { field: string }) => row.field)).toEqual([
         'cockpit.name', 'sibling', 'ports.bases', 'environment.install_policies', 'environment.test_data',
-        'environment.compose_files', 'environment.machine', 'environment.posture', 'testing', 'guards', 'work.grading',
+        'environment.compose_files', 'environment.machine', 'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading',
     ])
     // The defaults are written as drafted for the person to review in the diff, so nobody is asked for them.
     expect(listed.interview.outstanding.find((row: { field: string }) => row.field === 'ports.bases').proposals).toEqual([
@@ -881,7 +882,7 @@ it('finishes init across three runs without a terminal and lets a teammate clone
     const { launcher, env, installedCli } = await installedInitEnvironment()
     const answersFile = join(packScratch, 'headless-answers.toml')
     writeFileSync(answersFile, [
-        '[cockpit]', 'name = "synthetic"', '',
+        'outside_write = false', '', '[cockpit]', 'name = "synthetic"', '',
         '[[sibling]]', 'slug = "library"', 'dir = "library"', 'mount = "always"', 'acquire = "none"',
         'var = "LIBRARY_DIR"', 'purpose = "Synthetic library"', '', '[ports]', 'bases = {}', '',
         '[guards]', 'hosted_db_hosts = []', 'vendor_endpoint_hosts = []', '', '[work]', 'grading = "independent"', ''].join('\n'))
@@ -897,7 +898,7 @@ it('finishes init across three runs without a terminal and lets a teammate clone
     expect(portableFirst.status, portableFirst.stderr).toBe(0)
     const portableListed = JSON.parse(portableFirst.stdout).result
     expect(portableListed.interview.outstanding.map((row: { field: string }) => row.field)).toEqual([
-        'cockpit.name', 'sibling', 'ports.bases', 'guards', 'work.grading',
+        'cockpit.name', 'sibling', 'ports.bases', 'guards', 'outside_write', 'work.grading',
     ])
     const second = portableRun('--answers', answersFile)
     expect(second.status, second.stdout + second.stderr).toBe(0)
@@ -990,7 +991,7 @@ it.each(['dedicated', 'in-repo'] as const)('finishes installed init for a produc
     const root = rootChoice === 'dedicated' ? `${product}-cockpit` : product
     const answers = join(parent, 'answers.toml')
     writeFileSync(answers, [
-        '[cockpit]', `root = "${rootChoice}"`, 'name = "synthetic-store"', '',
+        'outside_write = false', '', '[cockpit]', `root = "${rootChoice}"`, 'name = "synthetic-store"', '',
         '[[sibling]]', 'slug = "store"', `dir = "${rootChoice === 'dedicated' ? 'store' : '.'}"`,
         'mount = "none"', 'acquire = "none"', 'var = "STORE_DIR"', 'purpose = "Synthetic store library"', '',
         '[ports]', 'bases = {}', '', '[guards]', 'hosted_db_hosts = []', 'vendor_endpoint_hosts = []', '', '[work]', 'grading = "independent"', '',

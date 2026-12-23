@@ -3269,12 +3269,12 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     }
     let pathCount = input.paths.length + input.invocations.reduce((sum, item) => sum + item.redirects.length, 0)
     const externalWriteDenial = (path: string, hazard: string) => deny(`Refusing to write ${shownGuardWord(path)}: [guards] write_paths admits writes below the paths it lists, but never into ${hazard}, which changes what agents, the shell or Git run later, or holds credentials. Write elsewhere below the write path.`, hazardRule(hazard))
-    const outsideWriteRefusal = deny('Guard path escapes configured roots. This command writes outside every root this cockpit manages, and no [guards] write_paths entry covers where it lands: write inside the cockpit or below a [guards] write_paths entry.', 'outside-write')
+    const allowOutside = `To let agents write outside the cockpit, a person sets outside-write = "allow" under [guards.rules] in ${posix.basename(resolved.configPath)}.`
     // A write outside the roots is admitted only where it lands below a write path, judged where its
     // existing links lead (as the system resolves them, and from / for a Data volume spelling). One that
     // lands in the roots is judged there; in a related checkout, a secret path or the code the guard runs,
     // it is refused; below a write path the locations that change what runs later stay refused.
-    const noWritePath = deny('Guard path escapes configured roots. This command writes outside every root this cockpit manages, and no [guards] write_paths entry covers it. Write inside the cockpit.', 'outside-write')
+    const outsideWriteRefusal = deny(`Guard path escapes configured roots. This command writes outside every root this cockpit manages, and no [guards] write_paths entry covers it. Write inside the cockpit or a temporary directory. ${allowOutside}`, 'outside-write')
     // A person who moved outside-write off deny lets agents write anywhere outside the roots a write path would admit,
     // so the locations that change what runs later, or hold credentials, are still judged as below a write path.
     const writesAnywhere = guardRuleAction('outside-write', resolved.rules) !== 'deny'
@@ -3378,7 +3378,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const judgeExternalWrite = (request: PathInspectionRequest, lexical: string, removing = false) => {
         if (!removing && lexical === siblingWorktree && judgeSiblingWorktree(request, lexical)) return
         if (!writePaths.length && !agentHomes.length && !agentWorkspaces.length && !writesAnywhere) {
-            hold(noWritePath)
+            hold(outsideWriteRefusal)
             return
         }
         const landing = removing ? removalLanding(request.path, request.cwd) : externalLanding(request, lexical)
@@ -3411,10 +3411,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (landsAt === workspace.path) hold(deny(`Refusing to remove ${shownGuardWord(request.path)}: it is a whole temporary directory or scratchpad, which other programs use. Remove what you made in it by name.`, 'outside-write'))
             return
         }
-        if (!writePaths.length && !workspace && !writesAnywhere) { hold(noWritePath); return }
         const declaredArea = workspace?.path ?? writePaths.find((path) => within(landsAt, path))
         if (declaredArea === undefined && !writesAnywhere) { hold(outsideWriteRefusal); return }
-        if (declaredArea === undefined) hold(writePaths.length ? outsideWriteRefusal : noWritePath)
+        if (declaredArea === undefined) hold(outsideWriteRefusal)
         const area = declaredArea ?? '/'
         const hazard = externalWriteHazard(fold(lexical), resolved.homeDirectory, resolved.externalSearchDirectories ?? [])
             ?? externalWriteHazard(folded, resolved.homeDirectory, resolved.externalSearchDirectories ?? [])
@@ -4098,7 +4097,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         for (const path of removed?.paths ?? []) {
             const expanded = /[$`]/.test(path) ? expandedTarget(invocation, path) : undefined
             if (expanded) hold(expanded)
-            if (inspectRemoval(path, removed!.cwd)) hold(deny(`Refusing to remove ${shownGuardWord(path)}: it is outside the configured roots and no [guards] write_paths entry covers it. Remove paths inside the cockpit.`, 'outside-write'))
+            if (inspectRemoval(path, removed!.cwd)) hold(deny(`Refusing to remove ${shownGuardWord(path)}: it is outside the configured roots and no [guards] write_paths entry covers it. Remove paths inside the cockpit or a temporary directory. ${allowOutside}`, 'outside-write'))
         }
         const operands = cockpitArgs(invocation) ?? invocation.argv
         const access = accesses.get(invocation)

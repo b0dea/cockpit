@@ -924,7 +924,20 @@ ran. These runs establish behaviour for these versions only; cockpit imports no 
 
 #### Writes outside the roots
 
-A write outside the cockpit and its siblings is refused unless it lands below a `[guards] write_paths`
+To let agents write outside the cockpit, such as in another repository, set this in `cockpit.toml`:
+
+```toml
+[guards.rules]
+outside-write = "allow"
+```
+
+The guard then judges a write anywhere outside as one below a write path: it still refuses secrets, what a
+shell, Git or an agent tool runs later, and a copy or extraction whose file names it cannot see, and the
+agent tool's own settings decide the rest. `init` asks this once
+([`outside_write`](getting-started.md#without-a-terminal)); on an existing cockpit the line widens what
+agents may do, so it waits for a person's `approve`.
+
+Without it, a write outside the cockpit and its siblings is refused unless it lands below a `[guards] write_paths`
 entry or in an [agent workspace](#agent-workspaces), such as a system temporary directory. A
 linked worktree of the repository is a root, not an outside path. The entries follow the rules of `read_paths`: `~/`
 is the home directory of whoever runs the agent, a missing path grants nothing, a linked one is held

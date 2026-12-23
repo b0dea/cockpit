@@ -244,12 +244,12 @@ describe('init operator command', () => {
         const posture = { addressing: 'port', authentication: 'none', posture_requirements: [{ requirement: 'leased-localhost-ports', addressing: 'port' }] }
         const answers = { sibling: [{ slug: 'app' }], ports: { bases: {} },
             environment: { install_policies: [], test_data: { seeded_data: false, signed_in_users: false },
-                compose_files: ['compose.yml'], machine, posture }, guards, work: { grading: 'off' } }
+                compose_files: ['compose.yml'], machine, posture }, guards, outside_write: false, work: { grading: 'off' } }
         const walk = (given: string[]) => {
             const sent: string[] = []
             const questions = [asking('sibling'), asking('ports.bases'), asking('environment.install_policies'),
                 asking('environment.test_data'), asking('environment.compose_files'), asking('environment.machine'),
-                asking('environment.posture'), asking('guards'), asking('work.grading'),
+                asking('environment.posture'), asking('guards'), asking('outside_write'), asking('work.grading'),
                 asking('configuration.defaults', defaultsDigest)]
             const application = async (input: { accepted: boolean; greenfieldAnswer?: { bytes: string } }) => {
                 if (!input.accepted) return pending()
@@ -268,7 +268,7 @@ describe('init operator command', () => {
             expect(outcome.kind).toBe('complete')
             expect(sent).toEqual([
                 '[{"slug":"app"}]', '{}', '[]', '{"seeded_data":false,"signed_in_users":false}',
-                '["compose.yml"]', JSON.stringify(machine), JSON.stringify(posture), JSON.stringify(guards), '"off"',
+                '["compose.yml"]', JSON.stringify(machine), JSON.stringify(posture), JSON.stringify(guards), 'false', '"off"',
                 JSON.stringify({ confirmed: true, sha256: defaultsDigest }),
             ])
         })
@@ -310,9 +310,9 @@ describe('init operator command', () => {
                 environment: { machine: 'human' }, guards: 'agent-default', sibling: 'human', work: { grading: 'human' } } })
             expect(marked.outcome.kind).toBe('complete')
             // An agent can write the file, so its claim that a person chose a trust decision (sibling, install
-            // policies, posture, guards, grading) is not taken: cockpit.toml names each as no person's.
+            // policies, posture, guards, writes outside, grading) is not taken: cockpit.toml names each as no person's.
             expect(marked.recorded).toEqual(['unattributed', 'operator-confirmed', 'unattributed', 'operator-confirmed',
-                'agent-default', 'operator-confirmed', 'unattributed', 'agent-default', 'unattributed', 'operator-confirmed'])
+                'agent-default', 'operator-confirmed', 'unattributed', 'agent-default', 'unattributed', 'unattributed', 'operator-confirmed'])
             // cockpit proposes at most part of a machine floor, so an unmarked one is not attributed to the human.
             expect((await provenances(answers)).recorded[5]).toBe('unattributed')
 

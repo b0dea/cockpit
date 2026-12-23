@@ -2406,7 +2406,8 @@ git status -s | rg -v "^\?\?"`
         // Without an answer about links the guard cannot rule one out.
         expect(run('echo x > /tmp/scratch/out.log', native, request => request.operation === 'external-write' ? { status: 'unavailable', path: request.path } : lands(request)).decision).toBe('unavailable')
         // Without write paths every write outside the roots stays refused, as does a working directory there with them.
-        expect(run('echo x > /tmp/scratch/out.log', { ...native, writePaths: [] })).toEqual({ decision: 'deny', rule: 'outside-write', reason: expect.stringContaining('writes outside every root') })
+        expect(run('echo x > /tmp/scratch/out.log', { ...native, writePaths: [] })).toEqual({ decision: 'deny', rule: 'outside-write', reason: expect.stringContaining('To let agents write outside the cockpit, a person sets outside-write = "allow" under [guards.rules] in cockpit.toml.') })
+        expect(run(`rm ${home}/Documents/x`).reason).toContain('a person sets outside-write = "allow" under [guards.rules] in cockpit.toml.')
         expect(run(`mv ${home}/Downloads/a.png public/img/a.png`, { ...native, writePaths: [] }).decision).toBe('deny')
         // A working directory outside the roots is the agent tool's to permit; what the command writes there meets the write paths.
         expect(run('cd /tmp/scratch && touch run.log').decision).toBe('defer')

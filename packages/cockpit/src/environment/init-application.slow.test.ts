@@ -76,7 +76,7 @@ it.each([false, true])('composes observed greenfield answers and surfaces review
     const accepted = { ...greenfieldInput, accepted: true, acceptedPreviewSha256: preview.result!.previewSha256 }
     let outcome = await runInitApplication(accepted, adapters)
     for (let count = 0; outcome.kind === 'pending' && outcome.result?.question; count += 1) {
-        expect(count).toBeLessThan(12)
+        expect(count).toBeLessThan(13)
         const question = outcome.result.question
         if (question.field === 'configuration.defaults') {
             if (largePurpose) expect(Buffer.byteLength(defaultsDocument!)).toBeGreaterThan(65_536)
@@ -121,6 +121,7 @@ it.each([false, true])('composes observed greenfield answers and surfaces review
                 : question.field === 'environment.posture' ? { addressing: 'port', authentication: 'none', posture_requirements: [{ requirement: 'leased-localhost-ports', addressing: 'port' }] }
                 : question.field === 'testing' ? 'none'
                 : question.field === 'guards' ? { hosted_db_hosts: [], vendor_endpoint_hosts: [] }
+                : question.field === 'outside_write' ? false
                 : question.field === 'work.grading' ? 'independent'
                     : question.field === 'configuration.defaults'
                         ? { confirmed: true, sha256: question.expectedSha256 }
@@ -188,7 +189,7 @@ it.each([
     const accepted = { ...input, accepted: true, acceptedPreviewSha256: preview.result!.previewSha256 }
     let outcome = await runInitApplication(accepted, adapters)
     for (let count = 0; outcome.kind === 'pending' && outcome.result?.question; count += 1) {
-        expect(count).toBeLessThan(12)
+        expect(count).toBeLessThan(13)
         const question = outcome.result.question
         const value = question.field === 'cockpit.name' ? 'synthetic-shop' : question.field === 'sibling'
             ? [{ slug: 'checkout', dir: '.', mount: 'none', acquire: 'none', var: 'CHECKOUT_DIR', purpose: 'Synthetic shop' }]
@@ -201,6 +202,7 @@ it.each([
                                 : question.field === 'environment.posture' ? { addressing: 'port', authentication: 'none', posture_requirements: [{ requirement: 'leased-localhost-ports', addressing: 'port' }] }
                                     : question.field === 'testing' ? 'none'
                                     : question.field === 'guards' ? { hosted_db_hosts: [], vendor_endpoint_hosts: [] }
+                                    : question.field === 'outside_write' ? false
                                     : question.field === 'work.grading' ? 'independent'
                 : question.field === 'work.grading' ? 'independent'
                                         : question.field === 'configuration.defaults' ? { confirmed: true, sha256: question.expectedSha256 }
@@ -330,7 +332,7 @@ it.each(['scalar', 'artifact'] as const)('refuses an unreviewable defaults draft
     let outcome = await runInitApplication(accepted, adapters)
     for (let count = 0; outcome.kind === 'pending' && outcome.result?.question
         && outcome.result.question.field !== 'configuration.defaults'; count += 1) {
-        expect(count).toBeLessThan(11)
+        expect(count).toBeLessThan(12)
         const question = outcome.result.question
         const value = question.field === 'cockpit.name' ? 'checkout' : question.field === 'sibling' ? sourceConfig.sibling
             : question.field === 'ports.bases' ? sourceConfig.ports.bases
@@ -343,6 +345,7 @@ it.each(['scalar', 'artifact'] as const)('refuses an unreviewable defaults draft
                                 : question.field === 'environment.posture' ? { addressing: 'port', authentication: 'none', posture_requirements: [{ requirement: 'leased-localhost-ports', addressing: 'port' }] }
                                 : question.field === 'testing' ? 'none'
                                 : question.field === 'guards' ? guards
+                                : question.field === 'outside_write' ? false
                                 : question.field === 'work.grading' ? 'independent' : undefined
         expect(value, question.field).toBeDefined()
         const bytes = JSON.stringify(value)
