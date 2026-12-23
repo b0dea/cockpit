@@ -1657,6 +1657,7 @@ describe('allow by default', () => {
         for (const command of ["sed -i '' '/2026-08-09T00:00:00Z/s/old/new/' src/a.ts", "sed -i '' 's|^<div></div>$|<div></div>\\\n<p>The .env file</p>|' src/a.html", "sed -i '' -e 's/a/b/' src/a.ts",
             "node - <<'EOF'\nconst text = 'Pages measured in the current library and pages unreadable'\nEOF", `python3 -c "print('Library of parts')"`,
             // `key` is a field in code, whatever it is read from, and a key file where a string or a command names one.
+            "node -e 'row.key'", `node -p "require('./package.json').key"`, "node -pe 'rows[0].key'", "python3 -Ic 'row.key'",
             "node -e 'console.log(rows.map(row => row.key), rows[0].key, last()?.key, `${row.key}`)'", "python3 - <<'EOF'\nfor item in items:\n    print(item.key, item.data.key)\n    names = [item.key for item in rest if item.key]\nEOF",
             `eval "docker exec db psql -t -c 'select count(*) from orders'"`, 'eval "ls src/*"', 'rg -n start src/plan/.* 2>/dev/null | head -4', 'cat src/plan/.*', 'wc -l src/plan/.e*',
             'git --version && git status --short', 'git --help', 'git -P log -3', 'cp -cR src build/src']) {
@@ -1664,6 +1665,7 @@ describe('allow by default', () => {
         }
         for (const command of ["sed -i '' 's/a/b/' .env", "sed -i '' -e 's/a/b/' app/.env.local", "sed -i '' 's/a/b/' .claude/settings.json", "sed -i '' 's/a/b/' src/a.ts ~/.zshrc",
             `python3 -c "open('Library/Keychains/login.keychain-db').read()"`, `python3 -c "open('id_rsa').read()"`,
+            'perl -p server.key', 'perl -ie server.key', 'ruby -p server.key', 'node -c server.key', 'node -r ./server.key app.js', 'node -e x server.key', 'node serve.js -p server.key', 'node -- serve.js -p server.key', 'python3 serve.py -c server.key', `node -p "'server.key'"`, "sh -c 'cat server.key'",
             `python3 -c "open('server.key').read()"`, `node -e "fs.readFileSync('certs/server.key')"`, `node -e "execSync('cat server.key | head -1')"`, "bash <<'EOF'\nfor f in server.key; do cat $f; done\nEOF", `node -e "fs.readdirSync(os.homedir() + '/.aws')"`,
             // The glob matches one that is there, one a wider shell reaches through `..`, or one a command before it may have made.
             'cat .*', 'cat app/.e*', 'rg -n start app/src/.*', 'cat .s*/a', 'cat .sess*', 'eval "cat .sess*"', 'cp notes.md src/plan/.env.bak; cat src/plan/.e*', 'touch src/plan/x; cat src/plan/.e*',

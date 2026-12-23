@@ -2384,6 +2384,16 @@ function inlineCode(invocation: ParsedInvocation): readonly string[] {
 // what comes before can only start an expression, so a quoted name and a command line's word, `cat server.key`, stay.
 const withoutKeyFields = (code: string) => code.replace(/([\])?])\.key\b(?![\w'"`/.-])/g, '$1')
     .replace(/((?:^|[([{,;=:+!]|=>|&&|\|\||\b(?:return|await|typeof|and|or|not|if|else|yield))\s*(?<![\w'"`])[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\.key\b(?![\w'"`/.-])/gm, '$1')
+/**
+ * Whether the word at `position` is a program Node, Bun or Python runs, with only options before it, since a script takes
+ * its own `-p` or `-c`. Another interpreter's `-p`, or `node -c`, takes a file.
+ */
+function programText(invocation: ParsedInvocation, position: number): boolean {
+    if (invocation.argv.slice(0, position).some(arg => !arg.startsWith('-') || arg === '--')) return false
+    const name = posix.basename(invocation.executable ?? '')
+    const option = invocation.argv[position - 1] ?? ''
+    return /^(?:node|nodejs|bun)$/.test(name) ? /^(?:-e|-p|-pe|--eval|--print)$/.test(option) : /^python[\d.]*$/.test(name) && /^-[bBdEiIOPqsSuvx]*c$/.test(option)
+}
 // A shell glob as a pattern for one path component. A bracket expression stands for any one character: the shells
 // read `[!a]`, `[[:alpha:]]` and a `]` first in the set, `[]s]`, in ways a regular expression does not.
 const globPattern = (component: string) => new RegExp(`^${component.split(/(\*+|\?|\[[!^]?\]?(?:\[:[a-z]+:\]|[^\]])*\])/).map((part, at) => at % 2
@@ -4424,7 +4434,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const varlockOwn = varlockWords(invocation)
         // Removing a file reads nothing, so in a workspace a remover may name any.
         const clears = (lexical: string) => REMOVERS.has(executableName) && removed !== undefined && !inRoots(lexical) && workspaceLanding(lexical, invocation.cwd)
-        for (const [position, word] of invocation.argv.entries()) {
+        for (const [position, spelled] of invocation.argv.entries()) {
+            const word = programText(invocation, position) ? withoutKeyFields(spelled) : spelled
             // `varlock run` loads the environment file or directory it is given and masks its values. A file it cannot parse as
             // one, it quotes in the error, so any other secret stays refused as its input.
             const wordSecret = (folded: string) => {
