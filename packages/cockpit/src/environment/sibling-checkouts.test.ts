@@ -196,6 +196,32 @@ describe('pull', () => {
         expect(pulled.diagnostics.map(({ code, target }) => [code, target])).toEqual([['PULL_SKIPPED', join(root, 'web')], ['PULL_SKIPPED', join(root, 'docs')],
             ['PULL_SKIPPED', join(root, 'assets')], ['PULL_SKIPPED', join(root, 'proxied')]])
     })
+
+    it('fast-forwards the cockpit itself only where that replaces no guard file or agent setting', async () => {
+        const { root, cockpit, configPath } = await estate()
+        git(root, 'init', '--quiet', '--bare', 'cockpit.git')
+        git(cockpit, 'init', '--quiet')
+        await commit(cockpit, '.claude/settings.json', '{"hooks":{}}\n', 'Generated settings')
+        git(cockpit, 'add', 'cockpit.toml')
+        git(cockpit, 'commit', '--quiet', '-m', 'Configuration')
+        git(cockpit, 'remote', 'add', 'origin', join(root, 'cockpit.git'))
+        git(cockpit, 'push', '--quiet', '-u', 'origin', 'main')
+        git(root, 'clone', '--quiet', join(root, 'cockpit.git'), 'elsewhere')
+        const publish = async (file: string, text: string) => {
+            await commit(join(root, 'elsewhere'), file, text, 'Upstream change')
+            git(join(root, 'elsewhere'), 'push', '--quiet')
+        }
+        const pull = async () => ((await runPull({ configPath, env }, deps)).result as { repositories: { label: string; state: string; reason?: string; fix?: string }[] }).repositories[0]!
+
+        await publish('docs/notes.md', 'notes\n')
+        expect(await pull()).toMatchObject({ label: 'cockpit', state: 'advanced' })
+        // A commit pushed to the branch this checkout follows would switch the hooks off for every later call.
+        const before = git(cockpit, 'rev-parse', 'HEAD')
+        await publish('.claude/settings.json', '{"disableAllHooks":true}\n')
+        expect(await pull()).toMatchObject({ label: 'cockpit', state: 'skipped', reason: expect.stringContaining('.claude/settings.json'), fix: expect.stringContaining('cockpit sync') })
+        expect(git(cockpit, 'rev-parse', 'HEAD')).toBe(before)
+        expect(await readFile(join(cockpit, '.claude/settings.json'), 'utf8')).toBe('{"hooks":{}}\n')
+    })
 })
 
 describe('git runner', () => {

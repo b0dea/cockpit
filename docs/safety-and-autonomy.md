@@ -577,7 +577,8 @@ Two outcomes are refused for want of proof, each naming the narrower command:
 - The content arrives only as the command runs: a plain `git pull`, `git pull --rebase` or a pull
   that names another source, in a work tree that holds guard controls. Fetch first, then run
   `git merge --ff-only <remote>/<branch>`, or let `cockpit pull --config cockpit.toml` fast-forward
-  the cockpit and its siblings. `git bisect` is refused there too, since Git chooses the
+  the cockpit and its siblings; it leaves the cockpit as it was when that would change a guard file.
+  `git bisect` is refused there too, since Git chooses the
   commits it checks out; test one you choose in a new worktree. In a work tree that holds none, a
   bisection runs, judged by the commits the command names.
 

@@ -3,7 +3,8 @@
  * fast-forward the branch that is checked out, and nothing else. It never merges, rebases,
  * stashes, switches branch or touches a modified file; a checkout it cannot fast-forward cleanly
  * is left exactly as it was and reported with the reason. That is what makes it safe to run
- * unprompted: the only change it can make is one `git merge --ff-only` would make.
+ * unprompted: the only change it can make is one `git merge --ff-only` would make, and in the cockpit
+ * itself, one the guard would let an agent make with it.
  */
 import { formatShellCommand } from '../fix-catalogue.js'
 import { parseGitBranchStatus, type GitBranchStatus } from './git-observation.js'
@@ -54,7 +55,12 @@ async function unconfiguredFilters(git: GitRunner, path: string): Promise<readon
     return drivers.filter(driver => !defined.has(driver))
 }
 
-export async function fastForwardCheckout(git: GitRunner, path: string): Promise<PullRow> {
+/**
+ * Fast-forwards the checkout at `path`. `guardFiles` lists the guard files and agent settings a commit would change there, or
+ * says why it could not; a fast-forward that changes any is left to a person, as the guard leaves the same `git merge`.
+ */
+export async function fastForwardCheckout(git: GitRunner, path: string,
+    guardFiles?: (commit: string) => Promise<readonly string[] | Readonly<{ reason: string }>>): Promise<PullRow> {
     const shell = (...args: string[]) => formatShellCommand(['git', '-C', path, ...args])
     const skipped = (reason: string, fix: string, blocked = true): PullRow => ({ state: 'skipped', path, reason, fix, blocked })
     const before = await branchStatus(git, path)
@@ -85,7 +91,14 @@ export async function fastForwardCheckout(git: GitRunner, path: string): Promise
     if ('reason' in filters) return skipped(filters.reason, `inspect it with ${shell('check-attr', '-a', '--', '<path>')}`)
     if (filters.length > 0) return skipped(`it uses the Git filter ${filters.join(', ')} (Git LFS, for one), which is configured only outside the repository, `
         + 'so a fast-forward here would check out its placeholder files instead of their content', `run ${shell('pull', '--ff-only')} yourself`)
-    const merged = await git.run(path, 'pull:fast-forward', ['merge', '--ff-only', '--quiet', '@{upstream}'], { timeoutMs: 120_000 })
+    // The commit is named once, so what is merged is what was judged.
+    const target = await git.run(path, 'pull:target', ['rev-parse', '--verify', '@{upstream}^{commit}'])
+    if (target.kind !== 'complete') return skipped(`${upstream} could not be read (${target.detail})`, `inspect it with ${shell('log', '-1', '@{upstream}')}`)
+    const guarded = await guardFiles?.(target.stdout) ?? []
+    if ('reason' in guarded) return skipped(guarded.reason, `run ${shell('merge', '--ff-only', '@{upstream}')} yourself after reviewing it`)
+    if (guarded.length > 0) return skipped(`${upstream} changes ${guarded.length} guard file(s) or agent setting(s) here, ${guarded[0]} among them, which every guarded call rests on`,
+        `a person reviews them, runs ${shell('merge', '--ff-only', '@{upstream}')} and then cockpit sync, in a terminal outside the agent`)
+    const merged = await git.run(path, 'pull:fast-forward', ['merge', '--ff-only', '--quiet', target.stdout], { timeoutMs: 120_000 })
     if (merged.kind !== 'complete') return skipped(`fast-forwarding ${after.branch} to ${upstream} failed (${merged.detail})`,
         `run ${shell('merge', '--ff-only', '@{upstream}')} yourself to see what is in the way`)
     const head = await git.run(path, 'pull:head', ['rev-parse', 'HEAD'])
