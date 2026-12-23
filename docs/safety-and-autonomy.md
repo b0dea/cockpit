@@ -1332,9 +1332,12 @@ widens, a person approves it.
 
 An edit does not widen only when every difference is one of these:
 
-- descriptive or host-only fields: a sibling's `purpose`, `host_reason` and `rebuild_inputs`,
-  `cockpit.guide_cap`, `[ports]`, `environment.entrypoint_derivatives`, `environment.machine` and
-  `docs.living`;
+- descriptive or host-only fields: a sibling's `purpose`, `host_reason`, `rebuild_inputs` and
+  `instruction_pointer`, a gate's `changes` text, `cockpit.guide_cap`, `[ports]`,
+  `environment.entrypoint_derivatives`, `environment.machine` and `docs.living`;
+- timeouts that decide no verdict: a test stage's `timeout_seconds`, `work.verification_timeout_seconds`
+  and `work.evaluator_timeout_seconds`. What times out never passes;
+- a lowered `work.attempt_cap` or `work.wip_cap`;
 - added agent tools and sibling operator gates;
 - removed Compose files, Compose profiles and resettable volumes, and an install policy that admits
   no command it did not;
@@ -1343,8 +1346,8 @@ An edit does not widen only when every difference is one of these:
   rules moved toward `deny`; `external_reads` not moved to `native`;
 - removed MCP approvals and narrowed MCP tool allowlists.
 
-Every other difference widens. That includes any change, in either direction, to `[work]` (grading included),
-`[testing]` (whose stages `test-run` runs unprompted) and `[browser]`; new or changed MCP
+Every other difference widens. That includes any other change, in either direction, to `[work]` (grading included),
+`[testing]` (whose stages `test-run` runs unprompted) and any change to `[browser]`; new or changed MCP
 approvals, removed or expanded MCP tool allowlists, new guard allows or removed guard restrictions; a new sibling; a sibling's changed `dir`, `guides`, environment files or
 derived MCP sources; and every command field, such as `environment.seed`. A field the classification
 has no rule for widens too. A missing or mismatched copy of the generated configuration holds every

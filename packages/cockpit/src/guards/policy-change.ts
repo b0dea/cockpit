@@ -8,8 +8,9 @@
 // schema later is a person's decision until someone writes down why it is not. A rule exists only
 // for a field that cannot widen the guard's trust inputs (the commands agents run unprompted, the
 // roots they write, the secrets they are kept from, what grades their work) in the direction it
-// admits. Work, testing, browser and command fields remain person-held. Guard and MCP changes are
-// admitted only in the restrictive directions named below.
+// admits. Browser and command fields remain person-held, and so do the work and testing fields that
+// decide what runs or what grades the work. Guard and MCP changes are admitted only in the restrictive
+// directions named below.
 // The rules read the configuration rather than compare the guard policy each side would build: most
 // of what they judge (Compose files and profiles, resettable volumes, the tools guarded, a sibling's
 // operator gate) never reaches that policy, and building it observes the checkouts on disk.
@@ -46,6 +47,9 @@ const onlyRemoves: Rule = (before: readonly unknown[] = [], after: readonly unkn
 /** A list that may gain rows but not lose one. */
 const onlyAdds: Rule = (before: readonly unknown[] = [], after: readonly unknown[] = [], at: string) => gains(after, before) ? [at] : []
 
+/** A number that may fall but not rise. */
+const onlyLowers: Rule = (before: unknown, after: unknown, at: string) => typeof before === 'number' && typeof after === 'number' && after <= before ? [] : [at]
+
 function plainObject(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -60,6 +64,10 @@ function walk(before: unknown, after: unknown, rules: Rules, at: string, key = '
     }
     return isDeepStrictEqual(before, after) ? [] : [at]
 }
+
+/** A list of rows named by `id`, the same rows in the same order, that may differ only where `rules` admits. */
+const sameRows = (rules: Rules): Rule => (before: readonly Readonly<{ id: string }>[] = [], after: readonly Readonly<{ id: string }>[] = [], at: string) =>
+    before.length === after.length && before.every((row, index) => row.id === after[index]!.id && walk(row, after[index], rules, at).length === 0) ? [] : [at]
 
 // Removing an unchanged approval disables a server; a changed digest or new name admits a new process.
 const approvalRemovals: Rule = (before: unknown, after: unknown, at: string) => {
@@ -93,6 +101,8 @@ const SIBLING_RULES: Rules = {
     host_reason: safe,
     // Only the stale-stack warning reads these.
     rebuild_inputs: safe,
+    // Setup offers the pointer only where its command line asks too, and an agent may write that guide itself.
+    instruction_pointer: safe,
     // An operator gate keeps a sibling out of default runs; adding one narrows, removing one widens.
     gate: (before, after, at) => before !== undefined && after === undefined ? [at] : [],
 }
@@ -120,6 +130,11 @@ const installPolicies: Rule = (before: CockpitConfig['environment']['install_pol
     return (['build', 'test'] as const).filter(kind => row[kind] !== undefined && !isDeepStrictEqual(row[kind], was?.[kind]))
         .map(kind => `${at}.${row.toolchain}:${row.lockfile}.${kind}`)
 })
+
+// What a stage runs, and which stages a gate runs, stay a person's: test-run runs them unprompted.
+const STAGE_RULES: Rules = { timeout_seconds: safe }
+// The text that says which kind of change calls for the gate.
+const GATE_RULES: Rules = { changes: safe }
 
 // Keyed by schema path from the configuration's root.
 const CHANGE_RULES: Rules = {
@@ -157,6 +172,13 @@ const CHANGE_RULES: Rules = {
     'environment.machine': safe,
     // Removing a tool deletes its guard registration.
     'surfaces.tools': onlyAdds,
+    // A stage, check or evaluator that times out never passes, so no timeout lets work through.
+    'testing.stages': sameRows(STAGE_RULES),
+    'testing.gates': sameRows(GATE_RULES),
+    'work.verification_timeout_seconds': safe,
+    'work.evaluator_timeout_seconds': safe,
+    'work.attempt_cap': onlyLowers,
+    'work.wip_cap': onlyLowers,
     // Only docs check reads living documents. The decision paths stay a person's: work orders
     // never count changes under them as out of scope.
     'docs.living': safe,
@@ -165,10 +187,11 @@ const CHANGE_RULES: Rules = {
 /**
  * Every schema path a rule names, so a test can hold each to a field the schema still has: a rule
  * whose path was renamed away never matches, and its field silently falls back to the default.
- * Paths under `sibling[].` name a field of a sibling row.
+ * A path with `[]` names a field of a row.
  */
 export const POLICY_CHANGE_RULE_PATHS: readonly string[] = Object.freeze([...Object.keys(CHANGE_RULES),
-    ...Object.keys(SIBLING_RULES).map(field => `sibling[].${field}`)])
+    ...Object.entries({ sibling: SIBLING_RULES, 'testing.stages': STAGE_RULES, 'testing.gates': GATE_RULES })
+        .flatMap(([list, rules]) => Object.keys(rules).map(field => `${list}[].${field}`))])
 
 /** Where the configuration applies: the cockpit root and the home directory its paths resolve from. */
 export type PolicyChangeContext = Readonly<{ root: string; home: string }>

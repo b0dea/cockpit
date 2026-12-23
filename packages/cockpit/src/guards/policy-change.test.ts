@@ -34,7 +34,7 @@ const declared: Declared = {
         secret_paths: ['var/sessions'], related_checkouts: ['../upstream'], external_reads: 'grant',
     },
     mcp: { approved: { docs: 'a'.repeat(64) } },
-    work: { attempt_cap: 1 },
+    work: { attempt_cap: 1, wip_cap: 2 },
     testing: {
         stages: [{ id: 'unit', command: ['npm', 'test'], requires_stack: false }],
         gates: [{ id: 'quick', tier: 'targeted', stages: ['unit'], changes: 'any change' }],
@@ -72,7 +72,8 @@ describe('policyChange', () => {
         ['weaker grading', config => { config.work.grading = 'self' }, ['work.grading']],
         ['relayed grading', config => { config.work.grading = 'subagent' }, ['work.grading']],
         ['no grading', config => { config.work.grading = 'off' }, ['work.grading']],
-        ['a raised attempt cap', config => { config.work.attempt_cap = 2 }, ['work.attempt_cap']],
+        ['a raised attempt cap and work-in-progress cap', config => { config.work = { attempt_cap: 2, wip_cap: 3 } }, ['work.attempt_cap', 'work.wip_cap']],
+        ['another evaluator', config => { config.work.evaluators = ['claudecode'] }, ['work.evaluators']],
         ['a new MCP approval and a changed digest', config => { config.mcp.approved = { docs: 'b'.repeat(64), search: 'c'.repeat(64) } },
             ['mcp.approved.docs', 'mcp.approved.search']],
         ['an install policy that admits a build', config => { config.environment.install_policies[0].build = ['npm', 'run', 'build'] },
@@ -93,6 +94,16 @@ describe('policyChange', () => {
         ['a moved siblings root', config => { config.cockpit.siblings_root = '../..' }, ['cockpit.siblings_root']],
         ['a removed guarded tool', config => { config.surfaces.tools = ['claudecode'] }, ['surfaces.tools']],
         ['a changed test stage', config => { config.testing.stages[0].command = ['npm', 'run', 'anything'] }, ['testing.stages']],
+        // A timeout or gate text beside such a change admits nothing else in the row.
+        ['a stage that now needs the stack', config => {
+            Object.assign(config.testing.stages[0], { requires_stack: true, timeout_seconds: 60 })
+        }, ['testing.stages']],
+        ['a stage given arguments to select by', config => { config.testing.stages[0].select = { test: ['-t', '{value}'] } }, ['testing.stages']],
+        ['a gate counted as the full suite', config => { Object.assign(config.testing.gates[0], { tier: 'full', changes: 'a release' }) }, ['testing.gates']],
+        ['a gate that runs another stage', config => {
+            config.testing.stages.push({ id: 'lint', command: ['npm', 'run', 'lint'], requires_stack: false })
+            config.testing.gates[0].stages = ['lint']
+        }, ['testing.stages', 'testing.gates']],
         // test-run runs a declared stage unprompted, so a new one is a new command.
         ['an added test stage and gate', config => {
             config.testing.stages.push({ id: 'e2e', command: ['npx', 'playwright', 'test'], requires_stack: true })
@@ -133,6 +144,14 @@ describe('policyChange', () => {
         }],
         ['a removed MCP approval', config => { config.mcp.approved = {} }],
         ['a reworded purpose', config => { config.sibling[0].purpose = 'the storefront' }],
+        ['an instruction pointer', config => { config.sibling[0].instruction_pointer = true }],
+        ['another gate text and longer or shorter timeouts', config => {
+            config.testing.gates[0].changes = 'a change to one module'
+            config.testing.stages[0].timeout_seconds = 30
+            config.work.verification_timeout_seconds = 900
+            config.work.evaluator_timeout_seconds = 1200
+        }],
+        ['a lowered work-in-progress cap', config => { config.work.wip_cap = 1 }],
         ['a new derived route', config => { config.environment.entrypoint_derivatives = [{ name: 'app', kind: 'origin', port: 'WEB_PORT', path: '/' }] }],
         ['a moved port base and a raised machine floor', config => {
             config.ports.bases.WEB_PORT = 4000
@@ -170,6 +189,12 @@ describe('policyChange', () => {
         expect(policyChange(before, CockpitConfig.parse(restricted))).toEqual({ kind: 'non-widening' })
     })
 
+    it('lowers the attempt cap without a person', () => {
+        const high = structuredClone(declared)
+        high.work.attempt_cap = 2
+        expect(policyChange(CockpitConfig.parse(high), before)).toEqual({ kind: 'non-widening' })
+    })
+
     it('treats a field it has no rule for as widening', () => {
         const after = { ...before, cockpit: { ...before.cockpit, future: { enabled: true } } } as unknown as CockpitConfig
         expect(policyChange(before, after)).toEqual({ kind: 'widening', fields: ['cockpit.future'] })
@@ -191,7 +216,7 @@ describe('policyChange', () => {
         const steps = (path: string) => path.replace('[]', '.[]').split('.')
         expect(POLICY_CHANGE_RULE_PATHS.filter(path => !field(CockpitConfig, steps(path)))).toEqual([])
         // The walk stops at the first rule on a path, so a rule beneath another is never consulted.
-        const root = POLICY_CHANGE_RULE_PATHS.filter(path => !path.startsWith('sibling[].'))
+        const root = POLICY_CHANGE_RULE_PATHS.filter(path => !path.includes('[].'))
         expect(root.filter(path => root.some(other => path.startsWith(`${other}.`)))).toEqual([])
     })
 })
