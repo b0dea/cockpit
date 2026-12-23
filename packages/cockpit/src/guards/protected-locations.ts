@@ -276,6 +276,8 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
     // A watched directory, such as a declared secret path, holds every entry below it.
     const isWatched = (absolute: string) => { const spelled = foldGuardSpelling(absolute); return folded.some(path => spelled === path || spelled.startsWith(`${path}/`)) }
     const hidden = hiddenHere && below !== '' ? ignored.filter(entry => /^\.[^/]*\/?$/.test(entry.slice(below.length + 1))) : []
+    // An execution step holds at most 1,024 arguments, Git's own among them.
+    if (hidden.length > 1_000) return undefined
     // Each line is `<file whose pattern decided>:<line>:<pattern><tab><path>`; a name Git quotes matches none.
     const decided = hidden.length ? await gitPaths(git, repository, ['check-ignore', '--no-index', '-v', '--', ...hidden], execute) : []
     if (decided === null) return undefined

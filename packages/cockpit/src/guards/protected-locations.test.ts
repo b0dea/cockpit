@@ -161,6 +161,12 @@ describe('guard protected locations', () => {
         write('src/.DS_Store')
         write('.gitignore', '.env\nnode_modules\n.DS_Store\n')
         expect(await unignored('src', [], true)).toEqual([])
+        // More of them than one Git call takes leaves the answer to the walk.
+        write('.gitignore', '.env\nnode_modules\n.DS_Store\n.part-*\n')
+        for (let at = 0; at < 1_100; at++) writeFileSync(join(root, `src/.part-${at}`), '')
+        expect(await unignored('src')).toEqual([])
+        expect(await unignored('src', [], true)).toBeUndefined()
+        for (let at = 0; at < 1_100; at++) rmSync(join(root, `src/.part-${at}`))
         write('src/.env')
         expect(await unignored('src')).toEqual([])
         expect(await unignored('src', [], true)).toBeUndefined()
