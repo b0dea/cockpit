@@ -272,18 +272,22 @@ describe('git runner', () => {
 })
 
 describe('stale stack inputs', () => {
-    it('watches the lockfile a row names for the sibling\'s toolchain, one that appears after the stack came up included', async () => {
+    it('watches the lockfile a row names for the sibling\'s toolchain beside the common names, one that appears after the stack came up included', async () => {
         const { root, cockpit, configPath } = await estate([['app', ['toolchain = "node"']], ['api', []]],
             ['install_policies = [{ toolchain = "node", lockfile = "web/package-lock.json" }]'])
         const { config } = await servedBy(cockpit, configPath)
         const served = async () => (await servedBy(cockpit, configPath)).siblings
+        await writeFile(join(root, 'app', 'package-lock.json'), '{}\n')
         expect(await recordStackInputs(cockpit, config, await served(), { keepExisting: false })).toEqual([])
         for (const sibling of ['app', 'api']) {
             await mkdir(join(root, sibling, 'web'), { recursive: true })
             await writeFile(join(root, sibling, 'web/package-lock.json'), '{}\n')
         }
+        await writeFile(join(root, 'app', 'package-lock.json'), '{"lockfileVersion":3}\n')
         expect(await staleStackDiagnostics(cockpit, await served())).toEqual([expect.objectContaining({ code: 'STACK_INPUTS_CHANGED', target: 'sibling:app',
             message: expect.stringContaining('web/package-lock.json (environment.install_policies) was created') })])
+        // A row adds a lockfile; the root one is still watched.
+        expect((await staleStackDiagnostics(cockpit, await served()))[0]!.message).toContain('package-lock.json (common lockfile names) changed')
     })
 
     it('warns when a lockfile, a declared rebuild input or the served checkout changes behind a running stack', async () => {

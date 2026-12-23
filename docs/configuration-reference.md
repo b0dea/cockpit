@@ -115,7 +115,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `mount` | How the stack uses the checkout: always mounted, mounted under a profile, host only, or not mounted. | string |  | required; either (one of `"always"`, `"host"`, `"none"`) or (pattern `^profile:[a-z0-9-]+$`) |
 | `acquire` | How the checkout reaches disk: cloned by setup, cloned by a person, or not a repository. | string |  | required; one of `"auto"`, `"manual"`, `"none"` |
 | `var` | Name of the exported *_DIR environment variable that points at the checkout. | string |  | required; pattern `^(?!(?:DOCKER_\|COMPOSE_\|LD_\|DYLD_\|LIBPATH$\|SHLIB_PATH$\|NODE_OPTIONS$\|NODE_PATH$\|BASH_ENV$\|ENV$\|PATH$\|IFS$))[A-Z][A-Z0-9_]*$` |
-| `toolchain` | Toolchain whose install_policies rows name the lockfiles watched in the sibling; none watches the common lockfile names. | string | `"none"` | one of `"node"`, `"python"`, `"ruby"`, `"go"`, `"rust"`, `"dotnet"`, `"none"` |
+| `toolchain` | Toolchain whose install_policies rows name more lockfiles to watch in the sibling, beside the common lockfile names. | string | `"none"` | one of `"node"`, `"python"`, `"ruby"`, `"go"`, `"rust"`, `"dotnet"`, `"none"` |
 | `gate` | Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it. | string |  | exactly `"operator"` |
 | `host_reason` | Why the sibling cannot join the stack; required when mount is host. | string |  | at least 1 character |
 | `guides` | Guide files the sibling publishes, copied into the cockpit's root AGENTS.md by sync. | array of string | `["CLAUDE.md","AGENTS.md"]` | each item: pattern [P1](#patterns) |
@@ -390,7 +390,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `compose_files` | Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written. | array of string | `[]` | unique items; each item: pattern [P1](#patterns), pattern `^[^:]+$` |
 | `profiles` | Compose profiles every up and session activates; up --profile adds more for one run. | array of string | `[]` | at most 64 items; each item: pattern `^[a-z0-9][a-z0-9_.-]*$`, at most 64 characters |
 | `entrypoint_derivatives` | Addresses derived from leased ports, such as application origins and callback URLs. | array of table: [`[[environment.entrypoint_derivatives]]`](#environmententrypoint_derivatives) | `[]` |  |
-| `install_policies` | Lockfiles watched for each toolchain, in place of the common lockfile names, to warn when a running stack is stale. | array of table: [`[[environment.install_policies]]`](#environmentinstall_policies) | `[]` |  |
+| `install_policies` | Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale. | array of table: [`[[environment.install_policies]]`](#environmentinstall_policies) | `[]` |  |
 | `seed` | Command up runs once the stack is healthy, whenever a resettable volume was created since the last successful seed. | table: [`[environment.seed]`](#environmentseed) |  |  |
 
 ### `[environment.machine]`

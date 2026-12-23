@@ -166,7 +166,7 @@ export const Environment = z
         compose_files: z.array(LocalComposePath).default([]).describe('Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written.'),
         profiles: z.array(ComposeProfileName).max(64).default([]).describe('Compose profiles every up and session activates; up --profile adds more for one run.'),
         entrypoint_derivatives: z.array(EntrypointDerivative).default([]).describe('Addresses derived from leased ports, such as application origins and callback URLs.'),
-        install_policies: z.array(InstallPolicy).default([]).describe('Lockfiles watched for each toolchain, in place of the common lockfile names, to warn when a running stack is stale.'),
+        install_policies: z.array(InstallPolicy).default([]).describe('Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale.'),
         // Product data lives in the resettable volumes, so the seed reruns exactly when one of them is
         // new: after `reset`, a `docker volume rm`, or the first start.
         seed: z.object({
@@ -260,7 +260,7 @@ export const Sibling = z
         // `renderer` sibling may export ENGINE_DIR, and deriving RENDERER_DIR instead would
         // leave every consumer reading an unset variable.
         var: SiblingVariable.describe('Name of the exported *_DIR environment variable that points at the checkout.'),
-        toolchain: Toolchain.default('none').describe('Toolchain whose install_policies rows name the lockfiles watched in the sibling; none watches the common lockfile names.'),
+        toolchain: Toolchain.default('none').describe('Toolchain whose install_policies rows name more lockfiles to watch in the sibling, beside the common lockfile names.'),
         gate: Gate.optional().describe('Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it.'),
         // Why this repository cannot join the stack. Required on a host lane, because that
         // is a constraint someone had to discover and it will otherwise be rediscovered as a
