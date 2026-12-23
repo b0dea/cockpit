@@ -536,6 +536,67 @@ describe('public surface publication transaction', () => {
             expect(call(ownSync).permissionDecision).toBe('allow')
         }, 120_000)
 
+        // A pull brings cockpit.toml and the files another checkout's sync generated from it, while this checkout's own record
+        // still names the configuration synced here. Every guarded call was held, the sync that records the new one included.
+        it('lets an agent run the guard\'s own sync, and nothing else, once a pull brings a configuration another checkout synced', async () => {
+            const git = (cwd: string, ...args: string[]) => expect(spawnSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args],
+                { cwd, encoding: 'utf8' }).status).toBe(0)
+            const estate = await realpath(await mkdtemp(join(tmpdir(), 'pulled-config-')))
+            roots.push(estate)
+            const fixture = await surfaceConsumer('pulled', { parentDirectory: estate })
+            await writeFile(fixture.configPath, (await readFile(fixture.configPath, 'utf8')).replace('siblings_root = "."', 'siblings_root = ".."'))
+            await mkdir(join(estate, 'app'), { recursive: true })
+            await writeFile(join(estate, 'app/AGENTS.md'), 'Synthetic sibling guide.\n')
+            await writeFile(join(estate, 'app/package-lock.json'), '{}')
+            git(fixture.root, 'init', '--quiet')
+            expect(await syncTeamGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'complete' })
+            git(fixture.root, 'add', '-A')
+            git(fixture.root, 'commit', '--quiet', '-m', 'Synthetic cockpit')
+            const clone = `${await realpath(fixture.root)}-clone`
+            git(estate, 'clone', '--quiet', fixture.root, clone)
+            const configPath = join(clone, 'cockpit.toml')
+            expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+            const identity = parseGuardLocalIdentity(await readFile(join(clone, '.cockpit/local/guard-identity'), 'utf8'))!
+            const launcher = join(dirname(dirname(identity.module)), 'bin/cockpit.mjs')
+            const sync = [identity.node, launcher, 'sync', '--config', configPath]
+            const env = { PATH: process.env.PATH, HOME: process.env.HOME, CLAUDE_PROJECT_DIR: clone }
+            const hook = (JSON.parse(await readFile(join(clone, '.claude/settings.json'), 'utf8')) as {
+                hooks: { PreToolUse: Array<{ hooks: Array<{ command: string }> }> } }).hooks.PreToolUse.at(-1)!.hooks[0]!.command
+            const call = (command: string, cwd = clone) => {
+                const run = spawnSync('/bin/sh', ['-c', hook], { cwd, encoding: 'utf8', env, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command } }) })
+                expect(run.status, run.stderr).toBe(0)
+                return JSON.parse(run.stdout).hookSpecificOutput as { permissionDecision: string; permissionDecisionReason?: string }
+            }
+            const runSync = () => spawnSync(sync[0]!, sync.slice(1), { cwd: clone, encoding: 'utf8', env })
+            const pull = async (edited: string) => {
+                await writeFile(fixture.configPath, edited)
+                expect(await syncTeamGeneratedEnvironment({ configPath: fixture.configPath, guardWidening: { configSha256: sha256Hex(edited) } })).toMatchObject({ kind: 'complete' })
+                git(fixture.root, 'commit', '--quiet', '-am', 'Revise the synthetic cockpit')
+                git(clone, 'pull', '--quiet', '--ff-only')
+            }
+            expect(call('pwd').permissionDecision).toBe('allow')
+            await pull((await readFile(fixture.configPath, 'utf8')).replace('purpose = "Synthetic application"', 'purpose = "Synthetic storefront"'))
+            const held = 'generated from a different cockpit.toml than the one the guard identity records'
+            expect(call('pwd')).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(new RegExp(`${held}[\\s\\S]*An agent may run`)) })
+            expect(call('pwd').permissionDecisionReason).toContain(`\`${sync.join(' ')}\``)
+            const spelled = sync.join(' ')
+            for (const command of [`${spelled} && pwd`, `${spelled} | cat`, `${spelled} > notes.md`, `NODE_OPTIONS=--trace-warnings ${spelled}`, `${spelled} --json`,
+                `${launcher} sync --config ${configPath}`, `node ${launcher} sync --config ${configPath}`, `${identity.node} ${launcher} upgrade --config ${configPath}`,
+                `${identity.node} ${launcher} sync --config ${fixture.configPath}`]) {
+                expect(call(command), command).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining(held) })
+            }
+            expect(call(spelled, join(clone, '.cockpit')).permissionDecision).toBe('deny')
+            expect(call(spelled).permissionDecision).toBe('allow')
+            expect(runSync()).toMatchObject({ status: 0 })
+            expect(call('pwd').permissionDecision).toBe('allow')
+            // A pulled widening is a person's to approve: its hold admits no sync and names approve, and sync refuses it as well.
+            await pull(`${await readFile(fixture.configPath, 'utf8')}\n[[guards.allow]]\nargv = ["cat", "notes.md"]\ncwd = "."\nreason = "Read the selected input."\n`)
+            const widened = call(spelled)
+            expect(widened).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(/widens what agents may do \(guards\.allow\)[\s\S]*npx --no cockpit approve/) })
+            expect(widened.permissionDecisionReason).not.toContain('An agent may run')
+            expect(runSync()).toMatchObject({ status: 2, stderr: expect.stringContaining('GUARD_CONFIG_WIDENED') })
+        }, 120_000)
+
         it('judges every checkout of the repository from any other with the session\'s own guard', async () => {
             const git = (cwd: string, ...args: string[]) => expect(spawnSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args],
                 { cwd, encoding: 'utf8' }).status).toBe(0)

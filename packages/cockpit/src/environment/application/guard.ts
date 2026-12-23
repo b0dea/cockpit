@@ -141,9 +141,10 @@ interface GuardEvaluationApplicationResult {
 }
 
 // Every refusal below holds all of the agent's guarded calls, `git restore` included, so each says what
-// failed, why that blocks everything, and the human action that clears it. Regeneration is a human
-// step on purpose: guard policy comes from the configuration sync recorded, and an agent able to
-// record its own edit could loosen its guard.
+// failed, why that blocks everything, and the action that clears it. Regeneration there is a human step
+// on purpose: guard policy comes from the configuration sync recorded, and an agent able to record its
+// own edit could loosen its guard. The two holds an agent clears itself, a worktree's bind and the sync
+// of a pulled configuration that widens nothing, admit that one command alone.
 function recoveryFile(path: string, mode: number): boolean {
     try {
         if (!statSync(path).isFile()) return false
@@ -213,11 +214,11 @@ function versionDrift(identity: GuardHandlerIdentity, generated: string | undefi
 // checkout's own Node and cockpit, named by absolute path, and checks for itself that it grants nothing this checkout's
 // sync did not, so the agent runs it. Nothing from the worktree runs before its guard is bound: an install there runs
 // the worktree's own package scripts and settings, and its node_modules can hold any launcher.
-type WorktreeBootstrap = Readonly<{
+type GuardBootstrap = Readonly<{
     root: string
-    /** The one command that binds the worktree's guard, as argv. */
-    bind: readonly string[]
-    /** Why the bind is not admitted, when it is not. */
+    /** The one command a hold admits, as argv: a worktree's bind, or the guard's own sync. */
+    command: readonly string[]
+    /** Why the command is not admitted, when it is not. */
     refused?: string
 }>
 
@@ -246,16 +247,28 @@ function removedWorktreeOfRepository(cwd: string, root: string): boolean {
  * or an install that replaced the cockpit it ran. Only a linked worktree whose main checkout has its own identity has
  * one; the main checkout's upgrade is a person's sync, since binding new cockpit code is that approval.
  */
-function worktreeRebind(identity: GuardHandlerIdentity): WorktreeBootstrap | undefined {
+function worktreeRebind(identity: GuardHandlerIdentity): GuardBootstrap | undefined {
     const mainIdentity = mainCheckoutGuardIdentity(identity.root)
     return mainIdentity ? worktreeBind(identity.root, mainIdentity) : undefined
 }
 
 /** The bind of the worktree at `root` through the Node and cockpit package the main checkout's `identity` names. */
-function worktreeBind(root: string, identity: GuardHandlerIdentity): WorktreeBootstrap {
-    const bind = worktreeBindArgv(root, identity)
+function worktreeBind(root: string, identity: GuardHandlerIdentity): GuardBootstrap {
+    return guardBootstrap(root, worktreeBindArgv(root, identity), identity)
+}
+
+/**
+ * The sync of the checkout this guard is bound to, through the Node and cockpit package its `identity` names. After a pull
+ * brings a cockpit.toml another checkout synced, that sync is the agent's: it runs the cockpit the guard already
+ * authenticated and itself refuses a configuration that widens what this checkout last synced.
+ */
+function ownSync(identity: GuardHandlerIdentity): GuardBootstrap {
+    return guardBootstrap(identity.root, [identity.node, join(dirname(dirname(identity.module)), 'bin/cockpit.mjs'), 'sync', '--config', identity.configPath], identity)
+}
+
+function guardBootstrap(root: string, command: readonly string[], identity: GuardHandlerIdentity): GuardBootstrap {
     const packageRoot = dirname(dirname(identity.module))
-    const launcher = bind[1]!
+    const launcher = command[1]!
     let refused: string | undefined
     try {
         if (!confinedPath(packageRoot, realpathSync(launcher))) refused = `${launcher} leads out of the cockpit package at ${packageRoot}`
@@ -263,7 +276,7 @@ function worktreeBind(root: string, identity: GuardHandlerIdentity): WorktreeBoo
         if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES')) throw error
         refused = `${launcher} could not be resolved (${forwardedReason(errorCause(error))})`
     }
-    return { root, bind, ...refused === undefined ? {} : { refused } }
+    return { root, command, ...refused === undefined ? {} : { refused } }
 }
 
 /**
@@ -278,14 +291,14 @@ function pinsOtherCockpit(root: string, identity: GuardHandlerIdentity): string 
         ? `${root} pins @b00dea/cockpit ${pinned}, not ${running}, the cockpit the guard of ${identity.root} runs` : undefined
 }
 
-/** Whether the call is exactly the bind, alone and from the worktree root. */
-function bootstrapAdmits(parsed: Extract<ReturnType<typeof parseGuardInput>, { status: 'parsed' }>, bootstrap: WorktreeBootstrap): boolean {
+/** Whether the call is exactly the command, alone and from the checkout's root. */
+function bootstrapAdmits(parsed: Extract<ReturnType<typeof parseGuardInput>, { status: 'parsed' }>, bootstrap: GuardBootstrap): boolean {
     const call = parsed.invocations[0]
     if (bootstrap.refused !== undefined || parsed.tool !== 'Bash' || parsed.background || parsed.unreadable || parsed.loop || parsed.cdByName !== undefined
         || parsed.invocations.length !== 1 || !call || call.cwd !== bootstrap.root || call.executable === null || call.wrapped || call.dynamic || call.piped
         || call.background || call.expandsStatus || call.redirects.length || call.words.length !== call.argv.length + 1 || call.words.some(word => word.dynamic)) return false
     const spelled = [call.executable, ...call.argv]
-    return spelled.length === bootstrap.bind.length && spelled.every((word, index) => word === bootstrap.bind[index])
+    return spelled.length === bootstrap.command.length && spelled.every((word, index) => word === bootstrap.command[index])
 }
 
 /** `path` with its longest existing leading part resolved, as the system resolves it, and the missing rest kept as spelled. */
@@ -321,7 +334,7 @@ function unboundWorktreeBind(entry: Readonly<{ executable: string; cwd: string; 
         if (main !== undefined && launcher !== undefined && confinedPath(dirname(dirname(main.module)), launcher)) continue
         const bind = main && worktreeBind(top, main)
         const fix = bind && bind.refused === undefined && !pinsOtherCockpit(top, main)
-            ? `Bind its guard to the cockpit and configuration its main checkout synced instead, which an agent may run: \`${formatShellCommand(bind.bind)}\`.`
+            ? `Bind its guard to the cockpit and configuration its main checkout synced instead, which an agent may run: \`${formatShellCommand(bind.command)}\`.`
             : `A person reviews the worktree, reinstalls its dependencies with a clean install, and runs \`${installedSyncCommand(top, join(top, relative(identity.root, identity.configPath)))}\` in a terminal outside the agent.`
         return `Refusing cockpit ${command} in the linked worktree ${top}: no sync has recorded a guard there, so another checkout's guard judges it and the cockpit installed in it is code an agent can write; ${command} run from that copy would bind the worktree's guard to it. ${fix}`
     }
@@ -394,17 +407,21 @@ export async function runGuardEvaluationApplication(
             || data.guardRoot !== identity.root
             ) return unavailable('Installed guard location does not match this application.')
         // A hold over a stale binding in a linked worktree admits exactly the bind through its main checkout's cockpit, and
-        // names it; every other hold stays a person's.
+        // names it; a hold over a pulled configuration in any other checkout admits exactly its own sync. Every other hold
+        // stays a person's.
         const rebind = worktreeRebind(identity)
-        const early = rebind && parseCall(data.payload)
+        const callIs = (bootstrap: GuardBootstrap) => {
+            const early = parseCall(data.payload)
+            return early.status === 'parsed' && early.cwd === data.cwd && bootstrapAdmits(early, bootstrap)
+        }
         const stale = (held: GuardEvaluationApplicationResult): GuardEvaluationApplicationResult => {
             if (!rebind) return held
-            if (early?.status === 'parsed' && early.cwd === data.cwd && bootstrapAdmits(early, rebind)) {
+            if (callIs(rebind)) {
                 return { decision: { decision: 'allow', reason: `Binds the guard of the linked worktree ${rebind.root} to the cockpit and configuration its main checkout synced.` }, diagnostics: [] }
             }
             const main = rebind.refused === undefined ? mainCheckoutGuardIdentity(rebind.root) : undefined
             return !main || pinsOtherCockpit(rebind.root, main) ? held : unavailable(`${held.decision.reason} Or, since this is a linked worktree, run alone from ${rebind.root} the command that binds its guard `
-                + `to its main checkout's cockpit and configuration: \`${formatShellCommand(rebind.bind)}\`.`)
+                + `to its main checkout's cockpit and configuration: \`${formatShellCommand(rebind.command)}\`.`)
         }
         const changed = (what: string) => unavailable(guardHeld(identity, `${what} since the guards were generated`,
             'the guard trusts only the cockpit and configuration it was generated for'))
@@ -486,11 +503,14 @@ export async function runGuardEvaluationApplication(
                 if (producer?.package === installedPackageMetadata.name && typeof producer.version === 'string' && producer.version !== installedPackageMetadata.version) {
                     return { held: stale(unavailable(versionDrift(identity, producer.version))) }
                 }
-                const generatedElsewhere = ownership.kind === 'complete'
-                const held = unavailable(`Installed guard publication is stale or unauthenticated: ${!generatedElsewhere
-                    ? 'its ownership manifest does not parse or does not authenticate'
-                    : 'it was generated from a different cockpit.toml than the one the guard identity records'}.`)
-                return { held: generatedElsewhere ? stale(held) : held }
+                if (ownership.kind !== 'complete') return { held: unavailable('Installed guard publication is stale or unauthenticated: its ownership manifest does not parse or does not authenticate.') }
+                const elsewhere = 'Installed guard publication is stale or unauthenticated: it was generated from a different cockpit.toml than the one the guard identity records.'
+                // With an edit that widens, or does not load, the way out is the person's approval the notice names.
+                const sync = rebind || notice !== '' ? undefined : ownSync(identity)
+                if (sync === undefined || sync.refused !== undefined) return { held: stale(unavailable(elsewhere)) }
+                const admitted: GuardEvaluationApplicationResult = { decision: { decision: 'allow', reason: `Syncs ${identity.configPath}, which widens nothing the last sync here granted.` }, diagnostics: [] }
+                return { held: callIs(sync) ? admitted
+                    : unavailable(`${elsewhere} An agent may run this sync, alone and from ${identity.root}: \`${formatShellCommand(sync.command)}\`.`) }
             }
             const producer = ownership.manifest.producer
             if (producer.package !== installedPackageMetadata.name

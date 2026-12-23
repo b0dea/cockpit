@@ -188,7 +188,8 @@ Limits, stated plainly:
   binding went stale, as after a rebase onto a main checkout that upgraded cockpit or an install that
   replaced the cockpit it ran. A worktree whose recorded Node or handler is gone is judged by its main
   checkout, as an unsynced one is, once its guard script and identity still match what sync recorded.
-  Any other hold, and every hold in the main checkout itself, stays a person's sync. The main
+  Any other hold, and every hold in the main checkout itself except the one over
+  [a pulled configuration](#edits-the-guard-has-not-applied), stays a person's sync. The main
   checkout's policy does not cover the worktree's own settings, wrappers, instances or secret paths,
   so nothing else runs there before the bind.
 - A session can start in one checkout and work in another checkout of the same repository. A call
@@ -1321,6 +1322,12 @@ it cannot show what changed, lists every MCP server the yes leaves enabled, and 
 `cockpit.toml` itself. A guarded call is one a generated hook fires on: shell commands, file edits
 and writes, and restricted MCP tools under Claude Code. A hold stops nothing else, so file reads and
 unrestricted MCP tools continue.
+
+A pull can bring a `cockpit.toml` and the files another checkout's sync generated from it. The guard
+holds every guarded call then, since those files are not the ones synced here. When the pulled
+configuration does not widen, the hold admits one command, run alone from the cockpit root: the sync it
+prints, spelled with the Node and the cockpit the guard already runs, each by absolute path. When it
+widens, a person approves it.
 
 An edit does not widen only when every difference is one of these:
 
