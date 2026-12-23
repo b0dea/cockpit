@@ -378,11 +378,11 @@ const GIT_MERGE_BASE = set('--all', '-a', '--is-ancestor', '--independent', '--o
 const GIT_LS_FILES = set('-z', '-c', '--cached', '-d', '--deleted', '-m', '--modified', '-o', '--others', '-s', '--stage', '-u', '--unmerged',
     '--exclude-standard', '--directory', '--no-empty-directory', '--full-name', '--error-unmatch')
 // Diff output that names files or counts lines; any other diff output prints file content.
-const GIT_NAME_ONLY = set('--stat', '--numstat', '--shortstat', '--name-only', '--name-status', '--summary', '--raw', '--dirstat', '-s', '--no-patch', '--quiet')
+const GIT_NAME_ONLY = set('--stat', '--compact-summary', '--numstat', '--shortstat', '--name-only', '--name-status', '--summary', '--raw', '--dirstat', '-s', '--no-patch', '--quiet')
 // Options that print changed lines: patch output, and `--check`, which quotes each line it flags. Git
-// also accepts some short options bundled, so any single-dash word holding one of these letters
-// counts, at the cost of asking for an attached `-S` pickaxe value.
-const GIT_PATCH = /^(?:--patch(?:-with-(?:stat|raw))?|--cc|--dd|--remerge-diff|--diff-merges|--word-diff|--color-words|--function-context|--unified|--binary|--check)$/
+// also accepts some short options bundled, so any single-dash word holding one of their letters counts. `-m`, `-W` and
+// `--word-diff` only shape a patch another option asks for (measured with Git 2.54).
+const GIT_PATCH = /^(?:--patch(?:-with-(?:stat|raw))?|--cc|--dd|--remerge-diff|--diff-merges|--unified|--binary|--check)$/
 
 // Options of `git diff`, `log` and `show` that take the next word as their value, a pattern, date,
 // count or object name and never a path; measured with Git 2.54, where each left that word out of the
@@ -467,10 +467,14 @@ export function gitPrintedFiles(verb: string, args: readonly string[]): readonly
     const stash = verb === 'stash' && args[0] === 'show'
     if (!stash && !['diff', 'log', 'show', 'whatchanged', 'diff-tree', 'diff-index', 'diff-files'].includes(verb)
         || options.some(arg => /^-L|^--no-index$/.test(arg))) return undefined
-    const patch = options.some(arg => GIT_PATCH.test(name(arg)) || /^-[^-]/.test(arg) && /[pucmWU]/.test(arg.slice(1)))
-    // `diff` and `show` print a patch unless told to print something else; the others only when asked for one.
-    if (!patch && (!['diff', 'show'].includes(verb) || options.some(arg => GIT_NAME_ONLY.has(name(arg))))) return undefined
-    const kept = (stash ? options.slice(1) : options).filter((arg, at, all) => !GIT_LISTING_DROPS.test(arg) && !['--output', '--diff-filter', '--line-prefix'].includes(all[at - 1] ?? ''))
+    // The rest of a word after `-S`, `-G`, `-O` or `-I` is that option's value.
+    const patch = options.some(arg => GIT_PATCH.test(name(arg)) || /^-[^-SGOI]*[pucU]/.test(arg))
+    // `diff` and `show` print a patch unless told to print something else, as `stash show` does given any option of theirs;
+    // the others only when asked for one.
+    const prints = stash ? options.some(arg => arg.startsWith('-') && !/^--(?:include|only)-untracked$/.test(arg)) : ['diff', 'show'].includes(verb)
+    if (!patch && (!prints || options.some(arg => GIT_NAME_ONLY.has(name(arg))))) return undefined
+    // Only `--diff-filter=M` means the same without rename detection: such a file has one name on both sides.
+    const kept = (stash ? options.slice(1) : options).filter((arg, at, all) => (arg === '--diff-filter=M' || !GIT_LISTING_DROPS.test(arg)) && !['--output', '--diff-filter', '--line-prefix'].includes(all[at - 1] ?? ''))
     // Revisions a command reads from standard input are not here to list, so every ref stands for them.
     const piped = ['log', 'show', 'whatchanged'].includes(verb) && kept.includes('--stdin')
     // `show` prints each commit it names as `log --cc` does; given a blob, it would print the content itself.

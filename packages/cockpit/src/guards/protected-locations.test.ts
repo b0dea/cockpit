@@ -258,6 +258,9 @@ describe('guard protected locations', () => {
             expect(await printed(command), command).toEqual([env, instance])
         }
         expect(await printed('log -p --follow -- settings.txt')).toEqual([env])
+        // The first commit adds both files and the second renames one and drops the other, so neither is only modified.
+        expect(await printed('log -p --diff-filter=M')).toEqual([])
+        expect(await printed('log -p --diff-filter=D')).toEqual([env, instance])
         expect(await printed('grep SYNTHETIC HEAD~2')).toEqual([env, instance])
         // Whatever colour the command or the configuration asks for, the names it is asked for come plain.
         expect(await printed('grep --color=always SYNTHETIC HEAD~2')).toEqual([env, instance])

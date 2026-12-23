@@ -1340,6 +1340,7 @@ describe('built-in read-only profile', () => {
             'git log -p --full-diff -- src', 'git log --check', 'git diff --stat --check', 'git log -p --follow -- src/a.ts', 'git log -p --grep fix: main', 'git grep KEY HEAD~3', 'git grep -n KEY -- src',
             // A pattern or count that reads as an option is still a value, and a later option undoes an earlier one.
             'git grep -e --count', 'git grep -ne -l', 'git grep -m 1 -e --quiet -- src', 'git grep -e --no-index', 'git grep --count --no-count KEY',
+            'git stash show -a', 'git show -m HEAD', 'git log -wp -SKEY', 'git show --compact-summary -U1',
             'git diff-tree -p HEAD', 'git diff-index -p --cached HEAD~1', 'git diff-files -p', 'git stash show -p', 'git diff --output=build/x.patch',
             'GIT_PAGER=cat git log -p', 'git -c color.ui=never show HEAD', 'git diff | git patch-id --stable']
         for (const command of prints) {
@@ -1349,6 +1350,7 @@ describe('built-in read-only profile', () => {
         asked.length = 0
         // Names, counts and metadata print no file, and a file the command names is judged by that name.
         for (const command of ['git status', 'git diff --stat', 'git diff --name-only main', 'git show --stat', 'git show -s --format=%H HEAD', 'git log --oneline -5', 'git log --stat', 'git branch',
+            'git log -m', 'git show --compact-summary', 'git log --stat --word-diff', 'git diff --stat --color-words -W', 'git log -Splaceholder --oneline', 'git log -Gupdate', 'git stash show --include-untracked',
             'git grep -l KEY', 'git grep -e --count -l', 'git grep -m 1 --count KEY', 'git grep -nc -e KEY', 'git diff-tree HEAD', 'git stash show', 'git show HEAD:src/a.ts --stat', 'git blame src/a.ts', 'git cat-file -p HEAD', 'git cat-file -p abc123', 'git cat-file -p HEAD:src/a.ts']) {
             expect(decide(command), command).toEqual({ decision: 'allow', reason: expect.any(String) })
         }
