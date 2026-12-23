@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { chmod, link, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -1163,12 +1163,17 @@ describe('setup checkout observation from Git files', () => {
     it('names the main checkout and a linked one as Git does, without starting Git', async () => {
         const repository = await linkedRepository()
         await run('git', ['-C', repository.main, 'remote', 'add', 'origin', 'https://example.invalid/a.git'])
+        await run('git', ['-C', repository.main, 'config', 'core.hooksPath', '.synthetic/hooks'])
+        await run('git', ['-C', repository.main, 'config', 'user.name', 'Synthetic'])
         await run('git', ['-C', repository.main, 'config', 'alias.words', '!f() { echo "a # b"; }; f'])
         await run('git', ['-C', repository.main, 'config', 'extensions.worktreeConfig', 'true'])
         await run('git', ['-C', repository.linked, 'config', '--worktree', 'core.sparseCheckout', 'false'])
         const nested = join(repository.main, 'nested')
         await mkdir(nested)
         await writeFile(join(nested, 'cockpit.toml'), '[cockpit]\nname = "sample"\n')
+        // One branch in its own file, the other only among the packed ones.
+        await run('git', ['-C', repository.main, 'pack-refs', '--all'])
+        await run('git', ['-C', repository.linked, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', 'second'])
         for (const checkout of [repository.main, repository.linked, nested]) {
             const { input, context, asked } = await withoutGit(repository, checkout)
             const read = await withSetupCheckoutProjection(await observeSetupCheckoutFromFiles(input), context, consumeSetupCheckoutProjection)
@@ -1207,6 +1212,29 @@ describe('setup checkout observation from Git files', () => {
             await mkdir(join(main, '.git'))
         }, 'main'],
         ['no repository', ({ main, root }) => rename(join(main, '.git'), join(root, 'moved.git')), 'main'],
+        ['an extension in a subsection', async ({ main }) => {
+            await run('git', ['-C', main, 'config', 'core.repositoryformatversion', '1'])
+            await writeFile(join(main, '.git/config'), '[extensions "synthetic"]\n\tworktreeConfig = true\n', { flag: 'a' })
+        }, 'main'],
+        ['a core setting Git cannot read', ({ main }) => run('git', ['-C', main, 'config', 'core.ignorecase', 'nope']), 'main'],
+        ['a setting outside core that Git cannot read', ({ main }) => run('git', ['-C', main, 'config', 'push.default', 'nope']), 'main'],
+        ['a configuration longer than Git may list', ({ main }) => writeFile(join(main, '.git/config'), `[synthetic]\n${'\tname = value\n'.repeat(4_200)}`, { flag: 'a' }), 'main'],
+        ['a very long line', ({ main }) => writeFile(join(main, '.git/config'), `[synthetic]\n\tname = a${' '.repeat(50_000)}b\n`, { flag: 'a' }), 'main'],
+        ['more worktrees than Git may list', async ({ main, root }) => {
+            for (let index = 0; index < 80; index += 1) {
+                const record = join(main, `.git/worktrees/gone-${index}`)
+                await mkdir(record)
+                await writeFile(join(record, 'gitdir'), `${root}/${`${'gone'.repeat(50)}/`.repeat(4)}${index}/.git\n`)
+                await writeFile(join(record, 'commondir'), '../..\n')
+                await writeFile(join(record, 'HEAD'), `${'a'.repeat(40)}\n`)
+            }
+        }, 'main'],
+        ['a branch with no commit', ({ main }) => run('git', ['-C', main, 'symbolic-ref', 'HEAD', 'refs/heads/unborn']), 'main'],
+        ['a branch that names no object', ({ main }) => writeFile(join(main, '.git/refs/heads/main'), 'synthetic\n'), 'main'],
+        ['another worktree\'s empty branch', ({ main }) => writeFile(join(main, '.git/refs/heads/feature/one'), ''), 'main'],
+        ['a HEAD longer than an object name', ({ main }) => writeFile(join(main, '.git/HEAD'), `${'a'.repeat(64)}\n`), 'main'],
+        ['a .git file naming its record in another letter case', async ({ main, linked }) =>
+            writeFile(join(linked, '.git'), `gitdir: ${join(dirname(main), 'MAIN/.git/worktrees/linked')}\n`), 'linked'],
         ['a HEAD that names nothing', ({ main }) => writeFile(join(main, '.git/HEAD'), 'ref: elsewhere\n'), 'main'],
         ['a .git file naming another worktree\'s record', async ({ main, linked, root }) => {
             await run('git', ['-C', main, 'worktree', 'add', '--quiet', '--detach', join(root, 'second')])
@@ -1226,6 +1254,10 @@ describe('setup checkout observation from Git files', () => {
         await arrange(repository)
         await expect(observeSetupCheckoutFromFiles(input)).resolves.toMatchObject({ state: 'failed' })
         expect(await asked()).toBe(true)
+        // With a Git that works, the answer is the one its probes give.
+        const answered = await checkoutAuthority(input.source.path)
+        const stated = (observation: Awaited<ReturnType<typeof observeSetupCheckout>>) => observation.state === 'failed' ? observation.reason : observation.state
+        expect(stated(await observeSetupCheckoutFromFiles(answered))).toBe(stated(await observeSetupCheckout(answered)))
     })
 
     it('stays current while something else uses the checkout, and not once it is another repository or configuration', async () => {
