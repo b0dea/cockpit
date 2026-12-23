@@ -460,7 +460,9 @@ first passed: when, and the end of its output, under `failedBeforePass` in the o
 later failure replaces an earlier one, so a run made before the test file existed gives way to the
 test's own failure. The first pass settles it, and nothing after that changes it. A run that reached no
 result (a command that could not start, a timeout, a gate that ended neither PASS nor FAIL) counts as
-neither. An accepted amendment that changes a criterion's check starts that criterion afresh.
+neither. For a check that runs a gate, the output kept is the gate's reasons, which name the stage that
+failed and not why its test did. An accepted amendment that changes a criterion's check starts that
+criterion afresh.
 
 The grader is given it beside the check's result, or null when the check was never seen failing
 before it passed. Its instructions treat such a check as weaker evidence, and a failure for another

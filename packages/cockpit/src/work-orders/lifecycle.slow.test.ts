@@ -209,13 +209,15 @@ describe('work-order lifecycle', () => {
         expect((await work(root, ['work', 'accept', '--work-order', 'WO-2'])).status).toBe(0)
         expect((await work(root, ['work', 'grade', '--work-order', 'WO-2'])).diagnostics[0]?.message).toMatch(/pass --verdict met\|unmet and --note/)
         // A check cockpit can run is a fact, not the agent's judgement: its own `met` does not cover it.
-        writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a - b\n')
         writeFileSync(join(root, 'README.md'), 'outside the scope\n')
         const grade = (note: string) => work(root, ['work', 'grade', '--work-order', 'WO-2', '--verdict', 'met', '--note', note])
         // Whether a change outside scope was needed is the agent's verdict, so its note must at least name it.
         expect((await grade('read the diff')).diagnostics[0]?.message).toMatch(/--note must name each path changed outside scope .* it does not name README\.md/)
+        writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a - b\n')
         expect(await grade('read the diff; README.md documents add')).toMatchObject({ status: 2,
             diagnostics: [{ code: 'WORK_GRADE_UNSATISFIED' }], result: { state: 'accepted', mode: 'self', checks: [{ criterion: 'AC2', passed: false }], outOfScope: ['README.md'] } })
+        // The refused grade had already seen the check pass, so this failure did not come before the first pass.
+        expect(record(root, 'WO-2')).toMatchObject({ seenPassing: ['AC2'], failedBeforePass: [] })
         writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a + b\n')
         expect((await grade('read the diff; README.md documents add')).result).toMatchObject({ state: 'graded', mode: 'self', outOfScope: ['README.md'],
             criteria: [{ id: 'AC1' }, { id: 'AC2' }, { id: 'scope-changes-necessary', verdict: 'met', note: 'read the diff; README.md documents add' }] })

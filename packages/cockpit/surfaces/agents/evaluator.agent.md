@@ -60,8 +60,12 @@ passed. Where it is null, the check was never seen failing before it passed, whi
 because it may pass without the change: confirm from the diff that its test exercises the changed code,
 and grade **unclear** when you cannot. Where it holds a run, read its `output`: a failure for another
 reason, such as a missing file, a syntax error or no test selected, is not the test going red on the
-criterion, so treat that check as never seen failing. A check without the field has no history, which
-says nothing either way. Quote a check's evidence from its own `output`, never from `failedBeforePass`.
+criterion, so treat that check as never seen failing. Where it gives no `output`, it shows only that a
+failure was seen and not why, which is weaker evidence too. The check's own `output` is always its
+current run, never the earlier failure. For a check that runs a gate, the earlier `output` holds the
+gate's reasons, which do not show why the test failed either. A check without the field has no history,
+which says nothing either way. Quote a check's evidence from its own `output`, never from
+`failedBeforePass`.
 
 ## Capability boundary
 

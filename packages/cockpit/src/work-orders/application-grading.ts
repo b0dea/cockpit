@@ -11,7 +11,7 @@ import { describeWeakening, testWeakeningDigest, type RepositoryWeakening } from
 import { scopeMatcher, type AmendmentReview, type WorkOrderCriterion } from './contract.js'
 import { keepCheckHistory, MAX_RECORDED_HELD_PATHS, MAX_RECORDED_OUT_OF_SCOPE, WorkOrderLockedError, type CheckResult, type WorkRecord } from './store.js'
 import type { Attribution, WorkApplicationComposition } from './composition.js'
-import { complete, now, refusal, TERMINAL, unsatisfied, type Operation, type WorkApplicationOutcome, type WorkApplicationRequest, type WorkContext, type WorkRequest } from './application-context.js'
+import { complete, now, recordCheckHistory, refusal, TERMINAL, unsatisfied, type Operation, type WorkApplicationOutcome, type WorkApplicationRequest, type WorkContext, type WorkRequest } from './application-context.js'
 import { decisions } from './application-decisions.js'
 
 // A list in a criterion's text stays readable; the full list is in the grade's result beside it.
@@ -219,6 +219,8 @@ export async function gradeOrder(request: Extract<WorkRequest, { operation: 'wor
     // Checks bind in every mode, so an agent's own `met` never covers a failed check. Changes are read
     // after the checks, so files a check writes count too.
     const checks = await runChecks(order)
+    // A history another command's lock kept out here is still written with the grade or its interruption.
+    const { unrecorded } = await recordCheckHistory(store, record, checks)
     const unrun = unrunChecks(checks, RERUN.replace('<id>', order.id))
     // An evaluator that cannot run here blocks every grade, so it is named before a check that did not run.
     const blocked = unrun && mode === 'independent' ? await composition.evaluatorUnavailable() : undefined
@@ -241,7 +243,7 @@ export async function gradeOrder(request: Extract<WorkRequest, { operation: 'wor
         // The reported verdict covers the standing criteria too, so its note must at least name what they list.
         const missing = unaddressed(request.note!, [...outOfScope, ...weak.findings.map(weakeningPath)])
         if (missing.length) return refusal(operation, `[work] grading = "${mode}": --note must name each path changed outside scope and each flagged test file, or a directory above it, `
-            + `and say why its change is needed; it does not name ${listed(missing, ', ', 1_000)}`)
+            + `and say why its change is needed; it does not name ${listed(missing, ', ', 1_000)}${unrecorded ? `; ${unrecorded}` : ''}`)
         verdicts = [...order.criteria, ...standing].map(criterion => ({ id: criterion.id, verdict: request.verdict!, note: request.note! }))
     } else if (mode === 'checks') {
         verdicts = order.criteria.map(criterion => { const result = checks.find(row => row.criterion === criterion.id)!

@@ -3,12 +3,12 @@
 // checks), bound to one composition.
 import { z } from 'zod'
 
-import { RefusalError } from '../environment/contract.js'
+import { errorCause, RefusalError } from '../environment/contract.js'
 import type { Approval } from '../operator-confirmation.js'
 import { REPOSITORY_FILE } from '../repository-path.js'
 import { GRADING } from '../schema.js'
 import { WORK_ORDER_ID, workOrderDigest, type Decider, type WorkOrder } from './contract.js'
-import type { CheckResult, WorkRecord, WorkStore } from './store.js'
+import { keepCheckHistory, type CheckResult, type WorkRecord, type WorkStore } from './store.js'
 import type { WorkApplicationComposition } from './composition.js'
 
 const id = z.string().regex(WORK_ORDER_ID)
@@ -82,6 +82,22 @@ export function openQuestions(record: WorkRecord): readonly number[] {
 }
 // The id each check an order declares is recorded under: its criterion's, or its gate's with a prefix.
 const gateCheckId = (gate: string) => `gate:${gate}`
+/**
+ * Records what a completed check run adds to the order's check history, as soon as it ran, so no later refusal loses it. The
+ * results stand whether or not that could be written: `record` is the record as it now reads, and `unrecorded` says why not.
+ */
+export async function recordCheckHistory(store: WorkStore, record: WorkRecord, results: readonly CheckResult[]): Promise<Readonly<{ record: WorkRecord; unrecorded?: string }>> {
+    const at = now()
+    const kept = keepCheckHistory(record, results, at)
+    if (kept === record) return { record }
+    try {
+        await store.update(record.id, async existing => {
+            if (!existing || existing.accepted.digest !== record.accepted.digest) throw new RefusalError(`${record.id} changed while its checks ran`)
+            return { record: keepCheckHistory(existing, results, at), value: undefined }
+        })
+        return { record: kept }
+    } catch (error) { return { record, unrecorded: `what these checks showed is not recorded: ${errorCause(error)}` } }
+}
 export type WorkRequest = Exclude<WorkApplicationRequest, { operation: 'test-run' | `browser-${string}` }>
 
 export interface WorkContext {
