@@ -562,8 +562,9 @@ export function gitInvocation(invocation: ParsedInvocation): GitInvocation | und
             directories.push({ path: directory, cwd })
             cwd = posix.resolve(cwd, directory)
         } else if (['-c', '--git-dir', '--work-tree', '--namespace', '--config-env'].includes(option)) {
-            cursor++
-            uncertain = true
+            const value = args[cursor++]
+            // A pager or editor changes neither the repository nor what Git answers about it.
+            if (option !== '-c' || value === undefined || !GIT_TERMINAL_KEY.test(value.split('=')[0]!)) uncertain = true
         } else if (['--no-pager', '--paginate', '--no-optional-locks'].includes(option)) {
             continue
         } else if (option === '--literal-pathspecs') {
@@ -1618,6 +1619,8 @@ function pushDecisions(args: readonly string[], branches: readonly string[], fac
 // Key spellings Git reads as a program to run, or as a place it loads more configuration from: set by
 // an agent, they would make the person's later Git commands run agent-written code.
 const GIT_PROGRAM_KEY = /^(?:help\.autocorrect|core\.(?:hookspath|fsmonitor|sshcommand|pager|editor|askpass|gitproxy|attributesfile|alternaterefscommand)|sequence\.editor|init\.templatedir|diff\.external|submodule\..*|trailer\..*\.(?:command|cmd)|.*\.helper|alias\..*|filter\..*|diff\..*\.(?:command|textconv)|merge\..*\.driver|gpg\..*|include(?:if)?\..*|protocol\..*|url\..*|remote\..*|credential\..*|uploadpack\..*|receive\..*|ssh\..*|pager\..*|interactive\..*|man\..*|web\..*|difftool\..*|mergetool\..*|instaweb\..*|sendemail\..*)$/i
+// The program keys a single command may set with `-c`: GIT_PAGER, GIT_EDITOR and GIT_SEQUENCE_EDITOR name the same programs.
+const GIT_TERMINAL_KEY = /^(?:core\.(?:pager|editor)|sequence\.editor|pager\..+)$/i
 // Configuration writes an agent may make in the checkout's own configuration under the allow default.
 const GIT_PLAIN_KEY = /^(?:user\.(?:name|email)|init\.defaultbranch|pull\.(?:rebase|ff)|push\.(?:autosetupremote|followtags)|rebase\.(?:autostash|autosquash|updaterefs)|merge\.(?:ff|conflictstyle)|branch\.[^.\s]+\.rebase|color\.[a-z.]+|advice\.[a-z]+|status\.[a-z]+|log\.[a-z]+|commit\.(?:verbose|cleanup)|fetch\.prune|rerere\.enabled|core\.(?:autocrlf|filemode|ignorecase|quotepath|eol|safecrlf))$/i
 
@@ -2127,18 +2130,23 @@ function gitPrintsContent(git: GitInvocation | undefined): boolean {
     return git !== undefined && (GIT_CONTENT_VERBS.has(git.verb) || git.verb === 'stash' && git.args[0] === 'show')
 }
 
-/** The `-c` keys before a Git verb, and whether any other global option than `-C` and paging appears. */
-function gitGlobalOptions(argv: readonly string[]): { readonly keys: readonly string[]; readonly other: boolean } {
+/** The `-c` keys before a Git verb, the pagers and editors they set, and whether any other global option than `-C` and paging appears. */
+function gitGlobalOptions(argv: readonly string[]): { readonly keys: readonly string[]; readonly terminal: readonly string[]; readonly other: boolean } {
     const keys: string[] = []
+    const terminal: string[] = []
     let other = false
     for (let index = 0; index < argv.length && argv[index]!.startsWith('-'); index++) {
         const option = argv[index]!
         if (option === '--') break
         if (option === '-C') index++
-        else if (option === '-c') { const value = argv[++index]; if (value === undefined) other = true; else keys.push(value.split('=')[0]!) }
+        else if (option === '-c') { const value = argv[++index]; if (value === undefined) { other = true; continue }
+            const key = value.split('=')[0]!
+            keys.push(key)
+            if (GIT_TERMINAL_KEY.test(key)) terminal.push(value.slice(key.length + 1))
+        }
         else if (!['--no-pager', '--paginate', '--no-optional-locks'].includes(option)) other = true
     }
-    return { keys, other }
+    return { keys, terminal, other }
 }
 
 /**
@@ -4288,8 +4296,10 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // directory is inspected as spelled rather than by the path `cwd` names.
         for (const directory of git.directories) inspectPath({ ...directory, operation: 'cwd' }, false, nativeGit && restReadOnly || approvedExternalRead && readOnly.has(invocation))
         const globals = gitGlobalOptions(invocation.argv)
-        const programKey = globals.keys.find(key => GIT_PROGRAM_KEY.test(key))
+        const programKey = globals.keys.find(key => GIT_PROGRAM_KEY.test(key) && !GIT_TERMINAL_KEY.test(key))
         if (programKey) hold(deny(`Refusing \`git -c ${programKey}\`: that key chooses a program Git runs or where it loads configuration from, such as the hooks. Run the command without it.`, 'git-environment'))
+        // The shell runs a pager or editor, so what its command line names is judged.
+        for (const program of globals.terminal) { const refusal = pick(textDenials(program, git.cwd)); if (refusal) hold(refusal) }
         // Another verb is an alias or a `git-<name>` program, which may push: its words meet the push rules.
         const aliasPush = git.verb && !GIT_VERBS.has(git.verb) ? pick(pushDecisions(git.args, resolved.protectedBranches, undefined).filter(push => push !== uncertainPush)) : undefined
         if (aliasPush) {

@@ -1897,6 +1897,17 @@ git status -s | rg -v "^\?\?"`
             'GIT_PAGER=./build/pager.sh git log -1', 'export EDITOR=true; git status', 'GIT_EDITOR=:; export GIT_EDITOR=:; git commit -m done', 'EDITOR=./build/edit.sh git commit -m done', 'GIT_EDITOR=vim git commit --no-edit']) {
             expect(run(command).decision, command).toBe('allow')
         }
+        // `-c` sets the same programs for one command, and what their command line names is judged; any other program key is refused.
+        for (const command of ['git -c core.pager=cat log -3', 'git -c core.editor=true rebase --continue', 'git -c core.editor=: commit --amend', 'git -c sequence.editor=: rebase -i HEAD~2',
+            'git -c Core.Pager=delta -c pager.diff=less diff', "git -C ../other -c core.pager='less -R' log"]) {
+            expect(run(command).decision, command).toBe('allow')
+        }
+        for (const [command, rule] of [["git -c core.editor='cp build/a .claude/settings.json' commit", 'guard-integrity'], ["git -c core.pager='cat .env' log", 'secrets'], ['git -c core.pager=cat show HEAD:.env', 'secrets'],
+            ["git -c pager.log='tee node_modules/@b00dea/cockpit/dist/cli.js' log", 'guard-integrity'], ["git -c core.editor='git push origin main; true' commit", 'protected-push'],
+            ['git -c core.pager=cat -c core.hooksPath=build commit -m done', 'git-environment'], ['git -c core.askPass=build/a fetch origin', 'git-environment'],
+            ['git -c interactive.diffFilter=build/a add -p', 'git-environment'], ['git config --global core.editor true', 'git-environment'], ['git config pager.log cat', 'git-environment']] as const) {
+            expect(run(command), command).toMatchObject({ decision: 'deny', rule })
+        }
     })
 
     it('refuses an assigned value naming a guard control, which a later word writes unseen', () => {
@@ -2611,11 +2622,11 @@ git status -s | rg -v "^\?\?"`
             for (const command of ['git push origin main', 'git push origin topic:main', 'git push --force origin topic', 'git push -f origin topic',
                 'git push --force-with-lease origin main', 'git push origin +topic', 'git push origin :topic', 'git push --delete origin topic',
                 'git push --mirror origin', 'git push --prune origin', 'git push --no-verify origin topic', 'git commit --no-verify -m done',
-                'git commit -nm done', 'git -c core.hooksPath=/dev/null commit -m done', 'git -c core.pager=cat log', 'git config core.hooksPath hooks', 'git config --global user.name x',
+                'git commit -nm done', 'git -c core.hooksPath=/dev/null commit -m done', 'git -c alias.x=!cat x', 'git config core.pager cat', 'git config core.hooksPath hooks', 'git config --global user.name x',
                 'curl https://db.example.test', 'cockpit sync', 'npx --no cockpit sync', './node_modules/.bin/cockpit upgrade']) {
                 seen.push(`${command}: ${run(command, configured).decision}`)
             }
-            expect(seen).toEqual(['git push origin main: deny', 'git push origin topic:main: deny', 'git push --force origin topic: deny', 'git push -f origin topic: deny', 'git push --force-with-lease origin main: deny', 'git push origin +topic: deny', 'git push origin :topic: deny', 'git push --delete origin topic: deny', 'git push --mirror origin: deny', 'git push --prune origin: deny', 'git push --no-verify origin topic: deny', 'git commit --no-verify -m done: deny', 'git commit -nm done: deny', 'git -c core.hooksPath=/dev/null commit -m done: deny', 'git -c core.pager=cat log: deny', 'git config core.hooksPath hooks: deny', 'git config --global user.name x: deny', 'curl https://db.example.test: deny', 'cockpit sync: deny', 'npx --no cockpit sync: deny', './node_modules/.bin/cockpit upgrade: deny'])
+            expect(seen).toEqual(['git push origin main: deny', 'git push origin topic:main: deny', 'git push --force origin topic: deny', 'git push -f origin topic: deny', 'git push --force-with-lease origin main: deny', 'git push origin +topic: deny', 'git push origin :topic: deny', 'git push --delete origin topic: deny', 'git push --mirror origin: deny', 'git push --prune origin: deny', 'git push --no-verify origin topic: deny', 'git commit --no-verify -m done: deny', 'git commit -nm done: deny', 'git -c core.hooksPath=/dev/null commit -m done: deny', 'git -c alias.x=!cat x: deny', 'git config core.pager cat: deny', 'git config core.hooksPath hooks: deny', 'git config --global user.name x: deny', 'curl https://db.example.test: deny', 'cockpit sync: deny', 'npx --no cockpit sync: deny', './node_modules/.bin/cockpit upgrade: deny'])
             // On a protected branch an implicit destination is that branch, and history there is not rewritten.
             for (const command of ['git push', 'git push origin', 'git push origin HEAD', 'git commit --amend -m done', 'git rebase topic', 'git reset --hard HEAD~1']) {
                 expect(run(command, configured, onBranch('refs/heads/main')).decision, command).toBe('deny')

@@ -37,7 +37,7 @@ const DEFINITIONS = {
     'gh-merge-admin': { default: 'approve', covers: 'gh pr merge --admin and a gh api call that merges a pull request' },
     'outside-write': { default: 'deny', covers: 'a write or removal outside the roots that no [guards] write_paths entry covers, and changing a related checkout' },
     'outside-reach': { default: 'approve', covers: 'a call that reads or runs something outside the roots' },
-    'git-environment': { default: 'deny', covers: 'writing Git metadata or configuration, and Git keys and options that choose a program' },
+    'git-environment': { default: 'deny', covers: 'writing Git metadata or configuration, and Git keys and options that choose a program, except a pager or editor set with git -c' },
     'unread-shell': { default: 'approve', covers: 'shell the guard does not read, such as eval, case or an expanding heredoc, whose words name nothing it refuses' },
     'mcp-tools': { default: 'approve', covers: 'an MCP tool call that [mcp] allowed_tools permits' },
     'cockpit-person-commands': { default: 'deny', covers: 'cockpit commands only a person runs: approve, an unseeded reset and an operator-gated profile' },

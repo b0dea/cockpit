@@ -754,13 +754,13 @@ describe('guard policy construction', () => {
         // line chooses, a pipe, a directory that is not a repository and a `--no-index` comparison there are the agent tool's
         // to permit, as any call from a working directory outside every root is; they used to ask.
         for (const command of [`git -C ${product} branch copy`, `git -C ${product} commit --allow-empty -m x`, `git -C ${product} fetch`,
-            `git -C ${product} diff --ext-diff`, `git -C ${product} lg`, `GIT_PAGER=cat git -C ${product} log`, `${inventory} | head -n 1`, `git -C ${plain} status`,
+            `git -C ${product} diff --ext-diff`, `git -C ${product} lg`, `GIT_PAGER=cat git -C ${product} log`, `git -C ${product} -c core.pager=cat log`, `${inventory} | head -n 1`, `git -C ${plain} status`,
             `git -C ${product} diff ${root}/app ${plain}`]) {
             expect(verdict(await decide(command)), command).toBe('deferred')
         }
-        // A new worktree outside every write path, and a pager chosen on the command line, stay refused.
+        // A new worktree outside every write path, and a hooks directory chosen on the command line, stay refused.
         expect(await decide(`git -C ${product} worktree add ../copy`)).toMatchObject({ decision: 'deny' })
-        expect(await decide(`git -C ${product} -c core.pager=cat log`)).toMatchObject({ decision: 'deny' })
+        expect(await decide(`git -C ${product} -c core.hooksPath=hooks log`)).toMatchObject({ decision: 'deny' })
         for (const command of leaks) expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('.env') })
         // Inventories that print no file content stay readable beside a tracked secret.
         expect(await decide(`git -C ${leaky} log --oneline`)).toMatchObject({ decision: 'defer' })
