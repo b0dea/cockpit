@@ -457,10 +457,10 @@ export function gitPrintedFiles(verb: string, args: readonly string[]): readonly
     const name = (arg: string) => arg.split('=')[0]!
     if (verb === 'grep') {
         const { options: chosen, end: operands } = gitGrepOptions(args)
-        // `-l`, `-L`, `-c` and `-q` print no line unless a later option undoes them, `-O` opens a pager on what it finds,
-        // and `--no-index` is judged as a search of its trees.
-        if (gitGrepReadsIgnored(args) || !chosen.some(arg => /^--no-(?:files|na|cou|q|op)/.test(arg))
-            && chosen.some(arg => /^-[^-efABCm]*[lLcqO]/.test(arg) || /^--(?:files-with|name-only|count|quiet|op)/.test(arg))) return undefined
+        // `-O` opens a pager on every file it finds, whatever else is asked. `-l`, `-L`, `-c` and `-q` print no line unless a
+        // later option undoes them, and `--no-index` is judged as a search of its trees.
+        if (gitGrepReadsIgnored(args) || !chosen.some(arg => /^-[^-efABCm]*O|^--(?:no-(?:files|na|cou|q)|op)/.test(arg))
+            && chosen.some(arg => /^-[^-efABCmO]*[lLcq]/.test(arg) || /^--(?:files-with|name-only|count|quiet)/.test(arg))) return undefined
         // The last of two options that disagree wins, so these follow the command's own, and no pager or filter starts.
         return ['grep', ...args.slice(0, operands), '-l', '-z', '--full-name', '--no-color', '--no-textconv', '--no-open-files-in-pager', ...args.slice(operands)]
     }

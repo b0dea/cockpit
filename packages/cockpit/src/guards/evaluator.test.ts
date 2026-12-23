@@ -1340,7 +1340,7 @@ describe('built-in read-only profile', () => {
             'git log -p --full-diff -- src', 'git log --check', 'git diff --stat --check', 'git log -p --follow -- src/a.ts', 'git log -p --grep fix: main', 'git grep KEY HEAD~3', 'git grep -n KEY -- src',
             // A pattern or count that reads as an option is still a value, and a later option undoes an earlier one.
             'git grep -e --count', 'git grep -ne -l', 'git grep -m 1 -e --quiet -- src', 'git grep -e --no-index', 'git grep --count --no-count KEY',
-            'git stash show -a', 'git show -m HEAD', 'git log -wp -SKEY', 'git show --compact-summary -U1',
+            'git grep -Ocat KEY', 'git grep --open-files-in-pager KEY', 'git stash show -a', 'git show -m HEAD', 'git log -wp -SKEY', 'git show --compact-summary -U1',
             'git diff-tree -p HEAD', 'git diff-index -p --cached HEAD~1', 'git diff-files -p', 'git stash show -p', 'git diff --output=build/x.patch',
             'GIT_PAGER=cat git log -p', 'git -c color.ui=never show HEAD', 'git diff | git patch-id --stable']
         for (const command of prints) {
