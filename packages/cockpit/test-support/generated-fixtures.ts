@@ -142,7 +142,7 @@ export function createGeneratedCommandFixture() {
         if (options.mcp) {
             declaration += `
     [sibling.derives]
-    mcp_sources = [{ path = ".mcp.json", provenance = { source = "synthetic declaration", observed_on = "2026-09-26", kind = "declared", reason = "Synthetic MCP source" } }]
+    mcp_sources = [{ path = ".mcp.json" }]
 
     [mcp.approved]
     approved-server = "${mcpApprovalDigest({ command: options.mcp.command, args: [], cwd: siblingDirectory, envNames: [...options.mcp.envNames ?? []] }, result.root)}"

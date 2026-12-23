@@ -156,15 +156,6 @@ function hasDuplicate(values: readonly string[]): boolean {
 
 const DeclarationReason = z.string().min(1).max(4096).regex(/\S/)
 const EnvironmentName = z.string().regex(/^[A-Z][A-Z0-9_]*$/).max(128)
-// Where a declared value came from, for the person reviewing the diff. Nothing reads it.
-export const Provenance = z.object({
-    source: SafeRelativePath.max(4096).describe('File or place the value came from, relative to the repository.'),
-    observed_on: z.string().date().optional().describe('Date the source was looked at, for the reviewer.'),
-    kind: z.enum(['declared', 'measured', 'inferred']).optional().describe('How the value was established: declared by this file, measured, or inferred.'),
-    reason: DeclarationReason.describe('Why the value is what it is.'),
-}).strict()
-
-
 export const Environment = z
     .object({
         addressing: AddressingPosture.optional().describe('How the product is reached locally: by host name or by leased port.'),
@@ -219,7 +210,6 @@ export const Environment = z
 const McpSourceReference = z.object({
     // A JSON file with a top-level `mcpServers` object, the shape agent tools read from `.mcp.json`.
     path: SafeRelativePath.max(4096).describe('JSON file in the sibling with a top-level mcpServers object, as agent tools read from .mcp.json.'),
-    provenance: Provenance.optional().describe('Where this MCP source declaration came from.'),
 }).strict()
 
 const SiblingDerives = z.object({
@@ -980,7 +970,6 @@ export type InstallPolicy = z.infer<typeof InstallPolicy>
 export type Browser = z.infer<typeof Browser>
 export type Testing = z.infer<typeof Testing>
 export type Docs = z.infer<typeof Docs>
-export type Provenance = z.infer<typeof Provenance>
 type SurfaceSource = z.infer<typeof SurfaceSource>
 type SurfaceOverrideReference = z.infer<typeof SurfaceOverrideReference>
 export type SurfaceDeclaration = z.infer<typeof SurfaceDeclaration>
@@ -1006,11 +995,10 @@ const ENVIRONMENT_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set([
     'machine', 'addressing', 'authentication', 'resettable_volumes', 'entrypoint_derivatives', 'seed',
 ])
 
-// What a declaration says to its reader: why it is so, where it came from, what a probe proves, how
-// long a start once took. Rendering keeps all of it out of the Compose file and the work a running
-// stack is bound to, so rewording a health property or a provenance note left a healthy stack
-// behind a demand to run `down`.
-const DESCRIPTIVE_FIELDS: ReadonlySet<string> = new Set(['provenance', 'reason', 'property', 'measurement', 'alternative'])
+// What a declaration says to its reader: why it is so, what a probe proves, how long a start once
+// took. Rendering keeps all of it out of the Compose file and the work a running stack is bound to,
+// so rewording a health property left a healthy stack behind a demand to run `down`.
+const DESCRIPTIVE_FIELDS: ReadonlySet<string> = new Set(['reason', 'property', 'measurement', 'alternative'])
 
 function canonicalJson(value: unknown): string {
     return JSON.stringify(value, (_key, item: unknown) => item !== null && typeof item === 'object' && !Array.isArray(item)
@@ -1027,9 +1015,8 @@ function canonicalJson(value: unknown): string {
  *
  * It covers everything except what is known not to reach a container: comments and formatting,
  * guards, MCP, work orders, surfaces, testing, the guide settings, the descriptive sibling fields,
- * the host-only environment fields, siblings with mount "none", and descriptive prose and provenance
- * anywhere. A new field is therefore counted
- * as runtime until someone decides otherwise: the failure is a needless down, never a stack running
+ * the host-only environment fields, siblings with mount "none", and descriptive prose anywhere.
+ * A new field is therefore counted as runtime until someone decides otherwise: the failure is a needless down, never a stack running
  * an older declaration than the one on disk. The contents of `environment.compose_files` are
  * outside it: only their paths are declared here, and `up` hands the files to Compose as they are.
  */

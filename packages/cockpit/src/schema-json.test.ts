@@ -23,7 +23,6 @@ describe('guard command scalar schema parity', () => {
     it('enforces every string format emitted by the published schema', () => {
         const ajv = draft04Validator()
         const cases = [
-            ['date', ['2024-02-29', '2023-02-28'], ['2023-02-29', '2026-99-99']],
             ['uri', ['https://example.invalid/%20?x=y#part', 'urn:isbn:978'], [
                 'not a URI', ' https://example.invalid/', 'https://example.invalid/\n',
                 'https://example.invalid/%zz', 'https://exämple.invalid/',

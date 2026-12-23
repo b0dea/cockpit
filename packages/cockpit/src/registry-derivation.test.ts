@@ -14,7 +14,6 @@ function baseline(): CockpitConfigValue {
 
 function derivedConfig(): Record<string, unknown> {
     const config = structuredClone(baseline())
-    const provenance = { source: 'overlay.toml', observed_on: '2026-09-26', kind: 'declared', reason: 'Synthetic declaration' }
     config.sibling.push({
         slug: 'worker',
         dir: 'worker',
@@ -24,7 +23,7 @@ function derivedConfig(): Record<string, unknown> {
         toolchain: 'node',
         purpose: 'Synthetic profile worker',
         environment_files: [{ template: '.env.worker.example', instance: '.env.worker' }],
-        derives: { mcp_sources: [{ path: '.mcp.json', provenance }] },
+        derives: { mcp_sources: [{ path: '.mcp.json' }] },
     } as never)
     return config as unknown as Record<string, unknown>
 }

@@ -96,7 +96,7 @@ describe('public observation command search paths', { timeout: 180_000 }, () => 
         const approval = mcpApprovalDigest({ command: 'git', args: [], cwd: sibling, envNames: [] }, candidate.checkout)
         await writeFile(candidate.configPath, `${await readFile(candidate.configPath, 'utf8')}
 [sibling.derives]
-mcp_sources = [{ path = ".mcp.json", provenance = { source = "synthetic declaration", observed_on = "2026-10-23", kind = "declared", reason = "Synthetic MCP discovery" } }]
+mcp_sources = [{ path = ".mcp.json" }]
 [mcp.approved]
 synthetic = "${approval}"
 `)

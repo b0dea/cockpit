@@ -53,11 +53,10 @@ function fixture(source?: string): { configPath: string; target: string } {
 
 function derivedRegistrySource(): string {
     const config = parse(readFileSync(new URL('../../../fixtures/registries/generated-environment.toml', import.meta.url), 'utf8')) as any
-    const provenance = { source: 'overlay.toml', observed_on: '2026-09-26', kind: 'declared', reason: 'Synthetic declaration' }
     config.sibling.push({
         slug: 'worker', dir: 'worker', mount: 'profile:worker', acquire: 'none', var: 'WORKER_DIR',
         purpose: 'Synthetic profile worker',
-        derives: { mcp_sources: [{ path: '.mcp.json', provenance }] },
+        derives: { mcp_sources: [{ path: '.mcp.json' }] },
     })
     return stringify(config)
 }

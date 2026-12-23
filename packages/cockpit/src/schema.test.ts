@@ -102,7 +102,7 @@ describe('declared guard hosts', () => {
 const stackConfig = {
     cockpit: { name: 'synthetic' },
     sibling: [{ slug: 'app', dir: 'app', mount: 'always', acquire: 'none', var: 'APP_DIR', toolchain: 'node', purpose: 'Synthetic service', environment_files: [{ template: '.env.example', instance: '.env' }],
-        derives: { mcp_sources: [{ path: '.mcp.json', provenance }] } }],
+        derives: { mcp_sources: [{ path: '.mcp.json' }] } }],
     ports: { bases: { WEB_PORT: 4100 } },
     environment: {
         compose_files: ['compose.yml'],
@@ -293,27 +293,6 @@ describe('environment declarations', () => {
         const parsed = CockpitConfig.safeParse(minimal)
         expect(parsed.success, parsed.success ? '' : parsed.error.message).toBe(true)
         expect(validate(minimal), JSON.stringify(validate.errors)).toBe(true)
-    })
-
-    // Nothing reads a provenance; it is there for the person reviewing the diff, so it is optional.
-    it('accepts an inferred provenance, one that names only its source and reason, or none', async () => {
-        const directory = await mkdtemp(join(tmpdir(), 'cockpit-provenance-'))
-        try {
-            const path = join(directory, 'cockpit.toml')
-            const config = structuredClone(stackConfig)
-            config.sibling[0]!.derives.mcp_sources[0]!.provenance = { source: 'docs/runtime.md', reason: 'Written in the runtime notes' } as typeof provenance
-            await writeFile(path, stringify(config))
-            expect((await loadCockpitConfig(path)).kind).toBe('complete')
-            expect(publishedCockpitValidator(config), JSON.stringify(publishedCockpitValidator.errors)).toBe(true)
-            config.sibling[0]!.derives.mcp_sources[0]!.provenance = { source: 'docs/runtime.md', reason: 'Guessed', kind: 'inferred' } as typeof provenance
-            expect(CockpitConfig.safeParse(config).success).toBe(true)
-            expect(publishedCockpitValidator(config), JSON.stringify(publishedCockpitValidator.errors)).toBe(true)
-            Reflect.deleteProperty(config.sibling[0]!.derives.mcp_sources[0]!, 'provenance')
-            expect(CockpitConfig.safeParse(config).success).toBe(true)
-            expect(publishedCockpitValidator(config), JSON.stringify(publishedCockpitValidator.errors)).toBe(true)
-        } finally {
-            await rm(directory, { recursive: true, force: true })
-        }
     })
 })
 

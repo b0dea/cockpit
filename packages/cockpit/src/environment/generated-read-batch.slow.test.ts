@@ -32,7 +32,7 @@ describe('generated application authenticated read batching', () => {
         const declaration = (await readFile(fixture, 'utf8')).replace(
             'name = "generated-environment"', 'name = "generated-environment"\nsiblings_root = "."',
         ) + `\n[sibling.derives]\nmcp_sources = [${sources.map(source =>
-            `{ path = ${JSON.stringify(source.path)}, provenance = { source = "synthetic declaration", observed_on = "2026-09-26", kind = "declared", reason = "Synthetic MCP source" } }`,
+            `{ path = ${JSON.stringify(source.path)} }`,
         ).join(',')}]\n`
         await writeFile(configPath, declaration)
         return { root, configPath, sources }

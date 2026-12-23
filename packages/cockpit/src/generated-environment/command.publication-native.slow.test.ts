@@ -1193,7 +1193,7 @@ var = "BROWSER_SOURCE_DIR"
 purpose = "Synthetic browser declaration"
 
 [sibling.derives]
-mcp_sources = [{ path = "browser.mcp.json", provenance = { source = "synthetic declaration", observed_on = "2026-10-23", kind = "declared", reason = "Synthetic browser transport" } }]
+mcp_sources = [{ path = "browser.mcp.json" }]
 
 [mcp.approved]
 playwright = "${mcpApprovalDigest({ command: 'docker', args: ['run', '--rm', '-i', mcpImage, '--endpoint', 'ws://localhost:3001/'], cwd: fixture.root, envNames: [] }, fixture.root)}"

@@ -21,7 +21,8 @@ const declared: Declared = {
     cockpit: { name: 'my-app' },
     sibling: [
         { slug: 'web', dir: 'web', remote: 'https://git.example.test/web.git', mount: 'always', acquire: 'auto', var: 'WEB_DIR',
-            toolchain: 'node', purpose: 'the web application', environment_files: [{ template: '.env.example', instance: '.env' }] },
+            toolchain: 'node', purpose: 'the web application', environment_files: [{ template: '.env.example', instance: '.env' }],
+            derives: { mcp_sources: [{ path: '.mcp.json' }] } },
         { slug: 'api', dir: 'api', mount: 'none', acquire: 'none', var: 'API_DIR', purpose: 'the API', gate: 'operator' },
     ],
     ports: { bases: { WEB_PORT: 3000 } },
@@ -298,6 +299,9 @@ describe('inspectGuardConfigChange', () => {
         ['environment.posture_requirements', config => { config.environment.posture_requirements = [{ requirement: 'local-route', addressing: 'port' }] }],
         ['environment.install_policies[].build', config => { config.environment.install_policies[0].build = ['npm', 'run', 'build'] }],
         ['environment.install_policies[].test', config => { config.environment.install_policies[0].test = ['npm', 'test'] }],
+        ['sibling[].derives.mcp_sources[].provenance', config => {
+            config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
+        }],
     ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         try {
