@@ -1621,27 +1621,41 @@ export function gitRemoteBranchDeletion(git: GitInvocation): Readonly<{ remote: 
 // A push whose destination the repository decides, which may be a protected branch.
 const uncertainPush: GuardDecision = Object.freeze({ decision: 'deny', rule: 'protected-push', reason: 'Refusing a push whose remote branch the guard could not tell, which may be protected. Name it: `git push origin <branch>:<branch>`.' })
 
-// A leased push replaces only the commits this checkout last fetched, which a rebased work branch needs. The names it
-// takes: plain ones, and no tag or other ref by its full name.
-const LEASED_BRANCH = /^(?!(?:refs\/(?!heads\/)|tags\/|remotes\/))[\w./#@+-]+$/
+// A branch by its plain name: no ref by a longer spelling, no pattern and nothing a shell or Git expands.
+const PLAIN_BRANCH = /^(?!(?:refs|heads|tags|remotes)\/|HEAD$)\w[\w.+-]*(?:\/\w[\w.+-]*)*$/
+// Beside the two a leased push needs, only what it prints and which upstream it records.
+const LEASED_PUSH_OPTIONS: ReadonlySet<string> = new Set(['--force-with-lease', '--force-if-includes', '-u', '--set-upstream', '-q', '--quiet', '-v', '--verbose'])
 
 /**
- * Every rule a push breaks, most specific first: a force push is refused unless it is leased and names the branches it
- * replaces, a remote branch deletion unless the caller finds the branch's work held, a protected branch is never a
- * destination, and a destination the command leaves implicit is resolved from the repository instead of being guessed.
- * All are listed, since a rule a person allows must not hide another the same push breaks.
+ * Whether push arguments are the one forced push an agent may make, `--force-with-lease --force-if-includes <remote>
+ * <branch>:<branch>`. The lease makes Git reject it when the remote moved since the last fetch, and `--force-if-includes`
+ * when what was fetched was never on the local branch. A refspec without a colon goes where the configuration sends it.
  */
-function pushDecisions(args: readonly string[], branches: readonly string[], facts: BranchFacts | undefined): readonly GuardDecision[] {
+function leasesOwnBranch(args: readonly string[]): boolean {
+    const options = args.filter(arg => arg.startsWith('-'))
+    const [remote, refspec, ...rest] = args.filter(arg => !arg.startsWith('-'))
+    const [source, destination, ...more] = refspec?.split(':') ?? []
+    return options.every(arg => LEASED_PUSH_OPTIONS.has(arg)) && options.includes('--force-with-lease') && options.includes('--force-if-includes')
+        && remote !== undefined && /^[A-Za-z0-9][\w.-]*$/.test(remote) && !rest.length && !more.length && source === destination && PLAIN_BRANCH.test(source ?? '')
+}
+
+/**
+ * Every rule a push breaks, most specific first: a force push is refused unless it leases the branch it replaces by name,
+ * a remote branch deletion unless the caller finds the branch's work held, a protected branch is never a
+ * destination, and a destination the command leaves implicit is resolved from the repository instead of being guessed.
+ * All are listed, since a rule a person allows must not hide another the same push breaks. `configured` says the command
+ * sets Git configuration of its own, which can send a push elsewhere.
+ */
+function pushDecisions(args: readonly string[], branches: readonly string[], facts: BranchFacts | undefined, configured = false): readonly GuardDecision[] {
     const found: GuardDecision[] = []
     const positionals: string[] = []
     let options = true
     let uncertain = false
     let allBranches = false
     let forced = false
-    // Whether `--force-with-lease` is given, whether it states the commit it expects, and whether all it replaces is named.
     let leased = false
-    let expecting = false
-    let named = true
+    let deletes = false
+    let repository: string | undefined
     let deleting = false
     for (let i = 0; i < args.length; i++) {
         const value = args[i]!
@@ -1654,27 +1668,29 @@ function pushDecisions(args: readonly string[], branches: readonly string[], fac
                 : names.some(name => ['repo', 'push-option', 'recurse-submodules', 'receive-pack', 'exec'].includes(name)) ? args[++i] : undefined
             for (const name of names) {
                 if (name === 'force') forced = true
-                else if (name === 'force-with-lease') { leased = true; if (attached?.includes(':')) expecting = true }
-                else if (name === 'delete' || name === 'prune' || name === 'mirror') { deleting = true; if (name === 'mirror') allBranches = true }
+                else if (name === 'force-with-lease' || name === 'force-if-includes') leased = true
+                else if (name === 'delete' || name === 'prune' || name === 'mirror') { deleting = true; if (name === 'delete') deletes = true; if (name === 'mirror') allBranches = true }
                 else if (name === 'all' || name === 'branches') allBranches = true
                 else if (name === 'no-verify') found.push(deny('Refusing `--no-verify`: it skips the repository\'s pre-push hook. Push without it.', 'hook-bypass'))
                 else if (name === 'receive-pack' || name === 'exec') found.push(deny('Refusing a push that names the program to run on the receiving side. Push without --receive-pack or --exec.', 'git-environment'))
-                // --repo supplies the remote rather than a positional remote.
-                else if (name === 'repo') { if (attached === undefined) uncertain = true; else positionals.unshift(attached) }
+                else if (name === 'repo') { if (attached === undefined) uncertain = true; else repository = attached }
             }
         } else if (options && value.startsWith('-') && value !== '-') {
             // Short flags bundle, `-uf` forcing as `-f` does, until `-o`, which takes the rest or the next word.
             for (const [at, letter] of [...value.slice(1)].entries()) {
                 if (letter === 'f') forced = true
-                else if (letter === 'd') deleting = true
+                else if (letter === 'd') deleting = deletes = true
                 else if (letter === 'o') { if (at === value.length - 2) i++; break }
             }
         } else positionals.push(value)
     }
+    // Git reads --repo only where no word names the remote.
+    if (repository !== undefined && !positionals.length) positionals.push(repository)
     const protectedDenial = deny('Refusing push to a declared protected branch.', 'protected-push')
     if (allBranches && branches.length) found.push(protectedDenial)
-    // Git expands a short destination as rev-parse does (`refs/%s`, `refs/heads/%s`), so `heads/main` is main.
-    const protectedRef = (ref: string) => branches.some((branch) => [branch, `heads/${branch}`, `refs/heads/${branch}`].includes(ref))
+    // Git expands a short destination as rev-parse does (`refs/%s`, `refs/heads/%s`), so `heads/main` is main, and a
+    // repository on a case-insensitive volume stores MAIN as main.
+    const protectedRef = (ref: string) => branches.some((branch) => [branch, `heads/${branch}`, `refs/heads/${branch}`].some(name => name.toLowerCase() === ref.toLowerCase()))
     for (const ref of positionals.slice(1)) {
         if (ref.startsWith('+')) forced = true
         const spec = ref.replace(/^\+/, '')
@@ -1696,8 +1712,8 @@ function pushDecisions(args: readonly string[], branches: readonly string[], fac
         }
         if (protectedRef(destination)) found.push(protectedDenial)
         if (!destination || destination.includes('*')) uncertain = true
-        // Git leases a tag only against a commit the command states, and a bare name may be one.
-        if (!LEASED_BRANCH.test(destination) || expecting && !destination.startsWith('refs/heads/')) named = false
+        // Without a colon Git sends the branch where a configured refspec or `push.default=upstream` says.
+        if (colon < 0 && (configured || facts?.pushRefspecs || /^(?:upstream|tracking)$/i.test(facts?.pushDefault ?? ''))) uncertain = true
     }
     // With no refspec Git pushes where `@{push}` points: `refs/remotes/<remote>/<branch>`, whose remote
     // name may hold a slash, so any protected tail counts.
@@ -1707,9 +1723,12 @@ function pushDecisions(args: readonly string[], branches: readonly string[], fac
         else if (facts?.pushDefault === 'matching' && branches.length) found.push(deny('Refusing a push without a refspec under push.default=matching: it pushes every branch of the same name, protected ones included. Name the branch: `git push origin <branch>:<branch>`.', 'protected-push'))
         if (!facts?.push || facts.pushRefspecs) uncertain = true
     }
-    if (forced) found.push(deny('Refusing a force push: it can discard commits on the remote that nobody here has seen. Push a rewritten work branch with `git push --force-with-lease origin <branch>`, which Git rejects when the remote has moved since the last fetch.', 'force-push'))
-    else if (leased && (uncertain || allBranches || !named || positionals.length < 2)) {
-        found.push(deny('Refusing `--force-with-lease` without the name of each branch it replaces, one of which may be protected. Name it: `git push --force-with-lease origin <branch>`, or `refs/heads/<branch>` beside an expected commit.', 'force-push'))
+    // A push that only deletes replaces nothing, so its lease is the deletion rule's.
+    const onlyDeletes = positionals.length > 1 && (deletes || positionals.slice(1).every(ref => ref.startsWith(':')))
+    if (forced || leased && !onlyDeletes && (configured || !leasesOwnBranch(args))) {
+        const plain = (ref: string | null | undefined) => { const name = ref?.replace(/^\+/, '').split(':').at(-1)!.replace(/^(?:refs\/)?heads\//, ''); return name !== undefined && PLAIN_BRANCH.test(name) && !protectedRef(name) ? name : undefined }
+        const branch = plain(positionals[1]) ?? plain(facts?.head) ?? '<branch>'
+        found.push(deny(`Refusing a force push: it can discard a teammate's commits, or reach another branch than the one it names. Rebase onto what you fetched, then run \`git push --force-with-lease --force-if-includes origin ${branch}:${branch}\`, which Git rejects while the remote holds commits the local branch never had.`, 'force-push'))
     }
     if (deleting) found.push(remoteDeletion)
     if (uncertain) found.push(uncertainPush)
@@ -2901,14 +2920,14 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const spelledPushes = (words: readonly string[]): readonly GuardDecision[] => {
         const after = gitWords(words)
         const push = after.indexOf('push')
-        return push < 0 ? [] : pushDecisions(after.slice(push + 1), resolved.protectedBranches, undefined)
+        return push < 0 ? [] : pushDecisions(after.slice(push + 1), resolved.protectedBranches, undefined, after.slice(0, push).some(word => /^-c|^--config/.test(word)))
     }
     const noVerifyDenial = deny('Refusing --no-verify: it skips the hooks a commit or push runs.', 'hook-bypass')
     // One refusal per rule a spelled push breaks, each worded alike, so a person's rules decide each on its own.
     const spelledPushText = 'Refusing a forced push, a remote branch deletion or a push that names a protected branch.'
     const spelledPushDenials = new Map<GuardRuleName, Readonly<{ spelled: GuardDecision; code: GuardDecision }>>()
     const spelledPushDenial = (rule: GuardRuleName) => {
-        const text = rule === 'force-push' ? `${spelledPushText} \`git push --force-with-lease origin <branch>\` replaces a work branch.` : spelledPushText
+        const text = rule === 'force-push' ? `${spelledPushText} \`git push --force-with-lease --force-if-includes origin <branch>:<branch>\` replaces a work branch.` : spelledPushText
         if (!spelledPushDenials.has(rule)) spelledPushDenials.set(rule, { spelled: deny(text, rule),
             code: deny(`${text} The guard reads inline code as one list of words, so to write prose that mentions a push, use your editor's write tool.`, rule) })
         return spelledPushDenials.get(rule)!
@@ -4425,7 +4444,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // The shell runs a pager or editor, so what its command line names is judged.
         for (const program of globals.terminal) { const refusal = pick(textDenials(program, git.cwd)); if (refusal) hold(refusal) }
         // Another verb is an alias or a `git-<name>` program, which may push: its words meet the push rules.
-        const aliasPush = git.verb && !GIT_VERBS.has(git.verb) ? pick(pushDecisions(git.args, resolved.protectedBranches, undefined).filter(push => push !== uncertainPush)) : undefined
+        const aliasPush = git.verb && !GIT_VERBS.has(git.verb) ? pick(pushDecisions(git.args, resolved.protectedBranches, undefined, true).filter(push => push !== uncertainPush)) : undefined
         if (aliasPush) {
             hold(deny(`Refusing ${named(invocation)}: \`git ${shownGuardWord(git.verb).slice(1, -1)}\` is not one of Git's own commands, and its words spell a forced push, a remote branch deletion or a push to a protected branch.`, aliasPush.rule!))
         }
@@ -4450,7 +4469,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // What the guard read of the remote's branches before the call stands only while nothing earlier in it writes.
             const merged = deletion !== undefined && invocations.slice(0, index).every(earlier => readOnly.has(earlier) || earlier.executable === null && earlier.words.every(word => word.role === 'directory'))
                 && branchHeld(git.cwd, deletion.branch, deletion.remote)
-            const decision = pick(pushDecisions(git.args, resolved.protectedBranches, branchFacts(git.cwd)).filter(found => !merged || found !== remoteDeletion))
+            const decision = pick(pushDecisions(git.args, resolved.protectedBranches, branchFacts(git.cwd), globals.keys.length > 0 || git.uncertain || git.verb !== 'push').filter(found => !merged || found !== remoteDeletion))
             if (decision === uncertainPush) holdRefusal(invocation, decision)
             else if (decision) hold(decision)
         }

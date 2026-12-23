@@ -302,8 +302,9 @@ describe('resolved guard evaluation', () => {
                         const argv = [...args, ...suffix]
                         const configured = policy()
                         configured.cockpitInvocations.push(candidate('git', argv))
+                        // Git reads --repo only where no word names the remote, so there the refspec itself is read as one.
                         // A `+` refspec forces the push, which is refused whatever its destination, as is one whose destination the repository decides.
-                        const expected = prefix === '' && suffix.length === 1 && suffix[0].endsWith(':refs/heads/feature') ? 'allow' : 'deny'
+                        const expected = prefix === '' && suffix.length === 1 && suffix[0].endsWith(':refs/heads/feature') && !args[1]!.startsWith('--repo') ? 'allow' : 'deny'
                         expect(decide(`git ${argv.map((word) => `'${word}'`).join(' ')}`, configured).decision, JSON.stringify(argv)).toBe(expected)
                     }
                 }
@@ -341,6 +342,54 @@ describe('resolved guard evaluation', () => {
                 expect(git(source, ['push', '--dry-run', '--porcelain', remote, ref])).toContain('*\tHEAD:refs/heads/main\t[new branch]')
             }
             expect(git(remote, ['for-each-ref', '--format=%(refname)'])).toBe('')
+        } finally { rmSync(directory, { recursive: true, force: true }) }
+    })
+
+    it('witnesses that Git rejects the one leased push the guard admits over fetched work, and that no configuration redirects it', () => {
+        const directory = realpathSync(mkdtempSync(posix.join(tmpdir(), 'guard-lease-')))
+        try {
+            const hooks = posix.join(directory, 'hooks')
+            const [remote, mine, mate] = ['remote.git', 'mine', 'mate'].map(name => posix.join(directory, name)) as [string, string, string]
+            mkdirSync(hooks)
+            const attempt = (cwd: string, ...argv: string[]) => spawnSync('git', ['-c', `core.hooksPath=${hooks}`, ...argv], { cwd, encoding: 'utf8', timeout: 30_000,
+                env: { PATH: process.env.PATH, HOME: directory, GIT_CONFIG_NOSYSTEM: '1',
+                    GIT_AUTHOR_NAME: 'Synthetic', GIT_AUTHOR_EMAIL: 'synthetic@example.test', GIT_COMMITTER_NAME: 'Synthetic', GIT_COMMITTER_EMAIL: 'synthetic@example.test' } })
+            const git = (cwd: string, ...argv: string[]) => { const result = attempt(cwd, ...argv); expect(result.status, result.stderr).toBe(0); return result.stdout.trim() }
+            const at = (branch: string) => git(remote, 'rev-parse', branch)
+            const lease = ['push', '--force-with-lease', '--force-if-includes', 'origin', 'topic:topic']
+            expect(decide(`git ${lease.join(' ')}`).decision).toBe('allow')
+            git(directory, 'init', '-q', '--bare', '--initial-branch=main', `--template=${hooks}`, remote)
+            for (const checkout of [mine, mate]) {
+                git(directory, 'init', '-q', '--initial-branch=main', `--template=${hooks}`, checkout)
+                git(checkout, 'remote', 'add', 'origin', remote)
+            }
+            git(mine, 'commit', '-q', '--allow-empty', '-m', 'Base')
+            git(mine, 'push', '-q', 'origin', 'main:main')
+            git(mine, 'switch', '-q', '-c', 'topic')
+            git(mine, 'commit', '-q', '--allow-empty', '-m', 'Topic')
+            git(mine, 'push', '-q', 'origin', 'topic:topic')
+            git(mate, 'fetch', '-q', 'origin')
+            git(mate, 'switch', '-q', '-c', 'topic', 'origin/topic')
+            git(mate, 'commit', '-q', '--allow-empty', '-m', 'Teammate')
+            git(mate, 'push', '-q', 'origin', 'topic:topic')
+            const teammate = at('topic')
+            git(mine, 'commit', '-q', '--amend', '--allow-empty', '-m', 'Topic rewritten')
+            expect(attempt(mine, ...lease).stderr).toContain('stale info')
+            // Fetched but never on the local branch: a lease alone would overwrite it.
+            git(mine, 'fetch', '-q', 'origin')
+            expect(attempt(mine, 'push', '--dry-run', '--force-with-lease', 'origin', 'topic:topic').status).toBe(0)
+            expect(attempt(mine, ...lease).stderr).toContain('remote ref updated since checkout')
+            expect(at('topic')).toBe(teammate)
+            // Settings that send `git push origin topic` to main leave this push on the branch it names.
+            git(mine, 'reset', '-q', '--hard', 'origin/topic')
+            git(mine, 'commit', '-q', '--amend', '--allow-empty', '-m', 'Topic rewritten again')
+            git(mine, 'config', 'push.default', 'upstream')
+            git(mine, 'branch', '-q', '--set-upstream-to=origin/main', 'topic')
+            const main = at('main')
+            expect(attempt(mine, 'push', '--dry-run', '--porcelain', 'origin', 'topic').stdout).toContain('refs/heads/topic:refs/heads/main')
+            git(mine, 'config', 'remote.origin.push', 'topic:main')
+            git(mine, ...lease)
+            expect([at('topic'), at('main')]).toEqual([git(mine, 'rev-parse', 'topic'), main])
         } finally { rmSync(directory, { recursive: true, force: true }) }
     })
 
@@ -1554,8 +1603,8 @@ describe('allow by default', () => {
         'git commit -m done', 'git merge topic', 'git rebase main', 'git cherry-pick abc1234', 'git switch -c topic',
         'git checkout -b topic', 'git restore --staged src/a.ts', 'git stash', 'git stash pop', 'git branch topic', 'git tag -l',
         'git worktree add worktrees/topic -b topic', 'git fetch origin', 'git pull --ff-only', 'git push origin topic',
-        'git push', 'git push origin HEAD', 'git push -u origin topic', 'git push --force-with-lease origin topic',
-        'git rebase main && git push --force-with-lease --force-if-includes origin topic', 'git config user.name Synthetic', 'git -c core.quotepath=false status',
+        'git push', 'git push origin HEAD', 'git push -u origin topic', 'git push --force-with-lease --force-if-includes origin topic:topic',
+        'git config user.name Synthetic', 'git -c core.quotepath=false status',
         'npm test', 'npm run build', 'node --test verify.mjs', 'make verify', 'python3 scripts/generate.py', 'gh pr list', 'gh pr view 12',
         'NODE_ENV=test npm test', 'timeout 60 npm test', 'mkdir -p build', 'touch src/new.ts', 'rm src/old.ts', 'cp src/a.ts src/b.ts',
         'sort src/a.ts', 'git remote', 'git rev-list --count HEAD',
@@ -2663,27 +2712,43 @@ git status -s | rg -v "^\?\?"`
             expect(run('git push', configured, onBranch('refs/heads/topic', null))).toEqual({ decision: 'deny', rule: 'protected-push', reason: expect.stringContaining('git push origin <branch>:<branch>') })
         }
     })
-    it('leases a push of a named work branch, and refuses any other push that replaces commits with the spelling that works', () => {
-        for (const command of ['git push --force-with-lease origin HEAD', 'git push --force-with-lease=topic origin topic', 'git push --force-w -u origin topic:topic',
-            'git push --force-with-lease=topic:abc1234 origin topic:refs/heads/topic', 'git push --force-with-lease origin topic other', 'pnpm exec git push --force-with-lease origin topic']) {
+    it('leases a push of the one branch it names twice, and refuses any other push that replaces commits with that command filled in', () => {
+        const lease = 'git push --force-with-lease --force-if-includes'
+        for (const command of [`${lease} origin topic:topic`, `${lease} -u origin fix/a.b:fix/a.b`, `git -C ../other push --force-if-includes --force-with-lease -q fork topic:topic`,
+            `git rebase main && ${lease} origin topic:topic`, `pnpm exec ${lease} origin topic:topic`]) {
             expect(run(command).decision, command).toBe('allow')
         }
-        // Forced outright, alone or beside a lease, it discards commits nobody here has fetched.
-        for (const command of ['git push --force origin topic', 'git push -uf origin topic', 'git push origin +topic', 'git push --force-with-lease --force origin topic',
-            'git push --force-with-lease -f origin topic', 'git push --force-with-lease origin +topic', 'git push --forc origin topic', 'corepack pnpm exec git push -f origin topic',
-            // A lease that names no branch may replace a protected one, and a bare name beside an expected commit may be a tag.
-            'git push --force-with-lease', 'git push --force-with-lease origin', "git push --force-with-lease origin 'refs/heads/*:refs/heads/*'",
-            'git push --force-with-lease origin topic:refs/tags/v1', 'git push --force-with-lease=v1:abc1234 origin v1', 'corepack pnpm exec git push --force-with-lease origin HEAD']) {
-            expect(run(command), command).toMatchObject({ decision: 'deny', rule: 'force-push', reason: expect.stringContaining('git push --force-with-lease origin <branch>') })
+        const refusals = [[`${lease} origin +topic:topic`, 'topic'],
+            // Without a colon Git may send the branch to its upstream; without --force-if-includes it overwrites what was only fetched.
+            [`${lease} origin topic`, 'topic'], [`${lease} origin HEAD`, 'topic'], [lease, 'topic'], [`${lease} origin`, 'topic'], ['git push --force-with-lease origin topic:topic', 'topic'],
+            ['git push --force-if-includes origin topic:topic', 'topic'], ['git push --force-with-lease=topic:abc1234 --force-if-includes origin topic:topic', 'topic'],
+            // Another source replaces a branch with work that never held it.
+            [`${lease} origin topic:mate-work`, 'mate-work'], [`${lease} origin topic:refs/heads/topic`, 'topic'], [`${lease} origin refs/heads/topic:refs/heads/topic`, 'topic'],
+            [`${lease} origin topic:topic other:other`, 'topic'], [`${lease} origin topic:refs/tags/v1`, 'topic'],
+            // An option or setting can name another remote or destination.
+            [`${lease} --repo=zz origin`, 'topic'], [`${lease} --repo=zz topic:topic`, 'topic'], [`${lease} --follow-tags origin topic:topic`, 'topic'],
+            [`git -c push.default=upstream push --force-with-lease --force-if-includes origin topic:topic`, 'topic'], [`git -c core.pager=cat push --force-with-lease --force-if-includes origin topic:topic`, 'topic'],
+            [`${lease} ../fork topic:topic`, 'topic'], [`${lease} origin topic:topic :old`, 'topic']] as const
+        for (const [command, branch] of refusals) {
+            expect(run(command, { ...open(), rules: { 'remote-branch-delete': 'allow' } }), command).toMatchObject({ decision: 'deny', rule: 'force-push', reason: expect.stringContaining(`\`${lease} origin ${branch}:${branch}\``) })
         }
         // A protected branch keeps its own rule, whatever a person's rules say about forced pushes.
         for (const rules of [{}, { 'force-push': 'allow' }]) {
-            for (const command of ['git push --force-with-lease origin main', 'git push --force-with-lease origin topic:heads/main', 'git push --force-with-lease origin topic main',
-                'git push --force-with-lease --all origin', 'corepack pnpm exec git push --force-with-lease origin main']) {
+            for (const command of [`${lease} origin main:main`, `${lease} origin MAIN:MAIN`, 'git push --force-with-lease origin topic:heads/main', `${lease} --all origin`, `corepack pnpm exec ${lease} origin main:main`]) {
                 expect(run(command, { ...open(), rules }), command).toMatchObject({ decision: 'deny', rule: 'protected-push' })
             }
+            expect(run(`${lease} --repo=zz origin`, { ...open(), rules }, onBranch('refs/heads/main'))).toMatchObject({ decision: 'deny', rule: 'protected-push' })
         }
-        expect(run('git push --force-with-lease origin HEAD', open(), onBranch('refs/heads/main'))).toMatchObject({ decision: 'deny', rule: 'protected-push' })
+    })
+
+    it('refuses a branch pushed without its destination where the configuration sends it elsewhere', () => {
+        const upstream = { pushDefault: 'upstream' }
+        for (const [command, facts] of [['git push origin topic', upstream], ['git push origin topic', { pushDefault: 'tracking' }], ['git push origin topic', { pushRefspecs: true }],
+            ['git -c push.default=upstream push origin topic', {}], ['git -c branch.topic.merge=refs/heads/main push origin topic', {}]] as const) {
+            expect(run(command, open(), onBranch('refs/heads/topic', undefined, facts)), command).toMatchObject({ decision: 'deny', rule: 'protected-push', reason: expect.stringContaining('<branch>:<branch>') })
+        }
+        expect(run('git push origin topic:topic', open(), onBranch('refs/heads/topic', undefined, upstream)).decision).toBe('allow')
+        expect(run('git push --repo=zz origin', open(), onBranch('refs/heads/main'))).toMatchObject({ decision: 'deny', rule: 'protected-push' })
     })
 
     it('deletes one remote branch the default branch holds, and refuses one it does not, a protected one and any it does not name', () => {
@@ -4582,7 +4647,7 @@ describe('guard rule overrides', () => {
     const forced = (branch: string) => `git push --force origin ${branch}`
 
     it('moves each built-in rule to deny, approve or allow, and an allowed rule never hides another the call breaks', () => {
-        expect(judge(forced('feature'), policy())).toMatchObject({ decision: 'deny', rule: 'force-push' })
+        expect(judge(forced('feature'), policy())).toMatchObject({ decision: 'deny', rule: 'force-push', reason: expect.stringContaining('origin feature:feature`') })
         expect(judge(forced('feature'), ruled({ 'force-push': 'approve' }))).toMatchObject({ decision: 'defer', rule: 'force-push' })
         expect(judge(forced('feature'), ruled({ 'force-push': 'allow' })).decision).toBe('allow')
         expect(judge('git push --no-verify origin main', ruled({ 'hook-bypass': 'allow' }))).toMatchObject({ decision: 'deny', rule: 'protected-push' })
