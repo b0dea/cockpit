@@ -6,7 +6,7 @@ import { GuardCommandArgv, McpAllowedTools } from '../schema.js'
 import { renderGuardProjectCommand } from '../environment/install-policy.js'
 import { GUARD_LOCAL_PATHS } from './local-identity.js'
 import { installedSyncLine } from '../fix-catalogue.js'
-import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, type ReadOnlyAccess, type SearchGlobs } from './read-only.js'
+import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, gitPrintedFiles, type ReadOnlyAccess, type SearchGlobs } from './read-only.js'
 import { SURFACE_EXECUTION_CONTROL_PATHS } from '../surfaces/harness-registry.js'
 import { AGENT_HOME_TOOLS, classifyAgentHomeEntry, type AgentHomeTool } from './agent-homes.js'
 import { GUARD_RULES, guardRuleAction, guardRuleActions, isGuardRuleName, type GuardRuleName, type GuardRuleOverrides } from './rules.js'
@@ -152,10 +152,9 @@ interface PathInspectionRequest {
      * A `search` is a recursive read; its evidence also carries `sensitive`, every existing path at or
      * below it named `.env*` or `.secrets`, or null past the walk's bound. An `unignored-search` reads
      * only what Git does not ignore, as ripgrep does by default; its `sensitive` holds only what such
-     * a search reads, and also every declared instance it reads. A `repository` is the Git repository
-     * at the path; its evidence carries `tracked`, every `.env*`, secrets or instance path its index
-     * holds, or null when Git could not say, and with `history` also `committed`, every such path a
-     * commit reachable from a ref or the reflog holds, or null alike. A `branch` is the repository's current branch and push
+     * a search reads, and also every declared instance it reads. A `printed` is a Git command run at the path
+     * that prints file content; its evidence carries `printed`, every `.env*`, secrets, instance or declared secret
+     * path among the files Git's `listing` says it prints. A `branch` is the repository's current branch and push
      * settings; a `remote` says whether a remote URL Git prints for the repository carries a credential;
      * a `patch` is a patch file, and its evidence carries `targets`, every path its headers name. A
      * `tree` asks the repository at `cwd` which paths below `paths` would differ between `from` (HEAD
@@ -174,7 +173,7 @@ interface PathInspectionRequest {
      * where the default branch holds its changes, both as last fetched.
      */
     /** `list` reads names only; it is asked for a listing outside the roots, where a directory may be listed but not read. */
-    readonly operation: 'cwd' | 'write' | 'stage' | 'read' | 'list' | 'remove' | 'search' | 'unignored-search' | 'repository' | 'branch' | 'remote' | 'patch' | 'tree' | 'manifest' | 'external-write' | 'archive' | 'pathspec' | 'held'
+    readonly operation: 'cwd' | 'write' | 'stage' | 'read' | 'list' | 'remove' | 'search' | 'unignored-search' | 'printed' | 'branch' | 'remote' | 'patch' | 'tree' | 'manifest' | 'external-write' | 'archive' | 'pathspec' | 'held'
     /** For a `pathspec`, Git reads it as naming one path exactly, as `:(literal)` does; otherwise it is a glob. */
     readonly literal?: true
     /**
@@ -208,8 +207,8 @@ interface PathInspectionRequest {
      * Evidence for any search may carry it; for one that asked, a null or missing `carried` leaves the copy unknown.
      */
     readonly carries?: true
-    /** For a `repository`, the command can print a commit, so its evidence also carries `committed`. */
-    readonly history?: true
+    /** For a `printed`, the Git words that list the files the command prints, as gitPrintedFiles gives them. */
+    readonly listing?: readonly string[]
 }
 /** The application supplies current, symlink-aware facts; the evaluator performs no I/O. */
 export type PathInspection = (request: PathInspectionRequest) => unknown
@@ -2283,13 +2282,20 @@ const CREDENTIAL_PRINTERS: ReadonlyArray<readonly string[]> = [['gh', 'auth', 't
     ['aws', 'configure', 'export-credentials'], ['aws', 'sts', 'get-session-token'], ['aws', 'sts', 'assume-role'], ['aws', 'sts', 'assume-role-with-web-identity'],
     ['aws', 'sts', 'assume-role-with-saml'], ['aws', 'sts', 'get-federation-token'], ['aws', 'sso', 'get-role-credentials'], ['aws', 'ecr', 'get-login-password'],
     ['gcloud', 'auth', 'print-access-token'], ['gcloud', 'auth', 'print-identity-token'], ['gcloud', 'auth', 'application-default', 'print-access-token'],
-    ['gcloud', 'config', 'config-helper'], ['az', 'account', 'get-access-token'], ['git', 'remote', 'show'],
+    ['gcloud', 'config', 'config-helper'], ['az', 'account', 'get-access-token'],
     ['op', 'read'], ['op', 'item', 'get'], ['pass', 'show'], ['docker', 'compose', 'config'], ['docker-compose', 'config']]
 
-/** Whether an invocation prints a remote URL Git has configured: `git remote -v`, `git remote get-url` and `git ls-remote --get-url`. */
-function printsRemoteUrl(git: GitInvocation | undefined): boolean {
+/** Whether a `git config` invocation reads exactly one remote's URL, from the repository's own configuration. */
+function readsRemoteUrlKey(git: GitInvocation): boolean {
+    const args = git.args[0] === 'get' ? git.args.slice(1) : git.args
+    const keys = args.filter(arg => !arg.startsWith('-'))
+    return git.verb === 'config' && keys.length === 1 && /^remote\..+\.(?:url|pushurl)$/i.test(keys[0]!) && args.every(arg => !arg.startsWith('-') || ['--get', '--get-all', '--all', '--local'].includes(arg))
+}
+
+/** Whether an invocation prints a remote URL Git has configured: `git remote -v`, `show` or `get-url`, `git ls-remote --get-url` or `git config --get remote.<name>.url`. */
+export function printsRemoteUrl(git: GitInvocation | undefined): boolean {
     // Git takes any unambiguous prefix of a long option: `--verb` is --verbose and `--g` is --get-url.
-    return git?.verb === 'remote' && (git.args[0] === 'get-url' || git.args.some(word => /^-v+$/.test(word) || abbreviates(word, '--verbose', 3)))
+    return git !== undefined && readsRemoteUrlKey(git) || git?.verb === 'remote' && (['get-url', 'show'].includes(git.args[0] ?? '') || git.args.some(word => /^-v+$/.test(word) || abbreviates(word, '--verbose', 3)))
         || git?.verb === 'ls-remote' && git.args.some(word => abbreviates(word, '--get-url', 3))
 }
 
@@ -2408,7 +2414,8 @@ function dumpsEnvironment(invocation: ParsedInvocation): boolean {
     // A jq filter reads the environment through `env` and `$ENV`, as gh's does with the token in it.
     if (['jq', 'gojq', 'jaq'].includes(program)) return argv.some(readsJqEnvironment)
     // `docker inspect` prints a container's or image's environment unless a format names other fields.
-    if (program === 'docker' && argv.includes('inspect')) {
+    // A volume or a network has none.
+    if (program === 'docker' && argv.includes('inspect') && !['volume', 'network'].includes(argv[argv.indexOf('inspect') - 1] ?? '')) {
         const format = argv.find((arg, at) => ['-f', '--format'].includes(argv[at - 1] ?? '') || /^--format=/.test(arg))
         return format === undefined || /env|\{\{\s*(?:json\s+)?\.\s*\}\}|"config"|\.(?:container)?config\s*\}\}/i.test(format)
     }
@@ -3173,8 +3180,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         inspectedLink = record(evidence) && evidence.symlink === true
         const lexical = posix.resolve(request.cwd, request.path)
         const listed = request.operation === 'search' || request.operation === 'unignored-search'
-            ? ['sensitive', ...record(evidence) && Object.hasOwn(evidence, 'carried') ? ['carried'] : []]
-            : request.operation === 'repository' ? ['tracked', ...request.history ? ['committed'] : []] : []
+            ? ['sensitive', ...record(evidence) && Object.hasOwn(evidence, 'carried') ? ['carried'] : []] : []
         const canonicalPath = evidence !== undefined && record(evidence) ? evidence.canonicalPath : undefined
         const observedPath = canonicalPath ?? lexical
         const linkCount = record(evidence) ? evidence.links : undefined
@@ -3685,25 +3691,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         for (const path of access.requires ?? []) {
             const evidence = resolvedEvidence({ path, cwd: access.cwd, operation: 'read' })
             if (!evidence || evidence.identity === null) safe = false
-        }
-        // Diffs, patches and blobs print committed content, which the path inspection never sees. The
-        // index stands for the repository, and for a command that can print a commit so does every path
-        // any commit holds: `git log -p` prints an environment file committed once and removed since.
-        if (access.trackedContent) {
-            const { limitedTo, history } = access.trackedContent
-            const repository = resolvedEvidence({ path: '.', cwd: access.cwd, operation: 'repository', ...history ? { history } : {} })
-            const tracked = repository?.tracked as readonly string[] | null | undefined
-            const committed = history ? repository?.committed as readonly string[] | null | undefined : []
-            const limits = limitedTo?.map((spec) => fold(posix.resolve(access.cwd, spec)))
-            const exposes = (files: readonly string[] | null | undefined) => files?.find((file) => !documentation(fold(file)) && (limits === undefined || limits.some((limit) => within(fold(file), limit))))
-            const exposed = exposes(tracked)
-            const once = exposes(committed)
-            if (!tracked || !committed || exposed !== undefined || once !== undefined || !chainReadOnly) {
-                safe = false
-                searchBlocker = tracked && committed && (exposed !== undefined || once !== undefined) ? deny(exposed !== undefined ? `This Git command can print ${posix.relative(access.cwd, exposed)}, a tracked environment file, secrets file or declared instance. Limit it with \`-- <path>\` to paths that do not hold one.`
-                            : `This Git command can print ${posix.relative(access.cwd, once!)}, an environment file, secrets file or declared instance the repository's history holds. Limit it with \`-- <path>\` to paths that never held one.`, 'secrets') : undefined
-                if (searchBlocker) searchBlockers.push(searchBlocker)
-            }
         }
         for (const path of access.reads) visit(path, 'read')
         for (const path of access.trees) visit(path, 'tree')
@@ -4304,6 +4291,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // A sed or awk script, or a search pattern, is the program's text, not a path it reads: `rg '\.env' docs` runs.
         const scriptAt = ['sed', 'awk', 'grep', 'rg', 'jq'].includes(executableName) && !invocation.argv.some(arg => /^(?:--expression|--regexp|--file|--from-file)(?:=|$)|^-[a-zA-Z]*[ef]$/.test(arg))
             ? invocation.argv.findIndex(arg => !arg.startsWith('-')) : -1
+        // `test`, `[` and Git's listers of paths report whether a path exists, is ignored or is tracked, never what it holds.
+        // The shell keeps the last word of a command in `$_`, where a later one could take the name from.
+        const namesOnly = (['test', '['].includes(executableName) || git !== undefined && GIT_PATHSPEC_LISTERS.has(git.verb)) && !/\$\{?_(?!\w)|!\$/.test(callText)
         const launch = cockpitLaunch(invocation)
         const launcherPath = (lexical: string) => launch !== undefined && [invocation.executable!, ...invocation.argv.slice(0, launch)]
             .some((spelled) => spelled.includes('/') && posix.resolve(invocation.cwd, spelled) === lexical)
@@ -4326,7 +4316,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 const lexical = posix.resolve(git?.cwd ?? invocation.cwd, candidate)
                 const folded = fold(lexical)
                 // A classified Git, search or script read's words, patterns and option values among them, meet the read checks above instead.
-                const secret = position === scriptAt || access && (git || ['sed', 'awk', 'grep', 'rg', 'jq'].includes(executableName)) ? undefined : secretNameDenial(folded)
+                const secret = namesOnly || position === scriptAt || access && (git || ['sed', 'awk', 'grep', 'rg', 'jq'].includes(executableName)) ? undefined : secretNameDenial(folded)
                 // A writer's own refusal of the same name says more, so it stands.
                 if (secret && !hardDeny) hold(secret)
                 if (!unclassified) continue
@@ -4585,7 +4575,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it writes indexed files below a prefix, where no path the guard reads names them. Check out the files in place.`, 'guard-integrity'))
         }
         if (git.verb === 'config' && !gitConfigReads(git.args) && !gitConfigPlainWrite(git.args)) hold(gitMetadataDenial)
-        else if (git.verb === 'config' && gitConfigReads(git.args) && !externalAccess && !declaredAllow(invocation, true)) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: a listing, a pattern, another file or a key outside a few sections can print a remote URL, an http header or a credential helper that holds a credential. Read one key with \`git config --get <key>\` from a section such as user, core or init.`, 'credential-stores'))
+        else if (git.verb === 'config' && gitConfigReads(git.args) && !externalAccess && !readsRemoteUrlKey(git) && !declaredAllow(invocation, true)) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: a listing, a pattern, another file or a key outside a few sections can print a remote URL, an http header or a credential helper that holds a credential. Read one key with \`git config --get <key>\` from a section such as user, core or init.`, 'credential-stores'))
         // Git metadata decides what read-only Git commands show and run, so agents do not write it.
         // `git clean -x` also deletes what Git ignores: environment files, machine-local guard state and installed packages.
         if (git.verb === 'clean' && !git.args.some(arg => /^-[^-]*n/.test(arg) || abbreviates(arg, '--dry-run', 3))) {
@@ -4640,6 +4630,15 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // `git grep --no-index` reads ignored files, environment files among them, so only a form the profile judges as a search runs.
         if (git.verb === 'grep' && !access && gitGrepReadsIgnored(git.args)) {
             holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it searches ignored files, environment files among them, with options the guard does not read as a search. Use \`rg\` or \`grep -r\`.`, 'secrets'))
+        }
+        // Git says which files the command prints, a committed one the work tree no longer holds included. Without an
+        // answer, as for a revision that does not exist yet, nothing is known to be printed, and the command runs.
+        const printing = gitPrintedFiles(git.verb, git.args)
+        if (printing) {
+            let evidence: JsonSnapshot | undefined
+            try { evidence = snapshotJson(inspect({ path: '.', cwd: git.cwd, operation: 'printed', listing: printing })) } catch { evidence = undefined }
+            const printed = record(evidence) && evidence.status === 'resolved' && evidence.path === git.cwd && strings(evidence.printed) ? evidence.printed.find(path => !documentation(fold(path))) : undefined
+            if (printed !== undefined) holdRefusal(invocation, deny(`This Git command prints ${posix.relative(git.cwd, printed)}, an environment file, secrets file, declared instance or declared secret path. Limit it with \`-- <path>\` to paths that do not hold one.`, 'secrets'))
         }
         if (gitPrintsContent(git)) {
             const { revisions, pathspecs } = gitContentOperands(git.verb, git.args)

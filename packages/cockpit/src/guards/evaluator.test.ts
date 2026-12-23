@@ -18,17 +18,16 @@ const unreadDeferred = { decision: 'defer', rule: 'unread-shell', reason: expect
 const root = '/workspace/project'
 const other = '/workspace/other'
 const instance = `${root}/config/active.instance`
-// A search's evidence also lists the `.env*` and `.secrets` names below it, and a repository's the
-// ones its index holds and, when asked, the ones its history ever held; synthetic trees and repositories hold none.
+// A search's evidence also lists the `.env*` and `.secrets` names below it; synthetic trees hold none.
 const searches = (operation?: string) => operation === 'search' || operation === 'unignored-search'
 // A synthetic repository's work tree holds no guard control, so no revision changes one, and a synthetic archive holds no member.
-const inspect = ({ path, cwd, operation, revision, from, history }: { path: string; cwd: string; operation?: string; revision?: string; from?: string; history?: true }) => operation === 'tree'
+const inspect = ({ path, cwd, operation, revision, from }: { path: string; cwd: string; operation?: string; revision?: string; from?: string }) => operation === 'tree'
     ? { status: 'resolved', path: posix.resolve(cwd, path), revision, ...from === undefined ? {} : { from }, guarded: false, changed: [] as string[] }
     : operation === 'archive' ? { status: 'resolved', path: posix.resolve(cwd, path), entries: [] as string[], links: false }
     : { status: 'resolved', path: posix.resolve(cwd, path), symlink: false, identity: null, ancestors: [],
         // A synthetic tree carries no agent configuration, guard directory or repository to where it is copied.
         ...(searches(operation) ? { carried: [] as string[] | null } : {}),
-        ...(searches(operation) ? { sensitive: [] as string[] | null } : {}), ...(operation === 'repository' ? { tracked: [] as string[] | null, ...history ? { committed: [] as string[] | null } : {} } : {}) }
+        ...(searches(operation) ? { sensitive: [] as string[] | null } : {}) }
 // Identity facts for every protected path; synthetic tests name only the ones they exercise.
 type IdentityFacts = Record<string, { identity: string | null; ancestors: string[] }>
 function protectedIdentities(instances: readonly { path: string }[], known: IdentityFacts = {}) {
@@ -1323,68 +1322,64 @@ describe('built-in read-only profile', () => {
             "rg needle packages -g '!.env*' -g '!.secrets/'", "rg needle packages -g '!{.env*,.secrets}'"]) expect(run(command), command).toBe('deny')
     })
 
-    it('asks before a Git command prints committed content while the repository tracks an environment file', () => {
-        const tracking = (tracked: string[] | null, templates: string[] = []) => (command: string) => evaluateGuard(parseGuardInput(shellPayload(command)),
-            { ...policy(), templates }, (request: { path: string; cwd: string; operation?: string }) => ({ ...withGit(request),
-                ...(request.operation === 'repository' ? { tracked } : {}) }))
-        const decide = tracking([`${root}/.env`, `${root}/.env.example`], [`${root}/.env.example`])
-        // A revision may name a blob, which diff and show print whatever pathspec or option follows.
-        // `--full-diff` prints a selected commit's other files, and `--check` quotes the lines it flags.
-        for (const command of ['git diff', 'git diff --cached', 'git show HEAD', 'git show -s abc123', 'git show HEAD --stat -- src', 'git log -p', 'git log -p5 -- .', 'git log --patch', 'git diff -U3 -- src/..',
-            'git log -p --full-diff -- src', 'git log --check', 'git diff --stat --check']) {
+    it('refuses a Git command that prints a secret file, by the files Git lists for that command', () => {
+        // Git's answer for each command: the protected files it prints, or none where Git could not say.
+        const asked: string[][] = []
+        const printing = (printed: string[] | null, templates: string[] = []) => (command: string) => evaluateGuard(parseGuardInput(shellPayload(command)),
+            { ...policy(), templates }, (request: { path: string; cwd: string; operation?: string; listing?: readonly string[] }) => {
+                if (request.operation !== 'printed') return withGit(request)
+                asked.push([...request.listing!])
+                return printed ? { status: 'resolved', path: posix.resolve(request.cwd, request.path), printed } : { status: 'unavailable', path: request.cwd, symlink: false }
+            })
+        const decide = printing([`${root}/.env.example`, `${root}/config/.env.production`])
+        // `--full-diff` prints a selected commit's other files, and `--check` quotes the lines it flags; plumbing prints patches too,
+        // and neither a prefix assignment, a configuration key nor a pipe changes what is printed.
+        const prints = ['git diff', 'git diff --cached', 'git diff HEAD~3 HEAD', 'git show HEAD~3', 'git show abc123 -- src', 'git log -p', 'git log -p5 -- .', 'git log --patch main', 'git diff -U3 -- src/..',
+            'git log -p --full-diff -- src', 'git log --check', 'git diff --stat --check', 'git log -p --follow -- src/a.ts', 'git log -p --grep fix: main', 'git grep KEY HEAD~3', 'git grep -n KEY -- src',
+            'git diff-tree -p HEAD', 'git diff-index -p --cached HEAD~1', 'git diff-files -p', 'git stash show -p', 'git diff --output=build/x.patch',
+            'GIT_PAGER=cat git log -p', 'git -c color.ui=never show HEAD', 'git diff | git patch-id --stable']
+        for (const command of prints) {
             expect(decide(command), command).toEqual({ decision: 'deny', rule: 'secrets',
-                reason: 'This Git command can print .env, a tracked environment file, secrets file or declared instance. Limit it with `-- <path>` to paths that do not hold one.' })
+                reason: 'This Git command prints config/.env.production, an environment file, secrets file, declared instance or declared secret path. Limit it with `-- <path>` to paths that do not hold one.' })
         }
-        for (const command of ['git status', 'git diff --stat', 'git diff --name-only main', 'git show --stat', 'git log --oneline -5', 'git diff -- src', 'git log -p main -- src', 'git branch']) {
+        asked.length = 0
+        // Names, counts and metadata print no file, and a file the command names is judged by that name.
+        for (const command of ['git status', 'git diff --stat', 'git diff --name-only main', 'git show --stat', 'git show -s --format=%H HEAD', 'git log --oneline -5', 'git log --stat', 'git branch',
+            'git grep -l KEY', 'git diff-tree HEAD', 'git stash show', 'git show HEAD:src/a.ts --stat', 'git blame src/a.ts', 'git cat-file -p HEAD', 'git cat-file -p abc123', 'git cat-file -p HEAD:src/a.ts']) {
             expect(decide(command), command).toEqual({ decision: 'allow', reason: expect.any(String) })
         }
-        expect(tracking([`${root}/.env.example`], [`${root}/.env.example`])('git diff').decision).toBe('allow')
-        expect(tracking([`${root}/.env.schema`, `${root}/apps/web/.env.template`])('git diff').decision).toBe('allow')
+        expect(asked).toEqual([])
+        // What only shapes the output, hides a renamed file's old name or writes a file is left out of the question; what chooses commits and files stays.
+        const names = ['--name-only', '-z', '--format=', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative', '--no-color', '--no-show-signature', '--ignore-submodules']
+        decide('git log -p -3 --graph --format=%G? --line-prefix=x --since yesterday -M --diff-filter=R -S KEY main -- src')
+        decide('git show --ext-diff -s -p HEAD~3 v1')
+        decide('git -C ../other diff --exit-code --output x.patch a...b')
+        decide('git log --stdin -p')
+        decide('git grep -n KEY HEAD~3 -- src')
+        expect(asked).toEqual([['log', ...names, '-3', '--since', 'yesterday', '-S', 'KEY', 'main', '--', 'src'], ['log', '--no-walk=unsorted', '--cc', ...names, 'HEAD~3', 'v1'],
+            ['diff', ...names, 'a...b'], ['log', ...names, '--all'], ['grep', '-l', '-z', '--full-name', '-n', 'KEY', 'HEAD~3', '--', 'src']])
+        for (const documented of [printing([`${root}/.env.local`], [`${root}/.env.local`]), printing([`${root}/.env.schema`, `${root}/apps/web/.env.template`]), printing([]), printing(null)]) {
+            for (const command of ['git diff', 'git show HEAD~3', 'git log -p']) expect(documented(command).decision, command).toBe('allow')
+        }
         // The line-range form attaches its path to the option, where neither check would see it.
-        for (const command of ['git log -L1,99:.env', 'git log -L1,99:config/active.instance']) expect(tracking([])(command).decision, command).toBe('deny')
-        // A listing Git could not give, or one an earlier command may change, proves nothing either way, so the print runs.
-        expect(tracking(null)('git log -p').decision).toBe('allow')
-        expect(tracking([])('npm test && git diff -- src').decision).toBe('allow')
+        for (const command of ['git log -L1,99:.env', 'git log -L1,99:config/active.instance']) expect(printing([])(command).decision, command).toBe('deny')
     })
 
-    it('refuses Git history named by a secret, and asks while the history once held one', () => {
+    it('refuses Git content named by a secret, whatever Git lists', () => {
         const secretPaths = [`${root}/var/sessions`]
         const declared = { ...policy(), secretPaths, protectedIdentities: [...policy().protectedIdentities, ...secretPaths.map(path => ({ path, identity: null, ancestors: [] }))] }
-        const history = (committed: string[] | null) => (command: string, configured: object) => evaluateGuard(parseGuardInput(shellPayload(command)), configured,
-            (request: { path: string; cwd: string; operation?: string; history?: true }) => ({ ...withGit(request),
-                ...request.operation === 'repository' && request.history ? { committed } : {} }))
-        for (const configured of [declared]) {
-            const clean = history([])
-            // A pathspec or a `rev:path` naming a secret is refused whatever revision, verb or mode prints it.
-            for (const command of ['git log -p other -- .env', 'git log -p --all -- var/sessions', 'git show abc123:.env.local', 'git show abc123 -- .env',
-                'git diff abc123 def456 -- var/sessions/a', 'git grep KEY abc123 -- .env', 'git grep KEY abc123:var/sessions', 'git grep -e KEY -- .ENV', 'git grep KEY .env',
-                'git cat-file -p abc123:.env', 'git cat-file -p abc123:var/sessions/a', 'git archive HEAD .env', 'git archive HEAD -- var/sessions',
-                'git format-patch -1 -- .env', 'git whatchanged -p -- var/sessions', "git log -p -- ':(icase)VAR/SESSIONS'", "git log -p -- ':/var/sessions'",
-                'git show :.env', 'git blame abc123 -- .env', 'git diff-tree -p HEAD -- .env', 'git log -p --grep x -- .env']) {
-                expect(clean(command, configured), command).toMatchObject({ decision: 'deny' })
-            }
-            // History that once held an environment file holds a command that prints history beyond the paths it names.
-            const held = history([`${root}/config/.env.production`, `${root}/.env.example`])
-            for (const command of ['git log -p', 'git log -p main', 'git show HEAD~3', 'git diff HEAD~3 HEAD', 'git diff --cached', 'git grep KEY HEAD~3',
-                'git log -p --follow -- src/a.ts', 'git log -p -- config', 'git show abc123 -- src', 'git log -p --grep fix: main']) {
-                expect(held(command, configured), command).toEqual({ decision: 'deny', rule: 'secrets',
-                    reason: 'This Git command can print config/.env.production, an environment file, secrets file or declared instance the repository\'s history holds. Limit it with `-- <path>` to paths that never held one.' })
-            }
-            for (const command of ['git log --stat', 'git log --name-only --all', 'git log --oneline main', 'git log -p -- src', 'git diff', 'git grep KEY -- src',
-                'git show HEAD:src/a.ts', 'git blame src/a.ts']) {
-                expect(held(command, configured), command).toMatchObject({ decision: 'allow' })
-            }
-            // A history the guard could not list is a print it cannot prove, which runs.
-            expect(history(null)('git log -p', configured).decision).toBe('allow')
-            // An option's value is text, not a path.
-            for (const command of ['git log -p main', 'git log --grep .env', 'git log -p -S .env.local -- src', 'git grep -C 2 .env -- src', 'git grep -m 1 .env -- src',
-                'git cat-file -t abc123']) {
-                expect(clean(command, configured), command).toMatchObject({ decision: 'allow' })
-            }
-            // A bare object printed may be a blob nothing names, and plumbing diffs print patches as diff does.
-            for (const command of ['git cat-file -p abc123', 'git diff-tree -p -r --root HEAD', 'git diff-index -p --cached HEAD~1', 'git diff-files -p', 'git merge-tree a b c']) {
-                expect(clean(command, configured).decision, command).toBe('allow')
-            }
+        const run = (command: string) => evaluateGuard(parseGuardInput(shellPayload(command)), declared, withGit)
+        // A pathspec or a `rev:path` naming a secret is refused whatever revision, verb or mode prints it.
+        for (const command of ['git log -p other -- .env', 'git log -p --all -- var/sessions', 'git show abc123:.env.local', 'git show abc123 -- .env',
+            'git diff abc123 def456 -- var/sessions/a', 'git grep KEY abc123 -- .env', 'git grep KEY abc123:var/sessions', 'git grep -e KEY -- .ENV', 'git grep KEY .env',
+            'git cat-file -p abc123:.env', 'git cat-file -p abc123:var/sessions/a', 'git archive HEAD .env', 'git archive HEAD -- var/sessions',
+            'git format-patch -1 -- .env', 'git whatchanged -p -- var/sessions', "git log -p -- ':(icase)VAR/SESSIONS'", "git log -p -- ':/var/sessions'",
+            'git show :.env', 'git blame abc123 -- .env', 'git diff-tree -p HEAD -- .env', 'git log -p --grep x -- .env']) {
+            expect(run(command), command).toMatchObject({ decision: 'deny' })
+        }
+        // An option's value is text, not a path.
+        for (const command of ['git log -p main', 'git log --grep .env', 'git log -p -S .env.local -- src', 'git grep -C 2 .env -- src', 'git grep -m 1 .env -- src', 'git cat-file -t abc123', 'git merge-tree a b c']) {
+            expect(run(command), command).toMatchObject({ decision: 'allow' })
         }
     })
 
@@ -2581,37 +2576,14 @@ git status -s | rg -v "^\?\?"`
         expect(run('git fetch origin')).toMatchObject({ decision: 'allow' })
     })
 
-    it('holds a pull request diff as it holds git diff, by the environment files and secrets the repository tracks or once committed', () => {
-        const repository = (tracked: string[], committed: string[] = []): PathInspection => request => ({ ...onBranch('refs/heads/topic')(request),
-            ...request.operation === 'repository' ? { tracked, ...(request as { history?: true }).history ? { committed } : {} } : {} })
-        for (const configured of [open()]) {
-            for (const command of ['gh pr diff 12', 'gh pr diff', 'gh pr diff --patch 12', 'gh pr diff 12 --color never', "gh pr diff topic -e '*.lock'"]) {
-                expect(run(command, configured, repository([`${root}/.env`])), command).toEqual({ decision: 'deny', rule: 'secrets',
-                    reason: 'This Git command can print .env, a tracked environment file, secrets file or declared instance. Limit it with `-- <path>` to paths that do not hold one.' })
-                expect(run(command, configured, repository([], [`${root}/config/.env.production`])), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('config/.env.production') })
-                expect(run(command, configured, repository([`${root}/.env.example`], [`${root}/.env.schema`])), command).toMatchObject({ decision: 'allow' })
-            }
-            // Names only print no content; another repository's pull request, or code search across the host, is not this checkout's to describe.
-            expect(run('gh pr diff --name-only 12', configured, repository([`${root}/.env`]))).toMatchObject({ decision: 'allow' })
-            // A value option takes the next word, so `-e --name-only` excludes a glob and prints the whole diff.
-            // A print the guard cannot match against this checkout runs.
-            for (const command of ['gh pr diff 12 -R o/other', 'gh pr diff --repo=o/other 12', 'gh pr diff https://example.test/o/other/pull/1', 'gh search code KEY', 'cd ./src && gh pr diff 12',
-                'gh pr diff --exclude --name-only -R o/other 7']) {
-                expect(run(command, configured, repository([`${root}/.env`])).decision, command).toBe('allow')
-            }
-            expect(run('gh pr diff -e --name-only', configured, repository([`${root}/.env`])).decision).toBe('deny')
-        }
-        expect(run('gh pr diff --web 12', open(), repository([`${root}/.env`]))).toMatchObject({ decision: 'allow' })
-        // Under the allow default gh's words are read as its parser reads them, and an API read of files or patches asks.
-        for (const command of ['gh pr diff -e -w 7 -R o/other', 'gh search -L 5 code KEY', 'gh pr --color always diff https://example.test/o/r/pull/1',
+    it('reads pull requests and repository content from the host', () => {
+        // What a pull request changes is the host's to say, so its diff is read as any other host content is.
+        for (const command of ['gh pr diff 12', 'gh pr diff --patch 12', "gh pr diff topic -e '*.lock'", 'gh pr diff --name-only 12', 'gh pr diff -e -w 7 -R o/other', 'gh search -L 5 code KEY', 'gh pr --color always diff https://example.test/o/r/pull/1',
             "gh api repos/o/r/compare/a...b --jq '.files[].patch'", "gh api -H 'Accept: application/vnd.github.diff' repos/o/r/pulls/7", 'gh api repos/o/r/pulls/7/files',
             'gh api repos/o/r/commits/abc1234', 'gh api repos/o/r/contents/src/a.ts', 'gh api repos/o/r/tarball/main',
-            "gh api graphql -f query='query{repository(owner:\"o\",name:\"r\"){object(expression:\"HEAD:src\"){id}}}'"]) {
-            // A print the guard cannot match against this checkout runs under the allow default.
-            expect(run(command, open(), repository([])).decision, command).toBe('allow')
-        }
-        for (const command of ['gh api repos/o/r/pulls/7/comments', 'gh api repos/o/r/pulls', 'gh issue list --search "pr diff"']) {
-            expect(run(command, open(), repository([])), command).toMatchObject({ decision: 'allow' })
+            "gh api graphql -f query='query{repository(owner:\"o\",name:\"r\"){object(expression:\"HEAD:src\"){id}}}'",
+            'gh api repos/o/r/pulls/7/comments', 'gh api repos/o/r/pulls', 'gh issue list --search "pr diff"']) {
+            expect(run(command).decision, command).toBe('allow')
         }
     })
 
@@ -2812,7 +2784,8 @@ git status -s | rg -v "^\?\?"`
         ['remote URL with a credential', 'cat .git/config', undefined, { facts: { remoteCredentials: true } }],
         ...['git remote --verb', 'git ls-remote --g origin', 'git ls-remote --get origin']
             .map(command => ['remote URL with a credential', command, undefined, { decision: 'deny', facts: { remoteCredentials: true } }] as const),
-        ...['git remote get-url origin', 'git ls-remote --get-url origin', 'git -C app remote get-url --push origin']
+        ...['git remote get-url origin', 'git ls-remote --get-url origin', 'git -C app remote get-url --push origin', 'git remote show origin', 'git remote show -n origin',
+            'git config --get remote.origin.url', 'git -C /elsewhere/repo config get remote.origin.pushurl', 'git config remote.origin.url']
             .map(command => ['remote URL with a credential', command, undefined, { decision: 'deny', facts: { remoteCredentials: true } }] as const),
         ['other user home', `xxd ~synthetic/.aws/credentials`], ['other user home', 'f=~synthetic/.aws/credentials; xxd "$f"'],
         ['substituted name', 'xxd "$(echo ~)/.aws/credentials"'], ['substituted name', 'od -c "app/$(printf .e)nv"'],
@@ -2877,6 +2850,8 @@ git status -s | rg -v "^\?\?"`
             'docker image inspect app:latest', "docker image inspect app:latest --format '{{json .Config.Env}}'", "docker image inspect app:latest --format '{{json .}}'",
             "docker image inspect app:latest --format '{{index . \"Config\"}}'", "docker image inspect app:latest -f '{{.ContainerConfig.Env}}'"]
             .map(command => ['docker form beyond the read-only listings', command, undefined, { decision: command.includes('inspect') ? 'deny' : 'allow' }] as const),
+        ['a name only checked for', 'cat .env | wc -l'], ['a name only checked for', 'test -f .env && cat .env'], ['a name only checked for', 'test -f .env; cat "$_"'],
+        ['a name only checked for', 'git check-ignore .env; cat ${_}'], ['a name only checked for', 'git check-ignore --stdin < .env'], ['a name only checked for', 'test -f "$(cat .env)"'],
         ['docker inspect of named fields', "docker inspect web --format '{{.HostConfig.RestartPolicy.Name}} {{json .NetworkSettings.Ports}}'", undefined, { decision: 'allow' }],
         ['worktree update onto a control', 'git pull ./build/c work', undefined, { decision: 'deny', facts: { guarded: true } }],
         ['worktree update onto a control', 'git pull --rebase', undefined, { decision: 'deny', facts: { guarded: true } }],
@@ -3051,7 +3026,9 @@ git status -s | rg -v "^\?\?"`
             'gh pr create --title Fix --body Done', 'gh pr edit 12 --title Fix', 'gh pr checks 12', 'gh run list', 'gh run view 1', 'pnpm build', 'pnpm test',
             'pnpm lint', 'pnpm typecheck', 'make -C local doctor', 'jq .result.summary .cockpit/local/probes/report.json', 'ps -o pid,user,command',
             "cat > notes.md <<'EOF'\nnotes\nEOF", 'npm exec vitest -- --run', 'pnpm -r build', 'pnpm --filter web build', 'pnpm --filter web exec vitest',
-            'for f in src/*.ts; do wc -l "$f"; done', 'git remote -v', 'git remote get-url origin', 'git ls-remote --get-url origin', 'cat .git/config', "python3 -c 'print(1)'", 'git apply build/p.diff',
+            'for f in src/*.ts; do wc -l "$f"; done', 'git remote -v', 'git remote get-url origin', 'git ls-remote --get-url origin', 'git config --get remote.origin.url', 'git remote show -n origin', 'cat .git/config',
+            'test -f app/.env && echo present', '[ -e .env.local ] || echo missing', 'git check-ignore -v .env app/.env.local', 'git ls-tree HEAD .env', 'docker volume inspect app_data',
+            "python3 -c 'print(1)'", 'git apply build/p.diff',
             'git am build/p.diff', 'unzip -o build/a.zip -d build/x', 'git -C app stash push -u', 'gh api repos/o/r/pulls', "gh api graphql -f query='query{viewer{login}}'",
             'git reset --hard origin/topic', 'git pull --rebase', 'go run ./cmd/tool', 'rimraf dist', 'ln -s ../src build/src-link',
             'curl -fsSo build/i.json https://example.test/i.json && jq . build/i.json', 'diff -r src build/src', 'echo "$PWD"',

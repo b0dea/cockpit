@@ -682,9 +682,8 @@ A built-in read-only profile lets agents inspect the checkout without further pr
 `git status`, `git diff`, `git log`, `git show`, `git grep`, `git blame`, `git rev-parse`, `git branch` listing flags,
 `git worktree list`, `git ls-files`, `git cat-file`, `git merge-base`, `git remote`, `git config --get`,
 the `gh` reads (`pr view`, `list`, `checks` and `status`, `run view`, `list` and `watch`, `issue view`,
-`list` and `status`, `repo view` and `auth status` without the token, and `pr diff`, judged as
-`git diff <revision>` is [below](#reading-secrets-and-instances), from the repository's top and never with `--repo`
-or a URL; `gh api` is left out, because its `GET` returns any file the repository holds), and the cockpit commands [below](#cockpit-commands-an-agent-can-run). The
+`list` and `status`, `pr diff`, `repo view` and `auth status` without the token; `gh api` is left out,
+because its `GET` returns any file the repository holds), and the cockpit commands [below](#cockpit-commands-an-agent-can-run). The
 [read-only profile](../packages/cockpit/src/guards/read-only.ts) lists each permitted option.
 
 - Any other option falls back to the ordinary rules, including options that run programs or write
@@ -708,14 +707,14 @@ or a URL; `gh api` is left out, because its `GET` returns any file the repositor
   branch name. `git worktree list` accepts its porcelain, NUL and verbose listing flags;
   worktree creation, removal and pruning remain outside the read-only profile. `git ls-files` lists
   names, modes and object names, never with `--eol`. `git cat-file` takes one of `-t`, `-s`, `-e` or
-  `-p` and one object; `-p` prints content, so it is judged as `git show` is, a `rev:path` blob
-  name as a read of that path, and with any other object than `HEAD` and its ancestors it is refused,
-  since the object may be a blob nothing names, such as an environment file staged once and unstaged. `git remote` lists names only; `-v` and `get-url` print URLs, which can carry a
-  credential, so outside this profile they run only while no configured remote URL or http header
-  carries one, and `show` is refused. `git config --get <key>`, `--get-all` and `git config get` read one key from
+  `-p` and one object; `-p` with a `rev:path` blob name is judged as a read of that path, and with
+  `HEAD` or an ancestor it prints a commit's metadata. Any other object is outside this profile. `git remote` lists names only; `-v`, `show`, `get-url` and
+  `git config --get remote.<name>.url` print URLs, which can carry a
+  credential, so outside this profile they run only while no remote URL or http header that repository
+  configures carries one. `git config --get <key>`, `--get-all` and `git config get` read one key from
   the `user`, `core`, `init`, `pull`, `push`, `merge`, `rebase`, `commit`, `tag`, `fetch`, `status`,
   `log`, `diff`, `color`, `advice`, `safe` or `gpg` section, with scope and display flags; a listing,
-  a pattern, `--file` or a key in another section, such as `remote.origin.url`, `http.extraHeader`
+  a pattern, `--file` or a key in another section, such as `http.extraHeader`
   or `credential.helper`, can print a credential, so it is refused. Every configuration write is refused.
   `shasum` hashes
   named files, including guard controls, with algorithm and text/binary options. Check mode is
@@ -856,8 +855,8 @@ A Git command in a repository outside the roots, such as
 as any command whose working directory is outside the roots is: a write, a fetch, an alias, an
 external diff, a pager variable and a pipeline included. A `-c` key that chooses a program stays
 refused. In either `external_reads` mode, a command that prints file content there, such as `diff`,
-`show`, `log -p` or `cat-file -p`, alone or in a pipeline, is refused when that repository's index, and for a command that
-can print a commit its history, holds a `.env*` or `.secrets` file, as inside the cockpit. Running it
+`show` or `log -p`, alone or in a pipeline, is refused when it prints a `.env*` or `.secrets` file, as
+inside the cockpit. Running it
 runs that repository's configured helpers, such as fsmonitor, clean filters, textconv, signature
 verification and the pager, as running it yourself would, so the agent tool's approval is consent to
 them as well.
@@ -1149,28 +1148,23 @@ These reads are refused instead of being allowed, with the reason naming what to
   is not a whole path component, or non-UTF-8 bytes, or when Git does not answer), the search is
   walked like `grep -r`. Either way the guard sees only what exists before the call runs, so a
   recursive search is allowed only when every other command in the call is read-only too;
-- `git diff`, `git show`, `git log` with patch output, `git grep`, `git cat-file -p` and `gh pr diff`,
-  whenever the repository's index holds a `.env*` file that is neither a declared template nor a
-  documentation name, a file below a `.secrets` directory, a declared instance or a
-  `[guards] secret_paths` entry, unless the command names no revision and is limited with
-  `-- <path>` to paths that hold none (`git log` may name revisions, but not `--full-diff` or
-  `--follow`). A command that can print a commit (`log`, `show`, a `diff` or `grep` naming a
-  revision, `diff --cached`, `cat-file -p` and `gh pr diff`) is also refused whenever a commit reachable
-  from a ref, a reflog or a revision the command names (such as `FETCH_HEAD` or a dropped stash's
-  commit) holds such a file within those paths: a file committed once and since removed from the
-  index is still in history, and `git log -p` prints it. A blob named by its object id, as in
-  `git show <blob>`, is not walked. Git walks every commit to answer, so in a large history the
-  answer can take seconds, and past the guard's time limit the command is refused. Run `git rm --cached` and rotate what it held, and limit history reads with
-  `-- <path>`. `--check` counts as printing content, and `git log -L<range>:<path>` is not
-  read-only. The plumbing diffs `diff-tree`, `diff-index`, `diff-files` and `merge-tree` are not
-  read-only either. `gh pr diff --name-only` prints names only and runs; `gh pr diff --repo` or a
-  URL, `gh search code`, and a `gh api` read of files or patches (contents, blobs, trees, archives,
-  commits, comparisons, a pull request's files or its diff media type, and GraphQL objects) print
-  content the guard cannot match against this checkout, so they are refused. gh's
-  words are read as its parser reads them: `gh pr diff -e --name-only` excludes the glob
-  `--name-only` and prints the whole diff;
+- a `git diff`, `git show`, `git log` with patch output, `git grep`, `git stash show -p` or a plumbing
+  diff (`diff-tree`, `diff-index`, `diff-files`) that prints a `.env*` file that is neither a declared
+  template nor a documentation name, a file below a `.secrets` directory, a declared instance or a
+  `[guards] secret_paths` entry. The guard asks Git which files that command prints, with the same
+  revisions, limits and paths, and refuses only when one of those is among them: `git show HEAD~3` runs
+  whatever other commits hold, and a commit that changed, renamed or removed such a file is refused.
+  Limit the command with `-- <path>` to print the rest of it. A command that prints only names, counts or
+  metadata runs. Where Git gives no answer, as for a revision an earlier command in the call creates,
+  the command runs, as does one that prints an object by its id alone, such as `git cat-file -p <id>`;
 - a path that is a symlink or leaves one through `..`, lies outside the configured roots, or has
   another `.env*` name, such as `.envrc`.
+
+What the repository's host returns is not judged this way: `gh pr diff`, `gh search code` and a `gh api`
+read run.
+
+`test`, `[`, `git check-ignore` and Git's other listers of paths may name any of these, since they report
+whether a path exists, is ignored or is tracked and never what it holds.
 
 The guard hook sees shell commands and edits only. Claude Code's own Read, Grep and Glob tools never
 reach it, so `sync` also writes Claude `Read` deny rules into `.claude/settings.json`: one for every

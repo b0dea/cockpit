@@ -614,7 +614,7 @@ describe('guard policy construction', () => {
         expect(await decide('git worktree remove --force worktrees/spare')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('"draft.md"') })
     }, 120_000)
 
-    it('asks Git which environment files history holds before a command prints a commit, through the installed guard', async () => {
+    it('asks Git which environment files a command prints from history, through the installed guard', async () => {
         const { root, configPath } = await observedPolicy()
         const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
         expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
@@ -625,7 +625,7 @@ describe('guard policy construction', () => {
             return (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'claudecode', cwd: root,
                 payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
         }
-        // A commit no ref or reflog reaches, as a fetch or a dropped stash leaves one, is walked when a command names it.
+        // A commit no ref or reflog reaches, as a fetch or a dropped stash leaves one, is judged when a command names it.
         const index = join(root, '.git/synthetic.index')
         const plumbing = (args: string[], input?: string) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args],
             { env: { ...process.env, GIT_INDEX_FILE: index }, input, encoding: 'utf8' }).trim()
@@ -633,8 +633,8 @@ describe('guard policy construction', () => {
         plumbing(['update-index', '--add', '--cacheinfo', `100644,${plumbing(['hash-object', '-w', '--stdin'], 'SYNTHETIC_KEY=synthetic\n')},stray/.env.production`])
         const stray = plumbing(['commit-tree', plumbing(['write-tree']), '-m', 'Unreferenced'])
         rmSync(index)
-        for (const command of [`git show ${stray}`, `git log -p ${stray}`, `git diff ${stray}~0 HEAD`]) {
-            expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('can print stray/.env.production') })
+        for (const command of [`git show ${stray}`, `git log -p ${stray}`, `git diff ${stray}`]) {
+            expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('prints stray/.env.production') })
         }
         expect(await decide('git log -p')).toMatchObject({ decision: 'allow' })
         mkdirSync(join(root, 'notes'), { recursive: true })
@@ -647,10 +647,16 @@ describe('guard policy construction', () => {
         // The index no longer holds it, but the first commit does, and these print that commit.
         for (const command of ['git log -p', 'git show HEAD', 'git diff HEAD~1 HEAD', 'git grep SYNTHETIC HEAD~1', 'git log -p -- notes']) {
             expect(await decide(command), command).toMatchObject({ decision: 'deny',
-                reason: expect.stringContaining('can print notes/.env.local, an environment file, secrets file or declared instance the repository\'s history holds') })
+                reason: expect.stringContaining('prints notes/.env.local, an environment file') })
         }
         for (const command of ['git show HEAD~1:notes/.env.local', 'git log -p HEAD~1 -- notes/.env.local']) expect(await decide(command), command).toMatchObject({ decision: 'deny' })
         for (const command of ['git log --stat', 'git log -p -- app', 'git diff']) expect(await decide(command), command).toMatchObject({ decision: 'allow' })
+        // A later commit that touches no such file prints none, whatever an earlier one held.
+        writeFileSync(join(root, 'notes/page.md'), 'synthetic notes\n')
+        git('add', 'notes/page.md')
+        git('commit', '-q', '-m', 'Write a page')
+        for (const command of ['git show', 'git show HEAD', 'git log -p -1', 'git diff HEAD~1 HEAD', 'git diff-tree -p HEAD']) expect(await decide(command), command).toMatchObject({ decision: 'allow' })
+        for (const command of ['git log -p -2', 'git diff HEAD~2 HEAD', 'git show HEAD~1']) expect(await decide(command), command).toMatchObject({ decision: 'deny' })
     }, 120_000)
 
     it('binds the guard only to the cockpit installed under the root, never to a copy that runs sync', async () => {
@@ -733,6 +739,7 @@ describe('guard policy construction', () => {
         }
         const product = repository('cockpit-related-checkout-', { 'notes.md': 'synthetic notes\n' })
         const leaky = repository('cockpit-related-secrets-', { 'notes.md': 'synthetic notes\n', '.env': 'SYNTHETIC_KEY=synthetic\n' })
+        writeFileSync(join(leaky, '.env'), 'SYNTHETIC_KEY=changed\n')
         const plain = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-not-a-repository-')))
         scratch.push(plain)
         const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
@@ -753,7 +760,7 @@ describe('guard policy construction', () => {
         await configure('grant')
         // ACK: a working directory outside every root is the agent tool's to permit, so an ungranted read there is deferred, not asked.
         expect(verdict(await decide(inventory))).toBe('deferred')
-        // Content the guard cannot prove holds no secret is refused there in either mode and in any call, never left to the agent tool.
+        // A command there that prints a secret is refused in either mode and in any call, never left to the agent tool.
         const leaks = [`git -C ${leaky} show HEAD`, `git -C ${leaky} cat-file -p HEAD:.env`, `git -C ${leaky} diff main`, `git -C ${leaky} log -p`,
             `git -C ${leaky} show HEAD | head -n 5`]
         for (const command of leaks) expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('.env') })
@@ -1083,7 +1090,7 @@ describe('guard policy construction', () => {
             expect(await decide('rg needle fixtures')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('would read fixtures/.env.local,') })
             expect(await decide('git diff')).toMatchObject({ decision: 'allow' })
             execFileSync('git', ['-C', root, 'add', '--force', 'fixtures/.env'])
-            expect(await decide('git diff --cached')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('can print fixtures/.env,') })
+            expect(await decide('git diff --cached')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('prints fixtures/.env,') })
             expect(await decide('git log -p -- app')).toMatchObject({ decision: 'allow' })
         } finally {
             execFileSync('git', ['-C', root, 'rm', '--cached', '--quiet', '--ignore-unmatch', 'fixtures/.env'])

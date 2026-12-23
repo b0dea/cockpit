@@ -39,6 +39,7 @@ import {
     globComponents,
     globDirectory,
     GUARD_BRANCH_VERBS,
+    printsRemoteUrl,
     spelledAccess,
     gitTreeTargets,
     worktreeAddTarget,
@@ -80,12 +81,11 @@ import {
     guardRemoteCredentials,
     guardWorktreeChanges,
     guardArchiveEntries,
-    guardCommittedSensitivePaths,
-    guardTrackedSensitivePaths,
+    guardPrintedSensitivePaths,
     guardUnignoredSensitivePaths,
     guardStagedPaths,
 } from '../../guards/protected-locations.js'
-import { classifyReadOnlyInvocation } from '../../guards/read-only.js'
+import { classifyReadOnlyInvocation, gitPrintedFiles } from '../../guards/read-only.js'
 import { fileFingerprint, recordVerifiedDigest } from '../../environment-exec/verified-digest.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS, isGuardSurfaceTarget, type GuardSurfaceTarget } from '../../surfaces/harness-registry.js'
 import { formatShellCommand, oneCommandLine, type FixContext } from '../../fix-catalogue.js'
@@ -723,11 +723,8 @@ export async function runGuardEvaluationApplication(
         // Each entry starts as the answer for Git not answering and is replaced by Git's.
         const unignored = new Map<string, readonly string[] | null | undefined>()
         const searchKey = (path: string, glob: string) => `${path}\0${glob}`
-        const tracked = new Map<string, readonly string[] | null>()
-        // What history ever held, asked only for a command that can print a commit: it walks every commit.
-        const committed = new Map<string, readonly string[] | null>()
-        // The commits each repository's history commands name, walked beside every ref.
-        const walkedRevisions = new Map<string, Set<string>>()
+        const printed = new Map<string, readonly string[] | null>()
+        const printedKey = (cwd: string, listing: readonly string[]) => JSON.stringify([cwd, listing])
         const queries: Array<() => Promise<void>> = []
         // Which branch a push or a history rewrite acts on is Git's to say, in a repository inside the roots.
         // Git's answers rest on the person's global configuration too, as the agent's own Git commands do.
@@ -736,7 +733,7 @@ export async function runGuardEvaluationApplication(
         // Whether a remote URL Git prints carries a credential, for `git remote -v` and a read of `.git/config`.
         const remotes = new Map<string, boolean | null>()
         const askRemotes = (repository: string) => {
-            if (!allowed(repository) || remotes.has(repository)) return
+            if (remotes.has(repository)) return
             remotes.set(repository, null)
             queries.push(async () => { remotes.set(repository, await guardRemoteCredentials(repository, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
         }
@@ -832,7 +829,7 @@ export async function runGuardEvaluationApplication(
         }
         for (const invocation of parsed.invocations) {
             const command = gitInvocation(invocation)
-            if ((command?.verb === 'remote' || command?.verb === 'ls-remote') && !command.uncertain) askRemotes(command.cwd)
+            if (command && printsRemoteUrl(command)) askRemotes(command.cwd)
             for (const path of classifyReadOnlyInvocation(invocation, { ripgrepConfigActive: data.ripgrepConfigActive === true })?.reads ?? []) {
                 const read = resolve(invocation.cwd, path)
                 if (foldGuardSpelling(basename(read)) === 'config' && foldGuardSpelling(basename(dirname(read))) === '.git') askRemotes(dirname(dirname(read)))
@@ -842,21 +839,13 @@ export async function runGuardEvaluationApplication(
             queries.push(async () => { branches.set(command.cwd, await guardBranchFacts(command.cwd, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
         }
         for (const invocation of parsed.invocations) {
-            const access = classifyReadOnlyInvocation(invocation, { ripgrepConfigActive: data.ripgrepConfigActive === true })
-            // A Git command that prints committed content outside the roots is the agent tool's to permit in either
-            // external_reads mode and in any call, so its repository is listed for secrets in every case: under grant, or
-            // piped on, `git -C <repo> show HEAD` printing a committed .env was otherwise left to the agent tool. A secret
-            // found refuses the call; finding none admits nothing outside the roots. The listing runs no hook or fsmonitor.
-            if (access?.trackedContent) {
-                if (!tracked.has(access.cwd)) {
-                    tracked.set(access.cwd, null)
-                    queries.push(async () => { tracked.set(access.cwd, await guardTrackedSensitivePaths(access.cwd, watchedPaths, git.value, adapters.execute ?? executeProbe)) })
-                }
-                if (access.trackedContent.history) {
-                    const named = walkedRevisions.get(access.cwd) ?? new Set<string>()
-                    for (const revision of access.trackedContent.revisions ?? []) named.add(revision)
-                    walkedRevisions.set(access.cwd, named)
-                }
+            // Git lists the protected files a command that prints content prints, wherever its repository lies: one outside the
+            // roots is the agent tool's to permit, and a secret found there refuses the call all the same.
+            const command = gitInvocation(invocation)
+            const listing = command && gitPrintedFiles(command.verb, command.args)
+            if (listing && !printed.has(printedKey(command.cwd, listing))) {
+                printed.set(printedKey(command.cwd, listing), null)
+                queries.push(async () => { printed.set(printedKey(command.cwd, listing), await guardPrintedSensitivePaths(command.cwd, listing, watchedPaths, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
             }
         }
         // Which files a search reads is Git's to say wherever the search is spelled, inside a shell form the guard does not read too.
@@ -871,10 +860,6 @@ export async function runGuardEvaluationApplication(
                 unignored.set(key, undefined)
                 queries.push(async () => { unignored.set(key, await guardUnignoredSensitivePaths(path, watchedPaths, git.value, adapters.execute ?? executeProbe, glob)) })
             }
-        }
-        for (const [cwd, revisions] of walkedRevisions) {
-            committed.set(cwd, null)
-            queries.push(async () => { committed.set(cwd, await guardCommittedSensitivePaths(cwd, watchedPaths, git.value, adapters.execute ?? executeProbe, [...revisions].sort())) })
         }
         // A query starts up to four Git processes, so a command naming many trees is asked about a few
         // at a time, and a failed one stops the rest from starting.
@@ -929,6 +914,10 @@ export async function runGuardEvaluationApplication(
                 const credentials = remotes.get(path)
                 return typeof credentials === 'boolean' ? { status: 'resolved', path, credentials } : { status: 'unavailable', path, symlink: false }
             }
+            if (request.operation === 'printed') {
+                const found = printed.get(printedKey(path, request.listing ?? []))
+                return found ? { status: 'resolved', path, printed: found } : { status: 'unavailable', path, symlink: false }
+            }
             if (request.operation === 'patch') {
                 const targets = allowed(path) ? guardPatchTargets(path) : null
                 return targets ? { status: 'resolved', path, targets } : { status: 'unavailable', path, symlink: false }
@@ -981,7 +970,7 @@ export async function runGuardEvaluationApplication(
             const declaredRead = !managedRoot && reading
                 && (policy.externalReads === 'native' || (policy.readPaths ?? []).some(root => confinedPath(root, path)))
             const externalRead = reading && (approvedReads.has(path) || approvedRequirements.has(path)) || declaredRead
-                || request.operation === 'cwd' && approvedDirectories.has(path) || request.operation === 'repository' && tracked.has(path)
+                || request.operation === 'cwd' && approvedDirectories.has(path)
             const root = managedRoot ?? relatedRoot ?? agentRoot ?? (externalRead ? '/' : undefined)
             if (!root) return { status: 'unavailable', path, symlink: false }
             if (leavesLink(request.cwd, request.path)) return { status: 'resolved', path, symlink: true }
@@ -1029,13 +1018,12 @@ export async function runGuardEvaluationApplication(
             }
             // Outside the managed roots the walk recognises only `.env*` and `.secrets` names, not other
             // credential files, so an approved external read or search names a regular file, never a tree.
-            if (!managedRoot && !relatedRoot && !['cwd', 'repository'].includes(request.operation) && !approvedRequirements.has(path) && exists && !inspected.get(path)!.isFile()
+            if (!managedRoot && !relatedRoot && request.operation !== 'cwd' && !approvedRequirements.has(path) && exists && !inspected.get(path)!.isFile()
                 && !(request.operation === 'list' && inspected.get(path)!.isDirectory())) return { status: 'unavailable', path, symlink: false }
             const search = request.operation === 'search' || request.operation === 'unignored-search'
             return { status: 'resolved', path, symlink: false, identity: exists ? chain.at(-1)! : null, ancestors: exists ? chain.slice(0, -1) : chain,
                 ...(search ? { sensitive: exists ? searched(path, request.operation === 'unignored-search', request.followsLinks === true, request.glob ?? '') : [] } : {}),
                 ...(search && request.carries ? { carried: exists ? guardCarriedPathsBelow(path, undefined, request.followsLinks === true) : [] } : {}),
-                ...(request.operation === 'repository' ? { tracked: tracked.get(path) ?? null, ...request.history ? { committed: committed.get(path) ?? null } : {} } : {}),
                 ...(request.operation === 'write' && exists && inspected.get(path)!.isFile() ? { links: inspected.get(path)!.nlink } : {}) }
         }
         const searchPath = data.searchPath ?? ''
