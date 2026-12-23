@@ -14,6 +14,7 @@ import {
     observeEnvironmentIgnore,
     observeSetupPath,
     observeSetupCheckout,
+    observeSetupCheckoutFromFiles,
     observeGeneratedCheckoutIdentity,
     observeSurfacesCheckoutIdentity,
     revalidateGeneratedCheckoutIdentity,
@@ -1138,5 +1139,121 @@ exec '${input.gitExecutable.canonicalPath}' "$@"
         await writeFile(join(lockedBin, 'git'), `#!/bin/sh\nif [ "$9" = "worktree" ]; then printf 'worktree %s\\0HEAD %s\\0branch refs/heads/main\\0locked first line\\nsecond line\\0\\0' '${repository.main}' '${revision}'; exit 0; fi\nexec ${realGit} "$@"\n`, { mode: 0o700 })
         const lockedInput = await checkoutAuthority(join(repository.main, 'cockpit.toml'), new Date().toISOString(), { PATH: lockedBin })
         await expect(observeSetupCheckout(lockedInput)).resolves.toMatchObject({ state: 'available' })
+    })
+})
+
+describe('setup checkout observation from Git files', () => {
+    // A Git that fails, so an observation succeeds only where the files settled it, and `log` says whether it was asked.
+    async function withoutGit(repository: Awaited<ReturnType<typeof committedRepository>>, checkout = repository.main) {
+        const bin = join(repository.root, 'failing-bin')
+        const log = join(repository.root, 'git-calls')
+        await mkdir(bin, { recursive: true })
+        await writeFile(join(bin, 'git'), `#!/bin/sh\necho called >> '${log}'\nexit 1\n`, { mode: 0o700 })
+        const input = await checkoutAuthority(join(checkout, 'cockpit.toml'), new Date().toISOString(), { PATH: bin })
+        return { input, asked: () => readFile(log, 'utf8').then(() => true, () => false),
+            context: { source: input.source, cockpitName: 'sample', evaluatedAt: Date.parse(input.observedAt) } }
+    }
+
+    async function linkedRepository() {
+        const repository = await committedRepository()
+        await run('git', ['-C', repository.main, 'worktree', 'add', '--quiet', '-b', 'feature/one', join(repository.root, 'linked')])
+        return { ...repository, linked: join(repository.root, 'linked') }
+    }
+
+    it('names the main checkout and a linked one as Git does, without starting Git', async () => {
+        const repository = await linkedRepository()
+        await run('git', ['-C', repository.main, 'remote', 'add', 'origin', 'https://example.invalid/a.git'])
+        await run('git', ['-C', repository.main, 'config', 'alias.words', '!f() { echo "a # b"; }; f'])
+        await run('git', ['-C', repository.main, 'config', 'extensions.worktreeConfig', 'true'])
+        await run('git', ['-C', repository.linked, 'config', '--worktree', 'core.sparseCheckout', 'false'])
+        const nested = join(repository.main, 'nested')
+        await mkdir(nested)
+        await writeFile(join(nested, 'cockpit.toml'), '[cockpit]\nname = "sample"\n')
+        for (const checkout of [repository.main, repository.linked, nested]) {
+            const { input, context, asked } = await withoutGit(repository, checkout)
+            const read = await withSetupCheckoutProjection(await observeSetupCheckoutFromFiles(input), context, consumeSetupCheckoutProjection)
+            const answered = await checkoutAuthority(input.source.path)
+            const asGit = await withSetupCheckoutProjection(await observeSetupCheckout(answered), { ...context, evaluatedAt: Date.parse(answered.observedAt) }, consumeSetupCheckoutProjection)
+            expect(read).toBeDefined()
+            expect({ ...read, observedAt: null, validThrough: null }).toEqual({ ...asGit, observedAt: null, validThrough: null })
+            expect(await asked()).toBe(false)
+        }
+    })
+
+    it.each<readonly [string, (repository: Awaited<ReturnType<typeof linkedRepository>>) => Promise<unknown>, 'main' | 'linked']>([
+        ['an include', ({ main }) => run('git', ['-C', main, 'config', 'include.path', 'other']), 'main'],
+        ['a conditional include', ({ main }) => run('git', ['-C', main, 'config', 'includeIf.gitdir:/.path', 'other']), 'main'],
+        ['an include after another header on its line', ({ main }) => writeFile(join(main, '.git/config'), '[user] [include] path = other\n', { flag: 'a' }), 'main'],
+        ['an include in the main checkout\'s worktree configuration', async ({ main }) => {
+            await run('git', ['-C', main, 'config', 'extensions.worktreeConfig', 'true'])
+            await run('git', ['-C', main, 'config', '--worktree', 'include.path', 'other'])
+        }, 'linked'],
+        ['a setting without a value', ({ main }) => writeFile(join(main, '.git/config'), '[user]\n\tname\n', { flag: 'a' }), 'main'],
+        ['a value continued on the next line', ({ main }) => writeFile(join(main, '.git/config'), '[user]\n\tname = a\\\n[include]\n', { flag: 'a' }), 'main'],
+        ['a working tree elsewhere', ({ main, root }) => run('git', ['-C', main, 'config', 'core.worktree', root]), 'main'],
+        ['a bare repository', ({ main }) => run('git', ['-C', main, 'config', 'core.bare', 'true']), 'main'],
+        ['an extension Git may not know', ({ main }) => run('git', ['-C', main, 'config', 'extensions.synthetic', 'true']), 'main'],
+        ['a configuration under a second name', ({ main, root }) => link(join(main, '.git/config'), join(root, 'config.alias')), 'main'],
+        ['a linked configuration', async ({ main, root }) => {
+            await rename(join(main, '.git/config'), join(root, 'config.moved'))
+            await symlink(join(root, 'config.moved'), join(main, '.git/config'))
+        }, 'main'],
+        ['a linked .git directory', async ({ main, root }) => {
+            await rename(join(main, '.git'), join(root, 'moved.git'))
+            await symlink(join(root, 'moved.git'), join(main, '.git'))
+        }, 'main'],
+        ['an empty .git directory', async ({ main, root }) => {
+            await rename(join(main, '.git'), join(root, 'moved.git'))
+            await mkdir(join(main, '.git'))
+        }, 'main'],
+        ['no repository', ({ main, root }) => rename(join(main, '.git'), join(root, 'moved.git')), 'main'],
+        ['a HEAD that names nothing', ({ main }) => writeFile(join(main, '.git/HEAD'), 'ref: elsewhere\n'), 'main'],
+        ['a .git file naming another worktree\'s record', async ({ main, linked, root }) => {
+            await run('git', ['-C', main, 'worktree', 'add', '--quiet', '--detach', join(root, 'second')])
+            await writeFile(join(linked, '.git'), await readFile(join(root, 'second/.git')))
+        }, 'linked'],
+        ['a worktree two records name', async ({ main, linked, root }) => {
+            await run('git', ['-C', main, 'worktree', 'add', '--quiet', '--detach', join(root, 'second')])
+            await writeFile(join(main, '.git/worktrees/second/gitdir'), `${linked}/.git\n`)
+        }, 'linked'],
+        ['a linked worktree record', async ({ main, root }) => {
+            await rename(join(main, '.git/worktrees/linked'), join(root, 'moved-record'))
+            await symlink(join(root, 'moved-record'), join(main, '.git/worktrees/linked'))
+        }, 'main'],
+    ])('leaves %s to Git', async (_name, arrange, from) => {
+        const repository = await linkedRepository()
+        const { input, asked } = await withoutGit(repository, repository[from])
+        await arrange(repository)
+        await expect(observeSetupCheckoutFromFiles(input)).resolves.toMatchObject({ state: 'failed' })
+        expect(await asked()).toBe(true)
+    })
+
+    it('stays current while something else uses the checkout, and not once it is another repository or configuration', async () => {
+        const repository = await linkedRepository()
+        const dotGit = join(repository.main, '.git')
+        const current = async (change: () => Promise<unknown>) => {
+            const { input, context } = await withoutGit(repository)
+            const observation = await observeSetupCheckoutFromFiles(input)
+            expect(observation).toMatchObject({ state: 'available' })
+            await change()
+            return await withSetupCheckoutProjection(observation, context, () => 'used') === 'used'
+        }
+        expect(await current(() => writeFile(join(repository.main, 'unrelated.txt'), ''))).toBe(true)
+        expect(await current(() => run('git', ['-C', repository.main, 'add', 'unrelated.txt']))).toBe(true)
+        expect(await current(() => run('git', ['-C', repository.linked, 'switch', '--quiet', '-c', 'feature/two']))).toBe(true)
+
+        const replacement = await committedRepository()
+        expect(await current(async () => {
+            await rename(dotGit, `${dotGit}.original`)
+            await rename(join(replacement.main, '.git'), dotGit)
+        })).toBe(false)
+        await rm(dotGit, { recursive: true })
+        await rename(`${dotGit}.original`, dotGit)
+        const configuration = await readFile(join(dotGit, 'config'))
+        expect(await current(() => run('git', ['-C', repository.main, 'config', 'include.path', 'other']))).toBe(false)
+        await writeFile(join(dotGit, 'config'), configuration)
+        expect(await current(() => run('git', ['-C', repository.main, 'config', 'user.name', 'Synthetic']))).toBe(false)
+        await writeFile(join(dotGit, 'config'), configuration)
+        expect(await current(() => writeFile(join(repository.main, 'cockpit.toml'), '[cockpit]\nname = "other"\n'))).toBe(false)
     })
 })

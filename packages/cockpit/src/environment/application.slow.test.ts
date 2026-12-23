@@ -19,7 +19,7 @@ import { parseOwnershipManifest } from '../surfaces/ownership.js'
 import type { ExecutionStep } from './contract.js'
 import { loadCockpitConfig } from '../config/load.js'
 import { prepareGuardEvaluationPolicy, runGuardEvaluationApplication, type GuardEvaluationApplicationInput } from './application/guard.js'
-import { observeSetupCheckout } from './setup-observation.js'
+import { observeSetupCheckout, observeSetupCheckoutFromFiles } from './setup-observation.js'
 import { CockpitConfig } from '../schema.js'
 import { GuardCommandArgv } from '../schema.js'
 import { renderGuardProjectCommand } from './install-policy.js'
@@ -79,7 +79,7 @@ function restoreInstalledGuardFixture(fixture: InstalledGuardFixture) {
 describe('guard policy construction', () => {
     it('refuses missing installed guard identity through the application boundary', async () => {
         expect(await runGuardEvaluationApplication({ identity: null, guardRoot: '/workspace/product', payload: {}, harness: 'claudecode', cwd: '/workspace/product' }, {
-            loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout, resolveGit: async () => ({ state: 'unavailable', reason: 'synthetic missing Git' }),
+            loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles, resolveGit: async () => ({ state: 'unavailable', reason: 'synthetic missing Git' }),
         })).toMatchObject({ decision: { decision: 'unavailable', reason: expect.any(String) }, diagnostics: [expect.objectContaining({ severity: 'error' })] })
     })
 
@@ -103,7 +103,7 @@ describe('guard policy construction', () => {
             nodeFingerprint: 'synthetic', nodeStat: '1 1 1 1 1', module: join(base, 'other-cli.js'), moduleSha256: digest,
         }
         const result = await runGuardEvaluationApplication({ identity, guardRoot: root, payload: {}, harness: 'claudecode', cwd: root }, {
-            loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+            loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'unavailable', reason: 'not reached' }),
         })
         const command = /run `([^`]+)` in a terminal/.exec(result.decision.reason)?.[1]
@@ -128,7 +128,7 @@ describe('guard policy construction', () => {
             nodeFingerprint: 'synthetic', nodeStat: '1 1 1 1 1', module: realpathSync(fileURLToPath(new URL('../../dist/cli.js', import.meta.url))), moduleSha256: digest,
         }
         const result = await runGuardEvaluationApplication({ identity, guardRoot: root, payload: {}, harness: 'claudecode', cwd: root }, {
-            loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+            loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'unavailable', reason: 'not reached' }),
         })
         expect(result.decision).toMatchObject({ decision: 'unavailable', reason: expect.stringContaining(`${configPath} is missing`) })
@@ -199,7 +199,7 @@ describe('guard policy construction', () => {
         const identity = JSON.parse(JSON.stringify(installedIdentity)) as GuardEvaluationApplicationInput['identity']
         const request: GuardEvaluationApplicationInput = { identity, guardRoot: root, harness: 'claudecode', cwd: root,
             payload: { hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: root, tool_input: { file_path: 'app/.env.example' } } }
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         return { root, configPath, request, adapters }
     }
@@ -222,7 +222,7 @@ describe('guard policy construction', () => {
         writeFileSync(configPath, stringify(config))
         expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
         const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decideUnder = async (synced: typeof identity, harness: typeof harnesses[number], command: string) => (await runGuardEvaluationApplication({
             identity: synced, guardRoot: root, harness, cwd: root, payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
@@ -279,7 +279,7 @@ describe('guard policy construction', () => {
         scratch.push(elsewhere)
         writeFileSync(join(elsewhere, 'notes.md'), 'synthetic notes\n')
         const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => {
             const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
@@ -337,7 +337,7 @@ describe('guard policy construction', () => {
         writeFileSync(configPath, stringify(config))
         expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
         const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const tool = (tool_name: string, tool_input: object) => ({ hook_event_name: 'PreToolUse', tool_name, cwd: root, tool_input })
         for (const harness of ['claudecode', 'codexcli'] as const) {
@@ -375,7 +375,7 @@ describe('guard policy construction', () => {
         writeFileSync(configPath, stringify(config))
         expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
         const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
             payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
@@ -416,7 +416,7 @@ describe('guard policy construction', () => {
         symlinkSync(join(checkout, 'missing'), join(checkout, 'dangling'))
         symlinkSync(join(store, '.env'), join(checkout, 'notes.md'))
         const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'claudecode', cwd: root,
             payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
@@ -441,7 +441,7 @@ describe('guard policy construction', () => {
         const synced = await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })
         expect(synced, JSON.stringify(synced.diagnostics)).toMatchObject({ kind: 'complete' })
         const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
             payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
@@ -464,7 +464,7 @@ describe('guard policy construction', () => {
         writeFileSync(configPath, stringify(config))
         expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
         const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
             payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
@@ -497,7 +497,7 @@ describe('guard policy construction', () => {
         git('remote', 'add', 'origin', remote)
         git('push', '-q', '-u', 'origin', 'HEAD:refs/heads/main')
         const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string, environment: { home?: string; xdgConfigHome?: string } = {}) => {
             const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
@@ -573,7 +573,7 @@ describe('guard policy construction', () => {
         git('branch', '-M', 'main')
         git('remote', 'add', 'origin', remote)
         git('push', '-q', '-u', 'origin', 'HEAD:refs/heads/main')
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         writeFileSync(configPath, stringify(CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))))
         expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
@@ -618,7 +618,7 @@ describe('guard policy construction', () => {
         const { root, configPath } = await observedPolicy()
         const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
         expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => {
             const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
@@ -716,7 +716,7 @@ describe('guard policy construction', () => {
         const identity = { ...parseGuardLocalIdentity(readFileSync(join(root, GUARD_LOCAL_PATHS.identity), 'utf8'))!, node: planted }
         writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity(identity))
         expect(await writeGuardRecord(root)).toEqual({ kind: 'complete' })
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout, resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles, resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
             payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
         expect(await decide('printf x > app/notes.md')).toMatchObject({ decision: 'allow' })
@@ -743,7 +743,7 @@ describe('guard policy construction', () => {
         const plain = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-not-a-repository-')))
         scratch.push(plain)
         const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => {
             const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
@@ -1739,7 +1739,7 @@ describe('guard policy construction', () => {
         writeFileSync(join(root, 'notes.md'), 'unmerged notes\n')
         git('commit', '-q', '-am', 'Unmerged')
         git('switch', '-q', 'trunk')
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => {
             const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
@@ -1785,7 +1785,7 @@ describe('guard policy construction', () => {
         git('worktree', 'add', '-q', '-b', 'copy', join(root, 'worktrees/copy'))
         const worktree = realpathSync(join(root, 'worktrees/copy'))
         writeFileSync(join(root, '.env'), 'SYNTHETIC=1\n')
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => {
             const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
@@ -1866,7 +1866,7 @@ describe('guard policy construction', () => {
         const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
         const launcher = resolve(dirname(identity.module), '../bin/cockpit.mjs')
         const config = realpathSync(configPath)
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'claudecode', cwd: root,
             searchPath: '/usr/bin:/bin', payload: shellPayload(command, root) }, adapters)).decision.decision

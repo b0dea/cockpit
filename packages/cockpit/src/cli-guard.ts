@@ -9,7 +9,7 @@ import { renderJsonResponse } from './diagnostics.js'
 import { ENVIRONMENT_CODES, RefusalError, errorCause, hasErrorCode, type ExecutionStep } from './environment/contract.js'
 import { readBoundedFile } from './bounded-read.js'
 import { runGuardEvaluationApplication } from './environment/application/guard.js'
-import { observeSetupCheckout } from './environment/setup-observation.js'
+import { observeSetupCheckoutFromFiles } from './environment/setup-observation.js'
 import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutablePath, resolveGitExecutable } from './environment/executable.js'
 import { authenticatedExecutionOutcome, executeProbe, runUntilDeadline } from './environment-exec/execute.js'
 import { loadCockpitConfig } from './config/load.js'
@@ -168,7 +168,7 @@ export async function runGuardCommand(
                 searchPath: guardEnvironment.PATH ?? '', agentSession, agentEnvironment,
                 ...harness === 'claudecode' && !startupMayChangeCdpath(guardEnvironment) ? { cdpath: guardEnvironment.CDPATH ?? '' } : {},
                 ...guardEnvironment.HOME ? { home: guardEnvironment.HOME } : {}, ...guardEnvironment.XDG_CONFIG_HOME ? { xdgConfigHome: guardEnvironment.XDG_CONFIG_HOME } : {} }, {
-                loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout,
+                loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
                 resolveGit: () => resolveGitExecutable({ PATH: GUARD_EXECUTABLE_SEARCH_PATH }),
                 execute: executeProbe,
             })
