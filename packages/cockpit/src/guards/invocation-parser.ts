@@ -861,6 +861,12 @@ const fetches = (item: ParsedInvocation) => item.executable !== null && (FETCHER
 // `.` sources what a pipe feeds it as `source` does; as any other word, such as jq's filter, it is only a word.
 const interprets = (item: ParsedInvocation) => item.executable !== null && (namesInterpreter(item.executable) || item.executable === '.')
 
+/** Where the `--` before the command of a `varlock run`, or `varlock proxy run`, stands in Varlock's own words. */
+export function varlockRun(argv: readonly string[]): number | undefined {
+    const separator = argv.indexOf('--')
+    return separator >= 0 && argv.slice(0, separator).includes('run') ? separator : undefined
+}
+
 /**
  * Where the program a launcher at `at` runs starts, or undefined when the words there launch nothing the guard unwraps. A
  * cockpit launcher stays whole: the evaluator reads which of its words are cockpit's own.
@@ -870,6 +876,11 @@ function launchedCommand(args: readonly Token[], at: number): { readonly index: 
     const manager = posix.basename(words[at]!)
     let index = at + 1
     let spelling = Object.hasOwn(launchers, manager) ? manager : undefined
+    if (manager === 'varlock') {
+        // `varlock run <options> -- <command>` takes no command without the `--`, so every word before it is Varlock's own.
+        const separator = varlockRun(words.slice(index))
+        return separator === undefined || index + separator + 1 >= words.length ? undefined : { index: index + separator + 1 }
+    }
     if (manager === 'pnpm') {
         let directory = false
         while (index < words.length && (words[index]!.startsWith('-') || pnpmFlags.has(words[index]!))) {

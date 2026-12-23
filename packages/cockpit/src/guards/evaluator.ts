@@ -1,6 +1,6 @@
 import { posix } from 'node:path'
 import { DOTENV_DOCUMENTATION, errorCause, snapshotJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
-import { foldGuardProgram, foldGuardSpelling, GUARD_INPUT_LIMITS, isParsedGuardInput, setsShellState, shownGuardWord, unreadInner, XARGS_INPUT, type ParsedInvocation } from './invocation-parser.js'
+import { foldGuardProgram, foldGuardSpelling, GUARD_INPUT_LIMITS, isParsedGuardInput, setsShellState, shownGuardWord, unreadInner, varlockRun, XARGS_INPUT, type ParsedInvocation } from './invocation-parser.js'
 import { GUARD_HOST_LIMITS, isGuardHost, normalizeGuardHost } from './host.js'
 import { GuardCommandArgv, McpAllowedTools } from '../schema.js'
 import { renderGuardProjectCommand } from '../environment/install-policy.js'
@@ -2428,6 +2428,21 @@ function jqCode(filter: string): string {
     return code
 }
 const readsJqEnvironment = (filter: string) => JQ_ENVIRONMENT.test(jqCode(filter))
+/**
+ * Whether Varlock prints resolved values in clear: `printenv`, `reveal`, `load` in a machine format without `--agent`, a
+ * plaintext `freeze`, and `run` with its masking switched off. `run` masks what its command prints, and the other commands
+ * print names, sources and masked values.
+ */
+function varlockPrintsValues(invocation: ParsedInvocation): boolean {
+    const masking = '_VARLOCK_REDACT_STDOUT'
+    if (invocation.words.some(({ name, value }) => name === masking ? !/^(?:1|true)$/i.test(value) : value.startsWith(`${masking}=`) && !/=(?:1|true)$/i.test(value))) return true
+    if (posix.basename(invocation.executable ?? '') !== 'varlock') return false
+    const own = invocation.argv.slice(0, varlockRun(invocation.argv) ?? invocation.argv.length)
+    if (own.some(arg => arg === '--help' || arg === '-h')) return false
+    if (own.includes('run')) return own.some(arg => /^--no-redact-stdout/.test(arg))
+    if (own.includes('load')) return !own.includes('--agent') && own.some((arg, at) => /^(?:-f|--format)$/.test(arg) ? own[at + 1] !== 'pretty' : /^(?:-f|--format=)(?!=?pretty$)/.test(arg))
+    return own.includes('printenv') || own.includes('reveal') || own.includes('--allow-plaintext')
+}
 function dumpsEnvironment(invocation: ParsedInvocation): boolean {
     const executable = invocation.executable ?? ''
     // A command word holding a slash is a file the shell runs, never a builtin, and one ending in a slash is a directory,
@@ -2853,7 +2868,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // no tool reads or writes one by default: the guard only asked for `cat .env` and allowed an edit.
     const dotenvSecret = (folded: string) => { const name = posix.basename(folded); return (name === '.env' || name.startsWith('.env.')) && !documentation(folded) }
     const dotenvDenial = deny('Refusing to read or write an environment file: `.env` and `.env.*` hold secrets unless named .env.example, .env.sample, .env.template or .env.schema, or declared as a template. '
-        + 'Run the process through a declared project command or script that wraps Varlock. List variable names with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs env keys --config <your cockpit.toml>`.', 'secrets')
+        + 'Run the process that needs its values with `varlock run --path <file> -- <command>`, or a declared project command or script that wraps Varlock. List variable names with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs env keys --config <your cockpit.toml>`.', 'secrets')
     const manifestPath = absolute(GUARD_CONTROL_FILES[1])
     // cockpit.toml is not here: the guard judges calls under the configuration last synced whatever state the file is in.
     const structural = [manifestPath]
@@ -3989,6 +4004,14 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (resolved.vendorHosts.some((host) => hostUsed(word.value, host))) hold(deny('Refusing executable use of a declared vendor host.', 'vendor-hosts'))
         }
     }
+    // Where Varlock's own words of a `varlock run` stand among an invocation's, the launchers it is started through included.
+    const varlockWords = (invocation: ParsedInvocation): Readonly<{ from: number; to: number }> => {
+        if (posix.basename(invocation.executable ?? '') === 'varlock') return { from: 0, to: varlockRun(invocation.argv) ?? 0 }
+        const next = invocations[invocations.indexOf(invocation) + 1]
+        if (!next?.wrapped || !launchedBy(next, invocation)) return { from: 0, to: 0 }
+        const [own, before] = [varlockWords(next), invocation.argv.length - next.argv.length]
+        return { from: own.from + before, to: own.to + before }
+    }
     if (secretCopy()) {
         holdHostUse(invocations[0]!)
         return hardDeny ?? authorityUnavailable ?? allowed
@@ -4202,6 +4225,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (dumpsEnvironment(invocation)) {
             hold(deny('Refusing to print the environment or a variable named as a secret: its value is a credential. Print a non-secret variable by name, or list names with `cockpit env keys`.', 'env-dump'))
         }
+        if (varlockPrintsValues(invocation)) {
+            hold(deny(`Refusing ${named(invocation)}: it prints the values Varlock resolves in clear. Run the command that needs them with \`varlock run -- <command>\`, which masks them in what it prints, or check them with \`varlock load\`.`, 'env-dump'))
+        }
         // Hook managers' uninstall removes the hooks a commit runs, as `--no-verify` skips them.
         if (['pre-commit', 'husky', 'lefthook'].includes(posix.basename(invocation.executable ?? '')) && invocation.argv.includes('uninstall')) {
             hold(deny(`Refusing ${named(invocation)}: it removes the repository's hooks, so later commits skip them. Leave the hooks installed.`, 'hook-bypass'))
@@ -4349,7 +4375,16 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const launch = cockpitLaunch(invocation)
         const launcherPath = (lexical: string) => launch !== undefined && [invocation.executable!, ...invocation.argv.slice(0, launch)]
             .some((spelled) => spelled.includes('/') && posix.resolve(invocation.cwd, spelled) === lexical)
+        const varlockOwn = varlockWords(invocation)
         for (const [position, word] of invocation.argv.entries()) {
+            // `varlock run` loads the environment file or directory it is given and masks its values. A file it cannot parse as
+            // one, it quotes in the error, so any other secret stays refused as its input.
+            const wordSecret = (folded: string) => {
+                const secret = secretNameDenial(folded)
+                const loaded = position >= varlockOwn.from && position < varlockOwn.to && secret !== credentialDenial
+                    && (/(?:^|\/)\.env\.[^/]*$|\.env$/.test(folded) || word.endsWith('/') || resolved.instances.some(item => folded === fold(item.path)))
+                return loaded ? undefined : secret
+            }
             // `git log -L <range>:<file>` names its file after the colon; the range may start with `/`, a regular expression.
             const candidates = git && invocation.argv[position - 1] === '-L' ? [word.slice(word.lastIndexOf(':') + 1)] : undefined
             // An attached short option value, as in `sed -f.env`, is a candidate too.
@@ -4357,7 +4392,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // So is one after flags grouped before it, `base64 -di.env`, though only as a name: it may as well be a pattern.
             const grouped = /^-([A-Za-z0-9]+)/.exec(word)?.[1]!.length ?? 0
             for (let at = 3; at <= grouped + 1 && at < word.length; at++) {
-                const secret = secretNameDenial(fold(posix.resolve(git?.cwd ?? invocation.cwd, word.slice(at))))
+                const secret = wordSecret(fold(posix.resolve(git?.cwd ?? invocation.cwd, word.slice(at))))
                 if (secret && !hardDeny) hold(secret)
             }
             const defaults = defaultWords(word)
@@ -4368,7 +4403,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 const lexical = posix.resolve(git?.cwd ?? invocation.cwd, candidate)
                 const folded = fold(lexical)
                 // A classified Git, search or script read's words, patterns and option values among them, meet the read checks above instead.
-                const secret = namesOnly || position === scriptAt || access && (git || ['sed', 'awk', 'grep', 'rg', 'jq'].includes(executableName)) ? undefined : secretNameDenial(folded)
+                const secret = namesOnly || position === scriptAt || access && (git || ['sed', 'awk', 'grep', 'rg', 'jq'].includes(executableName)) ? undefined : wordSecret(folded)
                 // A writer's own refusal of the same name says more, so it stands.
                 if (secret && !hardDeny) hold(secret)
                 if (!unclassified) continue

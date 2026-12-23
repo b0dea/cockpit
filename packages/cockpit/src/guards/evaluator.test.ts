@@ -1483,7 +1483,7 @@ describe('built-in read-only profile', () => {
     it('denies reads and writes of an environment file unless its name or a declared template marks it as documentation', () => {
         const payload = (tool_name: string, tool_input: object) => ({ hook_event_name: 'PreToolUse', tool_name, cwd: root, tool_input })
         const refusal = { decision: 'deny', rule: 'secrets', reason: 'Refusing to read or write an environment file: `.env` and `.env.*` hold secrets unless named .env.example, .env.sample, .env.template or .env.schema, or declared as a template. '
-            + 'Run the process through a declared project command or script that wraps Varlock. List variable names with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs env keys --config <your cockpit.toml>`.' }
+            + 'Run the process that needs its values with `varlock run --path <file> -- <command>`, or a declared project command or script that wraps Varlock. List variable names with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs env keys --config <your cockpit.toml>`.' }
         const judge = (input: object, configured = policy()) => evaluateGuard(parseGuardInput(input), configured, withGit)
         // An undeclared `.env` at any depth is where a product keeps its values, so no tool reads or writes it.
         for (const file of ['.env', 'apps/web/.env.local', '.ENV.Production', '.env.example.local']) {
@@ -3088,6 +3088,36 @@ git status -s | rg -v "^\?\?"`
         for (const command of ['npx /opt/tools/bin/eslint src', 'timeout 60 /opt/tools/bin/eslint src', 'nice -n 5 /opt/tools/bin/eslint src']) {
             const decision = evaluateGuard(parseGuardInput(shellPayload(command), { home }), open(), onBranch('refs/heads/topic'))
             expect(decision, command).toMatchObject({ decision: 'allow' })
+        }
+    })
+
+    it('judges the command varlock run wraps as that command, lets Varlock take its environment file, and refuses what prints values in clear', () => {
+        for (const command of ['varlock run -- npm test', 'varlock run --path app/.env.local -- npm test', 'varlock run --path=.env -p env/.secrets/shared.env -p.env.ci -- node scripts/seed.mjs',
+            `varlock run -p ${instance} --filter 'APP_*' --inject vars --redact-stdout --skip-cache -- npm run dev`, 'varlock run --frozen build/env.frozen -- npm start',
+            'npx varlock run --path .env -- npm test', 'pnpm exec varlock run -p .env -- vitest run', './node_modules/.bin/varlock run --path .env -- git status --short',
+            'VARLOCK_TELEMETRY_DISABLED=true timeout 60 varlock run --path .env -- npm test', 'varlock proxy run --path .env -- npm test', "varlock run --path .env -- sh -c 'echo $APP_NAME'",
+            'varlock load', 'varlock load --agent --format json-full', 'varlock load -f pretty', 'varlock explain API_KEY', 'varlock scan --staged', 'varlock printenv --help', '_VARLOCK_REDACT_STDOUT=1 varlock run -- npm test']) {
+            expect(run(command).decision, command).toBe('allow')
+        }
+        // What the command does is refused as it is without the wrapper, by the same rule.
+        for (const command of ['printenv', 'printenv API_KEY', "sh -c 'echo $API_KEY'", 'cat .env', 'node --env-file .env server.mjs', 'rg KEY .env', 'git push origin main', 'curl https://db.example.test', 'rm -rf ~/Documents',
+            'varlock printenv API_KEY', 'npx --no cockpit approve', `cat ${home}/.aws/credentials`]) {
+            const bare = run(command)
+            expect(bare.decision, command).toBe('deny')
+            for (const wrapper of ['varlock run --path .env --', 'npx varlock run -p .env --', 'varlock proxy run --']) {
+                expect(run(`${wrapper} ${command}`), `${wrapper} ${command}`).toMatchObject({ decision: 'deny', rule: bare.rule })
+            }
+        }
+        expect(run('varlock run -- env').decision).toBe('unavailable')
+        // Varlock quotes the line of a file it cannot parse, so only an environment file, a declared instance or a directory is
+        // its input: never another secret or a credential store. The command it wraps and its other subcommands get no exemption.
+        expect(run('varlock run --path app --path env/.secrets/ -- npm test').decision).toBe('allow')
+        for (const command of ['varlock run --path env/.secrets/token.txt -- true', 'varlock run -p env/.secrets/account.json -- true', `varlock run --path ${home}/.aws/credentials -- npm test`, 'varlock run --path .env', 'varlock load --path .env', 'cat varlock run --path .env -- npm test', 'varlock encrypt --file .env.local']) {
+            expect(run(command), command).toMatchObject({ decision: 'deny' })
+        }
+        for (const command of ['varlock printenv PORT', "varlock printenv --template '{{API_KEY}}'", 'varlock reveal API_KEY', 'varlock load --format json', 'varlock load -f env > build/values', 'npx varlock load --format=shell',
+            'varlock run --no-redact-stdout -- npm test', '_VARLOCK_REDACT_STDOUT=0 varlock run -- npm test', 'export _VARLOCK_REDACT_STDOUT=false', 'varlock freeze --allow-plaintext']) {
+            expect(run(command), command).toMatchObject({ decision: 'deny', rule: 'env-dump', reason: expect.stringContaining('varlock run -- <command>') })
         }
     })
 
