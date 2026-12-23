@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { CockpitConfig, OPERATOR_GATE_RISK_PATTERN, STRUCTURED_INPUT_ENTRY_LIMIT } from './schema.js'
+import { CockpitConfig, STRUCTURED_INPUT_ENTRY_LIMIT } from './schema.js'
 
 type JsonSchema = Record<string, unknown>
 
@@ -68,27 +68,11 @@ export function renderCockpitSchema(): string {
         {
             anyOf: [
                 {
-                    properties: { mount: { enum: ['host'] } },
-                    required: ['host_reason'],
+                    properties: { mount: { enum: ['host'] }, gate: { enum: ['operator'] } },
+                    required: ['host_reason', 'gate'],
                 },
                 {
                     properties: { mount: { not: { enum: ['host'] } } },
-                },
-            ],
-        },
-        {
-            anyOf: [
-                {
-                    properties: { gate: { enum: ['operator'] } },
-                    required: ['gate'],
-                },
-                {
-                    not: {
-                        anyOf: [
-                            { properties: { mount: { enum: ['host'] } } },
-                            { properties: { purpose: { pattern: OPERATOR_GATE_RISK_PATTERN } } },
-                        ],
-                    },
                 },
             ],
         },

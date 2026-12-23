@@ -513,30 +513,17 @@ describe('the published cockpit schema', () => {
         expect(policy.required).toEqual(['toolchain', 'lockfile'])
     })
 
-    it('publishes the exact risky-lane implication instead of an advisory gate field', () => {
+    it('publishes the host-lane implication instead of an advisory gate field', () => {
         const schema = object(JSON.parse(renderCockpitSchema()))
         const sibling = object(object(object(schema.properties).sibling).items)
 
-        expect((sibling.allOf as unknown[])[2]).toEqual({
+        expect((sibling.allOf as unknown[])[1]).toEqual({
             anyOf: [
                 {
-                    properties: { gate: { enum: ['operator'] } },
-                    required: ['gate'],
+                    properties: { mount: { enum: ['host'] }, gate: { enum: ['operator'] } },
+                    required: ['host_reason', 'gate'],
                 },
-                {
-                    not: {
-                        anyOf: [
-                            { properties: { mount: { enum: ['host'] } } },
-                            {
-                                properties: {
-                                    purpose: {
-                                        pattern: '\\b(?:[lL][iI][vV][eE]|[pP][rR][oO][dD][uU][cC][tT][iI][oO][nN]|[hH][aA][rR][dD][wW][aA][rR][eE]|[sS][iI][mM][uU][lL][aA][tT][oO][rR])\\b',
-                                    },
-                                },
-                            },
-                        ],
-                    },
-                },
+                { properties: { mount: { not: { enum: ['host'] } } } },
             ],
         })
     })
@@ -669,17 +656,11 @@ describe('the published cockpit schema', () => {
         expect(validate(config), JSON.stringify(validate.errors)).toBe(false)
     })
 
-    it.each([
-        ['host mount', { mount: 'host', host_reason: 'requires a host display' }],
-        ['live purpose', { purpose: 'Connects to a live service' }],
-        ['production purpose', { purpose: 'PRODUCTION maintenance runner' }],
-        ['hardware purpose', { purpose: 'Controls local hardware' }],
-        ['simulator purpose', { purpose: 'Starts the simulator' }],
-    ])('requires the operator gate for a %s in both runtime and editor schemas', (_name, siblingPatch) => {
+    it('requires the operator gate for a host mount in both runtime and editor schemas', () => {
         const schema = JSON.parse(renderCockpitSchema())
         const validate = compileDraft04Schema(schema)
         const missingGate = structuredClone(validConfig)
-        Object.assign(missingGate.sibling[0], siblingPatch)
+        Object.assign(missingGate.sibling[0], { mount: 'host', host_reason: 'requires a host display' })
         const invalidGate = structuredClone(missingGate) as typeof missingGate & {
             sibling: Array<(typeof missingGate.sibling)[number] & { gate?: string }>
         }
@@ -696,6 +677,16 @@ describe('the published cockpit schema', () => {
         expect(CockpitConfig.safeParse(operatorGated).success).toBe(true)
         expect(validate(operatorGated), JSON.stringify(validate.errors)).toBe(true)
     })
+
+    it.each(['Live chat widget', 'Production dashboard', 'Hardware shop storefront', 'Flight simulator game'])(
+        'accepts the ungated purpose "%s" in both runtime and editor schemas', (purpose) => {
+            const config = structuredClone(validConfig)
+            Object.assign(config.sibling[0], { purpose })
+            const validate = compileDraft04Schema(JSON.parse(renderCockpitSchema()))
+
+            expect(CockpitConfig.safeParse(config).success).toBe(true)
+            expect(validate(config), JSON.stringify(validate.errors)).toBe(true)
+        })
 
     it.each(['slug', 'dir', 'var'] as const)(
         'declares the runtime-only sibling %s uniqueness constraint',

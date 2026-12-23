@@ -249,13 +249,6 @@ const SiblingDerives = z.object({
 // and it asks before it acts.
 const Gate = z.enum(['operator'])
 
-export const OPERATOR_GATE_RISK_PATTERN = String.raw`\b(?:[lL][iI][vV][eE]|[pP][rR][oO][dD][uU][cC][tT][iI][oO][nN]|[hH][aA][rR][dD][wW][aA][rR][eE]|[sS][iI][mM][uU][lL][aA][tT][oO][rR])\b`
-const OPERATOR_GATE_RISK_RE = new RegExp(OPERATOR_GATE_RISK_PATTERN)
-
-export function requiresOperatorGate(sibling: { mount: Mount; purpose: string }): boolean {
-    return sibling.mount === 'host' || OPERATOR_GATE_RISK_RE.test(sibling.purpose)
-}
-
 // Runtime supplies sibling variables to Compose, so declarations must never overlap variables
 // that can change Docker, Compose or the host process before cockpit's authenticated plan runs.
 const SiblingVariable = z.string().regex(
@@ -330,8 +323,8 @@ export const Sibling = z
             'or the next reader treats a hard constraint as a gap to close',
         path: ['host_reason'],
     })
-    .refine((s) => (!requiresOperatorGate(s) ? true : s.gate === 'operator'), {
-        message: 'a live, production, hardware, simulator, or host lane needs gate = "operator"',
+    .refine((s) => (s.mount === 'host' ? s.gate === 'operator' : true), {
+        message: 'mount "host" needs gate = "operator"',
         path: ['gate'],
     })
     .refine((s) => !s.instruction_pointer || s.dir !== '.', {
