@@ -1007,13 +1007,13 @@ describe('public surface publication transaction', () => {
             expect(guardScriptDenied).toEqual(Object.fromEntries(HARNESS_REGISTRY.map(row => [row.target, row.guardFiles.fileTools.state === 'enforced'])))
             // Claude's default mode runs no Bash without a rule, so the commands the skills tell an
             // agent to run are allowed by prefix. A policy-decided command such as sync or work accept is
-            // allowed too, because the guard's ask still wins; always-person ones keep prompting. down keeps
+            // allowed too, because the guard still decides it; init is the agent's to run, and the person-only ones keep prompting. down keeps
             // the data volumes, so it is the agent's.
             expect(settings.permissions.allow).toEqual(expect.arrayContaining([
                 'Bash(npx --no cockpit test-run *)', 'Bash(./node_modules/.bin/cockpit check *)', 'Bash(npx --no cockpit sync *)',
-                'Bash(npx --no cockpit work accept *)', 'Bash(npx --no cockpit reset * --apply)', 'Bash(npx --no cockpit stacks *)', 'Bash(npx --no cockpit env keys *)', 'Bash(npx --no cockpit env schema *)', 'Bash(npx --no cockpit down *)',
+                'Bash(npx --no cockpit work accept *)', 'Bash(npx --no cockpit reset * --apply)', 'Bash(npx --no cockpit stacks *)', 'Bash(npx --no cockpit env keys *)', 'Bash(npx --no cockpit env schema *)', 'Bash(npx --no cockpit down *)', 'Bash(npx --no cockpit init *)',
             ]))
-            expect(settings.permissions.allow!.filter(rule => /cockpit (init|approve|session)\b/.test(rule))).toEqual([])
+            expect(settings.permissions.allow!.filter(rule => /cockpit (approve|session)\b/.test(rule))).toEqual([])
             expect(Object.keys(codex.mcp_servers).sort()).toEqual(['approved-server', 'remote-headers', 'remote-helper', 'unapproved-server'])
             expect([codex.mcp_servers['approved-server']?.enabled !== false, codex.mcp_servers['unapproved-server']?.enabled]).toEqual([true, false])
             expect(codex).toMatchObject({
