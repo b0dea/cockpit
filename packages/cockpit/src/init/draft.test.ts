@@ -15,8 +15,7 @@ const generatedConfig = parseToml(readFileSync(join(root, 'fixtures/registries/g
     sibling: unknown[]; environment: { install_policies: unknown }
 }
 const machineFloor = { runtime_memory_mb: 2048, runtime_cpus: 2, free_disk_mb: 10240, cold_start_seconds: 120 }
-const localPosture = { addressing: 'port', authentication: 'none',
-    posture_requirements: [{ requirement: 'leased-localhost-ports', addressing: 'port' }] }
+const localPosture = { addressing: 'port', authentication: 'none' }
 const guardHosts = { hosted_db_hosts: ['db.staging.example.invalid'], vendor_endpoint_hosts: ['api.vendor.example.invalid'] }
 const scratch: string[] = []
 
@@ -511,13 +510,13 @@ describe('operator-confirmed document completion', () => {
         expect(machine).toMatchObject({ kind: 'gap-draft', question: { field: 'environment.machine' } })
         expect(await draft(input, [...toMachine, answer(machine.question!, { runtime_memory_mb: 2048 })])).toMatchObject({ kind: 'refusal',
             diagnostics: [{ code: 'DOCUMENT_CONFIGURATION_ANSWER_INVALID', message: expect.stringContaining('machine floor') }] })
-        // Preflight refuses a runtime whose posture is undeclared, so it is asked with a plain-localhost example.
+        // The posture is asked with a plain-localhost example.
         const { answers: toPosture, pending: posture } = await walk(input, ['app-cockpit', appSibling, {}, noTestData, ['compose.yml'], machineFloor])
         expect(posture).toMatchObject({ kind: 'gap-draft', question: { field: 'environment.posture',
             why: expect.stringContaining(JSON.stringify(localPosture)) } })
-        expect(await draft(input, [...toPosture, answer(posture.question!, { ...localPosture, authentication: 'real' })])).toMatchObject({
+        expect(await draft(input, [...toPosture, answer(posture.question!, { addressing: 'port' })])).toMatchObject({
             kind: 'refusal', diagnostics: [{ code: 'DOCUMENT_CONFIGURATION_ANSWER_INVALID',
-                message: expect.stringContaining('authentication posture real is not named by a requirement') }] })
+                message: expect.stringContaining('exactly { addressing, authentication }') }] })
         const { pending: testingDraft } = await walk(input, ['app-cockpit', appSibling, {}, noTestData, ['compose.yml'], machineFloor, localPosture])
         expect(testingDraft).toMatchObject({ kind: 'gap-draft', question: { field: 'testing' } })
         const finish = async (testing: unknown) => {

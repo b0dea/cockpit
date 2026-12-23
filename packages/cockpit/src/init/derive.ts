@@ -622,11 +622,9 @@ export async function deriveInferredFacts(input: InferenceInput): Promise<Infere
                     reason: `${entry.reason}; requires_stack is false because nothing on disk says these tests need the running stack` } })
             else if (readable) skipped.push({ source: relative(directory.path),
                 reason: `no test entry point was found, so no [testing] gate is proposed for ${slug}; looked for ${TEST_ENTRY_LOOKED_FOR}` })
-            // setup resolves a non-none toolchain to exactly one install policy and refuses without
-            // one, so the toolchain is proposed together with the policy row the interview must hold.
             if (node) facts.push({ fields: ['sibling', 'environment.install_policies'], target: `${slug}.toolchain`, value: 'node',
                 provenance: { kind: 'inferred', source: relative(directory.path, node.lockfile),
-                    reason: `${node.lockfile} is ${node.manager}'s lockfile, so the node toolchain is proposed. A node sibling needs exactly one environment.install_policies row with toolchain "node" and lockfile "${node.lockfile}": setup refuses INSTALL_POLICY_MISSING without it. With toolchain "none", install policies are not asked` } })
+                    reason: `${node.lockfile} is ${node.manager}'s lockfile, so the node toolchain is proposed. A change to ${node.lockfile} behind a running stack is reported without an environment.install_policies row; only a lockfile elsewhere in the sibling needs one` } })
             const dockerfile = await readHere('Dockerfile')
             const parsed = dockerfile === undefined ? undefined : readDockerfileFacts(dockerfile)
             if (parsed) {

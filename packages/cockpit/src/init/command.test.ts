@@ -241,7 +241,7 @@ describe('init operator command', () => {
             writeArtifact: async () => undefined }
         const machine = { runtime_memory_mb: 2048, runtime_cpus: 2, free_disk_mb: 10240, cold_start_seconds: 120 }
         const guards = { hosted_db_hosts: ['db.staging.example.invalid'], vendor_endpoint_hosts: [] }
-        const posture = { addressing: 'port', authentication: 'none', posture_requirements: [{ requirement: 'leased-localhost-ports', addressing: 'port' }] }
+        const posture = { addressing: 'port', authentication: 'none' }
         const answers = { sibling: [{ slug: 'app' }], ports: { bases: {} },
             environment: { install_policies: [], test_data: { seeded_data: false, signed_in_users: false },
                 compose_files: ['compose.yml'], machine, posture }, guards, outside_write: false, work: { grading: 'off' } }

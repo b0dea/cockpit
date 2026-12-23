@@ -7,7 +7,6 @@ import { canonicalJson } from '../canonical-json.js'
 import { schemaIssueSummary } from '../config/load.js'
 import type { Diagnostic } from '../diagnostics.js'
 import { errorCause, snapshotJson, RefusalError, tryParseJson, hasErrorCode } from '../environment/contract.js'
-import { judgePostureDeclaration } from '../environment/posture-observation.js'
 import { isSensitiveField, redactSensitiveText } from '../environment/sensitive.js'
 import { CockpitConfig, Guards, InstallPolicy, MachineFloor, Testing, Work, WORK_GRADING, configurationDefaults } from '../schema.js'
 import { toSiblingRows } from '../emit.js'
@@ -708,11 +707,11 @@ const QUESTION_WHY = {
     nameProposed: 'name the cockpit: the name scopes its Compose projects, state and generated files, and renaming it after the first sync means bringing the stack down and syncing again; the cockpit root directory name is proposed',
     siblingEstate: 'the source does not establish schema-shaped sibling declarations',
     ports: 'no source establishes the host-published base port map; an explicit empty map means none',
-    policies: 'declare one row per toolchain and lockfile with any build or test command the guard should allow; asked only when a sibling declares a toolchain other than "none"',
+    policies: 'name each lockfile to watch behind a running stack that is not a common lockfile name at the sibling root, one row per toolchain and lockfile, such as { "toolchain": "node", "lockfile": "web/package-lock.json" }; answer [] when the common names cover them. Asked only when a sibling declares a toolchain other than "none"',
     testData: 'answer with exactly { seeded_data: boolean, signed_in_users: boolean } to state whether this local setup needs seeded data and signed-in users; each false field records a precise not-declared decision, while true keeps the product-owned declaration work visible without claiming that data or authentication exists',
     composeFiles: 'list the Compose files, relative to the cockpit root, that run the product, such as ["compose.yml"]; cockpit runs them as written. Answer [] to defer runtime adoption and publish harness surfaces first, even when the product is runnable. A small app with no Compose file gets a starting one, which it then owns, from ./node_modules/@b00dea/cockpit/bin/cockpit.mjs init <cockpit root> --scaffold-compose <app dir> --port <port>',
     machine: 'declare the machine floor the product needs from the container runtime: runtime_memory_mb, runtime_cpus, free_disk_mb and cold_start_seconds; init proposes memory and CPUs from the Compose file\'s service limits, or from this machine\'s measured runtime where no limit records them; nothing records free disk or the cold start time, so a person states those, or the setup agent marks its choice "agent-default"',
-    posture: `preflight refuses a runtime until its posture is declared: addressing is "port" (localhost:<port>) or "hostname"; authentication is "none" (no sign-in), "bypassed" (sign-in turned off locally) or "real"; posture_requirements names what depends on them, each tagged with the posture it needs. For a plain localhost stack with no sign-in, answer ${JSON.stringify({ addressing: 'port', authentication: 'none', posture_requirements: [{ requirement: 'leased-localhost-ports', addressing: 'port' }] })}`,
+    posture: `say how the product is reached and signed in to locally; the browser commands read both. addressing is "port" (localhost:<port>) or "hostname"; authentication is "none" (no sign-in), "bypassed" (sign-in turned off locally) or "real". For a plain localhost stack with no sign-in, answer ${JSON.stringify({ addressing: 'port', authentication: 'none' })}`,
     testing: 'declare the product\'s test commands as [testing] stages and gates: a targeted gate agents run while iterating and a full gate they run before handing back shared changes; init proposes them from test entry points it finds on disk. Answer "none" when the product has no tests yet: no work can then be graded PASS, and doctor warns until gates are declared',
     guards: 'name the database hosts and live vendor API hosts of every non-local environment the product has (production, staging, shared dev or QA): cockpit runs only locally, so the guard denies agent commands that reach them; answer { "hosted_db_hosts": [], "vendor_endpoint_hosts": [] } to record that none exists',
     outsideWrite: 'may agents write outside this cockpit, such as in another repository? Answer true or false. true writes outside-write = "allow" under [guards.rules], so the agent tool\'s own settings decide; false keeps those writes refused. Temporary directories are open either way',
@@ -1149,17 +1148,11 @@ async function completeConfigurationDocument(
             if (postureRead.kind === 'refusal') return postureRead.outcome
             const postureAnswer = postureRead.value
             const parsedPosture = postureAnswer && typeof postureAnswer === 'object' && !Array.isArray(postureAnswer)
-                && Object.keys(postureAnswer).sort().join(',') === 'addressing,authentication,posture_requirements'
+                && Object.keys(postureAnswer).sort().join(',') === 'addressing,authentication'
                 ? CockpitConfig.shape.environment.safeParse({ ...environment, ...postureAnswer }) : undefined
             if (!parsedPosture?.success) return refusal('DOCUMENT_CONFIGURATION_ANSWER_INVALID',
-                `the operator-confirmed posture must be exactly { addressing, authentication, posture_requirements }${parsedPosture
+                `the operator-confirmed posture must be exactly { addressing, authentication }${parsedPosture
                     ? `: ${issueSummary(parsedPosture.error)}` : ''}`, postureQuestion.field)
-            // The same judgement preflight gates on, so a posture that could never pass is refused here.
-            const postureFailures = judgePostureDeclaration({ addressing: parsedPosture.data.addressing ?? null,
-                authentication: parsedPosture.data.authentication ?? null }, parsedPosture.data.posture_requirements ?? [])
-                .filter(row => !row.pass)
-            if (postureFailures.length > 0) return refusal('DOCUMENT_CONFIGURATION_ANSWER_INVALID',
-                `the operator-confirmed posture would fail preflight: ${postureFailures.map(row => row.reason).join('; ')}`, postureQuestion.field)
             environment = parsedPosture.data
             record('environment.posture', postureRead)
             answerIndex += 1
