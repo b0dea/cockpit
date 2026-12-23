@@ -33,8 +33,11 @@ const CheckResult = z.object({
     output: z.string().max(OUTPUT_TAIL_BYTES * 2),
     // The check did not run for a cause that is cockpit's or the machine's, not the product's, so it judged nothing.
     cockpitError: z.literal(true).optional(),
+    // The run did not judge the criterion: it never started or was stopped, or its gate ended neither PASS nor FAIL.
+    inconclusive: z.literal(true).optional(),
 }).strict()
 export type CheckResult = z.infer<typeof CheckResult>
+const FailedBeforePass = z.object({ criterion: z.string().max(64), at, output: CheckResult.shape.output }).strict()
 
 // The record lists this many paths outside scope; a large migration's full list would not fit its 1 MiB.
 export const MAX_RECORDED_OUT_OF_SCOPE = 512
@@ -76,6 +79,10 @@ export const WorkRecord = z.object({
     acknowledgements: z.array(z.object({ at, by, digest: z.string().length(64), findings: z.array(z.string().max(1_100)).max(256), note }).strict()).max(256),
     attempts: z.number().int().min(0),
     checks: z.object({ at, digest: z.string().length(64), results: z.array(CheckResult).max(64) }).strict().optional(),
+    // The last run cockpit saw each criterion's check fail before it first saw it pass, which `checks` forgets, and the criteria
+    // whose check it has seen pass, whose failure is then settled. An amendment keeps both only where it left the check as it was.
+    failedBeforePass: z.array(FailedBeforePass).max(64).optional(),
+    seenPassing: z.array(z.string().max(64)).max(64).optional(),
     grade: Grade.optional(),
     // A grade found the agent's amendments lowered the bar. It outlives the grade a later check or grade
     // replaces, and only an amendment a person or CI accepts clears it, so the next amendment stays theirs.
@@ -106,6 +113,19 @@ export type WorkRecord = z.infer<typeof WorkRecord>
 export function outputTail(value: string): string {
     const bytes = Buffer.from(value)
     return bytes.byteLength <= OUTPUT_TAIL_BYTES ? value : `[...]${bytes.subarray(bytes.byteLength - OUTPUT_TAIL_BYTES).toString('utf8')}`
+}
+
+/** The record once `results` count toward what each criterion's check did before it first passed, or the same record when they add nothing. */
+export function keepCheckHistory(record: WorkRecord, results: readonly CheckResult[], at: string): WorkRecord {
+    const { failedBeforePass = [], seenPassing = [] } = record
+    // The order's own gates run beside the criteria's checks and belong to no criterion.
+    const unsettled = results.filter(row => !row.inconclusive && !seenPassing.includes(row.criterion)
+        && record.accepted.order.criteria.some(criterion => criterion.id === row.criterion))
+    if (!unsettled.length) return record
+    // The last failure replaces an earlier one: a check run before its test exists fails for the missing file, not on the criterion.
+    const failed = unsettled.filter(row => !row.passed).map(row => ({ criterion: row.criterion, at, output: row.output }))
+    return { ...record, failedBeforePass: [...failedBeforePass.filter(before => !failed.some(row => row.criterion === before.criterion)), ...failed],
+        seenPassing: [...seenPassing, ...unsettled.filter(row => row.passed).map(row => row.criterion)] }
 }
 
 /** Another cockpit command holds the order's lock, so nothing about the order can be recorded now. */

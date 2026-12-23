@@ -9,7 +9,7 @@ import type { Decider } from './contract.js'
 import { runGate } from '../testing/gates.js'
 import { describeWeakening, testWeakeningDigest, type RepositoryWeakening } from '../testing/weakening.js'
 import { scopeMatcher, type AmendmentReview, type WorkOrderCriterion } from './contract.js'
-import { MAX_RECORDED_HELD_PATHS, MAX_RECORDED_OUT_OF_SCOPE, WorkOrderLockedError, type CheckResult, type WorkRecord } from './store.js'
+import { keepCheckHistory, MAX_RECORDED_HELD_PATHS, MAX_RECORDED_OUT_OF_SCOPE, WorkOrderLockedError, type CheckResult, type WorkRecord } from './store.js'
 import type { Attribution, WorkApplicationComposition } from './composition.js'
 import { complete, now, refusal, TERMINAL, unsatisfied, type Operation, type WorkApplicationOutcome, type WorkApplicationRequest, type WorkContext, type WorkRequest } from './application-context.js'
 import { decisions } from './application-decisions.js'
@@ -188,7 +188,7 @@ async function interrupt(operation: Operation, context: WorkContext, record: Wor
     let unrecorded: string | undefined
     try {
         unrecorded = await context.store.update(record.id, async existing => existing?.accepted.digest !== record.accepted.digest ? { value: `${record.id} changed while it was graded` }
-            : { record: { ...existing, interrupted: { at, code: cause.code, message: cause.message.slice(0, 4_096) },
+            : { record: { ...keepCheckHistory(existing, checks, at), interrupted: { at, code: cause.code, message: cause.message.slice(0, 4_096) },
                 ...checks.length ? { checks: { at, digest: record.accepted.digest, results: [...checks] } } : {} }, value: undefined })
     } catch (error) {
         if (!(error instanceof WorkOrderLockedError)) throw error
@@ -255,7 +255,9 @@ export async function gradeOrder(request: Extract<WorkRequest, { operation: 'wor
         const contract = amendments.length && !changes.some(change => change.path === contractPath) ? [{ path: contractPath, status: 'amended',
             diff: amendments.map(row => `${row.field}\n- ${row.before}\n+ ${row.after}`).join('\n') }] : []
         const graded = await composition.evaluate({ objective: order.objective, criteria: [...order.criteria, ...standing], nonGoals: order.non_goals, scope: order.scope,
-            checks, changes: [...changes, ...contract], outOfScope })
+            checks: checks.map(row => order.criteria.some(criterion => criterion.id === row.criterion)
+                ? { ...row, failedBeforePass: record.failedBeforePass?.find(failure => failure.criterion === row.criterion) ?? null } : row),
+            changes: [...changes, ...contract], outOfScope })
         if ('refusal' in graded) return interrupt(operation, context, record, graded.refusal, checks)
         verdicts = graded.criteria
         evaluator = { tool: graded.evaluator.tool, fallbacks: graded.evaluator.fallbacks.map(row => ({ ...row })) }
@@ -272,7 +274,7 @@ export async function gradeOrder(request: Extract<WorkRequest, { operation: 'wor
         // Only a verdict the grader reached spends an attempt; a failed check or a refusal may be cockpit's own bug, and an
         // independent grader's met read as unclear for its quote says nothing about the work.
         const spends = verdicts.some(row => row.verdict !== 'met' && !(mode === 'independent' && row.unquoted))
-        return { record: { ...existing, state: passed ? 'graded' : 'accepted', attempts: existing.attempts + (spends ? 1 : 0), grade, interrupted: undefined,
+        return { record: { ...keepCheckHistory(existing, checks, grade.at), state: passed ? 'graded' : 'accepted', attempts: existing.attempts + (spends ? 1 : 0), grade, interrupted: undefined,
             ...loweredBar ? { amendmentsFailedReview: { at: grade.at, note: loweredBar.note } } : {},
             ...mode === 'independent' && !passed ? { evaluatorFailed: { at: grade.at } } : {},
             ...checks.length ? { checks: { at: now(), digest: record.accepted.digest, results: [...checks] } } : {} }, value: undefined }

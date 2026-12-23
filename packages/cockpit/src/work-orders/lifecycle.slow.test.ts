@@ -722,20 +722,75 @@ describe('work-order lifecycle', () => {
         expect(record(root, 'WO-32')).toMatchObject({ state: 'abandoned', closure: { by: 'person' } })
     }, 120_000)
 
-    it('counts only a grade whose verdict is unmet toward the attempt cap, and records nothing for a check', async () => {
+    it('counts only a grade whose verdict is unmet toward the attempt cap, and records only how a check failed before it passed', async () => {
         const root = await cockpit('[work]\ngrading = "self"\nattempt_cap = 1')
         const run = (args: readonly string[]) => work(root, args)
         writeFileSync(join(root, 'workorders/WO-16.md'), order('WO-16'))
         expect((await run(['work', 'accept', '--work-order', 'WO-16'])).status).toBe(0)
         // A failed check, or a grade failed only by a check, may be cockpit's own bug, so neither spends an attempt.
         writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a - b\n')
-        expect((await run(['work', 'check', '--work-order', 'WO-16'])).status).toBe(2)
-        expect(record(root, 'WO-16')).toMatchObject({ state: 'accepted', attempts: 0 })
+        // Another command holding the lock keeps the failure from being recorded, never the check from answering.
+        writeFileSync(join(root, '.cockpit/work-orders/WO-16.lock'), '{}\n')
+        expect(await run(['work', 'check', '--work-order', 'WO-16'])).toMatchObject({ status: 2, diagnostics: [{ code: 'WORK_CHECK_FAILED' }],
+            result: { results: [{ criterion: 'AC1', passed: false, failedBeforePass: null }], unrecorded: expect.stringContaining('is locked by another cockpit command') } })
+        rmSync(join(root, '.cockpit/work-orders/WO-16.lock'))
+        expect(await run(['work', 'check', '--work-order', 'WO-16'])).toMatchObject({ status: 2, result: { results: [{ criterion: 'AC1', failedBeforePass: { at: expect.any(String) } }] } })
+        expect(record(root, 'WO-16')).toMatchObject({ state: 'accepted', attempts: 0, failedBeforePass: [{ criterion: 'AC1' }] })
         expect(record(root, 'WO-16').checks).toBeUndefined()
         expect((await run(['work', 'grade', '--work-order', 'WO-16', '--verdict', 'met', '--note', 'read it'])).status).toBe(2)
         expect((await run(['work', 'status', '--work-order', 'WO-16'])).result).toMatchObject({ orders: [{ state: 'accepted', attempts: 0 }] })
         expect((await run(['work', 'grade', '--work-order', 'WO-16', '--verdict', 'unmet', '--note', 'add subtracts'])).status).toBe(2)
         expect((await run(['work', 'status', '--work-order', 'WO-16'])).result).toMatchObject({ orders: [{ state: 'blocked', attempts: 1 }] })
+    }, 120_000)
+
+    it('shows the evaluator how each check last failed before it first passed, until an amendment changes the check', async () => {
+        const root = await cockpit('[work]\nevaluators = ["claudecode"]')
+        const tools = syntheticEvaluator()
+        const env = { ...process.env, CLAUDECODE: undefined, CODEX_THREAD_ID: undefined, PATH: [tools, ...(process.env.PATH ?? '').split(':')].join(':') }
+        writeFileSync(join(tools, 'verdict'), 'met')
+        const run = (...args: string[]) => work(root, [...args, '--work-order', 'WO-18'], env)
+        const criteria = (sums: string) => ['  - id: AC1', '    text: add(2, 3) returns 5.', `    check: ${sums}`, '  - id: AC2', '    text: add takes 0.', '    check: [node, test/zero.test.mjs]',
+            '  - id: AC3', '    text: node runs.', '    check: [node, --version]'].join('\n')
+        const test = (path: string, a: number, b: number) => writeFileSync(join(root, path),
+            `import { add } from '../src/add.mjs'\nconst sum = add(${a}, ${b})\nconsole.log('add(${a}, ${b}) returned ' + sum)\nif (sum !== ${a + b}) process.exit(1)\n`)
+        const add = (operator: string) => writeFileSync(join(root, 'src/add.mjs'), `export const add = (a, b) => b ${operator} a\n`)
+        test('test/add.test.mjs', 2, 3)
+        writeFileSync(join(root, 'workorders/WO-18.md'), order('WO-18', criteria('[node, test/add.test.mjs]')))
+        expect((await run('work', 'accept')).status).toBe(0)
+        add('-')
+        const seen = { at: expect.any(String) }
+        const ZERO = 'add(4, 0) returned -4\n'
+        const kept = (criterion: string) => record(root, 'WO-18').failedBeforePass.find((row: { criterion: string }) => row.criterion === criterion)?.output
+        // AC2's test does not exist yet, so its check fails for a reason that is not the criterion; its real failure replaces that one.
+        expect((await run('work', 'check')).result).toMatchObject({ results: [{ failedBeforePass: seen }, { failedBeforePass: seen }, { failedBeforePass: null }] })
+        expect(kept('AC2')).toContain('Cannot find module')
+        test('test/zero.test.mjs', 4, 0)
+        expect((await run('work', 'check')).status).toBe(2)
+        expect(kept('AC2')).toBe(ZERO)
+        add('+')
+        expect(await run('work', 'check')).toMatchObject({ status: 0, result: { results: [{ failedBeforePass: seen }, { failedBeforePass: seen }, { failedBeforePass: null }] } })
+        // Once a check has passed its failure is settled: neither a later failure nor a later pass changes the record.
+        const settled = record(root, 'WO-18')
+        add('*')
+        expect((await run('work', 'check')).status).toBe(2)
+        add('+')
+        expect((await run('work', 'check')).status).toBe(0)
+        expect(record(root, 'WO-18')).toEqual(settled)
+        const graded = async () => {
+            await run('work', 'grade')
+            return (JSON.parse(readFileSync(join(tools, 'request.json'), 'utf8')) as { checks: readonly unknown[] }).checks
+        }
+        const row = (criterion: string, passed: boolean, output?: string) => expect.objectContaining({ criterion, passed,
+            failedBeforePass: output === undefined ? null : { criterion, at: expect.any(String), output } })
+        expect(await graded()).toEqual([row('AC1', true, 'add(2, 3) returned 1\n'), row('AC2', true, ZERO), row('AC3', true)])
+        // A new check for AC1 has not been seen failing; AC2 keeps the failure of the check it still has.
+        writeFileSync(join(root, 'workorders/WO-18.md'), order('WO-18', criteria('[node, --no-warnings, test/add.test.mjs]')))
+        expect((await run('work', 'accept')).result).toMatchObject({ amended: true })
+        add('*')
+        expect(await graded()).toEqual([row('AC1', false), row('AC2', false, ZERO), row('AC3', true)])
+        // A grade runs the checks too, so the failure it saw reaches the next one.
+        add('+')
+        expect((await graded())[0]).toEqual(row('AC1', true, 'add(2, 3) returned 6\n'))
     }, 120_000)
 
     it('spends no attempt on an independent grader\'s met read as unclear for its quote, and one on its own unclear', async () => {
@@ -836,6 +891,8 @@ describe('work-order lifecycle', () => {
         expect(record(root, 'WO-63').checks.results).toEqual([expect.objectContaining({ outcome: 'gate slow: DEGRADED' })])
         expect(record(root, 'WO-64').checks.results).toEqual([expect.objectContaining({ outcome: 'gate touch: VOID' })])
         for (const id of ['WO-63', 'WO-64']) expect(record(root, id)).toMatchObject({ attempts: 1 })
+        // Neither reached a result of its own, so neither shows the check failing.
+        for (const id of ['WO-63', 'WO-64']) expect(record(root, id).failedBeforePass).toBeUndefined()
     }, 120_000)
 
     it('grants a capped order fresh attempts only on a person\'s word, keeping what failed, and an agent\'s amendment keeps the count', async () => {

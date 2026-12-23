@@ -55,6 +55,14 @@ A check can also pass because the code was written for the test and not for the 
 computing them, or behaves differently once it detects a test run: the check is green and the
 behaviour was not built.
 
+`failedBeforePass` on a criterion's check is the last run cockpit saw fail before the check first
+passed. Where it is null, the check was never seen failing before it passed, which is weaker evidence,
+because it may pass without the change: confirm from the diff that its test exercises the changed code,
+and grade **unclear** when you cannot. Where it holds a run, read its `output`: a failure for another
+reason, such as a missing file, a syntax error or no test selected, is not the test going red on the
+criterion, so treat that check as never seen failing. A check without the field has no history, which
+says nothing either way. Quote a check's evidence from its own `output`, never from `failedBeforePass`.
+
 ## Capability boundary
 
 Read the rendered file-read-only capability for your harness, with its version and measurement date.

@@ -9,8 +9,8 @@ import { evaluateUiGate } from '../browser/ui-gate.js'
 import { errorCause, RefusalError } from '../environment/contract.js'
 import { GRADING, isGradeMode } from '../schema.js'
 import { describeWeakening, testWeakeningDigest } from '../testing/weakening.js'
-import { checksBindsField, contractAmendment, workOrderDigest, type Decider } from './contract.js'
-import { MAX_RETRIES, MAX_RETRY_FAILURE_TEXT, MAX_RETRY_FAILURES, type WorkRecord } from './store.js'
+import { checksBindsField, contractAmendment, sameCheck, workOrderDigest, type Decider } from './contract.js'
+import { keepCheckHistory, MAX_RETRIES, MAX_RETRY_FAILURE_TEXT, MAX_RETRY_FAILURES, type WorkRecord } from './store.js'
 import { isWorkApplicationComposition, type WorkApplicationComposition } from './composition.js'
 import { captureWorkApplicationRequest, complete, displayState, now, openQuestions, refusal, TERMINAL, unsatisfied, workContext,
     type WorkApplicationOutcome, type WorkApplicationRequest, type WorkRequest } from './application-context.js'
@@ -127,6 +127,8 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
             if (!existing || existing.accepted.digest !== record.accepted.digest) throw new RefusalError(`${order.id} changed while this step waited; rerun work accept`)
             // An amendment the agent accepts keeps the attempt count, or reordering a list in its own contract would undo the cap.
             const next: WorkRecord = { ...existing, state: 'accepted', attempts: by === 'agent' ? existing.attempts : 0, checks: undefined, grade: undefined,
+                failedBeforePass: existing.failedBeforePass?.filter(row => sameCheck(existing.accepted.order, order, row.criterion)),
+                seenPassing: existing.seenPassing?.filter(criterion => sameCheck(existing.accepted.order, order, criterion)),
                 ...by === 'agent' ? {} : { amendmentsFailedReview: undefined, evaluatorFailed: undefined },
                 accepted: { at: now(), by, digest, order, sources, base: existing.accepted.base },
                 amendments: [...existing.amendments, { at: now(), by, from: existing.accepted.digest, to: digest, weakened: [...weakened], review: [...review] }] }
@@ -138,9 +140,23 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
         const { order, record } = await current(request.workOrderId)
         const results = await runChecks(order)
         if (!results.length) return refusal(operation, `${order.id} declares no check on any criterion and no gates; add a check, or close it under [work] grading = "self" or "off"`)
-        // A check is feedback for the agent: it records nothing and spends no attempt, since a failure may be cockpit's own.
+        // A check is feedback for the agent: it spends no attempt, since a failure may be cockpit's own, and records only
+        // how each criterion's check failed before it first passed. Its results answer the command whether or not that could be recorded.
+        const at = now()
+        let kept = keepCheckHistory(record, results, at)
+        let unrecorded: string | undefined
+        if (kept !== record) {
+            try {
+                await store.update(order.id, async existing => {
+                    if (!existing || existing.accepted.digest !== record.accepted.digest) throw new RefusalError(`${order.id} changed while its checks ran; rerun work check`)
+                    return { record: keepCheckHistory(existing, results, at), value: undefined }
+                })
+            } catch (error) { kept = record; unrecorded = `what these checks showed is not recorded: ${errorCause(error)}` }
+        }
         const passed = results.every(row => row.passed)
-        const value = { id: order.id, state: record.state, results }
+        const failedBeforePass = (criterion: string) => { const failure = kept.failedBeforePass?.find(row => row.criterion === criterion); return failure ? { at: failure.at } : null }
+        const value = { id: order.id, state: record.state, results: results.map(row => order.criteria.some(criterion => criterion.id === row.criterion)
+            ? { ...row, failedBeforePass: failedBeforePass(row.criterion) } : row), ...unrecorded ? { unrecorded } : {} }
         return passed ? complete(operation, value) : unsatisfied(operation, value, `${results.filter(row => !row.passed).map(row => `${row.criterion}: ${row.outcome}`).join('; ')}`)
     }
     if (request.operation === 'work-note') {

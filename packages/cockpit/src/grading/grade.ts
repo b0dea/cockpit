@@ -3,15 +3,18 @@
 // and an answer is kept only where its evidence is real. The evaluator process itself runs behind
 // grading/evaluate.ts; this module never starts one.
 import type { WorkOrderCriterion } from '../work-orders/contract.js'
-import type { CheckResult } from '../work-orders/store.js'
+import type { CheckResult, WorkRecord } from '../work-orders/store.js'
 
 export interface ChangedFile { readonly path: string; readonly status: string; readonly diff: string }
+// `failedBeforePass` is the last run cockpit saw a criterion's check fail before it first passed, from runs before this grade, or
+// null when it saw none; a check cockpit keeps no history for (an order's gate, or any check graded without an order) has none.
+export type GradedCheck = CheckResult & Readonly<{ failedBeforePass?: NonNullable<WorkRecord['failedBeforePass']>[number] | null }>
 export interface GradingSubject {
     readonly objective?: string
     readonly criteria: readonly WorkOrderCriterion[]
     readonly nonGoals: readonly string[]
     readonly scope: readonly string[]
-    readonly checks: readonly CheckResult[]
+    readonly checks: readonly GradedCheck[]
     readonly changes: readonly ChangedFile[]
     readonly outOfScope: readonly string[]
 }

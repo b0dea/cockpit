@@ -97,7 +97,8 @@ contract and base. The record keeps the failed count, the cause and, in brief, w
 - **accept** records the contract. Run it again after editing an accepted order to accept the change
   (an [amendment](#amendments)). The check base stays the commits recorded at first acceptance.
 - **check** runs every criterion's check and the order's gates, in the order the contract lists
-  them. It records nothing: it is feedback before a grade.
+  them. It is feedback before a grade, so it records only how each criterion's check
+  [failed before it first passed](#checks-seen-failing), and reports when under `failedBeforePass`.
 - **grade** grades the order the way [`[work] grading`](#how-an-order-earns-done) says, and reports
   every changed file outside `scope` since the base commits under `outOfScope` (the order's record
   keeps the first 512 and, past them, the count as `outOfScopeTotal`). Where a model
@@ -122,7 +123,7 @@ contract and base. The record keeps the failed count, the cause and, in brief, w
 
 <!-- cockpit:ref path=packages/cockpit/src/guards/evaluator.ts --> cockpit keeps what happened in
 `.cockpit/work-orders/<id>.json`, committed with the work: who passed each step, each check's
-result, the grade with the evaluator that answered and those passed over, notes, and how the order
+result, how a criterion's check failed before it first passed, the grade with the evaluator that answered and those passed over, notes, and how the order
 closed. The guard denies an agent's writes there as
 [guard controls](safety-and-autonomy.md#configuration-git-and-guard-controls). That holds only for
 the tool calls the guard inspects; a process outside the guard can still replace a record.
@@ -450,6 +451,25 @@ or those `[mcp.allowed_tools]` lists), so Claude Code refuses its file writes an
 [capability matrix](capability-matrix.md) dates that measurement. In Codex and OpenCode a subagent's
 read-only is instructed, not enforced. Either way the working agent relays the verdict, which is the
 `grading = "subagent"` path, and why it never reads as independent.
+
+### Checks seen failing
+
+A check that passes proves little if it would have passed before the work too. So during an order,
+`work check` and `work grade` keep the last run in which each criterion's check failed before it
+first passed: when, and the end of its output, under `failedBeforePass` in the order's record. A
+later failure replaces an earlier one, so a run made before the test file existed gives way to the
+test's own failure. The first pass settles it, and nothing after that changes it. A run that reached no
+result (a command that could not start, a timeout, a gate that ended neither PASS nor FAIL) counts as
+neither. An accepted amendment that changes a criterion's check starts that criterion afresh.
+
+The grader is given it beside the check's result, or null when the check was never seen failing
+before it passed. Its instructions treat such a check as weaker evidence, and a failure for another
+reason, such as a missing file, as no evidence that the test covers the criterion. So run
+`work check` once a criterion's tests exist and before its code.
+
+Only a grader that reads the change uses this: a check never seen failing refuses nothing and fails
+no grade by itself, and under `checks`, `self` and `off` it decides nothing. An evaluator spawned
+under `subagent` sees only what `work check` reports, which is when the check failed and not its output.
 
 ## Browser evidence
 

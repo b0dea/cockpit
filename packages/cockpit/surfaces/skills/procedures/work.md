@@ -78,7 +78,8 @@ not the thinking: reuse the planning skills the harness already has.
    then against `scope`, so first ask the person what to do with uncommitted changes already in the
    checkout. Past
    `work.wip_cap` it refuses until an open order closes. Done when `work status` reports it accepted.
-3. **Work test-first inside scope.** Write the failing test for a criterion, then the code, changing
+3. **Work test-first inside scope.** Write the failing test for a criterion, run `work check` (step 4)
+   before writing its code so the record shows its check failing before it passes, then write the code, changing
    only what `scope` names; a file outside it that the change needs (a lockfile, a regenerated
    reference, a changeset) is judged at grading, so change nothing else. Build the behaviour the
    criterion names for every input: code that recognises a test's inputs, returns its expected values
