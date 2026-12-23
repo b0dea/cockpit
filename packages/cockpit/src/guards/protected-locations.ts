@@ -547,8 +547,11 @@ export async function guardRemoteCredentials(repository: string, git: ResolvedEx
 
 // Where agent tool settings, hooks, guard scripts and instruction files live at any depth, for Git to
 // list; which of them matter is decided by plantedAgentControl and agentInstructionFile.
-const AGENT_CONTROL_PATHSPECS = ['**/.claude/**', '**/.codex/**', '**/.opencode/**', '**/.cockpit/**', '**/.cockpit', '**/.mcp.json', '**/opencode.json', '**/opencode.jsonc', '**/SKILL.md',
+const AGENT_CONTROL_PATHSPECS = ['**/.claude', '**/.codex', '**/.opencode', '**/.cursor', '**/.grok', '**/.claude/**', '**/.codex/**', '**/.opencode/**', '**/.cockpit/**', '**/.cockpit', '**/.mcp.json', '**/opencode.json', '**/opencode.jsonc', '**/SKILL.md',
     '**/.env*', '**/.npmrc', '**/.cursor/mcp.json', '**/.cursor/cli.json', '**/.grok/config.toml'].map(pattern => `:(glob,icase)${pattern}`)
+// A directory agent tools load, held as one entry: Git stores a link or a submodule so, and what it leads to is then loaded
+// as the settings, hooks or instructions a plain path below it would be. Folded paths.
+const LINKED_AGENT_DIRECTORY = /(?:^|\/)(?:\.(?:claude|codex|opencode|cursor|grok)|\.claude\/(?:skills|agents|commands))$/
 // Files the guard refuses to write by name at any depth, as the evaluator's own rules do: an environment file other
 // than a documentation name, and an `.npmrc`, whose settings npm applies to the cockpit launcher. Folded names.
 const writeRefusedName = (folded: string) => {
@@ -671,7 +674,7 @@ export async function guardWorktreeChanges(cwd: string, target: GitTreeTarget, p
         const folded = foldGuardSpelling(name)
         if (!inScope(folded)) continue
         // Removing a nested agent setting or an instruction file takes nothing from the guard; removing a protected path does.
-        if (protectedName(name) || writeRefusedName(folded) || plantedAgentControl(folded) && status !== removed) changed.push(join(top, name))
+        if (protectedName(name) || writeRefusedName(folded) || (plantedAgentControl(folded) || LINKED_AGENT_DIRECTORY.test(folded)) && status !== removed) changed.push(join(top, name))
         else if (agentInstructionFile(folded) && status !== removed) written.push(name)
     }
     if (changed.length + written.length > GUARD_LOCATION_LIMITS.sensitivePaths) return null

@@ -221,6 +221,15 @@ describe('pull', () => {
         expect(await pull()).toMatchObject({ label: 'cockpit', state: 'skipped', reason: expect.stringContaining('.claude/settings.json'), fix: expect.stringContaining('cockpit sync') })
         expect(git(cockpit, 'rev-parse', 'HEAD')).toBe(before)
         expect(await readFile(join(cockpit, '.claude/settings.json'), 'utf8')).toBe('{"hooks":{}}\n')
+        // A declared secret path is the guard's too, one an unsynced edit just dropped included.
+        await publish('.claude/settings.json', '{"hooks":{}}\n')
+        await publish('config/service.json', '{"key":"synthetic"}\n')
+        const configuration = await readFile(configPath, 'utf8')
+        await mkdir(join(cockpit, '.cockpit/local'), { recursive: true })
+        await writeFile(join(cockpit, '.cockpit/local/guard-config'), `${configuration}\n[guards]\nsecret_paths = ["config/service.json"]\n`)
+        expect(await pull()).toMatchObject({ state: 'skipped', reason: expect.stringContaining('config/service.json') })
+        await rm(join(cockpit, '.cockpit/local/guard-config'))
+        expect(await pull()).toMatchObject({ state: 'advanced' })
     })
 })
 

@@ -592,6 +592,25 @@ describe('guard protected locations', () => {
         expect(await changes({ revision: 'work', from: 'worktree', paths: ['notes.md'] })).toEqual({ guarded: false, changed: [] })
     })
 
+    it('names an agent tool directory a revision holds as a link, whose target the tool would load', async () => {
+        const resolution = await resolveGitExecutable({ PATH: GUARD_EXECUTABLE_SEARCH_PATH })
+        if (resolution.state !== 'available') throw new Error(resolution.reason)
+        const root = scratch()
+        const run = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { encoding: 'utf8' })
+        run('init', '-q', '-b', 'work')
+        run('commit', '-q', '--allow-empty', '-m', 'base')
+        run('switch', '-qc', 'linked')
+        const links = ['sub/.claude', 'sub/.codex', 'other/.claude/agents']
+        for (const path of [...links, 'docs/link']) { mkdirSync(join(root, path, '..'), { recursive: true }); symlinkSync('../notes', join(root, path)) }
+        run('add', '.')
+        run('commit', '-qm', 'linked')
+        run('switch', '-q', 'work')
+        expect(await guardWorktreeChanges(root, { revision: 'linked' }, [], resolution.value, executeProbe)).toEqual({ guarded: false, changed: links.map(path => join(root, path)).sort() })
+        // Removing one takes nothing from the guard.
+        run('switch', '-q', 'linked')
+        expect(await guardWorktreeChanges(root, { revision: 'work' }, [], resolution.value, executeProbe)).toEqual({ guarded: false, changed: [] })
+    })
+
     it('judges what a verb writes against the working tree, so a HEAD moved under it hides nothing', async () => {
         const resolution = await resolveGitExecutable({ PATH: GUARD_EXECUTABLE_SEARCH_PATH })
         if (resolution.state !== 'available') throw new Error(resolution.reason)

@@ -16,7 +16,7 @@ import {
     snapshotJson,
     tryParseJson,
 } from '../contract.js'
-import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutable } from '../executable.js'
+import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutable, type ResolvedExecutable } from '../executable.js'
 import { CockpitConfig } from '../../schema.js'
 import { instructionFrontmatterDenial } from '../../guards/instruction-frontmatter.js'
 import { readBoundedFile } from '../../bounded-read.js'
@@ -742,7 +742,7 @@ export async function runGuardEvaluationApplication(
         }
         // What a merge, checkout, reset, pick, rebase, stash or pull writes into a work tree holding a
         // guard control: Git compares the revisions before the command runs.
-        const protectedPaths = [...GUARD_ROOT_PROTECTIONS.map(item => join(policy.canonicalRoot, item.path)), ...watchedPaths]
+        const protectedPaths = guardProtectedPaths(policy)
         const trees = new Map<string, Awaited<ReturnType<typeof guardWorktreeChanges>>>()
         const treeKey = (cwd: string, target: GitTreeTarget) => `${cwd}\0${JSON.stringify([target.revision, target.from ?? null, target.paths ?? null, target.fallback ?? null, target.remote ?? null, target.optional ?? null, target.keepsLocal ?? null])}`
         for (const [at, invocation] of parsed.invocations.entries()) {
@@ -1208,6 +1208,30 @@ class CallPathUnreadable extends RefusalError {
 
 class GuardFileMissing extends RefusalError {
     constructor(readonly path: string) { super(`${path} is missing`) }
+}
+
+/** What a Git update may not change: the guard's own files, every declared instance and every secret path. */
+function guardProtectedPaths(policy: GuardEvaluationPolicy): readonly string[] {
+    return [...GUARD_ROOT_PROTECTIONS.map(item => join(policy.canonicalRoot, item.path)), ...policy.instances.map(item => item.path), ...policy.secretPaths ?? []]
+}
+
+/**
+ * The same paths for the cockpit configured at the canonical `configPath`, which `cockpit pull` compares its own update
+ * with: under cockpit.toml as written and as last synced, since an edit that drops a path waits for a person there too.
+ */
+export async function configuredGuardProtectedPaths(configPath: string, gitExecutable: ResolvedExecutable,
+    adapters: Pick<GuardEvaluationApplicationAdapters, 'loadConfig' | 'observeCheckout'>): Promise<readonly string[] | Readonly<{ reason: string }>> {
+    const recorded = join(dirname(configPath), GUARD_LOCAL_PATHS.generatedConfig)
+    const paths = new Set<string>()
+    for (const source of [configPath, ...lstatIfPresentSync(recorded) ? [recorded] : []]) {
+        const loaded = await adapters.loadConfig(source)
+        if (loaded.kind !== 'complete') return { reason: `${source} does not load` }
+        const checkout = await adapters.observeCheckout({ source: loaded.result.source, cockpitName: loaded.result.config.cockpit.name, observedAt: new Date().toISOString(), env: {}, gitExecutable })
+        const prepared = await prepareGuardEvaluationPolicy({ configuration: loaded.result, checkout, configPath })
+        if (prepared.kind !== 'complete') return { reason: prepared.diagnostics[0]?.message ?? 'the guard\'s policy could not be built' }
+        for (const path of guardProtectedPaths(prepared.result.policy)) paths.add(path)
+    }
+    return [...paths]
 }
 
 interface PreparedGuardEvaluationPolicy {
