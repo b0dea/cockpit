@@ -714,8 +714,8 @@ export function stashedBefore(invocations: readonly ParsedInvocation[], at: numb
 
 /**
  * What a Git verb writes into the working tree from revisions: `targets` to compare, and `unnamed` when
- * the content arrives only as the command runs (a pull that fetches), so no comparison made first can
- * name it; or `unmodelled`, why the guard cannot name what a form writes. Undefined for a verb that
+ * the content arrives or is chosen only as the command runs (a pull that fetches, a bisection), so no comparison made
+ * first can name it; or `unmodelled`, why the guard cannot name what a form writes. Undefined for a verb that
  * writes no checkout content: a read, or a write of refs, objects or the index from the work tree.
  */
 export type GitContentWrite = Readonly<{ targets: readonly GitTreeTarget[]; unnamed: boolean }> | Readonly<{ unmodelled: string }>
@@ -827,7 +827,15 @@ export function gitTreeTargets(git: GitInvocation, stashed = false): GitContentW
         if (operands.length === 2 && /^[\w.-]+$/.test(operands[0]!) && operands[0] !== '.' && /^[\w./-]+$/.test(operands[1]!)) return { targets: [{ revision: `${operands[0]}/${operands[1]}` }], unnamed: true }
         return unmodelled('names a repository or refspec the guard cannot resolve before the fetch')
     }
-    if (git.verb === 'bisect' && !['log', 'visualize', 'view', 'help', 'terms'].includes(subcommand ?? '')) return unmodelled('checks out commits the bisection chooses as it runs')
+    if (git.verb === 'bisect' && !['log', 'visualize', 'view', 'help', 'terms'].includes(subcommand ?? 'help')) {
+        // Git chooses the commits it checks out as it runs, so only the ones the command names are compared.
+        const end = git.args.indexOf('--')
+        const before = end < 0 ? git.args : git.args.slice(0, end)
+        const operands = gitOperands(before, ['--term-old', '--term-good', '--term-new', '--term-bad']).slice(1)
+        if (['run', 'replay'].includes(subcommand!) || walked(operands)) return unmodelled('takes its steps from a command, a file or a range the guard does not list')
+        const revisions = operands.flatMap(operand => operand.split('..')).filter(Boolean)
+        return { targets: (revisions.length ? revisions : ['HEAD']).map(revision => ({ revision, from: 'worktree', keepsLocal: true as const })), unnamed: true }
+    }
     if (git.verb === 'read-tree') return unmodelled('replaces the index with a tree that a later checkout writes')
     return undefined
 }
@@ -4427,6 +4435,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             }
             else if (instructions.length) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it writes ${shownGuardWord(posix.relative(git.cwd, instructions[0]!) || instructions[0]!)} from the index or another revision, a skill, command or agent file whose frontmatter registers hooks or MCP servers or runs a shell command outside the guard. Do it in a new worktree.`, 'guard-integrity'))
             else if (answers.some(answer => answer === undefined)) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: the guard could not tell whether the revision it writes into the working tree changes a guard control, since the revision does not resolve or Git did not answer. Name a revision that exists, or fetch it first.`, 'guard-integrity'))
+            else if (guarded && git.verb === 'bisect') holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it checks out commits Git chooses as it runs into a working tree that holds guard controls. Test a commit you choose instead: \`git worktree add <directory> <commit>\`.`, 'guard-integrity'))
             else if (guarded && tree.unnamed) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it brings content into a working tree that holds guard controls before the guard can inspect it. Fetch first, then \`git merge --ff-only <remote>/<branch>\` in a separate call.`, 'guard-integrity'))
             else if (guarded && revisionMayMove) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: an earlier command in this call can change the revision it writes into a working tree that holds guard controls. Run it in its own call.`, 'guard-integrity'))
         }

@@ -572,7 +572,9 @@ Two outcomes are refused for want of proof, each naming the narrower command:
 - The revision does not resolve, or Git does not answer.
 - The content arrives only as the command runs: a plain `git pull`, `git pull --rebase` or a pull
   that names another source, in a work tree that holds guard controls. Fetch first, then run
-  `git merge --ff-only <remote>/<branch>`.
+  `git merge --ff-only <remote>/<branch>`. `git bisect` is refused there too, since Git chooses the
+  commits it checks out; test one you choose in a new worktree. In a work tree that holds none, a
+  bisection runs, judged by the commits the command names.
 
 `pull --ff-only` is judged against the remote-tracking ref as last fetched, not against what a later
 fetch brings. `git checkout-index -a` and `git read-tree -u` are refused, because they write every indexed
