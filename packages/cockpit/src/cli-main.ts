@@ -1,5 +1,5 @@
 import { askApproval, personAbsence, type Approval } from './operator-confirmation.js'
-import { readPendingApprovals, recordPendingApproval, removePendingApproval, type PendingApproval } from './pending-approvals.js'
+import { dropRetiredApprovals, readPendingApprovals, recordPendingApproval, removePendingApproval, type PendingApproval } from './pending-approvals.js'
 import { randomUUID } from 'node:crypto'
 import { ComposeProfileName, EVALUATOR_COMMANDS, runningEvaluatorTool, type EvaluatorTool } from './schema.js'
 import { installedPackageMetadata } from './package-metadata.js'
@@ -1550,6 +1550,10 @@ async function runApprove(configPath: string, io: CliIo, overrides: CliHandlerOv
     }
     if (read.kind === 'refusal') return refused('PENDING_APPROVALS_INVALID', read.message,
         'delete that file; each step an agent runs again that needs a person is recorded again')
+    if (read.retired) {
+        const kept = await dropRetiredApprovals(root)
+        io.stderr.write(`Dropped the waiting \`cockpit work retry\`: an agent runs it without a person now.${kept === undefined ? '' : ` It stays listed: ${kept}`}\n`)
+    }
     const policy = await loadPolicy(config)
     if (!('configSha256' in policy)) return { artifact: null, destination: null, ...policy }
     // A step recorded under another configuration in this root is that configuration's to approve.

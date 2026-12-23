@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
@@ -208,4 +208,25 @@ it('asks about an unsynced widening of cockpit.toml that nothing recorded', asyn
     expect(person.shown()).toContain('1 of 1  Apply the cockpit.toml change\nWhy you: these changes widen what agents may do: guards.allow\n')
     expect(sync).toHaveBeenLastCalledWith(expect.objectContaining({ configPath: config, guardWidening: { configSha256: 'a'.repeat(64) } }))
     person.close()
+})
+
+it('drops a waiting work retry an earlier release recorded, says so once, and keeps every other step', async () => {
+    const { root, config, pending } = cockpitRoot()
+    const entry = (argv: string[]) => ({ argv: [...argv, '--config', config], config, title: 'Synthetic', at: '2026-01-01T00:00:00.000Z' })
+    const { apply, begin } = acknowledgeStep()
+    expect(await recordPendingApproval(root, entry(['work', 'acknowledge', '--work-order', 'WO-1', '--note', 'moved']))).toBeUndefined()
+    const [kept] = pending()
+    writeFileSync(join(root, PENDING_APPROVALS_PATH), `${JSON.stringify({ format: 'cockpit-pending-approvals/v1', items: [entry(['work', 'retry', '--work-order', 'WO-2', '--note', 'again']), kept] })}\n`)
+    const first = terminal(['y'])
+    expect(await approve(config, first.io, { beginOperatorWorkApplication: begin })).toBe(0)
+    first.close()
+    expect(first.shown()).toContain('Dropped the waiting `cockpit work retry`')
+    expect(apply).toHaveBeenCalledOnce()
+    expect(pending()).toEqual([])
+    const second = terminal([])
+    await approve(config, second.io, {})
+    second.close()
+    expect(second.shown()).not.toContain('Dropped')
+    // Nothing records one again.
+    expect(await recordPendingApproval(root, entry(['work', 'retry', '--work-order', 'WO-2', '--note', 'again']))).toContain('not one approve runs')
 })
