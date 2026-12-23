@@ -19,7 +19,7 @@ export const PENDING_APPROVALS_PATH = `${GUARD_LOCAL_PATHS.directory}/${NAME}`
 const MAX_ITEMS = 20
 const MAX_BYTES = 262_144
 /** The commands approve runs; any other in the record means cockpit did not write it. */
-const APPROVABLE = new Set(['sync', 'reset', 'stacks', 'upgrade', 'work accept', 'work signoff', 'work acknowledge', 'work retry'])
+const APPROVABLE = new Set(['sync', 'reset', 'stacks', 'upgrade', 'work accept', 'work signoff', 'work acknowledge'])
 
 export type PendingApproval = Readonly<{ argv: readonly string[]; config: string; title: string; at: string }>
 type Read = Readonly<{ kind: 'complete'; items: readonly PendingApproval[] }> | Readonly<{ kind: 'refusal'; message: string }>

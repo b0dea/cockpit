@@ -206,23 +206,21 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
             + `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work accept --config <your cockpit.toml> --work-order ${id} accepts the change, which resets its attempts`)
         if (attemptCap === Infinity) return refusal(operation, `[work] grading = "${policy.grading}" sets no attempt cap, so ${id} has nothing to retry`)
         if (record.attempts < attemptCap) return refusal(operation, `${id} has ${attemptCap - record.attempts} of its ${attemptCap} attempts left; work retry is for an order at its attempt cap`)
-        // What failed last, from the grade and from checks run on this contract: the person reads it in full, and the record keeps
-        // each in brief, since the next grade or check replaces them.
+        // What failed last, from the grade and from checks run on this contract: the record keeps each in brief, since the next
+        // grade or check replaces them.
         const failed = [...record.grade && !record.grade.passed ? record.grade.criteria.filter(row => row.verdict !== 'met').map(row => ({ id: row.id, text: `${row.verdict}: ${row.note}` })) : [],
             ...record.checks?.digest === record.accepted.digest ? record.checks.results.filter(row => !row.passed).map(row => ({ id: `check ${row.criterion}`, text: row.outcome })) : []]
         const retried = record.retries?.length ?? 0
-        if (retried >= MAX_RETRIES) return refusal(operation, `${id} was already granted fresh attempts ${MAX_RETRIES} times; close it with work signoff, or a person or CI amends its contract`)
-        return gated('person', { title: `Give ${id} ${attemptCap} fresh attempts after ${record.attempts} failed`,
-            why: 'only a person grants fresh attempts after failures, or an agent could retry its own failed work forever',
-            details: [], notes: [`Root cause given: ${request.note}`,
-                ...failed.length ? failed.map(row => `Failed ${row.id}: ${row.text}`) : ['No failed grade or check is recorded on this contract; an amendment cleared them']] }, async () => store.update(id, async existing => {
+        if (retried >= MAX_RETRIES) return refusal(operation, `${id} was already given fresh attempts ${MAX_RETRIES} times; `
+            + `close it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config <your cockpit.toml> --work-order ${id} --partial|--abandon --note <why> and report what keeps failing`)
+        return store.update(id, async existing => {
             if (!existing || existing.accepted.digest !== record.accepted.digest || existing.attempts !== record.attempts || (existing.retries?.length ?? 0) !== retried) {
-                throw new RefusalError(`${id} changed while this step waited; rerun work retry`)
+                throw new RefusalError(`${id} changed while this command ran; rerun work retry`)
             }
-            return { record: { ...existing, attempts: 0, retries: [...existing.retries ?? [], { at: now(), by: 'person' as const, attempts: existing.attempts, note: request.note,
+            return { record: { ...existing, attempts: 0, retries: [...existing.retries ?? [], { at: now(), by: 'agent' as const, attempts: existing.attempts, note: request.note,
                 failed: failed.slice(0, MAX_RETRY_FAILURES).map(row => ({ id: row.id.slice(0, 128), text: row.text.slice(0, MAX_RETRY_FAILURE_TEXT) })) }] },
-                value: complete(operation, { id, attempts: 0, cap: attemptCap, failedBefore: existing.attempts, by: 'person' }) }
-        }))
+                value: complete(operation, { id, attempts: 0, cap: attemptCap, failedBefore: existing.attempts, by: 'agent', retriesLeft: MAX_RETRIES - retried - 1 }) }
+        })
     }
     if (request.operation === 'work-recover') {
         // A pid probe sees only this machine's processes, so the command looks where it cannot first: the

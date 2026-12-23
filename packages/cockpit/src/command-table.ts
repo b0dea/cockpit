@@ -488,8 +488,8 @@ const sources = [
         flags: { ...configured, 'work-order': workOrderFlag, verdict: str(), note: str(), 'from-subagent': bool(), evaluator: str() } },
     { name: 'work signoff', handler: 'work-signoff', stage: 'test-and-grade', summary: 'Close a graded order as done, or any open one as partial or abandoned', visibility: 'public',
         flags: { ...configured, 'work-order': workOrderFlag, partial: bool(), abandon: bool(), note: str() } },
-    // The attempt cap stops an agent retrying its own failed work, so fresh attempts at an unchanged contract are always a person's.
-    { name: 'work retry', handler: 'work-retry', stage: 'test-and-grade', summary: 'Ask a person to grant an order at its attempt cap fresh attempts', visibility: 'public',
+    // Its own bound keeps an agent's retries finite, and the record names each one and its cause.
+    { name: 'work retry', handler: 'work-retry', stage: 'test-and-grade', summary: 'Give an order at its attempt cap fresh attempts, recording the root cause of the failed ones', visibility: 'public',
         flags: { ...configured, 'work-order': workOrderFlag, note: str() } },
     // Inspection only reports the holder. --apply removes the lock only once the command has shown its
     // holder gone where a pid probe cannot see: the lock's host and the containers cockpit labels.

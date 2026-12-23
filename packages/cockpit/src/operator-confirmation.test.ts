@@ -30,7 +30,7 @@ function terminal(answers: (string | null)[]) {
     const stderr = Object.assign(new Writable({ write: (bytes, _encoding, done) => {
         const text = String(bytes)
         shown += text
-        if (text.includes('Approve? [y/N, d = details]') || text.includes('Note: ')) setImmediate(() => {
+        if (text.includes('Approve? [y/N, d = details]')) setImmediate(() => {
             const answer = answers.shift()
             if (answer === null) stdin.end()
             else stdin.write(`${answer ?? ''}\n`)
@@ -43,12 +43,12 @@ function terminal(answers: (string | null)[]) {
 }
 
 // A step only a person may take: its screen, and what a yes applies.
-function retryStep(details: readonly string[] = [], notes: readonly string[] = ['Root cause given: a flaky fixture']) {
-    const apply = vi.fn(async () => ({ status: 0, diagnostics: [], result: { attempts: 0 } }))
+function acknowledgeStep(details: readonly string[] = [], notes: readonly string[] = ['Reason given: the fixture moved']) {
+    const apply = vi.fn(async () => ({ status: 0, diagnostics: [], result: { acknowledged: [] } }))
     const begin = vi.fn(async (input: { request: object }) => {
         const note = 'note' in input.request ? String(input.request.note) : undefined
-        return { approval: { title: 'Give WO-1 3 fresh attempts after 3 failed', why: 'only a person grants fresh attempts after failures',
-            details, notes: note ? [`Root cause given: ${note}`] : notes }, approve: apply }
+        return { approval: { title: 'Accept weakened tests in WO-1', why: 'nothing else judges whether these test changes are legitimate',
+            details, notes: note ? [`Reason given: ${note}`] : notes }, approve: apply }
     })
     return { apply, begin }
 }
@@ -88,8 +88,8 @@ it('hands the person one copyable line for a step it leaves waiting, and approve
     const { root, config } = cockpitRoot()
     const handOff = `cd ${root} && npx --no cockpit approve`
     const notHere = 'in a terminal outside the agent, not with `!` in this session, which can\'t take your answer'
-    const { begin } = retryStep()
-    const agent = await agentRuns(['work', 'retry', '--work-order', 'WO-1', '--note', 'a flaky fixture', '--config', config], { beginOperatorWorkApplication: begin })
+    const { begin } = acknowledgeStep()
+    const agent = await agentRuns(['work', 'acknowledge', '--work-order', 'WO-1', '--note', 'the fixture moved', '--config', config], { beginOperatorWorkApplication: begin })
     expect(agent.envelope.diagnostics[0].message).toContain(`run \`${handOff}\` ${notHere}`)
     let stderr = ''
     const io = { stdin: Object.assign(new PassThrough(), { isTTY: true }), stdout: { write: () => true },
@@ -100,58 +100,52 @@ it('hands the person one copyable line for a step it leaves waiting, and approve
 
 it('leaves an agent\'s person step for approve, which shows it briefly and applies it on y', async () => {
     const { root, config, pending } = cockpitRoot()
-    const { apply, begin } = retryStep()
-    const agent = await agentRuns(['work', 'retry', '--work-order', 'WO-1', '--note', 'a flaky fixture', '--config', config], { beginOperatorWorkApplication: begin })
+    const { apply, begin } = acknowledgeStep()
+    const agent = await agentRuns(['work', 'acknowledge', '--work-order', 'WO-1', '--note', 'the fixture moved', '--config', config], { beginOperatorWorkApplication: begin })
     expect(agent.status).toBe(2)
     expect(agent.envelope.diagnostics[0].code).toBe('WORK_PERSON_REQUIRED')
     expect(agent.envelope.guidance[0].text).toContain(`cd ${root} && npx --no cockpit approve`)
     expect(apply).not.toHaveBeenCalled()
-    expect(pending()).toEqual([expect.objectContaining({ argv: ['work', 'retry', '--work-order', 'WO-1', '--note', 'a flaky fixture', '--config', config] })])
+    expect(pending()).toEqual([expect.objectContaining({ argv: ['work', 'acknowledge', '--work-order', 'WO-1', '--note', 'the fixture moved', '--config', config] })])
 
     begin.mockClear()
     const person = terminal(['y'])
     expect(await approve(config, person.io, { beginOperatorWorkApplication: begin })).toBe(0)
     // The step runs again against the current state, with the person answering.
-    expect(begin).toHaveBeenCalledExactlyOnceWith({ configPath: config, request: { operation: 'work-retry', workOrderId: 'WO-1', note: 'a flaky fixture' } })
+    expect(begin).toHaveBeenCalledExactlyOnceWith({ configPath: config, request: { operation: 'work-acknowledge', workOrderId: 'WO-1', note: 'the fixture moved' } })
     expect(apply).toHaveBeenCalledOnce()
-    expect(person.shown()).toContain('1 of 1  Give WO-1 3 fresh attempts after 3 failed\nWhy you: only a person grants fresh attempts after failures\n  Root cause given: a flaky fixture\n')
+    expect(person.shown()).toContain('1 of 1  Accept weakened tests in WO-1\nWhy you: nothing else judges whether these test changes are legitimate\n  Reason given: the fixture moved\n')
     expect(pending()).toEqual([])
     person.close()
 })
 
 it('keeps a note that spans lines, and never records what approve could not read back', async () => {
     const { root, config, pending } = cockpitRoot()
-    const { apply, begin } = retryStep()
-    await agentRuns(['work', 'retry', '--work-order', 'WO-1', '--note', 'the clock\ndrifted\tby an hour', '--config', config], { beginOperatorWorkApplication: begin })
+    const { apply, begin } = acknowledgeStep()
+    await agentRuns(['work', 'acknowledge', '--work-order', 'WO-1', '--note', 'the clock\ndrifted\tby an hour', '--config', config], { beginOperatorWorkApplication: begin })
     expect(pending()).toHaveLength(1)
     // A word over the bound is refused before it is written, and the list stays readable.
-    expect(await recordPendingApproval(root, { argv: ['work', 'retry', '--note', 'x'.repeat(5_000), '--config', config], config, title: 'Give WO-2 fresh attempts', at: 'now' }))
+    expect(await recordPendingApproval(root, { argv: ['work', 'acknowledge', '--note', 'x'.repeat(5_000), '--config', config], config, title: 'Accept weakened tests in WO-2', at: 'now' }))
         .toMatch(/cannot be kept for a person: a word is over 4096 characters/)
     begin.mockClear()
     const person = terminal(['y'])
     expect(await approve(config, person.io, { beginOperatorWorkApplication: begin })).toBe(0)
-    expect(begin).toHaveBeenCalledExactlyOnceWith({ configPath: config, request: { operation: 'work-retry', workOrderId: 'WO-1', note: 'the clock\ndrifted\tby an hour' } })
-    expect(person.shown()).toContain('  Root cause given: the clock\\ndrifted\\tby an hour\n')
+    expect(begin).toHaveBeenCalledExactlyOnceWith({ configPath: config, request: { operation: 'work-acknowledge', workOrderId: 'WO-1', note: 'the clock\ndrifted\tby an hour' } })
+    expect(person.shown()).toContain('  Reason given: the clock\\ndrifted\\tby an hour\n')
     expect(apply).toHaveBeenCalledOnce()
     person.close()
 })
 
 it('removes a step only on n, and stops on Ctrl-D keeping this step and the rest', async () => {
     const { config, pending } = cockpitRoot()
-    const { apply, begin } = retryStep()
-    for (const id of ['WO-1', 'WO-2']) await agentRuns(['work', 'retry', '--config', config, '--work-order', id, '--note', 'a flaky fixture'], { beginOperatorWorkApplication: begin })
+    const { apply, begin } = acknowledgeStep()
+    for (const id of ['WO-1', 'WO-2']) await agentRuns(['work', 'acknowledge', '--config', config, '--work-order', id, '--note', 'the fixture moved'], { beginOperatorWorkApplication: begin })
     const stopped = terminal(['n', null])
     expect(await approve(config, stopped.io, { beginOperatorWorkApplication: begin })).toBe(130)
     expect(apply).not.toHaveBeenCalled()
     expect(pending().map(item => item.argv[3])).toEqual(['WO-2'])
     expect(stopped.stdout()).toContain('Stopped; 1 step still waits')
     stopped.close()
-    // A note left unanswered stops too, and keeps the step.
-    await agentRuns(['work', 'retry', '--config', config, '--work-order', 'WO-3'], { beginOperatorWorkApplication: begin })
-    const unanswered = terminal(['n', null])
-    expect(await approve(config, unanswered.io, { beginOperatorWorkApplication: begin })).toBe(130)
-    expect(pending().map(item => item.argv[3])).toEqual(['WO-3'])
-    unanswered.close()
 })
 
 it('shows what runs or changes in full, and cuts an explanatory note to one line until d', async () => {
@@ -159,8 +153,8 @@ it('shows what runs or changes in full, and cuts an explanatory note to one line
     const command = `MCP server docs runs node ${'tools/'.repeat(20)}docs-server.mjs --port 4000`
     const note = `Failed AC1: ${'the checkout page renders the wrong total '.repeat(4)}`
     const apply = vi.fn(async () => ({ status: 0, diagnostics: [], result: {} }))
-    const begin = vi.fn(async () => ({ approval: { title: 'Give WO-1 fresh attempts', why: 'only a person grants them', details: [command], notes: [note] }, approve: apply }))
-    await agentRuns(['work', 'retry', '--config', config, '--work-order', 'WO-1', '--note', 'a flaky fixture'], { beginOperatorWorkApplication: begin })
+    const begin = vi.fn(async () => ({ approval: { title: 'Accept weakened tests in WO-1', why: 'nothing else judges them', details: [command], notes: [note] }, approve: apply }))
+    await agentRuns(['work', 'acknowledge', '--config', config, '--work-order', 'WO-1', '--note', 'the fixture moved'], { beginOperatorWorkApplication: begin })
     const person = terminal(['d', 'y'])
     expect(await approve(config, person.io, { beginOperatorWorkApplication: begin })).toBe(0)
     const [screen, ...rest] = person.shown().split('Approve? [y/N, d = details]')
@@ -172,17 +166,15 @@ it('shows what runs or changes in full, and cuts an explanatory note to one line
     person.close()
 })
 
-it('asks for the note a retry records when the agent gave none', async () => {
-    const { config } = cockpitRoot()
-    const { apply, begin } = retryStep()
-    const agent = await agentRuns(['work', 'retry', '--config', config, '--work-order', 'WO-1'], { beginOperatorWorkApplication: begin })
-    expect(agent.envelope.diagnostics[0].code).toBe('WORK_PERSON_REQUIRED')
-    expect(begin).not.toHaveBeenCalled()
-    const person = terminal(['the fixture clock drifted', 'y'])
-    expect(await approve(config, person.io, { beginOperatorWorkApplication: begin })).toBe(0)
-    expect(begin).toHaveBeenCalledExactlyOnceWith({ configPath: config, request: { operation: 'work-retry', workOrderId: 'WO-1', note: 'the fixture clock drifted' } })
-    expect(apply).toHaveBeenCalledOnce()
-    person.close()
+it('runs an agent\'s work retry without a person, and refuses one that names no root cause', async () => {
+    const { config, pending } = cockpitRoot()
+    const retry = vi.fn(async () => ({ status: 0, diagnostics: [], result: { attempts: 0 } }))
+    const missing = await agentRuns(['work', 'retry', '--config', config, '--work-order', 'WO-1'], { 'work-retry': retry })
+    expect(missing).toMatchObject({ status: 2, envelope: { diagnostics: [{ code: 'CLI_USAGE_INVALID', message: expect.stringContaining('--note <the root cause') }] } })
+    expect(retry).not.toHaveBeenCalled()
+    expect((await agentRuns(['work', 'retry', '--config', config, '--work-order', 'WO-1', '--note', 'the clock drifted'], { 'work-retry': retry })).status).toBe(0)
+    expect(retry).toHaveBeenCalledExactlyOnceWith({ configPath: config, request: { operation: 'work-retry', workOrderId: 'WO-1', note: 'the clock drifted' } })
+    expect(pending()).toEqual([])
 })
 
 it('finds a step recorded through a linked path to the cockpit root', async () => {
@@ -190,8 +182,8 @@ it('finds a step recorded through a linked path to the cockpit root', async () =
     const link = `${root}-link`
     symlinkSync(root, link)
     roots.push(link)
-    const { apply, begin } = retryStep()
-    await agentRuns(['work', 'retry', '--config', join(link, 'cockpit.toml'), '--work-order', 'WO-1', '--note', 'a flaky fixture'], { beginOperatorWorkApplication: begin })
+    const { apply, begin } = acknowledgeStep()
+    await agentRuns(['work', 'acknowledge', '--config', join(link, 'cockpit.toml'), '--work-order', 'WO-1', '--note', 'the fixture moved'], { beginOperatorWorkApplication: begin })
     const person = terminal(['y'])
     expect(await approve(config, person.io, { beginOperatorWorkApplication: begin })).toBe(0)
     expect(apply).toHaveBeenCalledOnce()

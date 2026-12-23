@@ -401,7 +401,7 @@ describe('CLI help', () => {
             '  acknowledge  Acknowledge that an order weakened tests\n' +
             '  grade        Grade an accepted order the way [work] grading says\n' +
             '  signoff      Close a graded order as done, or any open one as partial or abandoned\n' +
-            '  retry        Ask a person to grant an order at its attempt cap fresh attempts\n' +
+            '  retry        Give an order at its attempt cap fresh attempts, recording the root cause of the failed ones\n' +
             "  recover      Inspect or remove a crashed command's work-order lock\n" +
             '  verify       Check every record against its order\n\n' +
             "Run 'cockpit work <subcommand> --help' for its options.\n")

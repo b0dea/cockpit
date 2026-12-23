@@ -1,4 +1,4 @@
-import { askApproval, askNote, personAbsence, shown, type Approval } from './operator-confirmation.js'
+import { askApproval, personAbsence, type Approval } from './operator-confirmation.js'
 import { readPendingApprovals, recordPendingApproval, removePendingApproval, type PendingApproval } from './pending-approvals.js'
 import { randomUUID } from 'node:crypto'
 import { ComposeProfileName, EVALUATOR_COMMANDS, runningEvaluatorTool, type EvaluatorTool } from './schema.js'
@@ -509,14 +509,13 @@ function weakenedTestsDiagnostic(operation: WorkApplicationRequest['operation'],
             : 'read result.testProtection: restore each deleted, skipped, suppressed or loosened test. A grade without an order has the evaluator judge the test changes; an order records the base they are compared with, and under [work] grading = "checks" a legitimate change is acknowledged with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work acknowledge --config <your cockpit.toml> --work-order <id> --note <why>, which a person approves with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent' }
 }
 
-type PersonHandler = 'work-accept' | 'work-signoff' | 'work-acknowledge' | 'work-retry'
-const PERSON_HANDLERS: ReadonlySet<string> = new Set<PersonHandler>(['work-accept', 'work-signoff', 'work-acknowledge', 'work-retry'])
+type PersonHandler = 'work-accept' | 'work-signoff' | 'work-acknowledge'
+const PERSON_HANDLERS: ReadonlySet<string> = new Set<PersonHandler>(['work-accept', 'work-signoff', 'work-acknowledge'])
 const isPersonHandler = (handler: string): handler is PersonHandler => PERSON_HANDLERS.has(handler)
 
 // A person's step never completes for an agent: the run records it, and `cockpit approve` asks a person.
 function personRequired(handler: PersonHandler, title: string): CommandOutcome {
-    const rule = handler === 'work-retry' ? 'always a person\'s step' : 'a person\'s step here, as it would let the agent lower the bar its own work is held to'
-    return { artifact: null, destination: null, result: { title }, status: 2, diagnostics: [{ severity: 'error', message: `${handler.slice('work-'.length)} is ${rule}; nothing changed`,
+    return { artifact: null, destination: null, result: { title }, status: 2, diagnostics: [{ severity: 'error', message: `${handler.slice('work-'.length)} is a person's step here, as it would let the agent lower the bar its own work is held to; nothing changed`,
         code: 'WORK_PERSON_REQUIRED' satisfies typeof ENVIRONMENT_CODES.WORK_PERSON_REQUIRED,
         fix: 'this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, which shows the step and asks them; never answer it for them' }] }
 }
@@ -1023,8 +1022,6 @@ async function decodeRequest(
             request = { operation: handler, workOrderId: workOrderId!, question, text: answer }
         } else if (handler === 'work-acknowledge' || handler === 'work-retry') {
             const note = text('note')
-            // Retry is a person's in every case, so one without a note still waits for them: approve asks for it.
-            if (!note && handler === 'work-retry') return personRequired(handler, `Give ${workOrderId} fresh attempts`)
             if (!note) return usageOutcome('CLI_USAGE_INVALID', handler === 'work-retry' ? 'provide --note <the root cause of the failed attempts>' : 'provide --note <why this change to the tests is not a weakening>', '--note')
             request = { operation: handler, workOrderId: workOrderId!, note }
         } else if (handler === 'work-grade') {
@@ -1566,15 +1563,7 @@ async function runApprove(configPath: string, io: CliIo, overrides: CliHandlerOv
     const dropped: string[] = []
     for (const [index, item] of items.entries()) {
         const approving: Approving = { progress: `${index + 1} of ${items.length}`, stopped: false }
-        let argv: readonly string[] = item.argv
-        let status: number = EXIT_CODES.cancelled
-        if (commandSpelling(argv).name === 'work retry' && !argv.some(word => word === '--note' || word.startsWith('--note='))) {
-            io.stderr.write(`\n${approving.progress}  ${shown(item.title)}\nA retry records why the earlier attempts failed.\n`)
-            const note = await askNote(io)
-            if (note === undefined) approving.stopped = true
-            argv = note ? [...argv, '--note', note] : []
-        }
-        if (argv.length && !approving.stopped) status = await runCli(argv, io, overrides, { ...runtime, approving })
+        const status = await runCli(item.argv, io, overrides, { ...runtime, approving })
         // Ctrl-C or the end of input keeps this step and the rest for the next approve.
         if (approving.stopped) {
             const left = items.length - index

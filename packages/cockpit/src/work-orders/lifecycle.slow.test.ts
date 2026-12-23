@@ -590,9 +590,9 @@ describe('work-order lifecycle', () => {
         writeFileSync(join(tools, 'verdict'), 'unmet')
         expect(await run(['work', 'grade', '--work-order', 'WO-7'])).toMatchObject({ status: 2, diagnostics: [{ code: 'WORK_TEST_WEAKENED' },
             { code: 'WORK_GRADE_UNSATISFIED', message: expect.stringContaining('the next amendment of WO-7 is a person\'s') }] })
-        // The agent may close a capped order as partial or abandoned; fresh attempts are a person's. An agent's amendment keeps the count, so it is not offered.
+        // The agent may retry a capped order or close it as partial or abandoned. Its own amendment keeps the count, so it is not offered.
         expect((await run(['work', 'check', '--work-order', 'WO-7'])).diagnostics[0]?.message)
-            .toMatch(/attempt cap \(1\); record the root cause with work note, then close it with .*--partial\|--abandon --note <why>, or ask a person for fresh attempts: run .*work retry /)
+            .toMatch(/attempt cap \(1\); fix the root cause and take fresh attempts with .*work retry .*--note <the root cause>, or close it with .*--partial\|--abandon --note <why>$/)
         // A grade that found the agent's amendments lower the bar makes the next amendment a person's.
         writeFileSync(join(root, 'workorders/WO-7.md'), order('WO-7'))
         expect((await run(['work', 'accept', '--work-order', 'WO-7'])).diagnostics[0]?.code).toBe('WORK_PERSON_REQUIRED')
@@ -897,29 +897,32 @@ describe('work-order lifecycle', () => {
         for (const id of ['WO-63', 'WO-64']) expect(record(root, id).failedBeforePass).toBeUndefined()
     }, 120_000)
 
-    it('grants a capped order fresh attempts only on a person\'s word, keeping what failed, and an agent\'s amendment keeps the count', async () => {
+    it('gives a capped order fresh attempts a bounded number of times, keeping what failed, and an agent\'s amendment keeps the count', async () => {
         const root = await cockpit('[work]\ngrading = "self"\nattempt_cap = 1')
         const run = (args: readonly string[]) => work(root, args)
         writeFileSync(join(root, 'workorders/WO-14.md'), order('WO-14'))
         expect((await run(['work', 'accept', '--work-order', 'WO-14'])).status).toBe(0)
         writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a - b\n')
         expect((await run(['work', 'grade', '--work-order', 'WO-14', '--verdict', 'unmet', '--note', 'add subtracts'])).status).toBe(2)
-        expect((await run(['work', 'check', '--work-order', 'WO-14'])).diagnostics[0]?.message).toMatch(/attempt cap \(1\); record the root cause with work note, then close it with .*--partial\|--abandon --note <why>, or ask a person for fresh attempts: run .*work retry .*--note <the root cause>, then they run `cd \S+ && npx --no cockpit approve` in a terminal outside the agent$/)
+        expect((await run(['work', 'check', '--work-order', 'WO-14'])).diagnostics[0]?.message).toMatch(/^WO-14 reached the attempt cap \(1\); fix the root cause and take fresh attempts with .*work retry /)
         expect((await run(['work', 'accept', '--work-order', 'WO-14'])).diagnostics[0]?.message)
             .toMatch(/^WO-14 is already accepted and workorders\/WO-14\.md has not changed since, so there is nothing to amend; it is at its attempt cap \(1\): /)
         const retry = ['work', 'retry', '--work-order', 'WO-14', '--note', 'add subtracted; fixed in src/add.mjs']
-        expect((await run(retry)).diagnostics[0]?.code).toBe('WORK_PERSON_REQUIRED')
-        let shown = ''
-        expect(await asPerson(root, screen => { shown = screen; return true })).toBe(0)
-        expect(shown).toBe('Give WO-14 1 fresh attempts after 1 failed\nWhy you: only a person grants fresh attempts after failures, or an agent could retry its own failed work forever\n'
-            + 'Root cause given: add subtracted; fixed in src/add.mjs\nFailed AC1: unmet: add subtracts\nFailed check AC1: exit 1')
-        expect(record(root, 'WO-14')).toMatchObject({ attempts: 0, retries: [{ by: 'person', attempts: 1, note: 'add subtracted; fixed in src/add.mjs', failed: [{ id: 'AC1', text: 'unmet: add subtracts' }, { id: 'check AC1', text: 'exit 1' }] }] })
+        expect((await run(retry)).result).toMatchObject({ attempts: 0, failedBefore: 1, by: 'agent', retriesLeft: 2 })
+        expect(record(root, 'WO-14')).toMatchObject({ attempts: 0, retries: [{ by: 'agent', attempts: 1, note: 'add subtracted; fixed in src/add.mjs', failed: [{ id: 'AC1', text: 'unmet: add subtracts' }, { id: 'check AC1', text: 'exit 1' }] }] })
         expect((await run(retry)).diagnostics[0]?.message).toBe('WO-14 has 1 of its 1 attempts left; work retry is for an order at its attempt cap')
         // Rewording its contract does not hand the agent its attempts back.
         expect((await run(['work', 'grade', '--work-order', 'WO-14', '--verdict', 'unmet', '--note', 'add subtracts'])).status).toBe(2)
         writeFileSync(join(root, 'workorders/WO-14.md'), order('WO-14').replace('scope: [src/, test/]', 'scope: [test/, src/]'))
         expect((await run(['work', 'accept', '--work-order', 'WO-14'])).result).toMatchObject({ amended: true, by: 'agent' })
         expect((await run(['work', 'check', '--work-order', 'WO-14'])).diagnostics[0]?.message).toMatch(/^WO-14 reached the attempt cap \(1\)/)
+        // Retries end: past the bound the order can only close, and the record names each one.
+        for (const left of [1, 0]) {
+            expect((await run(retry)).result).toMatchObject({ retriesLeft: left })
+            expect((await run(['work', 'grade', '--work-order', 'WO-14', '--verdict', 'unmet', '--note', 'add subtracts'])).status).toBe(2)
+        }
+        expect((await run(retry)).diagnostics[0]?.message).toMatch(/^WO-14 was already given fresh attempts 3 times; close it with .*work signoff /)
+        expect(record(root, 'WO-14')).toMatchObject({ attempts: 1, retries: [{ by: 'agent' }, { by: 'agent' }, { by: 'agent' }] })
     }, 120_000)
 
     it('removes a crashed command\'s lock only once its holder is shown gone, and records what it checked', async () => {

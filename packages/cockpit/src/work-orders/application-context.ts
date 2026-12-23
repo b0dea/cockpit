@@ -154,11 +154,10 @@ export function workContext(composition: WorkApplicationComposition, operation: 
             return apply('person')
         } } }
     }
-    // Fresh attempts are a person's: an amendment the agent accepts keeps the count, or the cap would not
-    // stop an agent retrying its own failed work.
+    // An amendment the agent accepts keeps the count, so only a retry, which is bounded and records its cause, gives fresh attempts.
     const capRemedy = (orderId: string) => [
-        `record the root cause with work note, then close it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config <your cockpit.toml> --work-order ${orderId} --partial|--abandon --note <why>`,
-        `ask a person for fresh attempts: run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work retry --config <your cockpit.toml> --work-order ${orderId} --note <the root cause>, then they run \`cd <the cockpit root> && npx --no cockpit approve\` in a terminal outside the agent`].join(', or ')
+        `fix the root cause and take fresh attempts with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work retry --config <your cockpit.toml> --work-order ${orderId} --note <the root cause>`,
+        `close it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config <your cockpit.toml> --work-order ${orderId} --partial|--abandon --note <why>`].join(', or ')
     const current = async (orderId: string): Promise<Readonly<{ row: Observed; record: WorkRecord; order: WorkOrder }>> => {
         const row = await observe(orderId)
         if (!row.record) throw new RefusalError(`${orderId} is not accepted yet; run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work accept --config <your cockpit.toml> --work-order ${orderId}`)

@@ -88,11 +88,11 @@ judges, so there is no cap. At `work.attempt_cap` the order is blocked until it 
 fresh attempts. An amendment a person accepts resets the count. One the agent accepts keeps it, or
 reordering a list in its own contract would undo the cap. When the contract is right and the
 attempts failed for a cause now fixed, the agent runs
-`work retry --work-order <id> --note <the root cause>`, which records the step, and a person runs
-`npx --no cockpit approve`: it shows what failed last and
-the cause, and once the person answers yes it grants a fresh set of attempts at the same
-contract and base. The record keeps the failed count, the cause and, in brief, what failed.
-`work retry` is always a person's step.
+`work retry --work-order <id> --note <the root cause>`, which gives a fresh set of attempts at the same
+contract and base. The record keeps who retried, the failed count, the cause and, in brief, what
+failed. The number of retries is bounded, by `MAX_RETRIES` in
+[the record store](../packages/cockpit/src/work-orders/store.ts); past it the agent closes the order
+as partial or abandoned and reports what keeps failing.
 
 - **accept** records the contract. Run it again after editing an accepted order to accept the change
   (an [amendment](#amendments)). The check base stays the commits recorded at first acceptance.
@@ -156,8 +156,7 @@ yes. Nothing is typed back.
 - an amendment that removes a criterion or gate, or that no model can judge under `checks` grading,
   or that follows a grade finding the agent's amendments lowered the bar ([Amendments](#amendments));
 - a signoff after such a finding, or one that would leave another order's changes ungraded;
-- acknowledging a test weakening under `checks` grading ([Test protection](#test-protection));
-- `work retry`.
+- acknowledging a test weakening under `checks` grading ([Test protection](#test-protection)).
 
 These steps are best-effort. The guard keeps an agent's tool call from running `approve`, and
 `approve` needs a terminal on both standard input and error, but cockpit cannot tell a person

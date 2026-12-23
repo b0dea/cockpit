@@ -42,7 +42,10 @@ const FailedBeforePass = z.object({ criterion: z.string().max(64), at, output: C
 // The record lists this many paths outside scope; a large migration's full list would not fit its 1 MiB.
 export const MAX_RECORDED_OUT_OF_SCOPE = 512
 export const MAX_RECORDED_HELD_PATHS = 32
-export const MAX_RETRIES = 16
+/** How often an order at its attempt cap gets fresh attempts, so an agent's retries end. */
+export const MAX_RETRIES = 3
+// The most a record holds: an earlier release granted this many.
+const MAX_RECORDED_RETRIES = 16
 export const MAX_RETRY_FAILURES = 64
 export const MAX_RETRY_FAILURE_TEXT = 300
 const Verdict = z.object({ id: z.string().max(64), verdict: z.enum(['met', 'unmet', 'unclear']), note: z.string().max(4_096), unquoted: z.literal(true).optional() }).strict()
@@ -100,10 +103,10 @@ export const WorkRecord = z.object({
     notes: z.array(z.object({ at, by, kind: z.enum(['note', 'question', 'answer', 'decision', 'resolution']), text: note,
         answers: z.number().int().min(1).optional(), resolves: z.number().int().min(1).optional(), record: z.string().max(1_100).optional() }).strict()).max(1_024),
     closure: z.object({ at, by, how: z.enum(['graded', 'subagent-reported', 'checks-passed', 'self-reported', 'ungraded', 'partial', 'abandoned']), note: note.optional() }).strict().optional(),
-    // Each time a person granted an order at its attempt cap fresh attempts: how many had failed, why, and in brief what failed last,
+    // Each time an order at its attempt cap was given fresh attempts: by whom, how many had failed, why, and in brief what failed last,
     // which the next grade or check replaces. Bounded so repeated retries keep the record within its size.
-    retries: z.array(z.object({ at, by: z.literal('person'), attempts: z.number().int().min(1), note,
-        failed: z.array(z.object({ id: z.string().max(128), text: z.string().max(MAX_RETRY_FAILURE_TEXT) }).strict()).max(MAX_RETRY_FAILURES) }).strict()).max(MAX_RETRIES).optional(),
+    retries: z.array(z.object({ at, by, attempts: z.number().int().min(1), note,
+        failed: z.array(z.object({ id: z.string().max(128), text: z.string().max(MAX_RETRY_FAILURE_TEXT) }).strict()).max(MAX_RETRY_FAILURES) }).strict()).max(MAX_RECORDED_RETRIES).optional(),
     // Each lock `work recover --apply` removed: the holder it named and what was checked to call it gone.
     recoveries: z.array(z.object({ at, holder: z.string().max(1_024), checked: z.array(z.string().max(1_024)).max(16) }).strict()).max(256).optional(),
 }).strict()
