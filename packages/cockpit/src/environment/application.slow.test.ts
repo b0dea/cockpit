@@ -1748,19 +1748,20 @@ describe('guard policy construction', () => {
         }
         expect(await decide('git branch -D topic')).toMatchObject({ decision: 'allow' })
         expect(await decide('git branch -D unmerged')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('unpushed work') })
-        // The same question of the remote's branches, answered by its default branch as last fetched.
+        // A deletion on origin is decided by what origin answers, not by what this checkout last fetched or was told.
         const remote = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-deletion-remote-')))
         scratch.push(remote)
         execFileSync('git', ['init', '-q', '--bare', '-b', 'trunk', remote])
         git('remote', 'add', 'origin', remote)
         git('push', '-q', 'origin', 'topic', 'unmerged', 'trunk~1:refs/heads/trunk')
-        git('remote', 'set-head', 'origin', 'trunk')
-        expect(await decide('git push origin --delete topic')).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete' })
+        const exact = (branch: string) => `git push --force-with-lease=${branch}:${execFileSync('git', ['-C', remote, 'rev-parse', branch], { encoding: 'utf8' }).trim()} origin :${branch}`
+        expect(await decide(exact('topic'))).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete', reason: expect.stringContaining('trunk does not hold') })
         git('push', '-q', 'origin', 'trunk')
-        expect(await decide('git push origin --delete topic')).toMatchObject({ decision: 'allow' })
-        for (const branch of ['unmerged', 'trunk', 'missing']) {
-            expect(await decide(`git push origin --delete ${branch}`), branch).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete' })
-        }
+        expect(await decide('git push origin --delete topic')).toMatchObject({ decision: 'deny', reason: expect.stringContaining(`\`${exact('topic')}\``) })
+        expect(await decide(exact('topic'))).toMatchObject({ decision: 'allow' })
+        git('update-ref', 'refs/remotes/origin/trunk', 'refs/remotes/origin/unmerged')
+        for (const branch of ['unmerged', 'trunk']) expect(await decide(exact(branch)), branch).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete' })
+        git('update-ref', 'refs/remotes/origin/trunk', 'trunk')
         // HEAD holds a branch only while the call leaves it there.
         git('switch', '-q', 'unmerged')
         expect(await decide('git switch -q trunk && git branch -D unmerged')).toMatchObject({ decision: 'deny' })

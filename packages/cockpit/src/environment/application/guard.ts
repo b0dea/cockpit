@@ -76,6 +76,7 @@ import {
     guardCarriedPathsBelow,
     guardBranchFacts,
     guardBranchHeld,
+    guardRemoteBranch,
     guardPackageManifest,
     guardPatchTargets,
     guardRemoteCredentials,
@@ -799,7 +800,9 @@ export async function runGuardEvaluationApplication(
         // What a hard reset, a forced checkout or a restore of the whole tree overwrites: the changed tracked paths, and with
         // the index the staged ones; and whether HEAD, its upstream or the default branch holds what a deleted branch changed.
         const held = new Map<string, boolean | null>()
-        const heldKey = (cwd: string, branch: string, remote = '') => `${cwd}\0${branch}\0${remote}`
+        const heldKey = (cwd: string, branch: string) => `${cwd}\0${branch}`
+        // What origin itself says of the branch a push deletes, asked only where the answer decides the call.
+        const remoteBranches = new Map<string, Awaited<ReturnType<typeof guardRemoteBranch>>>()
         for (const invocation of parsed.invocations) {
             const command = gitInvocation(invocation)
             if (!command || command.uncertain || !allowed(command.cwd)) continue
@@ -821,12 +824,17 @@ export async function runGuardEvaluationApplication(
                     queries.push(async () => { staged.set(key, await guardStagedPaths(worktree, ':/', false, git.value, adapters.execute ?? executeProbe, 'status')) })
                 }
             }
-            const deletion = gitRemoteBranchDeletion(command)
-            for (const { branch, remote } of [...gitBranchLosses(command).map(branch => ({ branch, remote: undefined })), ...deletion ? [deletion] : []]) {
-                const key = heldKey(command.cwd, branch, remote)
+            const deletion = parsed.invocations.length === 1 && guardRuleAction('remote-branch-delete', config.guards.rules) !== 'allow' ? gitRemoteBranchDeletion(command) : undefined
+            if (deletion && !policy.protectedBranches.some(name => name.toLowerCase() === deletion.branch.toLowerCase())) {
+                const { SSH_AUTH_SOCK } = process.env
+                queries.push(async () => { remoteBranches.set(heldKey(command.cwd, deletion.branch), await guardRemoteBranch(command.cwd, deletion.branch, git.value, adapters.execute ?? executeProbe,
+                    { ...gitEnvironment, ...SSH_AUTH_SOCK === undefined ? {} : { SSH_AUTH_SOCK } })) })
+            }
+            for (const branch of gitBranchLosses(command)) {
+                const key = heldKey(command.cwd, branch)
                 if (held.has(key)) continue
                 held.set(key, null)
-                queries.push(async () => { held.set(key, await guardBranchHeld(command.cwd, branch, policy.protectedBranches, git.value, adapters.execute ?? executeProbe, gitEnvironment, remote)) })
+                queries.push(async () => { held.set(key, await guardBranchHeld(command.cwd, branch, policy.protectedBranches, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
             }
         }
         for (const invocation of parsed.invocations) {
@@ -909,8 +917,13 @@ export async function runGuardEvaluationApplication(
                 return facts ? { status: 'resolved', path, ...facts } : { status: 'unavailable', path, symlink: false }
             }
             if (request.operation === 'held') {
-                const answer = request.revision === undefined ? undefined : held.get(heldKey(path, request.revision, request.from))
-                return typeof answer === 'boolean' ? { status: 'resolved', path, revision: request.revision, ...request.from === undefined ? {} : { from: request.from }, held: answer } : { status: 'unavailable', path, symlink: false }
+                const key = request.revision === undefined ? undefined : heldKey(path, request.revision)
+                if (request.from !== undefined) {
+                    const remote = key === undefined ? undefined : remoteBranches.get(key)
+                    return remote ? { status: 'resolved', path, revision: request.revision, from: request.from, ...remote } : { status: 'unavailable', path, symlink: false }
+                }
+                const answer = key === undefined ? undefined : held.get(key)
+                return typeof answer === 'boolean' ? { status: 'resolved', path, revision: request.revision, held: answer } : { status: 'unavailable', path, symlink: false }
             }
             if (request.operation === 'remote') {
                 const credentials = remotes.get(path)

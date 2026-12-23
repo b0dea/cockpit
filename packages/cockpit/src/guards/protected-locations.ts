@@ -11,7 +11,7 @@ import { parse as parseYaml } from 'yaml'
 import { basename, dirname, join, posix, relative, resolve } from 'node:path'
 
 import { DOTENV_DOCUMENTATION, ENVIRONMENT_CODES, snapshotExecutionStep, type ExecutionStep, RefusalError } from '../environment/contract.js'
-import { GIT_CHILD_CONFIG, type ResolvedExecutable } from '../environment/executable.js'
+import { GIT_CHILD_CONFIG, GUARD_EXECUTABLE_SEARCH_PATH, type ResolvedExecutable } from '../environment/executable.js'
 import { authenticatedExecutionOutcome, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { instructionRisk } from './instruction-frontmatter.js'
 import { agentInstructionFile, foldGuardSpelling, GUARD_ARCHIVE_ENTRIES, GUARD_LOCATION_LIMITS, GUARD_SECRET_FILE_LIMIT, guardIdentity, isSensitiveGuardName, plantedAgentControl, runsFromCheckout, globReaches, globSource, type GitStagedListing, type GitTreeTarget } from './evaluator.js'
@@ -146,17 +146,17 @@ const GUARD_IGNORED_ENTRY_LIMIT = GUARD_SEARCH_ENTRY_LIMIT
  * Where Git finds the person's global configuration: HOME and XDG_CONFIG_HOME from the environment the
  * hook runs in. Both lie outside the roots, which agents do not write, so the configuration is the person's.
  */
-export type GuardGitEnvironment = Readonly<{ HOME?: string; XDG_CONFIG_HOME?: string; GIT_ATTR_SOURCE?: string }>
+export type GuardGitEnvironment = Readonly<{ HOME?: string; XDG_CONFIG_HOME?: string; GIT_ATTR_SOURCE?: string; PATH?: string; SSH_AUTH_SOCK?: string; GIT_TERMINAL_PROMPT?: string }>
 /** The names a tree with no entries has under each object format, which Git resolves without the repository storing it. */
 const EMPTY_TREES = ['sha1', 'sha256'].map(format => createHash(format).update('tree 0\0').digest('hex'))
 
 /** Git's NUL-separated output, without empty fields, or with them (`keepEmpty`) where an empty field is a value, as an attribute's is. */
 async function gitPaths(git: ResolvedExecutable, repository: string, args: readonly string[], execute: GuardExecute, env: GuardGitEnvironment = {},
-    keepEmpty = false): Promise<readonly string[] | null> {
+    keepEmpty = false, timeoutMs = 10_000): Promise<readonly string[] | null> {
     const step = snapshotExecutionStep({
         id: 'guard-git-paths',
         argv: [git.canonicalPath, '-C', repository, `--work-tree=${repository}`, ...GIT_CHILD_CONFIG, '-c', 'core.untrackedCache=false', '-c', 'core.ignoreCase=false', ...args],
-        argv0: git.invocationPath, cwd: repository, env: { ...env }, timeoutMs: 10_000,
+        argv0: git.invocationPath, cwd: repository, env: { ...env }, timeoutMs,
         stdoutLimitBytes: GIT_LIST_BYTES, stderrLimitBytes: 65_536, paths: [repository], ports: [], labels: { action: 'guard-git-paths' },
         expected: [{ kind: 'path', target: repository, state: 'repository' }],
         consumedFiles: [{ path: git.canonicalPath, sha256: git.sha256, maxBytes: 536_870_912, argvIndexes: [0], executable: true, executionMode: git.executionMode }],
@@ -460,44 +460,69 @@ export async function guardBranchFacts(repository: string, git: ResolvedExecutab
  * after a squash or rebase merge whose remote branch was deleted. The holders are HEAD, unless HEAD is that branch, the
  * branch's upstream, and the default branch: origin/HEAD, else each of `defaultCandidates`, the declared protected
  * branches, that resolves locally or as origin/<name>, else main or master. Null when Git could not say.
- *
- * With `remote`, the branch is that remote's, as last fetched, and only the default branch as origin holds it counts:
- * origin/HEAD, else each declared protected branch as origin/<name>. Work merged only here is on no remote yet. A branch
- * never fetched, and the default branch itself, are not held.
  */
 export async function guardBranchHeld(cwd: string, branch: string, defaultCandidates: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
-    env: GuardGitEnvironment = {}, remote?: string): Promise<boolean | null> {
+    env: GuardGitEnvironment = {}): Promise<boolean | null> {
     const top = repositoryAbove(cwd)
     if (top === undefined || branch.startsWith('-')) return null
-    const judged = remote === undefined ? `refs/heads/${branch}` : `refs/remotes/${remote}/${branch}`
     const run = (args: readonly string[]) => gitPaths(git, top, ['--no-optional-locks', ...args], execute, env)
     // A ref that does not resolve, an absent upstream among them, holds nothing.
     const commit = async (revision: string) => (await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${revision}^{commit}`]))?.join('').trim() || undefined
-    const resolvedTip = await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${judged}^{commit}`])
+    const resolvedTip = await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `refs/heads/${branch}^{commit}`])
     if (resolvedTip === null) return null
     const tip = resolvedTip.join('').trim()
-    if (!tip) return remote === undefined
+    if (!tip) return true
     const head = await run(['symbolic-ref', '-q', 'HEAD'])
     if (head === null) return null
-    const configured = (await Promise.all(defaultCandidates.flatMap(name => [...remote === undefined ? [`refs/heads/${name}`] : [], `refs/remotes/origin/${name}`])
+    const configured = (await Promise.all(defaultCandidates.flatMap(name => [`refs/heads/${name}`, `refs/remotes/origin/${name}`])
         .map(async ref => await commit(ref) ? [ref] : []))).flat()
-    const defaults = await commit('refs/remotes/origin/HEAD') ? ['refs/remotes/origin/HEAD'] : configured.length || remote !== undefined ? configured : ['main', 'master']
-    // Compared folded: a case-insensitive volume resolves a loose origin/MAIN to origin/main.
-    if (remote !== undefined && [...defaults, (await run(['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']))?.join('').trim()].some(ref => ref?.toLowerCase() === judged.toLowerCase())) return false
-    const own = remote !== undefined ? [] : [...head.join('').trim() === judged ? [] : ['HEAD'], `${branch}@{upstream}`]
-    for (const ref of [...own, ...defaults]) {
+    const defaults = await commit('refs/remotes/origin/HEAD') ? ['refs/remotes/origin/HEAD'] : configured.length ? configured : ['main', 'master']
+    for (const ref of [...head.join('').trim() === `refs/heads/${branch}` ? [] : ['HEAD'], `${branch}@{upstream}`, ...defaults]) {
         const holder = await commit(ref)
-        if (holder === undefined) continue
-        const base: string | undefined = (await run(['merge-base', holder, tip]))?.join('').trim()
-        if (base === tip) return true
-        if (!base) continue
-        const diff = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z']
-        const changed = await run([...diff, base, tip, '--'])
-        if (changed === null || changed.length > GUARD_STAGED_PATHS) continue
-        if (!changed.length) return true
-        if ((await run([...diff, tip, holder, '--', ...changed.map(path => `:(literal)${path}`)]))?.length === 0) return true
+        if (holder !== undefined && await holdsChanges(run, holder, tip)) return true
     }
     return false
+}
+
+/** Whether the commit `holder` has the commit `tip`, or has every path `tip` changed since their merge base as `tip` has it. */
+async function holdsChanges(run: (args: readonly string[]) => Promise<readonly string[] | null>, holder: string, tip: string): Promise<boolean> {
+    const base = (await run(['merge-base', holder, tip]))?.join('').trim()
+    if (base === tip) return true
+    if (!base) return false
+    const diff = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z']
+    const changed = await run([...diff, base, tip, '--'])
+    if (changed === null || changed.length > GUARD_STAGED_PATHS) return false
+    return !changed.length || (await run([...diff, tip, holder, '--', ...changed.map(path => `:(literal)${path}`)]))?.length === 0
+}
+
+// How long the remote may take to say what its branches hold, well inside the guard's own deadline.
+const REMOTE_TIMEOUT_MS = 8_000
+
+/**
+ * The commit origin's `branch` is at, asked of origin itself, and why deleting it would lose work: `why` is absent only
+ * where the default branch origin names holds every change the branch made. Remote-tracking refs are not read, since any
+ * Git command can move them, nor are replacement objects, which can make one commit read as another.
+ */
+export async function guardRemoteBranch(cwd: string, branch: string, git: ResolvedExecutable, execute: GuardExecute, env: GuardGitEnvironment): Promise<Readonly<{ tip?: string; why?: string }>> {
+    const top = repositoryAbove(cwd)
+    if (top === undefined) return { why: 'there is no Git repository here' }
+    const run = (args: readonly string[], timeoutMs?: number) => gitPaths(git, top, ['--no-optional-locks', '--no-replace-objects', ...args], execute,
+        { ...env, PATH: GUARD_EXECUTABLE_SEARCH_PATH, GIT_TERMINAL_PROMPT: '0' }, false, timeoutMs)
+    const pushes = await run(['config', '--get-all', 'remote.origin.pushurl'])
+    if (pushes === null || pushes.length) return { why: 'origin is configured to push to another address than it fetches from, so what it holds cannot be compared' }
+    const listed = await run(['ls-remote', '--symref', 'origin', 'HEAD', `refs/heads/${branch}`], REMOTE_TIMEOUT_MS)
+    const lines = listed?.join('').split('\n').map(line => line.split('\t')) ?? []
+    const of = (name: string) => lines.find(([value, ref]) => ref === name && /^[0-9a-f]{40,64}$/.test(value!))?.[0]
+    const defaultRef = lines.find(([value, ref]) => ref === 'HEAD' && value!.startsWith('ref: '))?.[0]?.slice('ref: '.length)
+    const [holder, tip] = [of('HEAD'), of(`refs/heads/${branch}`)]
+    if (!listed?.length) return { why: 'the guard could not reach origin to ask what its branches hold. Check the network and the sign-in, then retry' }
+    if (holder === undefined || defaultRef === undefined) return { why: 'origin does not say which branch is its default' }
+    if (tip === undefined) return { why: 'origin has no branch of that name' }
+    if (defaultRef === `refs/heads/${branch}`) return { tip, why: 'it is origin\'s default branch' }
+    for (const commit of [holder, tip]) {
+        if (!(await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${commit}^{commit}`]))?.length) return { tip, why: 'origin has commits this checkout does not. Run `git fetch origin`, then retry' }
+    }
+    return await holdsChanges(run, holder, tip) ? { tip } : { tip, why: `origin's default branch ${defaultRef.replace(/^refs\/heads\//, '')} does not hold what it changed. Merge it first` }
 }
 
 /** Whether a URL's user information carries a password or a token rather than only a user name. */

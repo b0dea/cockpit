@@ -2751,25 +2751,30 @@ git status -s | rg -v "^\?\?"`
         expect(run('git push --repo=zz origin', open(), onBranch('refs/heads/main'))).toMatchObject({ decision: 'deny', rule: 'protected-push' })
     })
 
-    it('deletes one remote branch the default branch holds, and refuses one it does not, a protected one and any it does not name', () => {
-        const holding = (branches: readonly string[]): PathInspection => request => request.operation === 'held'
-            ? { status: 'resolved', path: posix.resolve(request.cwd, request.path), revision: request.revision, ...request.from === undefined ? {} : { from: request.from }, held: branches.includes(`${request.from}/${request.revision}`) }
-            : onBranch('refs/heads/topic')(request)
-        const deletions = ['git push origin --delete topic', 'git push -d origin topic', 'git push origin :topic', 'git push origin :refs/heads/topic', 'git push --quiet --delete origin topic',
-            'git status && git push origin --delete topic']
-        for (const command of deletions) {
-            expect(run(command, open(), holding(['origin/topic'])).decision, command).toBe('allow')
-            // Another remote's branch of the name, or the local one, says nothing about this one.
-            expect(run(command, open(), holding(['fork/topic', 'undefined/topic'])), command).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete', reason: expect.stringContaining('git fetch') })
+    it('deletes a remote branch only by the commit origin says it is at, and refuses every other deletion with that command', () => {
+        const tip = 'a'.repeat(40)
+        const answering = (answer: object): PathInspection => request => request.operation === 'held' && request.from === 'origin'
+            ? { status: 'resolved', path: posix.resolve(request.cwd, request.path), revision: request.revision, from: request.from, ...answer } : onBranch('refs/heads/topic')(request)
+        const merged = answering({ tip })
+        const exact = `git push --force-with-lease=topic:${tip} origin :topic`
+        expect(run(exact, open(), merged).decision).toBe('allow')
+        expect(run(`git -C ../other push --force-with-lease=topic:${tip} origin :topic`, open(), merged).decision).toBe('allow')
+        // Without the commit, a teammate's push since the guard asked would go with the branch.
+        for (const command of ['git push origin --delete topic', 'git push -d origin topic', 'git push origin :topic', 'git push origin :refs/heads/topic', 'git push --force-with-lease origin :topic',
+            `git push --force-with-lease=topic:${'b'.repeat(40)} origin :topic`, `git push --force-with-lease=topic:${tip.slice(0, 7)} origin :topic`, `git push -q --force-with-lease=topic:${tip} origin :topic`]) {
+            expect(run(command, open(), merged), command).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete', reason: expect.stringContaining(`\`${exact}\``) })
         }
-        const all = holding(['origin/topic', 'origin/other', 'origin/main', 'origin/v1'])
-        for (const command of ['git push origin --delete topic other', 'git push origin :topic other', 'git push --mirror origin', 'git push --prune origin topic', 'git push origin :refs/tags/v1',
-            'git push https://example.test/r.git --delete topic', 'git push ../fork :topic', 'corepack pnpm exec git push origin :topic', 'git push origin +:topic', 'git push --dele origin topic',
-            // What the guard read before the call no longer stands after a command that writes.
-            'git fetch origin && git push origin --delete topic', 'git push origin topic && git push origin --delete topic']) {
-            expect(run(command, open(), all), command).toMatchObject({ decision: 'deny' })
+        const unmerged = answering({ tip, why: 'its default branch does not hold what it changed. Merge it first' })
+        expect(run(exact, open(), unmerged)).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete', reason: expect.stringContaining('Merge it first') })
+        expect(run(exact)).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete' })
+        // Another remote, several branches, a tag, a setting of its own, or a command beside it is never admitted.
+        for (const command of [`git push --force-with-lease=topic:${tip} fork :topic`, 'git push origin --delete topic other', `git push --force-with-lease=topic:${tip} origin :topic :other`, 'git push --mirror origin',
+            'git push --prune origin topic', 'git push origin :refs/tags/v1', `git -c push.followTags=true push --force-with-lease=topic:${tip} origin :topic`, `git fetch origin && ${exact}`, `git status && ${exact}`,
+            `corepack pnpm exec ${exact}`]) {
+            expect(run(command, open(), merged), command).toMatchObject({ decision: 'deny' })
         }
-        for (const command of ['git push origin --delete main', 'git push origin :main', 'git push origin :heads/main', 'git push origin --delete refs/heads/main']) {
+        const all = merged
+        for (const command of [`git push --force-with-lease=main:${tip} origin :main`, 'git push origin --delete main', 'git push origin :heads/main', 'git push origin --delete refs/heads/main', `git push --force-with-lease=MAIN:${tip} origin :MAIN`]) {
             expect(run(command, { ...open(), rules: { 'remote-branch-delete': 'allow' } }, all), command).toMatchObject({ decision: 'deny', rule: 'protected-push' })
         }
         // The host's API names a repository the guard cannot match to this one, so its deletion stays refused, by the same rule.

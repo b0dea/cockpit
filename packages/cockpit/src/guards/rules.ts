@@ -25,7 +25,7 @@ const DEFINITIONS = {
     'vendor-hosts': { default: 'deny', covers: 'any spelled use of a [guards] vendor_endpoint_hosts name' },
     'protected-push': { default: 'deny', covers: 'a push to a protected branch or one whose branch the guard cannot tell, and a GitHub API write to a protected branch or its protection' },
     'force-push': { default: 'deny', covers: 'every push that can replace commits but git push --force-with-lease --force-if-includes <remote> <branch>:<branch>' },
-    'remote-branch-delete': { default: 'deny', covers: 'deleting a remote branch whose changes the default branch does not hold, several at once (--prune, --mirror), or any through gh api' },
+    'remote-branch-delete': { default: 'deny', covers: 'every deletion of a remote branch but git push --force-with-lease=<branch>:<commit> origin :<branch> where origin\'s default branch holds its changes, gh api ones included' },
     'protected-rewrite': { default: 'deny', covers: 'rewriting, moving, resetting or deleting a protected branch locally, a fetch into it, and redirecting an existing remote' },
     'git-clean': { default: 'deny', covers: 'git clean that deletes untracked or ignored files' },
     'work-loss': { default: 'deny', covers: 'deleting an unmerged branch, overwriting uncommitted changes, git stash clear and a forced removal of a worktree with uncommitted changes' },

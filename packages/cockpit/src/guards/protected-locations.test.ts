@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutable, resolveGitExecutable } from '../environment/executable.js'
 import { executeProbe } from '../environment-exec/execute.js'
 import { GUARD_SECRET_FILE_LIMIT } from './evaluator.js'
-import { guardArchiveEntries, guardBranchFacts, guardBranchHeld, guardInstalledDirectories, guardPackageManifest, guardPatchTargets, guardPrintedSensitivePaths, guardRemoteCredentials, guardSearchDirectories, guardSearchPathRelativeEntry,
+import { guardArchiveEntries, guardBranchFacts, guardBranchHeld, guardRemoteBranch, guardInstalledDirectories, guardPackageManifest, guardPatchTargets, guardPrintedSensitivePaths, guardRemoteCredentials, guardSearchDirectories, guardSearchPathRelativeEntry,
     guardSecretFiles, guardSensitivePathsBelow, guardUnignoredSensitivePaths, guardWorktreeChanges } from './protected-locations.js'
 import { gitPrintedFiles } from './read-only.js'
 import { guardCarriedPathsBelow } from './protected-locations.js'
@@ -351,24 +351,55 @@ describe('guard protected locations', () => {
         run('update-ref', 'refs/remotes/origin/trunk', 'trunk')
         run('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
         expect(await held('squashed')).toBe(true)
-        // A remote's branch is held only by the default branch as fetched: not by HEAD, a local merge or its own upstream.
-        const remote = (branch: string, defaultCandidates: readonly string[] = []) => guardBranchHeld(root, branch, defaultCandidates, git, executeProbe, {}, 'origin')
-        run('update-ref', 'refs/remotes/origin/squashed', 'squashed')
-        run('update-ref', 'refs/remotes/origin/pushed', 'pushed')
-        expect(await remote('squashed')).toBe(true)
-        expect(await remote('pushed')).toBe(false)
-        run('switch', '-q', 'pushed')
-        expect(await remote('pushed')).toBe(false)
-        run('update-ref', 'refs/remotes/origin/trunk', 'trunk~1')
-        expect(await remote('squashed', ['trunk'])).toBe(false)
-        // The default branch itself, one never fetched and a repository with no default branch from origin hold nothing.
-        run('update-ref', 'refs/remotes/origin/trunk', 'trunk')
-        expect(await remote('trunk')).toBe(false)
-        expect(await remote('HEAD')).toBe(false)
-        expect(await remote('missing')).toBe(false)
-        run('symbolic-ref', '-d', 'refs/remotes/origin/HEAD')
-        expect(await remote('squashed')).toBe(false)
-        expect(await remote('squashed', ['trunk'])).toBe(true)
+    })
+
+    it('asks origin what its branches hold, whatever local refs, replacements or an old fetch say', async () => {
+        const resolution = await resolveGitExecutable({ PATH: GUARD_EXECUTABLE_SEARCH_PATH })
+        if (resolution.state !== 'available') throw new Error(resolution.reason)
+        const git = resolution.value
+        const [root, remote] = [scratch(), scratch()]
+        const run = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
+        const asked = (branch: string) => guardRemoteBranch(root, branch, git, executeProbe, {})
+        execFileSync('git', ['init', '-q', '--bare', '-b', 'trunk', remote])
+        const commit = (file: string, message: string) => { writeFileSync(join(root, file), `${message}\n`); run('add', file); run('commit', '-qm', message); return run('rev-parse', 'HEAD') }
+        run('init', '-q', '-b', 'trunk')
+        run('remote', 'add', 'origin', remote)
+        commit('notes.md', 'base')
+        run('switch', '-qc', 'squashed')
+        const squashed = commit('a.md', 'a')
+        run('switch', '-q', 'trunk')
+        run('merge', '-q', '--squash', 'squashed')
+        run('commit', '-qm', 'squashed')
+        run('switch', '-qc', 'unmerged')
+        const unmerged = commit('b.md', 'b')
+        run('push', '-q', 'origin', 'trunk', 'squashed', 'unmerged')
+        expect(await asked('squashed')).toEqual({ tip: squashed })
+        expect(await asked('unmerged')).toEqual({ tip: unmerged, why: expect.stringContaining('trunk does not hold') })
+        expect(await asked('trunk')).toMatchObject({ why: expect.stringContaining('default branch') })
+        expect(await asked('missing')).toEqual({ why: expect.stringContaining('no branch') })
+        // Moving what this checkout remembers of origin, or making one commit read as another, changes nothing.
+        run('update-ref', 'refs/remotes/origin/trunk', 'unmerged')
+        run('update-ref', 'refs/remotes/origin/zz', 'unmerged')
+        run('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/zz')
+        run('replace', 'trunk', 'unmerged')
+        expect(await asked('unmerged')).toMatchObject({ why: expect.stringContaining('does not hold') })
+        run('replace', '-d', 'trunk')
+        // A teammate pushes to the merged branch after the last fetch.
+        const teammate = scratch()
+        execFileSync('git', ['clone', '-q', '-b', 'squashed', remote, teammate], { stdio: 'pipe' })
+        writeFileSync(join(teammate, 'late.md'), 'late\n')
+        execFileSync('git', ['-C', teammate, 'add', 'late.md'])
+        execFileSync('git', ['-C', teammate, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', 'commit', '-qm', 'late'], { stdio: 'pipe' })
+        execFileSync('git', ['-C', teammate, 'push', '-q', 'origin', 'squashed'], { stdio: 'pipe' })
+        const late = execFileSync('git', ['-C', teammate, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+        expect(await asked('squashed')).toEqual({ tip: late, why: expect.stringContaining('git fetch origin') })
+        run('fetch', '-q', 'origin')
+        expect(await asked('squashed')).toEqual({ tip: late, why: expect.stringContaining('does not hold') })
+        run('config', 'remote.origin.pushurl', teammate)
+        expect(await asked('squashed')).toEqual({ why: expect.stringContaining('another address') })
+        run('config', '--unset', 'remote.origin.pushurl')
+        run('config', 'remote.origin.url', join(remote, 'gone'))
+        expect(await asked('squashed')).toEqual({ why: expect.stringContaining('could not reach origin') })
     })
 
     it('reports which guard controls a revision would write into the work tree, as each Git verb compares them', async () => {
