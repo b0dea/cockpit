@@ -93,11 +93,6 @@ import { checkoutId, holderId, stackId } from './environment/identity.js'
 import { selectStateRoot } from './environment/state.js'
 import { planEnvironmentSeed, seedEnvironmentInstanceSync } from './environment/templates.js'
 import {
-    observeInstallPolicyLockfiles,
-    withInstallPolicyProjection,
-} from './environment/install-policy-observation.js'
-import { resolveInstallPolicies } from './environment/install-policy.js'
-import {
     prepareSelectedBootstrapSurface, resumeSelectedBootstrapSurface, applySelectedBootstrapSurface,
     checkGeneratedEnvironment,
     syncTeamGeneratedEnvironment,
@@ -417,35 +412,6 @@ const defaultSetupAdapters: SetupCommandAdapters = {
         environmentFile,
     }),
     seed: seedEnvironmentInstanceSync,
-    observePolicy: ({ context, siblingIndex, sibling, checkoutRoot, checkoutId, observedAt }) => observeInstallPolicyLockfiles({
-        source: context.source,
-        policies: context.policyCatalog,
-        siblingIndex,
-        siblingSlug: sibling.slug,
-        checkoutRoot,
-        checkoutId,
-        observedAt,
-    }),
-    withPolicy: (observation, { context, siblingIndex, sibling, checkoutRoot, checkoutId, observedAt }, use) =>
-        withInstallPolicyProjection(observation, {
-            source: context.source,
-            policies: context.policyCatalog,
-            siblingIndex,
-            siblingSlug: sibling.slug,
-            checkoutRoot,
-            checkoutId,
-            evaluatedAt: Date.parse(observedAt),
-        }, use),
-    resolvePolicy: ({ context, siblingIndex, sibling, checkoutRoot, checkoutId, projection }) =>
-        resolveInstallPolicies({
-            source: context.source,
-            policies: context.policyCatalog,
-            siblingIndex,
-            sibling,
-            checkoutRoot,
-            checkoutId,
-            projection,
-        }),
 }
 
 // The budget for one runtime query or command step (a Docker listing, an inspection, a Compose

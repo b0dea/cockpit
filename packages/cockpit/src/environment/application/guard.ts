@@ -51,7 +51,6 @@ import {
     type GuardEvaluationPolicy,
     type GuardProtectedIdentity,
     type GuardInvocationProfile,
-    type GuardProjectCommand,
     type GitTreeTarget,
     guardExtraction,
     gitBranchLosses,
@@ -92,9 +91,7 @@ import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS, isGuardSurfaceTarget, type GuardS
 import { formatShellCommand, oneCommandLine, type FixContext } from '../../fix-catalogue.js'
 import { guardRecovery, installedSyncCommand } from '../../surfaces/guard-recovery.js'
 import { redactSensitiveMessage } from '../sensitive.js'
-import { observeInstallPolicyLockfiles, withInstallPolicyProjection } from '../install-policy-observation.js'
-import { resolveInstallPolicies, renderGuardProjectCommand } from '../install-policy.js'
-import { checkoutId as deriveCheckoutId, publicationCockpitId } from '../identity.js'
+import { publicationCockpitId } from '../identity.js'
 import {
     consumeSetupCheckoutProjection,
     observeSetupCheckout,
@@ -1088,7 +1085,7 @@ export async function runGuardEvaluationApplication(
         // What only a person runs here, which `[guards.rules] cockpit-person-commands` decides.
         const personInvocations: GuardInvocationProfile[] = ownCockpit.filter(entry => !agentMayRun(entry.argv.slice(entry.prefix), authority))
             .map(({ executable, cwd, argv }) => ({ executable, cwd, argv }))
-        if (cockpitInvocations.length + prepared.result.policy.projectCommands.length > GUARD_INPUT_LIMITS.invocations) return unavailable('Guard candidates exceed the invocation bound.')
+        if (cockpitInvocations.length > GUARD_INPUT_LIMITS.invocations) return unavailable('Guard candidates exceed the invocation bound.')
         // The Node the hook runs is guard code wherever it lies: inside the roots too, where a sync older than its refusal may have bound it.
         const boundNode = [identity.node, node.canonicalPath].filter(path => prepared.result.policy.allowedRoots.some(root => confinedPath(root, path)))
         const decision = evaluateGuard(parsed, { ...prepared.result.policy, cockpitInvocations, ...personInvocations.length ? { personInvocations } : {},
@@ -1170,24 +1167,24 @@ function operatorProfiles(config: CockpitConfig): readonly string[] {
     return config.sibling.flatMap(row => row.gate === 'operator' && row.mount.startsWith('profile:') ? [row.mount.slice('profile:'.length)] : [])
 }
 
-type SiblingRoot = Readonly<{ sibling: CockpitConfig['sibling'][number]; index: number; root: string }>
+type SiblingRoot = Readonly<{ sibling: CockpitConfig['sibling'][number]; root: string }>
 
 /**
  * Every checkout the guard grants for a sibling: each declared directory, then each checkout `use`
  * recorded, which is where the agent works on that sibling. A recorded checkout that is gone grants
- * nothing. Allowed roots, instance protection and project commands all come from this one list.
+ * nothing. Allowed roots and instance protection both come from this one list.
  */
 function siblingRoots(config: CockpitConfig, siblingsRoot: string, served: ReadonlyMap<string, ServedSibling>, rootable: (path: string, trusted: readonly string[]) => boolean): readonly SiblingRoot[] {
-    const declared = config.sibling.map((sibling, index) => {
+    const declared = config.sibling.map(sibling => {
         const root = resolve(siblingsRoot, sibling.dir)
         if (!confinedPath(siblingsRoot, root)) throw new RefusalError('guard policy sibling escapes its declared root')
-        return { sibling, index, root }
+        return { sibling, root }
     })
-    const recorded = declared.flatMap(({ sibling, index }) => {
+    const recorded = declared.flatMap(({ sibling }) => {
         const entry = served.get(sibling.slug)
         if (!entry?.overridden) return []
         if (!lstatIfPresentSync(entry.served)?.isDirectory() || !rootable(entry.served, declared.map(row => row.root))) return []
-        return [{ sibling, index, root: entry.served }]
+        return [{ sibling, root: entry.served }]
     })
     return [...declared, ...recorded]
 }
@@ -1450,7 +1447,7 @@ export async function prepareGuardEvaluationPolicy(
                 secretPaths,
                 executionDirectories, cockpitPackageDirectories, searchDirectories: [],
                 secretFileIdentities: secretFiles.identities && [...secretFiles.identities], protectedFilesLinked,
-                cockpitInvocations: [], projectCommands: [],
+                cockpitInvocations: [],
                 ...checkoutGroups.length ? { checkoutGroups } : {},
             }
             return { kind: 'complete' as const, status: 0 as const, diagnostics: [],
@@ -1459,35 +1456,11 @@ export async function prepareGuardEvaluationPolicy(
         if (!result || result.kind !== 'complete' || !checkoutRoots) {
             return result ?? guardPolicyRefusal('guard policy checkout authority is copied, changed, expired or already consumed')
         }
-        const boundaries = result.result.policy
-        const projectCommands: GuardProjectCommand[] = []
-        for (const { index: siblingIndex, sibling, root: checkoutRoot } of checkoutRoots) {
-            const policies = guardConfig.environment.install_policies
-            if (!policies.some(policy => policy.toolchain === sibling.toolchain && (policy.build || policy.test))) continue
-            const checkoutId = deriveCheckoutId({ checkoutPath: checkoutRoot })
-            const evaluatedAt = Date.now()
-            const observation = await observeInstallPolicyLockfiles({ source: loaded.source, siblingIndex, siblingSlug: sibling.slug,
-                checkoutRoot, checkoutId, policies, observedAt: new Date(evaluatedAt).toISOString() })
-            const resolution = await withInstallPolicyProjection(observation, {
-                source: loaded.source, siblingIndex, siblingSlug: sibling.slug, checkoutRoot, checkoutId, policies, evaluatedAt,
-            }, projection => resolveInstallPolicies({ source: loaded.source, siblingIndex, sibling, checkoutRoot, checkoutId, policies, projection }))
-            if (resolution?.kind !== 'complete' || resolution.bindings.length !== 1) {
-                return guardPolicyRefusal(`guard project command policy is unavailable for ${sibling.slug}`)
-            }
-            for (const kind of ['build', 'test'] as const) {
-                const argv = resolution.bindings[0]!.policy[kind]
-                if (!argv) continue
-                if (renderGuardProjectCommand(argv).kind !== 'complete') return guardPolicyRefusal(`guard ${kind} command exceeds its rendering bound`)
-                projectCommands.push({ executable: argv[0]!, checkoutRoot, kind, argv: argv.slice(1) })
-            }
-        }
-        if (projectCommands.length > GUARD_INPUT_LIMITS.invocations) return guardPolicyRefusal('guard candidates exceed the invocation bound')
         const current = await loadCockpitConfig(loaded.source.path)
         const revalidated = current.kind === 'complete' ? consumeLoadedConfigProjection(current.result) : undefined
-        if (!revalidated || !sameSource(revalidated.source, loaded.source)) return guardPolicyRefusal('guard configuration source changed during command construction')
-        if (!evidenceHolds()) return guardPolicyRefusal('guard root or instance identity changed during command construction')
-        const policy: GuardEvaluationPolicy = { ...boundaries, projectCommands }
-        return { kind: 'complete', status: 0, diagnostics: [], result: { policy } }
+        if (!revalidated || !sameSource(revalidated.source, loaded.source)) return guardPolicyRefusal('guard configuration source changed during policy construction')
+        if (!evidenceHolds()) return guardPolicyRefusal('guard root or instance identity changed during policy construction')
+        return { kind: 'complete', status: 0, diagnostics: [], result: { policy: result.result.policy } }
     } catch (error) {
         return guardPolicyRefusal(`guard policy construction failed: ${errorCause(error)}`)
     }

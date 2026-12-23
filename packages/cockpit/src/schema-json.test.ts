@@ -11,6 +11,7 @@ import {
     MachineFloor,
     Mount,
     ResettableVolumeId,
+    Guards,
     InstallPolicy,
     type Sibling,
 } from './schema.js'
@@ -18,7 +19,7 @@ import { renderCockpitSchema } from './schema-json.js'
 
 const publishedCockpitValidator = compileDraft04Schema(JSON.parse(renderCockpitSchema()))
 
-describe('project command scalar schema parity', () => {
+describe('guard command scalar schema parity', () => {
     it('enforces every string format emitted by the published schema', () => {
         const ajv = draft04Validator()
         const cases = [
@@ -50,8 +51,7 @@ describe('project command scalar schema parity', () => {
 
     it('uses the same scalar pattern through runtime, emitted draft-04 and checked-in draft-04 schemas', () => {
         const schemas = [JSON.parse(renderCockpitSchema()), JSON.parse(readFileSync(new URL('../cockpit.schema.json', import.meta.url), 'utf8'))]
-        const validators = schemas.map(schema => compileDraft04Schema(schema.properties.environment.properties.install_policies.items))
-        const base = { toolchain: 'node', lockfile: 'package-lock.json' }
+        const validators = schemas.map(schema => compileDraft04Schema(schema.properties.guards.properties.allow.items))
         const cases: Array<[string[], boolean]> = [
             [['a'.repeat(127)], true], [['a'.repeat(128)], true], [['a'.repeat(129)], false],
             [['😀'.repeat(127)], true], [['😀'.repeat(128)], true], [['😀'.repeat(129)], false],
@@ -59,14 +59,11 @@ describe('project command scalar schema parity', () => {
             [['\ud800'], false], [['\udfff'], false], [['a\x00'], false], [['a\x1f'], false],
             [['a\x7f'], false], [['a\x80'], false], [['a\x9f'], false],
         ]
-        for (const field of ['build', 'test']) for (const [argv, expected] of cases) {
-            const policy = { ...base, [field]: argv }
-            expect(InstallPolicy.safeParse(policy).success, JSON.stringify(policy)).toBe(expected)
-            for (const validate of validators) expect(validate(policy), JSON.stringify({ policy, errors: validate.errors })).toBe(expected)
+        for (const [argv, expected] of cases) {
+            const allow = { argv, reason: 'Synthetic reason.' }
+            expect(Guards.safeParse({ allow: [allow] }).success, JSON.stringify(allow)).toBe(expected)
+            for (const validate of validators) expect(validate(allow), JSON.stringify({ allow, errors: validate.errors })).toBe(expected)
         }
-        const emitted = schemas[0].properties.environment.properties.install_policies.items.properties
-        expect(emitted.build.items.pattern).toBe(emitted.test.items.pattern)
-        expect(schemas[1].properties.environment.properties.install_policies.items.properties.build).toEqual(emitted.build)
     })
 })
 
@@ -313,11 +310,8 @@ describe('the published cockpit schema', () => {
         ['query in path-only entrypoint field', {
             entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/api?next=/' }],
         }],
-        ['empty build command', {
-            install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json', build: [] }],
-        }],
-        ['an install command, which nothing runs', {
-            install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json', install: ['npm', 'ci'] }],
+        ['a command on a lockfile row, which nothing runs', {
+            install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json', test: ['npm', 'test'] }],
         }],
         ['incomplete machine floor', { machine: { runtime_memory_mb: 4096 } }],
         ['machine floor with an unknown field', {
@@ -384,7 +378,7 @@ describe('the published cockpit schema', () => {
     })
 
     it('requires a non-none toolchain and rejects duplicate toolchain-lockfile selectors', () => {
-        const valid = { toolchain: 'node', lockfile: 'package-lock.json', build: ['npm', 'run', 'build'] }
+        const valid = { toolchain: 'node', lockfile: 'package-lock.json' }
 
         expect(InstallPolicy.safeParse(valid).success).toBe(true)
         expect(InstallPolicy.safeParse({ ...valid, toolchain: 'none' }).success).toBe(false)
@@ -392,10 +386,7 @@ describe('the published cockpit schema', () => {
         expect(InstallPolicy.safeParse(missingToolchain).success).toBe(false)
 
         const environment = {
-            install_policies: [
-                valid,
-                { ...valid, test: ['npm', 'test'] },
-            ],
+            install_policies: [valid, { ...valid }],
         }
         const config = { ...structuredClone(validConfig), environment }
         expect(CockpitConfig.safeParse(config).success).toBe(false)

@@ -112,7 +112,7 @@ resettable_volumes = ["api-session-data"]
 generated_host_paths = [".cockpit/generated/session"]
 compose_files = ["compose.yml"]
 entrypoint_derivatives = [{ name = "web", kind = "entrypoint", port = "APP_PORT", path = "/" }]
-install_policies = [{ toolchain = "node", lockfile = "package-lock.json", test = ["node", "--eval", "require('zod')"] }]
+install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]
 
 [environment.machine]
 runtime_memory_mb = 4096
@@ -145,8 +145,6 @@ cold_start_seconds = 300
         expect(Object.isFrozen(REFUSAL_CODES)).toBe(true)
         expectTypeOf<'EXECUTION_TIMEOUT'>().toMatchTypeOf<ExecutionFailureCode>()
         expectTypeOf<'EXECUTION_TIMEOUT'>().toMatchTypeOf<RefusalCode>()
-        expectTypeOf<'INSTALL_POLICY_MISSING'>().toMatchTypeOf<RefusalCode>()
-        expectTypeOf<'INSTALL_POLICY_AMBIGUOUS'>().toMatchTypeOf<RefusalCode>()
         expectTypeOf<'ARBITRARY_CODE'>().not.toMatchTypeOf<RefusalCode>()
         expectTypeOf<{ severity: 'error'; code: 'ARBITRARY_CODE'; message: string }>()
             .not.toMatchTypeOf<EnvironmentDiagnostic>()
@@ -349,14 +347,14 @@ cold_start_seconds = 30
     it('keeps an inaccessible source and nested config snapshot behind the public result identity', async () => {
         const source = `${validConfig}
 [environment]
-install_policies = [{ toolchain = "node", lockfile = "package-lock.json", build = ["npm", "run", "build"] }]
+install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]
 `
         const loaded = await loadCockpitConfig(fixture(source))
         if (loaded.kind === 'refusal') throw new Error('fixture configuration did not load')
         const expectedPath = loaded.result.source.path
         ;(loaded.result.source as { path: string }).path = '/synthetic/forged.toml'
         loaded.result.config.sibling[0]!.dir = 'forged'
-        loaded.result.config.environment.install_policies[0]!.build![0] = 'forged'
+        loaded.result.config.environment.install_policies[0]!.lockfile = 'forged'
 
         const consumed = consumeLoadedConfigProjection(loaded.result)
 
@@ -364,7 +362,7 @@ install_policies = [{ toolchain = "node", lockfile = "package-lock.json", build 
             source: { path: expectedPath },
             config: {
                 sibling: [expect.objectContaining({ dir: 'api-service' })],
-                environment: { install_policies: [expect.objectContaining({ build: ['npm', 'run', 'build'] })] },
+                environment: { install_policies: [expect.objectContaining({ lockfile: 'package-lock.json' })] },
             },
         })
     })
@@ -406,10 +404,16 @@ install_policies = [{ toolchain = "node", lockfile = "package-lock.json", build 
 
     it('names every key a release removed, says to delete it and what replaced it', async () => {
         const outcome = await loadCockpitConfig(fixture(`unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work.gates]\naccept = "person"\n
-[environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]\n`))
+[environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]
+install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], test = ["b"] }, { toolchain = "node", lockfile = "b.lock", test = ["b"] }]\n`))
         expect(outcome).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID' }] })
         const message = outcome.diagnostics[0]!.message
-        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements']) expect(message, key).toContain(`${key} was removed; delete it: `)
+        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements'])
+            expect(message, key).toContain(`${key} was removed; delete it: `)
+        // Once per key, however many rows hold it.
+        for (const key of ['build', 'test']) {
+            expect(message.split(`environment.install_policies[].${key} was removed; delete it from every row: `), key).toHaveLength(2)
+        }
         expect(message).toContain('declare [environment] seed to let an agent reset')
     })
 

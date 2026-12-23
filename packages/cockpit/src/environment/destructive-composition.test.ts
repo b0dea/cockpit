@@ -105,7 +105,7 @@ describe('destructive command composition', () => {
             'compose_files = ["compose.yml"]',
             'resettable_volumes = []',
             'generated_host_paths = []',
-            'install_policies = [{ toolchain = "node", lockfile = "package-lock.json", build = ["npm", "run", "build"] }]',
+            'install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]',
             '',
             '[environment.machine]',
             'runtime_memory_mb = 1024',

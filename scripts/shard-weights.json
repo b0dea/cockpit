@@ -55,8 +55,6 @@
   "packages/cockpit/src/environment/identity.test.ts": 1,
   "packages/cockpit/src/environment/init-application.slow.test.ts": 52,
   "packages/cockpit/src/environment/init-application.test.ts": 8,
-  "packages/cockpit/src/environment/install-policy-observation.test.ts": 1,
-  "packages/cockpit/src/environment/install-policy.test.ts": 1,
   "packages/cockpit/src/environment/instance.test.ts": 1,
   "packages/cockpit/src/environment/instruction-pointer.test.ts": 1,
   "packages/cockpit/src/environment/lifecycle-composition.checkout.test.ts": 1,

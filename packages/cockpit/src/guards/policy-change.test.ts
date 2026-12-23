@@ -41,7 +41,7 @@ const declared: Declared = {
     },
     environment: {
         compose_files: ['compose.yml'], resettable_volumes: ['db-data'], profiles: ['jobs'],
-        install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json', test: ['npm', 'test'] }],
+        install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json' }],
     },
     surfaces: { tools: ['claudecode', 'codexcli'] },
     docs: { living: ['README.md'], decisions: 'docs/adr' },
@@ -76,8 +76,6 @@ describe('policyChange', () => {
         ['another evaluator', config => { config.work.evaluators = ['claudecode'] }, ['work.evaluators']],
         ['a new MCP approval and a changed digest', config => { config.mcp.approved = { docs: 'b'.repeat(64), search: 'c'.repeat(64) } },
             ['mcp.approved.docs', 'mcp.approved.search']],
-        ['an install policy that admits a build', config => { config.environment.install_policies[0].build = ['npm', 'run', 'build'] },
-            ['environment.install_policies.node:package-lock.json.build']],
         ['a new Compose file', config => config.environment.compose_files.push('extra.yml'), ['environment.compose_files']],
         ['a new Compose profile', config => config.environment.profiles.push('mail'), ['environment.profiles']],
         ['moved decision records', config => { config.docs.decisions = 'src' }, ['docs.decisions']],
@@ -157,6 +155,7 @@ describe('policyChange', () => {
             config.ports.bases.WEB_PORT = 4000
             config.environment.machine = { runtime_memory_mb: 4096, runtime_cpus: 2, free_disk_mb: 10_000, cold_start_seconds: 600 }
         }],
+        ['another lockfile to watch', config => { config.sibling[1].toolchain = 'go'; config.environment.install_policies.push({ toolchain: 'go', lockfile: 'services/go.sum' }) }],
         ['an added operator gate', config => { config.sibling[0].gate = 'operator' }],
         ['new living documents, rebuild inputs and a removed profile', config => {
             config.docs.living.push('docs/**/*.md')
@@ -297,6 +296,8 @@ describe('inspectGuardConfigChange', () => {
     // release wrote. A record that no longer loaded held that edit, and every other, as one nothing could be compared with.
     it.each<[string, (config: Declared) => void]>([
         ['environment.posture_requirements', config => { config.environment.posture_requirements = [{ requirement: 'local-route', addressing: 'port' }] }],
+        ['environment.install_policies[].build', config => { config.environment.install_policies[0].build = ['npm', 'run', 'build'] }],
+        ['environment.install_policies[].test', config => { config.environment.install_policies[0].test = ['npm', 'test'] }],
     ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         try {

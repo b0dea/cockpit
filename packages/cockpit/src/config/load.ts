@@ -299,6 +299,8 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'work.gates': 'work-order steps are the agent\'s, except the few fixed ones that would let it lower the bar its own work is held to',
     unconfirmed: 'a person reviews the answers init wrote in the cockpit.toml diff',
     'environment.posture_requirements': 'addressing and authentication say how the product is reached and signed in to',
+    'environment.install_policies.*.build': 'cockpit never ran it, and the guard allows the command without it',
+    'environment.install_policies.*.test': 'cockpit never ran it, and the guard allows the command without it; [testing] stages declare what test-run runs',
     'sibling.*.derives.mcp_sources.*.provenance.confirmed': 'a person reviews inferred values in the cockpit.toml diff',
 }
 
@@ -361,7 +363,8 @@ export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
 // Settings a release removed that a guard record written before the removal may still name. A person approved the
 // configuration a record holds, and without the setting the record grants the same or less, never more, so dropping it
 // keeps the record readable and comparable. A cockpit.toml that still names one is refused with the line to delete.
-const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements']
+const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements',
+    'environment.install_policies.*.build', 'environment.install_policies.*.test']
 
 function dropRemovedSettings(parsed: unknown): void {
     const drop = (node: unknown, [segment, ...rest]: readonly string[]): void => {

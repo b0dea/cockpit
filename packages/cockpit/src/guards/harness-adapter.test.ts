@@ -47,7 +47,7 @@ describe('closed native guard representation', () => {
             canonicalRoot: cwd, configPath: `${cwd}/cockpit.toml`, allowedRoots: [cwd], instances: [], templates: [], protectedIdentities, protectedBranches: ['main'], hostedDatabaseHosts: [], vendorHosts: [],
             declaredAllows: [], declaredDenies: [], ripgrepConfigActive: false,
             executionDirectories: [], searchDirectories: [], secretFileIdentities: [], protectedFilesLinked: false,
-            cockpitInvocations: [{ executable: 'git', cwd, argv: ['push', 'origin', 'HEAD:main'] }], projectCommands: [],
+            cockpitInvocations: [{ executable: 'git', cwd, argv: ['push', 'origin', 'HEAD:main'] }],
         }, ({ path }) => ({ status: 'resolved', path, symlink: false, identity: null, ancestors: [] }))
         expect(decision.decision).toBe('deny')
         for (const target of ['claudecode', 'codexcli', 'opencode'] as const) {
@@ -67,7 +67,7 @@ describe('closed native guard representation', () => {
             canonicalRoot: cwd, configPath: `${cwd}/cockpit.toml`, allowedRoots: [cwd], instances: [], templates: [], protectedIdentities, protectedBranches: ['main'], hostedDatabaseHosts: [], vendorHosts: [],
             declaredAllows: [], declaredDenies: [], ripgrepConfigActive: false,
             executionDirectories: [], searchDirectories: [], secretFileIdentities: [], protectedFilesLinked: false,
-            cockpitInvocations: [{ executable: 'git', cwd, argv: ['push', 'origin', source] }], projectCommands: [],
+            cockpitInvocations: [{ executable: 'git', cwd, argv: ['push', 'origin', source] }],
         }, ({ path }) => ({ status: 'resolved', path, symlink: false, identity: null, ancestors: [] }))
         expect(decision).toEqual({ decision: 'deny', rule: 'protected-push', reason: 'Refusing a push whose remote branch the guard could not tell, which may be protected. Name it: `git push origin <branch>:<branch>`.' })
         for (const target of ['claudecode', 'codexcli', 'opencode'] as const) {

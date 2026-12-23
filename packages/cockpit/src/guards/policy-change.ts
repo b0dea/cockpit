@@ -101,6 +101,7 @@ const SIBLING_RULES: Rules = {
     host_reason: safe,
     // Only the stale-stack warning reads these.
     rebuild_inputs: safe,
+    toolchain: safe,
     // Setup offers the pointer only where its command line asks too, and an agent may write that guide itself.
     instruction_pointer: safe,
     // An operator gate keeps a sibling out of default runs; adding one narrows, removing one widens.
@@ -122,14 +123,6 @@ const siblings: Rule = (before: CockpitConfig['sibling'], after: CockpitConfig['
 // returns the rule to its default, which widens where the setting was stricter.
 const guardRules: Rule = (before: GuardRuleOverrides = {}, after: GuardRuleOverrides = {}, at: string) => GUARD_RULE_NAMES
     .filter(name => GUARD_RULE_RANK[guardRuleAction(name, after)] > GUARD_RULE_RANK[guardRuleAction(name, before)]).map(name => `${at}.${name}`)
-
-// A policy row admits its build and test commands in every sibling of its toolchain.
-const installPolicies: Rule = (before: CockpitConfig['environment']['install_policies'],
-    after: CockpitConfig['environment']['install_policies'], at: string) => after.flatMap(row => {
-    const was = before.find(candidate => candidate.toolchain === row.toolchain && candidate.lockfile === row.lockfile)
-    return (['build', 'test'] as const).filter(kind => row[kind] !== undefined && !isDeepStrictEqual(row[kind], was?.[kind]))
-        .map(kind => `${at}.${row.toolchain}:${row.lockfile}.${kind}`)
-})
 
 // What a stage runs, and which stages a gate runs, stay a person's: test-run runs them unprompted.
 const STAGE_RULES: Rules = { timeout_seconds: safe }
@@ -164,7 +157,8 @@ const CHANGE_RULES: Rules = {
     'environment.compose_files': onlyRemoves,
     // A profile starts more of the Compose files' services, as a new Compose file does.
     'environment.profiles': onlyRemoves,
-    'environment.install_policies': installPolicies,
+    // Only the stale-stack warning reads these.
+    'environment.install_policies': safe,
     // Reset deletes exactly these volumes.
     'environment.resettable_volumes': onlyRemoves,
     // Addresses derived from leased ports, and the floor the host is held to: neither reaches the guard.

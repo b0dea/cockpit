@@ -40,9 +40,8 @@ export const AddressingPosture = z.enum(['hostname', 'port'])
 // and `none` is a product with no sign-in at all, so nothing can depend on one.
 export const AuthPosture = z.enum(['real', 'bypassed', 'none'])
 
-// What installs and tests a sibling. The cockpit owns the environment; the toolchain owns
-// the commands, and they are delegated rather than reimplemented. `none` is a real answer —
-// a directory of data has no install step and must not acquire one by default.
+// Which lockfile rows a sibling's dependencies are watched by. `none` is a real answer: a directory of data
+// has no dependencies, and any other sibling's common lockfile names are watched without one.
 const Toolchain = z.enum(['node', 'python', 'ruby', 'go', 'rust', 'dotnet', 'none'])
 
 const SafeRelativePath = z
@@ -146,14 +145,10 @@ export const GuardCommandArgv = z.array(z.string().regex(new RegExp(GUARD_COMMAN
 
 export const InstallPolicy = z
     .object({
-        toolchain: Toolchain.exclude(['none']).describe('Toolchain of the siblings this policy applies to.'),
-        lockfile: SafeRelativePath.describe('Lockfile, relative to the sibling, that selects this policy.'),
-        build: GuardCommandArgv.optional().describe('Build command, as an argument list, when the product owns one.'),
-        test: GuardCommandArgv.optional().describe('Test command, as an argument list, when the product owns one.'),
+        toolchain: Toolchain.exclude(['none']).describe('Toolchain of the siblings whose lockfile this row names.'),
+        lockfile: SafeRelativePath.describe('Lockfile, relative to the sibling, whose change leaves a running stack stale.'),
     })
     .strict()
-    // A row with neither admits nothing; it would only satisfy setup's lookup for the lockfile.
-    .refine(row => row.build !== undefined || row.test !== undefined, { message: 'an install policy declares a build command, a test command or both' })
 
 function hasDuplicate(values: readonly string[]): boolean {
     return new Set(values).size !== values.length
@@ -180,7 +175,7 @@ export const Environment = z
         compose_files: z.array(LocalComposePath).default([]).describe('Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written.'),
         profiles: z.array(ComposeProfileName).max(64).default([]).describe('Compose profiles every up and session activates; up --profile adds more for one run.'),
         entrypoint_derivatives: z.array(EntrypointDerivative).default([]).describe('Addresses derived from leased ports, such as application origins and callback URLs.'),
-        install_policies: z.array(InstallPolicy).default([]).describe('The build and test commands the guard admits for each toolchain and lockfile.'),
+        install_policies: z.array(InstallPolicy).default([]).describe('Lockfiles watched for each toolchain, in place of the common lockfile names, to warn when a running stack is stale.'),
         // Product data lives in the resettable volumes, so the seed reruns exactly when one of them is
         // new: after `reset`, a `docker volume rm`, or the first start.
         seed: z.object({
@@ -275,7 +270,7 @@ export const Sibling = z
         // `renderer` sibling may export ENGINE_DIR, and deriving RENDERER_DIR instead would
         // leave every consumer reading an unset variable.
         var: SiblingVariable.describe('Name of the exported *_DIR environment variable that points at the checkout.'),
-        toolchain: Toolchain.default('none').describe('Toolchain that installs and tests the sibling; none for a directory of data.'),
+        toolchain: Toolchain.default('none').describe('Toolchain whose install_policies rows name the lockfiles watched in the sibling; none watches the common lockfile names.'),
         gate: Gate.optional().describe('Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it.'),
         // Why this repository cannot join the stack. Required on a host lane, because that
         // is a constraint someone had to discover and it will otherwise be rediscovered as a

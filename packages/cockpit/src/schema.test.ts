@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { ENTRYPOINT_KINDS } from './entrypoint-kinds.js'
 import { browserPreapprovalRequested } from './config/load.js'
-import { Browser, Docs, EntrypointDerivative, Environment, InstallPolicy, Sibling, Testing, Work } from './schema.js'
+import { Browser, Docs, EntrypointDerivative, Environment, Sibling, Testing, Work } from './schema.js'
 import { CockpitConfig, Guards, SurfaceDeclaration, SurfaceOverlay } from './schema.js'
 import { renderCockpitSchema } from './schema-json.js'
 import { compileDraft04Schema } from '../test-support/draft04-validator.js'
@@ -38,20 +38,6 @@ describe('bounded exact project command declarations', () => {
             expect(Sibling.safeParse({ ...sibling, var: variable }).success, variable).toBe(false)
         }
         expect(Sibling.safeParse({ ...sibling, var: 'SIBLING_COMPOSE_PRODUCT_DIR' }).success).toBe(true)
-    })
-
-    it('bounds build and test by Unicode scalars', () => {
-        const base = { toolchain: 'node', lockfile: 'package-lock.json', build: ['npm', 'run', 'build'] }
-        expect(InstallPolicy.safeParse(base).success).toBe(true)
-        expect(InstallPolicy.safeParse({ toolchain: 'node', lockfile: 'package-lock.json' }).success).toBe(false)
-        for (const field of ['build', 'test']) {
-            for (const word of ['a'.repeat(127), 'a'.repeat(128), '😀'.repeat(128), "'".repeat(128)]) {
-                expect(InstallPolicy.safeParse({ ...base, [field]: Array(32).fill(word) }).success, `${field}: ${word.length}`).toBe(true)
-            }
-            for (const argv of [[], [''], Array(33).fill('x'), ['a'.repeat(129)], ['😀'.repeat(129)], ['\ud800'], ['\udfff'], ['x\0'], ['x\n'], ['x\x7f'], ['x\x80'], ['x\x9f']]) {
-                expect(InstallPolicy.safeParse({ ...base, [field]: argv }).success, `${field}: ${JSON.stringify(argv)}`).toBe(false)
-            }
-        }
     })
 })
 
@@ -122,7 +108,7 @@ const stackConfig = {
         compose_files: ['compose.yml'],
         resettable_volumes: ['product-data'],
         seed: { argv: ['npm', 'run', 'seed'], timeout_seconds: 300 },
-        install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json', test: ['node', 'synthetic-probe.mjs'] }],
+        install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json' }],
     },
 }
 

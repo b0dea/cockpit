@@ -1373,15 +1373,15 @@ widens, a person approves it.
 
 An edit does not widen only when every difference is one of these:
 
-- descriptive or host-only fields: a sibling's `purpose`, `host_reason`, `rebuild_inputs` and
-  `instruction_pointer`, a gate's `changes` text, `cockpit.guide_cap`, `[ports]`,
-  `environment.entrypoint_derivatives`, `environment.machine` and `docs.living`;
+- descriptive or host-only fields: a sibling's `purpose`, `host_reason`, `toolchain`, `rebuild_inputs`
+  and `instruction_pointer`, a gate's `changes` text, `cockpit.guide_cap`, `[ports]`,
+  `environment.install_policies`, `environment.entrypoint_derivatives`, `environment.machine` and
+  `docs.living`;
 - timeouts that decide no verdict: a test stage's `timeout_seconds`, `work.verification_timeout_seconds`
   and `work.evaluator_timeout_seconds`. What times out never passes;
 - a lowered `work.attempt_cap` or `work.wip_cap`;
 - added agent tools and sibling operator gates;
-- removed Compose files, Compose profiles and resettable volumes, and an install policy that admits
-  no command it did not;
+- removed Compose files, Compose profiles and resettable volumes;
 - removed guard allow rules, read paths, write paths and related checkouts; added guard deny rules,
   approvals, secret paths, protected branches, hosted database hosts and vendor endpoint hosts; guard
   rules moved toward `deny`; `external_reads` not moved to `native`;

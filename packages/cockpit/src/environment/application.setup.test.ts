@@ -34,7 +34,6 @@ import {
     withSetupCheckoutProjection,
 } from './setup-observation.js'
 import { selectStateRoot } from './state.js'
-import type { InstallPolicy } from '../schema.js'
 import { CockpitConfig } from '../schema.js'
 import { createApplicationFixtureSupport, type UnissuedSetupContext } from '../../test-support/application-fixture.js'
 
@@ -60,7 +59,7 @@ afterAll(() => rmSync(gitDirectory, { recursive: true, force: true }))
 const { derivedRegistrySource, unissuedContextFixture, authorizeContext, runContextInput, issueContext, issueFromFreshCheckout, available, cloneObservations, fileIdentity, readySeed, sequenceSource, sequenceFixture } = createApplicationFixtureSupport(scratch, gitExecutable)
 
 describe('setup application choreography', () => {
-    it('derives row-owned siblings and install policies from authenticated configuration', async () => {
+    it('derives row-owned siblings from authenticated configuration', async () => {
         const { loaded, candidate } = await unissuedContextFixture(derivedRegistrySource())
 
         const context = await authorizeContext(candidate, loaded)
@@ -68,9 +67,6 @@ describe('setup application choreography', () => {
         expect(context.source).toEqual(candidate.source)
         expect(context.siblings).toContainEqual(expect.objectContaining({ slug: 'worker' }))
         expect(context.siblings.find(({ slug }) => slug === 'worker')).not.toHaveProperty('derives')
-        expect(context.policyCatalog).toContainEqual(expect.objectContaining({
-            lockfile: 'worker/package-lock.json',
-        }))
     })
 
     it('names a registry refusal at setup issuance', async () => {
@@ -365,18 +361,15 @@ describe('setup application choreography', () => {
         })
     })
 
-    it('issues from the hidden policy snapshot after a nested public array is mutated', async () => {
-        const policy = {
-            toolchain: 'node' as const, lockfile: 'package-lock.json', build: ['npm', 'run', 'build'],
-        }
-        const { loaded, candidate } = await unissuedContextFixture(sequenceSource({ toolchain: 'node' }, [policy], []))
-        loaded.config.environment.install_policies[0]!.build![0] = 'forged'
+    it('issues from the hidden configuration snapshot after a nested public array is mutated', async () => {
+        const { loaded, candidate } = await unissuedContextFixture(sequenceSource({ guides: ['AGENTS.md'] }, []))
+        loaded.config.sibling[0]!.guides[0] = 'forged'
 
         const issued = await issueContext(candidate, loaded)
 
         expect(issued).toMatchObject({
             kind: 'complete',
-            result: { policyCatalog: [expect.objectContaining({ build: ['npm', 'run', 'build'] })] },
+            result: { siblings: [expect.objectContaining({ guides: ['AGENTS.md'] })] },
         })
     })
 
@@ -495,7 +488,6 @@ describe('setup application choreography', () => {
     it('retains an earlier seed mutation when a later execution is refused before starting', async () => {
         const { configPath, context, adapters } = await sequenceFixture(
             { environment_files: [{ template: '.env.example', instance: '.env' }] },
-            [],
             [{ slug: 'web', dir: 'web', var: 'WEB_DIR', environment_files: [] }],
         )
         const apiRoot = resolve(context.siblingsRoot, 'api')
@@ -666,7 +658,7 @@ describe('setup application choreography', () => {
     })
 
     it('names the remote, git\'s own error and the clones that already succeeded when a clone fails', async () => {
-        const { configPath, context, adapters } = await sequenceFixture({}, [], [{ slug: 'web', dir: 'web', var: 'WEB_DIR', environment_files: [] }])
+        const { configPath, context, adapters } = await sequenceFixture({}, [{ slug: 'web', dir: 'web', var: 'WEB_DIR', environment_files: [] }])
         const observed = new Map<string, number>()
         adapters.observeGit = async ({ sibling }) => {
             observed.set(sibling.slug, (observed.get(sibling.slug) ?? 0) + 1)
@@ -1137,37 +1129,20 @@ describe('setup application choreography', () => {
         expect(JSON.stringify(outcome)).not.toContain('seed-secret-canary')
     })
 
-    it('omits install policies when no policy applies', async () => {
-        const { configPath, adapters } = await sequenceFixture()
-
-        const outcome = await runSetupSequence({ configPath }, adapters)
-
-        expect(outcome.kind).toBe('complete')
-        expect(outcome.result).not.toHaveProperty('installPolicies')
-    })
-
     it('issues fresh timestamps for operation authorities after a long repository operation', async () => {
         vi.useFakeTimers()
         const checkoutTime = new Date('2026-09-10T08:00:00.000Z')
         const operationTime = new Date('2026-09-10T08:01:01.000Z')
         vi.setSystemTime(checkoutTime)
         try {
-            const policy = {
-                toolchain: 'node' as const,
-                lockfile: 'package-lock.json',
-                test: ['npm', 'test'],
-            }
             const { configPath, context, adapters } = await sequenceFixture({
-                toolchain: 'node',
                 environment_files: [{ template: '.env.example', instance: '.env' }],
-            }, [policy])
+            })
             const siblingRoot = resolve(context.siblingsRoot, 'api')
             const destination = resolve(siblingRoot, '.env')
             let seeded = false
             let planned = false
             const ignoreTimes: string[] = []
-            const policyObservationTimes: string[] = []
-            const policyProjectionTimes: string[] = []
             const observedAt = vi.fn(() => new Date().toISOString())
             adapters.observedAt = observedAt
 
@@ -1196,36 +1171,13 @@ describe('setup application choreography', () => {
                 seeded = true
                 return { kind: 'created', siblingRoot, destination }
             }
-            adapters.observePolicy = async ({ observedAt }) => {
-                policyObservationTimes.push(observedAt)
-                vi.setSystemTime(new Date(operationTime.getTime() + 1_000))
-                return { state: 'available' } as never
-            }
-            adapters.withPolicy = async (_observation, { observedAt }, use) => {
-                policyProjectionTimes.push(observedAt)
-                return use({} as never)
-            }
-            adapters.resolvePolicy = ({ siblingIndex, sibling, checkoutRoot, checkoutId }) => ({
-                kind: 'complete',
-                bindings: [{
-                    source: context.source,
-                    siblingIndex,
-                    diagnostics: { catalogIndex: 0 },
-                    siblingSlug: sibling.slug,
-                    checkoutRoot,
-                    checkoutId,
-                    policy,
-                }],
-            })
 
             const outcome = await runSetupSequence({ configPath }, adapters)
 
             expect(outcome.kind).toBe('complete')
             expect(context).not.toHaveProperty('observedAt')
             expect(ignoreTimes).toEqual(Array(3).fill(operationTime.toISOString()))
-            expect(policyObservationTimes).toEqual([operationTime.toISOString()])
-            expect(policyProjectionTimes).toEqual(policyObservationTimes)
-            expect(observedAt).toHaveBeenCalledTimes(4)
+            expect(observedAt).toHaveBeenCalledTimes(3)
         } finally {
             vi.useRealTimers()
         }
@@ -1257,54 +1209,10 @@ describe('setup application choreography', () => {
         expect(withIgnore).not.toHaveBeenCalled()
     })
 
-    it.each([
-        ['zero bindings', (binding: Record<string, unknown>) => []],
-        ['multiple bindings', (binding: Record<string, unknown>) => [binding, binding]],
-        ['source', (binding: Record<string, unknown>) => [{ ...binding, source: { ...(binding.source as object), sha256: 'f'.repeat(64) } }]],
-        ['sibling index', (binding: Record<string, unknown>) => [{ ...binding, siblingIndex: 1 }]],
-        ['sibling slug', (binding: Record<string, unknown>) => [{ ...binding, siblingSlug: 'other' }]],
-        ['checkout root', (binding: Record<string, unknown>) => [{ ...binding, checkoutRoot: '/synthetic/other' }]],
-        ['checkout identity', (binding: Record<string, unknown>) => [{ ...binding, checkoutId: `checkout:${'f'.repeat(64)}` }]],
-        ['catalog index', (binding: Record<string, unknown>) => [{ ...binding, diagnostics: { catalogIndex: 1 } }]],
-        ['policy', (binding: Record<string, unknown>) => [{ ...binding, policy: { ...(binding.policy as object), toolchain: 'python' } }]],
-        ['top-level field', (binding: Record<string, unknown>) => [{ ...binding, privateValue: 'policy-secret-canary' }]],
-        ['source field', (binding: Record<string, unknown>) => [{ ...binding, source: { ...(binding.source as object), privateValue: 'policy-secret-canary' } }]],
-        ['diagnostic field', (binding: Record<string, unknown>) => [{ ...binding, diagnostics: { catalogIndex: 0, privateValue: 'policy-secret-canary' } }]],
-    ] as const)('refuses a complete policy result with mismatched %s', async (_label, alter) => {
-        const policy = {
-            toolchain: 'node' as const,
-            lockfile: 'package-lock.json',
-            test: ['npm', 'test'],
-        }
-        const { configPath, context, adapters } = await sequenceFixture({ toolchain: 'node' }, [policy])
-        adapters.resolvePolicy = ({ siblingIndex, sibling, checkoutRoot, checkoutId }) => {
-            const binding = {
-                source: context.source,
-                siblingIndex,
-                diagnostics: { catalogIndex: 0 },
-                siblingSlug: sibling.slug,
-                checkoutRoot,
-                checkoutId,
-                policy,
-            }
-            return { kind: 'complete', bindings: alter(binding) } as never
-        }
-
-        const outcome = await runSetupSequence({ configPath }, adapters)
-
-        expect(outcome).toMatchObject({ kind: 'refusal', result: null })
-        expect(outcome.diagnostics).toContainEqual(expect.objectContaining({
-            code: 'INSTALL_POLICY_OBSERVATION_UNAVAILABLE',
-        }))
-        expect(JSON.stringify(outcome)).not.toContain('policy-secret-canary')
-    })
-
     it('keeps the complete sequence adjacent for each sibling', async () => {
-        const policy = { toolchain: 'node' as const, lockfile: 'package-lock.json', test: ['npm', 'test'] }
         const source = sequenceSource(
-            { toolchain: 'node', environment_files: [{ template: '.env.example', instance: '.env' }] },
-            [policy],
-            [{ slug: 'web', dir: 'web', var: 'WEB_DIR', toolchain: 'node', environment_files: [{ template: '.env.example', instance: '.env' }] }],
+            { environment_files: [{ template: '.env.example', instance: '.env' }] },
+            [{ slug: 'web', dir: 'web', var: 'WEB_DIR', environment_files: [{ template: '.env.example', instance: '.env' }] }],
         )
         const { configPath, loaded, candidate } = await unissuedContextFixture(source)
         const context = await authorizeContext(candidate, loaded)
@@ -1338,9 +1246,6 @@ describe('setup application choreography', () => {
             withIgnore: async ({ sibling }, use) => { events.push(`ignore:${sibling.slug}`); return use() },
             planSeed: async ({ sibling }) => { const siblingRoot = resolve(context.siblingsRoot, sibling.dir); const destination = resolve(siblingRoot, '.env'); events.push(`seed-plan:${sibling.slug}`); return seeds.has(sibling.slug) ? { kind: 'unchanged', siblingRoot, destination } : readySeed(siblingRoot) },
             seed: (plan) => { const siblingRoot = plan.kind === 'ready' ? plan.siblingRoot : ''; const slug = siblingRoot.split('/').at(-1) ?? ''; const destination = resolve(siblingRoot, '.env'); events.push(`seed:${slug}`); seeds.add(slug); return { kind: 'created', siblingRoot, destination } },
-            observePolicy: async ({ sibling }) => { events.push(`policy-observe:${sibling.slug}`); return { state: 'available' } as never },
-            withPolicy: async (_observation, { sibling }, use) => { events.push(`policy-resolve:${sibling.slug}`); return use({} as never) },
-            resolvePolicy: ({ siblingIndex, sibling, checkoutRoot, checkoutId }) => ({ kind: 'complete', bindings: [{ source: context.source, siblingIndex, diagnostics: { catalogIndex: 0 }, siblingSlug: sibling.slug, checkoutRoot, checkoutId, policy: context.policyCatalog[0]! }] }),
         }
 
         const outcome = await runSetupSequence({ configPath }, sequence)
@@ -1348,9 +1253,9 @@ describe('setup application choreography', () => {
         expect(outcome.kind).toBe('complete')
         expect(events).toEqual([
             'observe:api', 'plan:api', 'execute:api', 'observe:api', 'plan:api',
-            'ignore:api', 'seed-plan:api', 'ignore:api', 'seed:api', 'seed-plan:api', 'ignore:api', 'policy-observe:api', 'policy-resolve:api',
+            'ignore:api', 'seed-plan:api', 'ignore:api', 'seed:api', 'seed-plan:api', 'ignore:api',
             'observe:web', 'plan:web', 'execute:web', 'observe:web', 'plan:web',
-            'ignore:web', 'seed-plan:web', 'ignore:web', 'seed:web', 'seed-plan:web', 'ignore:web', 'policy-observe:web', 'policy-resolve:web',
+            'ignore:web', 'seed-plan:web', 'ignore:web', 'seed:web', 'seed-plan:web', 'ignore:web',
         ])
     })
 
@@ -1358,17 +1263,12 @@ describe('setup application choreography', () => {
         let configPath: string
         let candidate: UnissuedSetupContext
         let firstContext: SetupRunContext
-        let policy: InstallPolicy
 
         beforeEach(async () => {
-            policy = {
-                toolchain: 'node', lockfile: 'package-lock.json', test: ['npm', 'test'],
-            }
             const fixture = await unissuedContextFixture(sequenceSource({
-                toolchain: 'node',
                 environment_files: [{ template: '.env.example', instance: '.env' }],
-            }, [policy], [{
-                slug: 'web', dir: 'web', var: 'WEB_DIR', toolchain: 'node',
+            }, [{
+                slug: 'web', dir: 'web', var: 'WEB_DIR',
                 environment_files: [{ template: '.env.example', instance: '.env' }],
             }]))
             configPath = fixture.configPath
@@ -1411,11 +1311,6 @@ describe('setup application choreography', () => {
                         : readySeed(siblingRoot)
                 },
                 seed: vi.fn(() => { throw new Error('an existing instance must not be seeded again') }),
-                observePolicy: async ({ sibling }) => { events.push(`policy-observe:${sibling.slug}`); return { state: 'available' } as never },
-                withPolicy: async (_observation, { sibling }, use) => { events.push(`policy-resolve:${sibling.slug}`); return use({} as never) },
-                resolvePolicy: ({ siblingIndex, sibling, checkoutRoot, checkoutId }) => ({
-                    kind: 'complete', bindings: [{ source: context.source, siblingIndex, diagnostics: { catalogIndex: 0 }, siblingSlug: sibling.slug, checkoutRoot, checkoutId, policy }],
-                }),
             }
 
             const first = await runSetupSequence({ configPath }, sequence)
@@ -1440,8 +1335,8 @@ describe('setup application choreography', () => {
             expect(events).toEqual([
                 'observe:api', 'plan:api',
                 'retry',
-                'observe:api', 'plan:api', 'ignore:api', 'seed-plan:api', 'ignore:api', 'policy-observe:api', 'policy-resolve:api',
-                'observe:web', 'plan:web', 'ignore:web', 'seed-plan:web', 'ignore:web', 'policy-observe:web', 'policy-resolve:web',
+                'observe:api', 'plan:api', 'ignore:api', 'seed-plan:api', 'ignore:api',
+                'observe:web', 'plan:web', 'ignore:web', 'seed-plan:web', 'ignore:web',
             ])
         })
     })

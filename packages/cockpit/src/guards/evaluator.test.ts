@@ -9,7 +9,6 @@ import { GUARD_RULE_NAMES, guardRuleActions } from './rules.js'
 import { adaptGuardDecision } from './harness-adapter.js'
 import { invocationCorpus, shellPayload } from './fixtures/invocation-corpus.js'
 import { GuardCommandArgv } from '../schema.js'
-import { renderGuardProjectCommand } from '../environment/install-policy.js'
 
 // A call the guard leaves to the agent tool's own permissions is answered with nothing, so it is neither allowed nor refused here.
 const verdict = (judged: GuardDecision) => judged.decision === 'defer' ? 'deferred' : judged.decision
@@ -48,15 +47,6 @@ function policy() {
         secretFileIdentities: [] as string[] | null,
         protectedFilesLinked: false,
         cockpitInvocations: [candidate('/opt/cockpit/bin/cockpit', ['status']), candidate('/opt/cockpit/bin/cockpit', ['logs', 'web', '--lines', '20'])],
-        projectCommands: [
-            { checkoutRoot: root, kind: 'test', executable: 'npm', argv: ['test'] },
-            { checkoutRoot: other, kind: 'build', executable: 'npm', argv: ['run', 'build'] },
-            // These synthetic exact profiles prove predicates without granting command families.
-            ...['git push origin feature', 'git push origin main:refs/heads/feature', 'git push --push-option=main origin feature', 'printf main', 'printf ok'].map((command) => {
-                const [executable, ...argv] = command.split(' ')
-                return { checkoutRoot: root, kind: 'test', executable, argv }
-            }),
-        ],
     }
 }
 // The application parses a call with the HOME its policy names, so `~` reaches the same directory in both.
@@ -153,29 +143,7 @@ describe('resolved guard evaluation', () => {
         expect(decide('/USR/local/bin/Terraform apply', configured).decision).toBe('deny')
     })
 
-    it('matches every literal project tuple word while preserving exactness and hard denies', () => {
-        for (const executable of ['npm', 'build tool', 'tool*?[];literal']) {
-            const tuple = [executable, '*', '**', '?', '[', ']', 'file[1]?.txt']
-            expect(GuardCommandArgv.safeParse(tuple).success).toBe(true)
-            const rendered = renderGuardProjectCommand(tuple)
-            if (rendered.kind !== 'complete') throw new Error(JSON.stringify(rendered))
-            const configured = policy()
-            configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable, argv: tuple.slice(1) })
-            expect(decide(rendered.command, configured).decision, executable).toBe('allow')
-            for (const changed of [[executable + 'x', ...tuple.slice(1)], [...tuple, 'extra'], [executable, '?', ...tuple.slice(2)]]) {
-                const command = renderGuardProjectCommand(changed)
-                if (command.kind !== 'complete') throw new Error(JSON.stringify(command))
-                expect(decide(command.command, configured).decision).toBe('allow')
-            }
-            expect(decide(rendered.command, configured, other).decision).toBe('allow')
-            expect(decide(`${rendered.command}; curl https://api.vendor.example.test`, configured).decision).toBe('deny')
-            expect(decide(`${rendered.command}; git add '*.txt'`, configured).decision).toBe('unavailable')
-        }
-        for (const tuple of [['a'.repeat(129)], ['npm', '\x80'], ['npm', '\ud800'], Array(33).fill('x')]) {
-            const configured = policy()
-            configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable: tuple[0]!, argv: tuple.slice(1) })
-            expect(decide('npm test', configured).decision).toBe('unavailable')
-        }
+    it('refuses a policy whose cockpit invocation carries a wildcard word', () => {
         const configured = policy()
         configured.cockpitInvocations.push(candidate('npm', ['*']))
         expect(decide('npm test', configured).decision).toBe('unavailable')
@@ -187,17 +155,8 @@ describe('resolved guard evaluation', () => {
         const refused = parseGuardInput(shellPayload(row.candidate))
         expect(refused).toEqual(typeof row.capture.candidate === 'string' ? { status: 'parsed', tool: 'Bash', cwd: root, invocations: expect.any(Array), paths: [], removed: [], unreadable: { text: row.candidate, reason: row.capture.candidate } }
             : { status: 'parsed', tool: 'Bash', cwd: root, invocations: row.capture.candidate, paths: [], removed: [], ...'background' in row.capture && row.capture.background ? { background: true } : {} })
-        for (const item of row.capture.control) {
-            if (item.executable) configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable: item.executable, argv: [...item.argv] })
-        }
         expect(decide(row.candidate, configured)).toEqual({ decision: row.decision, reason: row.cause, ...row.rule ? { rule: row.rule } : {} })
         expect(decide(row.control, configured).decision).toBe('allow')
-    })
-
-    it('refuses a host a declared project command spells', () => {
-        const configured = policy()
-        configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable: 'printf', argv: ['db.example.test'] })
-        expect(decide('printf db.example.test', configured).decision).toBe('deny')
     })
 
     it('matches configured hosts only in executed roles and at hostname boundaries', () => {
@@ -274,22 +233,13 @@ describe('resolved guard evaluation', () => {
 
     it('separates branch destinations from remotes, option values and source refs', () => {
         for (const command of ['git push origin main', 'git push origin HEAD:refs/heads/main', 'git push origin :main', 'git push --delete origin release/stable', 'git push --all origin', 'git push --mirror origin', "git push origin 'refs/heads/*:refs/heads/*' main", 'git push --unknown origin main']) {
-            const configured = policy()
-            const [executable, ...argv] = command.split(' ')
-            configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable, argv })
-            expect(decide(command, configured), command).toEqual({ decision: 'deny', rule: 'protected-push', reason: 'Refusing push to a declared protected branch.' })
+            expect(decide(command), command).toEqual({ decision: 'deny', rule: 'protected-push', reason: 'Refusing push to a declared protected branch.' })
         }
         for (const command of ['git push origin', 'git clean -fd']) {
-            const configured = policy()
-            const [executable, ...argv] = command.split(' ')
-            configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable, argv })
-            expect(decide(command, configured).decision, command).toBe('deny')
+            expect(decide(command).decision, command).toBe('deny')
         }
         for (const command of ['git push main feature', 'git push -o main origin feature', 'git push origin refs/heads/main:feature', 'git push origin main:refs/tags/main']) {
-            const configured = policy()
-            const [executable, ...argv] = command.split(' ')
-            configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable, argv })
-            expect(decide(command, configured).decision, command).toBe('allow')
+            expect(decide(command).decision, command).toBe('allow')
         }
     })
 
@@ -393,12 +343,10 @@ describe('resolved guard evaluation', () => {
         } finally { rmSync(directory, { recursive: true, force: true }) }
     })
 
-    it('refuses unproven staging pathspecs before path inspection even with an exact grant', () => {
+    it('refuses unproven staging pathspecs before path inspection', () => {
         const decisions = ['config/*', 'config/active.*', 'config/active.?nstance', 'config/[a]ctive.instance', ':config/active.instance'].map(path => {
-            const configured = policy()
-            configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable: 'git', argv: ['add', path] })
             const staged: string[] = []
-            const { decision } = evaluateGuard(parseGuardInput(shellPayload(`git add '${path}'`)), configured, (request) => {
+            const { decision } = evaluateGuard(parseGuardInput(shellPayload(`git add '${path}'`)), policy(), (request) => {
                 if (request.operation === 'stage') staged.push(request.path)
                 return inspect(request)
             })
@@ -407,10 +355,8 @@ describe('resolved guard evaluation', () => {
         })
         expect(decisions).toEqual(['config/*: unavailable', 'config/active.*: unavailable', 'config/active.?nstance: unavailable', 'config/[a]ctive.instance: unavailable',
             ':config/active.instance: deny'])
-        const configured = policy()
-        configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable: 'git', argv: ['add', 'config/template'] })
-        expect(decide('git add config/template', configured).decision).toBe('allow')
-        expect(decide("git add 'config/active.instance'", configured).decision).toBe('deny')
+        expect(decide('git add config/template').decision).toBe('allow')
+        expect(decide("git add 'config/active.instance'").decision).toBe('deny')
         // `:(literal)` names one path exactly, judged as if named plainly.
         expect(decide("git add ':(literal)config/active.instance'").decision).toBe('deny')
         expect(decide("git add -- ':(literal)src/app/[id]/page.tsx'").decision).toBe('allow')
@@ -817,9 +763,7 @@ describe('resolved guard evaluation', () => {
                 }
             }
             for (const facts of [{ [`${root}/API`]: { identity: '1:20', ancestors: ['1:10'] } }, {}] as IdentityFacts[]) {
-                const grant = configured()
-                grant.projectCommands.push({ checkoutRoot: root, kind: 'test', executable: 'git', argv: ['add', 'API'] })
-                expect(evaluateGuard(parseGuardInput(shellPayload('git add API')), grant, volume(facts)))
+                expect(evaluateGuard(parseGuardInput(shellPayload('git add API')), configured(), volume(facts)))
                     .toEqual({ decision: 'deny', rule: 'secrets', reason: expect.stringContaining('Stage the changed files by name instead.') })
             }
             // A directory another name reaches covers the secrets root by identity alone.
@@ -926,9 +870,6 @@ describe('resolved guard evaluation', () => {
             }
             for (const [name, script] of Object.entries(scripts)) writeFileSync(posix.join(bin, name), `#!/bin/bash\n${script}\n`, { mode: 0o700 })
             const configured = policy()
-            for (const item of row.capture.control) {
-                if (item.executable) configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable: item.executable, argv: [...item.argv] })
-            }
             const dispatch = (command: string, enforce: boolean) => {
                 writeFileSync(log, '')
                 const verdict = evaluateGuard(parseGuardInput(shellPayload(command)), configured, inspect)
@@ -3301,10 +3242,7 @@ describe('cockpit structure protection', () => {
         const manifest = '.cockpit/generated-environment-ownership.json'
         for (const command of [`rm ${manifest}`, 'rm -rf .cockpit', 'rm -rf .', 'rm -rf ../project', 'find . -delete', `truncate -s 0 ${manifest}`,
             `dd count=0 of=${manifest}`, `tee ${manifest}`, `chmod 000 ${manifest}`]) {
-            const configured = policy()
-            const [executable, ...argv] = command.split(' ')
-            configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable, argv })
-            expect.soft(decide(command, configured), command).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: removal })
+            expect.soft(decide(command), command).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: removal })
         }
         const empty = (path: string) => evaluateGuard(parseGuardInput({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: root, tool_input: { file_path: path, content: '' } }), policy(), inspect)
         expect(empty(manifest).decision).toBe('deny')
@@ -3312,10 +3250,7 @@ describe('cockpit structure protection', () => {
         // the agent may delete, empty, link or lock it, and repair it with the same tools.
         for (const command of ['rm cockpit.toml', 'mv cockpit.toml old.toml', 'printf x > cockpit.toml', 'truncate -s 0 cockpit.toml',
             'ln -sf notes.txt cockpit.toml', 'chmod 000 cockpit.toml', 'cp -P link.toml cockpit.toml']) {
-            const configured = policy()
-            const [executable, ...argv] = command.split(' ')
-            configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable, argv })
-            expect.soft(decide(command, configured).decision, command).toBe('allow')
+            expect.soft(decide(command).decision, command).toBe('allow')
         }
         expect(patch('*** Delete File: cockpit.toml').decision).toBe('allow')
         expect(empty('cockpit.toml').decision).toBe('allow')
@@ -3625,10 +3560,7 @@ describe('cockpit structure protection', () => {
             'touch cockpit.toml', 'chmod 600 cockpit.toml', 'chmod 644 cockpit.toml', 'chmod u+x,go-w cockpit.toml', 'chmod u=rw cockpit.toml',
             'ln -s ../cockpit.toml notes/alias.toml', 'ln -f notes/old.txt notes/new.txt',
         ]) {
-            const configured = policy()
-            const [executable, ...argv] = command.split(' ')
-            configured.projectCommands.push({ checkoutRoot: root, kind: 'test', executable, argv })
-            expect(decide(command, configured).decision, command).toBe('allow')
+            expect(decide(command).decision, command).toBe('allow')
         }
         for (const command of ['dd unsupported=value conv=notrunc of=notes.txt', 'dd conv= of=notes.txt',
             'dd conv=notrunc,unknown of=cockpit.toml', 'dd conv=notrunc oflag=unknown of=cockpit.toml',

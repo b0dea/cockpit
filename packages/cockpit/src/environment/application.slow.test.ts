@@ -20,8 +20,6 @@ import { loadCockpitConfig } from '../config/load.js'
 import { prepareGuardEvaluationPolicy, runGuardEvaluationApplication, type GuardEvaluationApplicationInput } from './application/guard.js'
 import { observeSetupCheckout, observeSetupCheckoutFromFiles } from './setup-observation.js'
 import { CockpitConfig } from '../schema.js'
-import { GuardCommandArgv } from '../schema.js'
-import { renderGuardProjectCommand } from './install-policy.js'
 import { createApplicationFixtureSupport } from '../../test-support/application-fixture.js'
 
 const scratch: string[] = []
@@ -85,13 +83,13 @@ vi.mock('../bounded-read.js', async importOriginal => {
 
 // Runs once the policy's roots and protected paths are recorded, before they are compared for the last time.
 const policyConstruction = vi.hoisted(() => ({ during: undefined as (() => void) | undefined }))
-vi.mock('./install-policy-observation.js', async importOriginal => {
-    const actual = await importOriginal<typeof import('./install-policy-observation.js')>()
-    return { ...actual, observeInstallPolicyLockfiles: async (input: unknown) => {
+vi.mock('../config/load.js', async importOriginal => {
+    const actual = await importOriginal<typeof import('../config/load.js')>()
+    return { ...actual, loadCockpitConfig: async (path: string) => {
         const during = policyConstruction.during
         policyConstruction.during = undefined
         during?.()
-        return actual.observeInstallPolicyLockfiles(input)
+        return actual.loadCockpitConfig(path)
     } }
 })
 
@@ -156,16 +154,12 @@ describe('guard policy construction', () => {
         expect(result.decision.reason).not.toContain('git ')
         expect(result.decision.reason).not.toContain('sync --config')
     })
-    async function observedPolicy(declared = true, tuple?: string[]) {
+    async function observedPolicy(declared = true) {
         const { configPath } = fixture()
         const root = realpathSync(dirname(configPath))
         const source = CockpitConfig.parse(parse(readFileSync(new URL('../../../../fixtures/registries/generated-environment.toml', import.meta.url), 'utf8')))
         source.cockpit.name = 'synthetic-cockpit'
         source.cockpit.siblings_root = root
-        if (tuple) {
-            source.environment.install_policies[0]!.build = tuple
-            source.environment.install_policies[0]!.test = tuple
-        }
         if (!source.sibling[0].environment_files) throw new Error('guard fixture has no declared instance files')
         source.sibling[0].environment_files.push({ template: 'config/template.example', instance: 'config/runtime.env' })
         mkdirSync(join(root, 'app/config'), { recursive: true })
@@ -1693,10 +1687,7 @@ describe('guard policy construction', () => {
             // The running package lives outside this checkout, so no installed directory is in reach; the
             // package itself is carried wherever it is, since a path into it runs cockpit.
             executionDirectories: [], cockpitPackageDirectories: [realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), '../..'))], searchDirectories: [], secretFileIdentities: [], protectedFilesLinked: false,
-            cockpitInvocations: [], projectCommands: [
-                { executable: 'npm', checkoutRoot: join(root, 'app'), kind: 'build', argv: ['run', 'build'] },
-                { executable: 'npm', checkoutRoot: join(root, 'app'), kind: 'test', argv: ['test', '--', 'unit.test.ts'] },
-            ],
+            cockpitInvocations: [],
         })
         expect(policy.protectedIdentities.map(item => item.path)).toEqual([...policy.instances.map(item => item.path),
             ...GUARD_ROOT_PROTECTIONS.map(item => join(root, item.path))])
@@ -1705,7 +1696,7 @@ describe('guard policy construction', () => {
         expect((await prepareGuardEvaluationPolicy(input)).kind).toBe('refusal')
     })
 
-    it('admits the checkout use recorded as another root, with its own instances and project commands, while it exists', async () => {
+    it('admits the checkout use recorded as another root, with its own instances, while it exists', async () => {
         const { root, configPath } = await observedPolicy()
         const worktree = join(root, 'app-feature')
         mkdirSync(join(worktree, 'config'), { recursive: true })
@@ -1724,7 +1715,6 @@ describe('guard policy construction', () => {
         const served = await policy()
         expect(served.allowedRoots).toEqual([root, join(root, 'app'), worktree])
         expect(served.instances.map(item => item.path)).toEqual(expect.arrayContaining([join(worktree, '.env'), join(worktree, 'config/runtime.env')]))
-        expect(served.projectCommands.filter(row => row.checkoutRoot === worktree).map(row => row.kind)).toEqual(['build', 'test'])
         // A recorded checkout that is gone grants nothing.
         rmSync(worktree, { recursive: true })
         expect((await policy()).allowedRoots).toEqual([root, join(root, 'app')])
@@ -1881,27 +1871,6 @@ describe('guard policy construction', () => {
             tool_input: { notebook_path: join(cockpitRoot, '.cockpit/local/analysis.ipynb'), new_source: 'print(1)' } }), policy, inspect).decision).toBe('deny')
     })
 
-    it('issues literal project tuples through authenticated policy', async () => {
-        for (const executable of ['npm', 'build tool', 'tool*?[];literal']) {
-            const tuple = [executable, '*', '**', '?', '[', ']', 'file[1]?.txt']
-            expect(GuardCommandArgv.safeParse(tuple).success).toBe(true)
-            const { input, root } = await observedPolicy(true, tuple)
-            const result = await prepareGuardEvaluationPolicy(input)
-            expect(result.kind, JSON.stringify(result)).toBe('complete')
-            if (result.kind !== 'complete') throw new Error(JSON.stringify(result))
-            const policy = result.result.policy
-            expect(policy.projectCommands.map(command => [command.executable, ...command.argv])).toEqual([tuple, tuple])
-            const rendered = renderGuardProjectCommand(tuple)
-            if (rendered.kind !== 'complete') throw new Error(JSON.stringify(rendered))
-            const inspect = ({ path, cwd }: { path: string; cwd: string }) => ({ status: 'resolved', path: resolve(cwd, path), symlink: false, identity: null, ancestors: [] })
-            const decide = (command: string, cwd = join(root, 'app')) => evaluateGuard(parseGuardInput(shellPayload(command, cwd)), policy, inspect)
-            expect(decide(rendered.command).decision).toBe('allow')
-            expect(decide(`${rendered.command}; curl https://api.vendor.example.test`)).toMatchObject({ decision: 'deny', reason: 'Refusing executable use of a declared vendor host.' })
-            tuple[1] = 'changed'
-            expect(policy.projectCommands[0]?.argv[0]).toBe('*')
-        }
-    })
-
     it('admits --profile for every profile but one that mounts an operator-gated sibling', async () => {
         const { configPath } = fixture()
         const root = realpathSync(dirname(configPath))
@@ -1928,28 +1897,6 @@ describe('guard policy construction', () => {
             expect(await decide(`${launcher} session --config ${config} --profile ${profile} -- ${launcher} check --config ${config}`), profile).toBe(decision)
         }
     }, 120_000)
-
-    it('does not infer absent project declarations and refuses missing, ambiguous or symlinked lockfiles', async () => {
-        for (const change of ['absent', 'missing', 'ambiguous', 'symlink'] as const) {
-            const { root, configPath } = await observedPolicy()
-            const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
-            if (change === 'absent') delete config.environment.install_policies[0]!.build
-            if (change === 'missing') rmSync(join(root, 'app/package-lock.json'))
-            if (change === 'symlink') { rmSync(join(root, 'app/package-lock.json')); symlinkSync(configPath, join(root, 'app/package-lock.json')) }
-            if (change === 'ambiguous') {
-                config.environment.install_policies.push({ ...config.environment.install_policies[0]!, lockfile: 'other.lock' })
-                writeFileSync(join(root, 'app/other.lock'), '{}')
-            }
-            writeFileSync(configPath, stringify(config))
-            const loaded = await loadCockpitConfig(configPath)
-            if (loaded.kind !== 'complete') throw new Error('project command fixture did not load')
-            const checkout = await observeSetupCheckout({ source: loaded.result.source, cockpitName: config.cockpit.name, observedAt: new Date().toISOString(), env: {}, gitExecutable })
-            const result = await prepareGuardEvaluationPolicy({ configuration: loaded.result, checkout })
-            // Only the declared test command becomes a project command; the undeclared build is not inferred.
-            if (change === 'absent') expect(result).toMatchObject({ kind: 'complete', result: { policy: { projectCommands: [expect.objectContaining({ kind: 'test', executable: 'npm' })] } } })
-            else expect(result, change).toMatchObject({ kind: 'refusal', status: 2, result: null })
-        }
-    })
 
     it('refuses copied, modified and cross-config authority', async () => {
         for (const change of ['config-copy', 'checkout-copy', 'config-change', 'source-change', 'cross-config'] as const) {
@@ -2019,7 +1966,7 @@ describe('guard policy construction', () => {
                 observedAt: new Date().toISOString(), env: {}, gitExecutable })
             policyConstruction.during = () => change(root)
             expect(await prepareGuardEvaluationPolicy({ configuration: loaded.result, checkout }), name).toMatchObject({ kind: 'refusal',
-                diagnostics: [{ message: 'guard root or instance identity changed during command construction' }] })
+                diagnostics: [{ message: 'guard root or instance identity changed during policy construction' }] })
         }
     })
 

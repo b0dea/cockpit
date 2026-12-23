@@ -19,7 +19,7 @@ import type { SetupObservation, SetupResult } from '../src/environment/setup.js'
 import { observeSetupCheckout, withSetupCheckoutProjection } from '../src/environment/setup-observation.js'
 import { selectStateRoot } from '../src/environment/state.js'
 import { checkoutId, cockpitId, holderId, stackId } from '../src/environment/identity.js'
-import { CockpitConfig, type InstallPolicy, type Sibling } from '../src/schema.js'
+import { CockpitConfig, type Sibling } from '../src/schema.js'
 import type { EnvironmentSeedPlan } from '../src/environment/templates.js'
 
 export type UnissuedSetupContext = Pick<
@@ -28,7 +28,6 @@ export type UnissuedSetupContext = Pick<
     | 'mainCheckoutPath'
     | 'siblingsRoot'
     | 'siblings'
-    | 'policyCatalog'
     | 'env'
     | 'gitExecutable'
 > & { readonly observedAt: string }
@@ -54,14 +53,12 @@ function fixture(source?: string): { configPath: string; target: string } {
 
 function derivedRegistrySource(): string {
     const config = parse(readFileSync(new URL('../../../fixtures/registries/generated-environment.toml', import.meta.url), 'utf8')) as any
-    const policy = structuredClone(config.environment.install_policies[0])
     const provenance = { source: 'overlay.toml', observed_on: '2026-09-26', kind: 'declared', reason: 'Synthetic declaration' }
     config.sibling.push({
         slug: 'worker', dir: 'worker', mount: 'profile:worker', acquire: 'none', var: 'WORKER_DIR',
-        toolchain: 'node', purpose: 'Synthetic profile worker',
+        purpose: 'Synthetic profile worker',
         derives: { mcp_sources: [{ path: '.mcp.json', provenance }] },
     })
-    config.environment.install_policies.push({ ...policy, lockfile: 'worker/package-lock.json' })
     return stringify(config)
 }
 
@@ -82,7 +79,6 @@ async function unissuedContextFixture(source?: string): Promise<{
             mainCheckoutPath,
             siblingsRoot: resolve(mainCheckoutPath, loaded.result.config.cockpit.siblings_root),
             siblings: loaded.result.config.sibling,
-            policyCatalog: loaded.result.config.environment.install_policies,
             env: {},
             gitExecutable,
             observedAt: new Date().toISOString(),
@@ -262,7 +258,6 @@ function tomlValue(value: unknown): string {
 
 function sequenceSource(
     siblingChanges: Partial<Sibling>,
-    policyCatalog: readonly InstallPolicy[],
     extraSiblings: readonly Partial<Sibling>[],
 ): string {
     const siblings = [
@@ -278,19 +273,15 @@ function sequenceSource(
         lines.push('')
     }
     lines.push('[ports]', 'bases = { APP_PORT = 4100 }', '')
-    if (policyCatalog.length > 0) {
-        lines.push('[environment]', `install_policies = ${tomlValue(policyCatalog)}`, '')
-    }
     return lines.join('\n')
 }
 
 async function sequenceFixture(
     siblingChanges: Partial<SetupRunContext['siblings'][number]> = {},
-    policyCatalog: SetupRunContext['policyCatalog'] = [],
     extraSiblings: readonly Partial<SetupRunContext['siblings'][number]>[] = [],
 ): Promise<{ configPath: string; context: SetupRunContext; adapters: SetupCommandAdapters }> {
     const { configPath, loaded, candidate } = await unissuedContextFixture(
-        sequenceSource(siblingChanges, policyCatalog, extraSiblings),
+        sequenceSource(siblingChanges, extraSiblings),
     )
     const context = await authorizeContext(candidate, loaded)
     const sibling = context.siblings[0]!
@@ -312,9 +303,6 @@ async function sequenceFixture(
         withIgnore: async (_input, use) => use(),
         planSeed: async () => ({ kind: 'none' }),
         seed: () => ({ kind: 'none' }),
-        observePolicy: async () => ({ state: 'available' } as never),
-        withPolicy: async (_observation, _input, use) => use({} as never),
-        resolvePolicy: () => ({ kind: 'complete', bindings: [] }),
     }
     return { configPath, context, adapters }
 }

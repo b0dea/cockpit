@@ -304,9 +304,8 @@ it.each(['scalar', 'artifact'] as const)('refuses an unreviewable defaults draft
     if (bound === 'artifact') {
         sourceConfig.sibling[0]!.purpose = 'p'.repeat(60_000)
         sourceConfig.ports.bases['A'.repeat(60_000)] = 4101
-        const word = 'w'.repeat(127)
         sourceConfig.environment.install_policies.push(...Array.from({ length: 7 }, (_, index) => ({
-            toolchain: 'node', lockfile: `locks/${index}/package-lock.json`, build: Array(32).fill(word), test: Array(32).fill(word),
+            toolchain: 'node', lockfile: `${'l'.repeat(8_000)}/${index}/package-lock.json`,
         })))
         for (let index = 0; index < 128; index += 1) {
             const host = `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${index}.example.test`

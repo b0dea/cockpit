@@ -1080,7 +1080,7 @@ describe('setup process contract', () => {
         expect(result.stderr).toBe('')
     })
 
-    it('composes seed and install-policy owners without exposing environment values', () => {
+    it('seeds an environment instance without exposing environment values', () => {
         const testRoot = mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-seed-'))
         scratch.push(testRoot)
         const checkout = join(testRoot, 'checkout')
@@ -1094,8 +1094,7 @@ describe('setup process contract', () => {
         const canary = 'seed-value-canary'
         writeFileSync(join(siblingRoot, '.gitignore'), '.env\n!.env.example\n')
         writeFileSync(join(siblingRoot, '.env.example'), `TOKEN=${canary}\n`)
-        writeFileSync(join(siblingRoot, 'package-lock.json'), '{}\n')
-        execFileSync('git', ['-C', siblingRoot, 'add', '.gitignore', '.env.example', 'package-lock.json'])
+        execFileSync('git', ['-C', siblingRoot, 'add', '.gitignore', '.env.example'])
         const configPath = join(checkout, 'cockpit.toml')
         writeFileSync(configPath, renderSetupConfig({
             siblingsRoot: 'repositories',
@@ -1106,14 +1105,8 @@ describe('setup process contract', () => {
                 'mount = "always"',
                 'acquire = "manual"',
                 'var = "API_DIR"',
-                'toolchain = "node"',
                 'purpose = "Synthetic API"',
                 'environment_files = [{ template = ".env.example", instance = ".env" }]',
-            ],
-            sections: [
-                '[environment]',
-                'install_policies = [{ toolchain = "node", lockfile = "package-lock.json", build = ["npm", "run", "build"] }]',
-                '',
             ],
         }))
 
@@ -1125,10 +1118,6 @@ describe('setup process contract', () => {
         expect(JSON.parse(result.stdout)).toEqual(expect.objectContaining({
             result: expect.objectContaining({
                 siblings: [expect.objectContaining({ sibling: 'api', action: 'report', changed: false })],
-                installPolicies: [expect.objectContaining({
-                    siblingSlug: 'api',
-                    policy: expect.objectContaining({ toolchain: 'node', lockfile: 'package-lock.json' }),
-                })],
                 execution: expect.objectContaining({ mutationMayHaveOccurred: true, completedStepIds: [] }),
             }),
             diagnostics: [],

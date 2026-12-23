@@ -20,12 +20,10 @@ import { gitEnvironment, resolveLocalRemote, type SetupObservation, type SetupRe
 import type { InstructionPointerResult } from '../instruction-pointer.js'
 import type { SiblingInstructionFilesResult } from '../sibling-instructions.js'
 import { resolvedGitExecutable, type ResolvedExecutable } from '../executable.js'
-import type { InstallPolicy, Sibling } from '../../schema.js'
+import type { Sibling } from '../../schema.js'
 import { authenticateStateNamespace, type StateNamespace } from '../state.js'
 import type { EnvironmentSeedPlan, EnvironmentSeedResult } from '../templates.js'
-import type { InstallPolicyLockfileObservation, InstallPolicyProjection } from '../install-policy-observation.js'
-import type { InstallPolicyResolution, ResolvedInstallPolicyBinding } from '../install-policy.js'
-import { checkoutId as deriveCheckoutId, holderId as deriveHolderId, stackId as deriveStackId } from '../identity.js'
+import { holderId as deriveHolderId, stackId as deriveStackId } from '../identity.js'
 import {
     consumeSetupCheckoutProjection,
     type EnvironmentIgnoreRefusal,
@@ -49,7 +47,6 @@ export interface SetupCommandResult {
     source: SourceProvenance
     siblings: readonly SetupResult[]
     environmentFiles?: readonly Extract<EnvironmentSeedResult, { kind: 'created' | 'unchanged' }>[]
-    installPolicies?: readonly ResolvedInstallPolicyBinding[]
 }
 
 export interface SetupRunContext {
@@ -57,7 +54,6 @@ export interface SetupRunContext {
     readonly mainCheckoutPath: string
     readonly siblingsRoot: string
     readonly siblings: readonly Sibling[]
-    readonly policyCatalog: readonly InstallPolicy[]
     readonly env: Readonly<Record<string, string>>
     readonly gitExecutable: ResolvedExecutable
     readonly namespace: StateNamespace
@@ -142,7 +138,6 @@ export function issueSetupRunContext(input: SetupRunContextInput): EnvironmentCo
             mainCheckoutPath: checkout.mainCheckoutPath,
             siblingsRoot: expectedSiblingsRoot,
             siblings: config.sibling,
-            policyCatalog: config.environment.install_policies,
             env,
             gitExecutable: executable,
             namespace,
@@ -188,17 +183,6 @@ export interface SetupCommandAdapters {
         readonly environmentFile: NonNullable<Sibling['environment_files']>[number]
     }): Promise<EnvironmentSeedPlan>
     seed(plan: EnvironmentSeedPlan): EnvironmentSeedResult
-    observePolicy(input: TimedSiblingOperationInput & { readonly checkoutRoot: string; readonly checkoutId: CheckoutId }): Promise<InstallPolicyLockfileObservation>
-    withPolicy<T>(
-        observation: InstallPolicyLockfileObservation,
-        input: TimedSiblingOperationInput & { readonly checkoutRoot: string; readonly checkoutId: CheckoutId },
-        use: (projection: InstallPolicyProjection) => T extends PromiseLike<unknown> ? never : T,
-    ): Promise<(T extends PromiseLike<unknown> ? never : T) | undefined>
-    resolvePolicy(input: SiblingOperationInput & {
-        readonly checkoutRoot: string
-        readonly checkoutId: CheckoutId
-        readonly projection?: InstallPolicyProjection
-    }): InstallPolicyResolution
 }
 
 export interface SetupApplicationResult extends SetupCommandResult {
@@ -579,41 +563,6 @@ function ignoreDiagnostic(
     )
 }
 
-function exactPolicyBindings(
-    value: readonly ResolvedInstallPolicyBinding[],
-    context: SetupRunContext,
-    siblingIndex: number,
-    sibling: Sibling,
-    checkoutRoot: string,
-    checkoutId: CheckoutId,
-): readonly ResolvedInstallPolicyBinding[] | undefined {
-    const snapshot = snapshotJson(value)
-    if (!Array.isArray(snapshot) || snapshot.length !== 1) return undefined
-    const binding = snapshot[0]
-    if (!binding || typeof binding !== 'object' || Array.isArray(binding)) return undefined
-    const candidate = binding as unknown as ResolvedInstallPolicyBinding
-    const catalogIndex = candidate.diagnostics?.catalogIndex
-    const policy = Number.isSafeInteger(catalogIndex) ? context.policyCatalog[catalogIndex] : undefined
-    if (Object.keys(binding).sort().join('\0') !== [
-        'checkoutId', 'checkoutRoot', 'diagnostics', 'policy', 'siblingIndex', 'siblingSlug', 'source',
-    ].sort().join('\0')
-        || !candidate.source || Object.keys(candidate.source).sort().join('\0') !== ['byteLength', 'path', 'sha256'].join('\0')
-        || !candidate.diagnostics || Object.keys(candidate.diagnostics).join('\0') !== 'catalogIndex'
-        || !policy || !sameSource(candidate.source, context.source)
-        || candidate.siblingIndex !== siblingIndex || candidate.siblingSlug !== sibling.slug
-        || candidate.checkoutRoot !== checkoutRoot || candidate.checkoutId !== checkoutId
-        || JSON.stringify(snapshotJson(candidate.policy)) !== JSON.stringify(snapshotJson(policy))) return undefined
-    return [{
-        source: context.source,
-        siblingIndex,
-        diagnostics: { catalogIndex: catalogIndex as number },
-        siblingSlug: sibling.slug,
-        checkoutRoot,
-        checkoutId,
-        policy: snapshotJson(policy) as unknown as ResolvedInstallPolicyBinding['policy'],
-    }]
-}
-
 export async function runSetup(
     input: SetupCommandInput,
     adapters: SetupCommandAdapters,
@@ -634,7 +583,6 @@ export async function runSetup(
     const diagnostics: EnvironmentDiagnostic[] = [...loaded.diagnostics]
     const siblings: SetupResult[] = []
     const environmentFiles: Extract<EnvironmentSeedResult, { kind: 'created' | 'unchanged' }>[] = []
-    const policies: ResolvedInstallPolicyBinding[] = []
     const completedStepIds: string[] = []
     let mutationMayHaveOccurred = false
 
@@ -1033,52 +981,6 @@ export async function runSetup(
             }
         }
 
-        const checkoutRoot = siblingResult.target
-        const checkoutId = deriveCheckoutId({ checkoutPath: checkoutRoot })
-        if (sibling.toolchain !== 'none') {
-            const observedAt = await nextOperationTimestamp()
-            if (typeof observedAt !== 'string') return observedAt
-            const policyInput = { ...siblingInput, checkoutRoot, checkoutId, observedAt }
-            const policyObservation = await adapters.observePolicy(policyInput)
-            const resolution = await adapters.withPolicy(
-                policyObservation,
-                policyInput,
-                (projection) => adapters.resolvePolicy({ ...siblingInput, checkoutRoot, checkoutId, projection }),
-            )
-            if (resolution === undefined || resolution.kind === 'unavailable' || resolution.kind === 'refusal') {
-                const code = resolution?.code ?? ENVIRONMENT_CODES.INSTALL_POLICY_OBSERVATION_UNAVAILABLE
-                const message = resolution?.kind === 'refusal'
-                    ? 'declared dependency policy could not be resolved exactly'
-                    : resolution?.reason ?? 'dependency policy evidence is unavailable'
-                return sequenceRefusal(
-                    context,
-                    adapters,
-                    [...diagnostics, ownerDiagnostic(code, message, checkoutRoot)],
-                    executionEvidence(completedStepIds, mutationMayHaveOccurred),
-                )
-            }
-            const bindings = exactPolicyBindings(
-                resolution.bindings,
-                context,
-                siblingIndex,
-                sibling,
-                checkoutRoot,
-                checkoutId,
-            )
-            if (!bindings) {
-                return sequenceRefusal(
-                    context,
-                    adapters,
-                    [...diagnostics, ownerDiagnostic(
-                        ENVIRONMENT_CODES.INSTALL_POLICY_OBSERVATION_UNAVAILABLE,
-                        'dependency policy binding does not match the sibling authority',
-                        checkoutRoot,
-                    )],
-                    executionEvidence(completedStepIds, mutationMayHaveOccurred),
-                )
-            }
-            policies.push(...bindings)
-        }
         siblings.push(siblingResult)
     }
 
@@ -1093,7 +995,6 @@ export async function runSetup(
             source: context.source,
             siblings,
             ...(environmentFiles.length > 0 ? { environmentFiles } : {}),
-            ...(policies.length > 0 ? { installPolicies: policies } : {}),
             ...(mutationMayHaveOccurred
                 ? { execution: executionEvidence(completedStepIds, mutationMayHaveOccurred) }
                 : {}),

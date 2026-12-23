@@ -302,7 +302,7 @@ grading = "independent"
 | `sibling` | one `[[sibling]]` table per repository |
 | `estate.runnable` | one table per repository whose run command was unknown, keyed by its slug |
 | `ports.bases` | the host-published base port map; `{}` means none |
-| `environment.install_policies` | asked when a sibling declares a toolchain other than `"none"`; the build and test commands per toolchain and lockfile, `[]` for none |
+| `environment.install_policies` | asked when a sibling declares a toolchain other than `"none"`; the lockfiles to watch that are not a common name at the sibling root, one row per toolchain and lockfile, `[]` for none |
 | `environment.test_data` | exactly the boolean keys `seeded_data` and `signed_in_users`; `false` states it is not needed |
 | `environment.compose_files` | the Compose files that run the product, relative to the cockpit root; `[]` defers runtime adoption as in [chapter 1](#chapter-1-one-repository-one-tool-no-docker) |
 | `environment.machine` | asked when Compose files are declared; the runtime floor: `runtime_memory_mb`, `runtime_cpus`, `free_disk_mb`, `cold_start_seconds` |
