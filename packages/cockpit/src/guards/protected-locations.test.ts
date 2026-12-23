@@ -374,6 +374,19 @@ describe('guard protected locations', () => {
         const unmerged = commit('b.md', 'b')
         run('push', '-q', 'origin', 'trunk', 'squashed', 'unmerged')
         expect(await asked('squashed')).toEqual({ tip: squashed })
+        // Git may push elsewhere than it fetches from: to every address origin lists, to its push address or where a rewrite sends pushes.
+        const other = scratch()
+        for (const [setting, value] of [['remote.origin.url', other], ['remote.origin.pushurl', other], [`url.${other}.pushInsteadOf`, remote]] as const) {
+            run('config', '--add', setting, value)
+            expect(await asked('squashed'), setting).toEqual({ why: expect.stringContaining('another address') })
+            run('config', '--unset', setting, `^${value}$`)
+        }
+        // A push address or a rewrite that leads both to the one address changes nothing.
+        for (const [setting, value] of [['remote.origin.pushurl', remote], [`url.${remote}.insteadOf`, remote]] as const) {
+            run('config', setting, value)
+            expect(await asked('squashed'), setting).toEqual({ tip: squashed })
+            run('config', '--unset', setting)
+        }
         expect(await asked('unmerged')).toEqual({ tip: unmerged, why: expect.stringContaining('trunk does not hold') })
         expect(await asked('trunk')).toMatchObject({ why: expect.stringContaining('default branch') })
         expect(await asked('missing')).toEqual({ why: expect.stringContaining('no branch') })
@@ -395,9 +408,6 @@ describe('guard protected locations', () => {
         expect(await asked('squashed')).toEqual({ tip: late, why: expect.stringContaining('git fetch origin') })
         run('fetch', '-q', 'origin')
         expect(await asked('squashed')).toEqual({ tip: late, why: expect.stringContaining('does not hold') })
-        run('config', 'remote.origin.pushurl', teammate)
-        expect(await asked('squashed')).toEqual({ why: expect.stringContaining('another address') })
-        run('config', '--unset', 'remote.origin.pushurl')
         run('config', 'remote.origin.url', join(remote, 'gone'))
         expect(await asked('squashed')).toEqual({ why: expect.stringContaining('could not reach origin') })
     })

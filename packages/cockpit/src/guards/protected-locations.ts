@@ -508,8 +508,10 @@ export async function guardRemoteBranch(cwd: string, branch: string, git: Resolv
     if (top === undefined) return { why: 'there is no Git repository here' }
     const run = (args: readonly string[], timeoutMs?: number) => gitPaths(git, top, ['--no-optional-locks', '--no-replace-objects', ...args], execute,
         { ...env, PATH: GUARD_EXECUTABLE_SEARCH_PATH, GIT_TERMINAL_PROMPT: '0' }, false, timeoutMs)
-    const pushes = await run(['config', '--get-all', 'remote.origin.pushurl'])
-    if (pushes === null || pushes.length) return { why: 'origin is configured to push to another address than it fetches from, so what it holds cannot be compared' }
+    // Git names the addresses after its own rewrites: the one it asks here, and each it would push to.
+    const [asks, pushes] = await Promise.all([run(['remote', 'get-url', 'origin']), run(['remote', 'get-url', '--push', '--all', 'origin'])])
+    if (!asks?.length || !pushes?.length) return { why: 'the guard could not read where origin fetches from and pushes to' }
+    if (pushes.join('') !== asks.join('')) return { why: 'origin is configured to push to another address than it fetches from, or to several, so what it holds cannot be compared' }
     const listed = await run(['ls-remote', '--symref', 'origin', 'HEAD', `refs/heads/${branch}`], REMOTE_TIMEOUT_MS)
     const lines = listed?.join('').split('\n').map(line => line.split('\t')) ?? []
     const of = (name: string) => lines.find(([value, ref]) => ref === name && /^[0-9a-f]{40,64}$/.test(value!))?.[0]
