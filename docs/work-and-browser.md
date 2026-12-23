@@ -302,6 +302,11 @@ A diff cannot prove a replacement keeps its force, so a removal is flagged as a 
 something that reads the change decides. The detection is textual, for JavaScript and TypeScript
 first and the common Python forms; it is not a parser.
 
+Test protection reads tests only. Code written to satisfy a test without building the behaviour
+(recognising its inputs, returning the values it expects, branching on a test run) changes no test,
+so only a grader that reads the change can find it: the evaluator's instructions name it and grade
+the criterion unmet, and `checks` grading cannot see it.
+
 Which files are tests comes from `[testing] test_files`, globs relative to each checkout, when
 declared. Otherwise cockpit uses its built-in patterns for common layouts (`*.test.*`, `*.spec.*`,
 `__tests__/`, `tests/`, `test/`, `e2e/`, `test_*.py`, `*_test.py`, `conftest.py`, and a few others).

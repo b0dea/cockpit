@@ -81,7 +81,8 @@ scope changes, not at hand-back.
    stack will not start (no Docker, an old Compose, another holder), report the code `up`
    gives and its fix rather than proving the fix some other way. Done when a test goes red on
    exactly the observed behavior.
-5. **Then change the repository that owns the defect**, and nothing else. Leave uncommitted changes
+5. **Then change the repository that owns the defect**, and nothing else. Fix it for every input
+   that reaches it, never only for the values the test uses. Leave uncommitted changes
    that were already in the checkout as you found them. If you change it in a worktree rather than
    the checkout `cockpit.toml` declares, first run
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs use sibling-slug /absolute/path/to/worktree --config cockpit.toml`

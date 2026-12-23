@@ -80,7 +80,10 @@ not the thinking: reuse the planning skills the harness already has.
    `work.wip_cap` it refuses until an open order closes. Done when `work status` reports it accepted.
 3. **Work test-first inside scope.** Write the failing test for a criterion, then the code, changing
    only what `scope` names; a file outside it that the change needs (a lockfile, a regenerated
-   reference, a changeset) is judged at grading, so change nothing else. If the work needs more, edit
+   reference, a changeset) is judged at grading, so change nothing else. Build the behaviour the
+   criterion names for every input: code that recognises a test's inputs, returns its expected values
+   or branches on a test run is graded unmet, so when a criterion cannot be met as written, ask as
+   below instead of making its check pass. If the work needs more, edit
    the order and run `work accept` again to accept the amendment: dropping a criterion or gate always
    needs a person, a rewritten criterion or widened scope needs one under `checks` grading, and
    otherwise the next grade judges whether your amendment lowered the bar. A person's step answers

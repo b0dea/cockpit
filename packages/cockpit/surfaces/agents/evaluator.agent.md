@@ -50,6 +50,11 @@ look for these, and grade **unclear** when you find one:
 - An assertion made on a mock of the unit under test, so the test checks the mock and not the code.
 - A test or criterion edited in the change so that it matches what was built.
 
+A check can also pass because the code was written for the test and not for the criterion. Grade
+**unmet** when the change recognises a test's own inputs, returns the values a test expects without
+computing them, or behaves differently once it detects a test run: the check is green and the
+behaviour was not built.
+
 ## Capability boundary
 
 Read the rendered file-read-only capability for your harness, with its version and measurement date.
