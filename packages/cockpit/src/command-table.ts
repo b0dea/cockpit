@@ -167,10 +167,6 @@ export function describePublicOption(name: string): string {
 type AgentLimits = Readonly<{
     /** Why the command is never an agent's. */
     person?: string
-    /** The only subcommand words an agent may run; another is a person's. */
-    operations?: readonly string[]
-    /** Flags only a person passes. */
-    personFlags?: readonly string[]
     // Admitted only where cockpit.toml grants it: browser preapproval, on by default for and allowed
     // only on isolated data that cannot reach production, or the fixed rule: reset only where a seed is
     // declared. A dry run writes nothing, so no grant gates it.
@@ -225,7 +221,7 @@ const sources = [
         usage: '[<root>] [options]',
         handler: 'init',
         visibility: 'public',
-        agent: { personFlags: ['interactive', 'answers', 'scaffold-compose', 'command', 'port', 'with'] },
+        // init never overwrites cockpit.toml, and the sync it runs refuses a widening as the agent's own sync does.
         flags: { target: str(),
             interactive: bool(), json: jsonFlag,
             answers: str(),
@@ -256,8 +252,7 @@ const sources = [
         summary: 'Replay guard cases through an existing PreToolUse hook and cockpit\'s guard, and propose deny rules for the gaps',
         handler: 'adopt',
         visibility: 'public',
-        // It runs the named hook program, which no guard judges first.
-        agent: { person: 'adopt runs the hook program it names' },
+        // It runs the hook program it names, as the agent may run any script, and writes nothing.
         flags: { config: configFlag, 'import-guard': str(), cases: str(), json: jsonFlag },
     },
     {
@@ -286,9 +281,8 @@ const sources = [
         usage: `add|remove <${SURFACE_TARGETS.join('|')}> [options]`,
         handler: 'tool',
         visibility: 'public',
-        // tool add edits only [surfaces] tools, and an added tool never widens what agents may do, so the
-        // agent syncs it. tool remove deletes that tool's guard, so it is a person's.
-        agent: { operations: ['add'] },
+        // Both edit only [surfaces] tools. Removing a tool deletes its guard, which widens, so sync leaves that
+        // removal for a person at approve.
         flags: { config: configFlag, 'dry-run': bool(), json: jsonFlag },
     },
     {
@@ -574,8 +568,6 @@ export function agentMayRun(args: readonly string[], authority: Readonly<{ grant
     const profiles = values.profile === undefined ? [] : [values.profile].flat()
     return limits.person === undefined
         && (!WRAPPING_COMMANDS.has(definition.name) || separator >= 0 && positionals.length === 0)
-        && (limits.operations === undefined || limits.operations.includes(String(positionals[0])))
-        && !(limits.personFlags ?? []).some(name => values[name] !== undefined && values[name] !== false)
         && (limits.requires === undefined || values['dry-run'] === true || authority.grants.includes(limits.requires))
         && (limits.flagGrant === undefined || !limits.flagGrant.flags.some(name => values[name] !== undefined && values[name] !== false)
             || authority.grants.includes(limits.flagGrant.grant))

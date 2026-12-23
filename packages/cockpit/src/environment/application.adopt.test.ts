@@ -25,6 +25,7 @@ function cockpit(files: Readonly<Record<string, string>>): string {
 const OLD_HOOK = `#!/bin/bash
 input=$(cat)
 [ -n "\${LEAKED:-}" ] && { echo "saw a variable it was not given" >&2; exit 2; }
+[ "\${CLAUDECODE:-}" = 1 ] || { echo "lost the mark of an agent's session" >&2; exit 2; }
 case "$input" in *'"crash"'*) echo "jq: not found" >&2; exit 1 ;; esac
 case "$input" in *'"npm publish'*) echo "BLOCKED: publishing is a release step" >&2; exit 2 ;; esac
 case "$input" in *'"make deploy"'*) [ "$(pwd -P)" = "$CLAUDE_PROJECT_DIR/app" ] && { echo "no deploys from app" >&2; exit 2; } ;; esac
@@ -50,7 +51,7 @@ describe('guard import application', () => {
             { id: 'crash', command: 'crash' },
         ]))
         const outcome = await runGuardImportApplication({ configPath: join(root, 'cockpit.toml'), hookScript: join(root, 'old-guard.sh'),
-            casesFile: join(root, 'cases.json'), env: { PATH: process.env.PATH, HOME: process.env.HOME, LEAKED: '1' } }, { execute: executeProbe })
+            casesFile: join(root, 'cases.json'), env: { PATH: process.env.PATH, HOME: process.env.HOME, LEAKED: '1', CLAUDECODE: '1' } }, { execute: executeProbe })
         // A hook that failed on a case leaves a hole in the comparison, so the run says so and fails.
         expect(outcome.status).toBe(2)
         expect(outcome.diagnostics).toEqual([expect.objectContaining({ severity: 'warning', code: 'ADOPT_HOOK_EXECUTED' }),

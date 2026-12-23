@@ -1452,10 +1452,10 @@ describe('guard policy construction', () => {
         const launcher = resolve(dirname(identity.module), '../bin/cockpit.mjs')
         // A spelling the guard cannot prove starts the installed cockpit is held as surely: `/./`, another case, or a path from inside the package's scope.
         const scope = dirname(dirname(dirname(launcher)))
-        for (const command of [`${launcher} upgrade`, `${launcher} session --config ${canonicalConfig} -- ${launcher} sync --config ${canonicalConfig}`,
+        for (const command of [`${launcher} upgrade`, `${launcher} init . --target codexcli --answers=answers.toml`, `${launcher} session --config ${canonicalConfig} -- ${launcher} sync --config ${canonicalConfig}`,
             `node ${scope}/./cockpit/dist/cli.js sync --config ${canonicalConfig}`, `node ${scope.toUpperCase()}/COCKPIT/dist/cli.js upgrade`,
             `cd ${scope} && node cockpit/dist/cli.js sync --config ${canonicalConfig}`]) {
-            expect((await runGuardEvaluationApplication({ ...sync, payload: shellPayload(command, root) }, adapters)).decision.reason, command).toMatch(/^Refusing to run cockpit (sync|upgrade)/)
+            expect((await runGuardEvaluationApplication({ ...sync, payload: shellPayload(command, root) }, adapters)).decision.reason, command).toMatch(/^Refusing to run cockpit (sync|upgrade|init)/)
         }
         expect((await runGuardEvaluationApplication({ ...sync, searchPath: homebrew, payload: shellPayload(`/opt/homebrew/bin/node ${script} sync --config cockpit.toml --dry-run`, root) }, adapters))
             .decision.reason).toMatch(/^Refusing to run cockpit sync/)
@@ -1472,13 +1472,15 @@ describe('guard policy construction', () => {
         symlinkSync(configPath, join(root, 'alias.toml'))
         try {
             for (const command of [`${launcher} check --config cockpit.toml`, `${launcher} sync --config=./cockpit.toml`, `${launcher} sync --config ${configPath}`,
-                `${launcher} check --config alias.toml`, `${launcher} init . --target codexcli`, `${launcher} check --config=sub/cockpit.toml`,
+                `${launcher} check --config alias.toml`, `${launcher} init . --target codexcli`, `${launcher} init . --target codexcli --answers answers.toml`, `${launcher} tool remove codexcli --config cockpit.toml`,
+                `${launcher} adopt --config cockpit.toml --import-guard old-guard.sh --cases cases.json`, `${launcher} check --config=sub/cockpit.toml`,
                 `${launcher} check --config cockpit.toml --config sub/cockpit.toml`]) {
                 expect((await decide(command)).decision, command).toBe('allow')
             }
             // Another configuration has no guard of this one's, and sync would publish guards and settings from it; check only reads it.
             for (const command of [`${launcher} sync --config sub/cockpit.toml`,
-                `${launcher} reset --apply --config sub/other.toml`, `${launcher} init sub --target codexcli`]) {
+                `${launcher} reset --apply --config sub/other.toml`, `${launcher} init sub --target codexcli`, `${launcher} init sub --target codexcli --answers answers.toml`,
+                `${launcher} tool remove codexcli --config sub/cockpit.toml`]) {
                 expect((await decide(command)).decision, command).not.toBe('allow')
             }
         } finally { rmSync(join(root, 'sub'), { recursive: true, force: true }); rmSync(join(root, 'alias.toml'), { force: true }) }

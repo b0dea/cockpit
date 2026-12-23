@@ -522,6 +522,8 @@ describe('public surface publication transaction', () => {
             expect((await refusal())?.fix).toContain(`\`${ownSync}\` in a terminal outside the agent`)
             for (const [command, cwd] of [[ownSync, worktree], ['npx --no cockpit sync --config cockpit.toml', worktree],
                 ['node node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml', worktree],
+                // An init given its answers ends with a sync.
+                ['./node_modules/@b00dea/cockpit/bin/cockpit.mjs init . --target codexcli --answers answers.toml', worktree],
                 [`cd ${worktree} && ./node_modules/.bin/cockpit sync --config cockpit.toml --bind-worktree`, mainRoot],
                 [`${join(worktree, 'node_modules/@b00dea/cockpit/bin/cockpit.mjs')} sync --config ${join(mainRoot, 'cockpit.toml')}`, mainRoot]] as const) {
                 expect(call(command, cwd), command).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining(`\`${bind.join(' ')}\``) })

@@ -40,7 +40,7 @@ const DEFINITIONS = {
     'git-environment': { default: 'deny', covers: 'writing Git metadata or configuration, and Git keys and options that choose a program' },
     'unread-shell': { default: 'approve', covers: 'shell the guard does not read, such as eval, case or an expanding heredoc, whose words name nothing it refuses' },
     'mcp-tools': { default: 'approve', covers: 'an MCP tool call that [mcp] allowed_tools permits' },
-    'cockpit-person-commands': { default: 'deny', covers: 'cockpit commands only a person runs: approve, adopt, tool remove, init\'s interview, an unseeded reset and an operator-gated profile' },
+    'cockpit-person-commands': { default: 'deny', covers: 'cockpit commands only a person runs: approve, an unseeded reset and an operator-gated profile' },
     'guard-integrity': { default: 'deny', actions: FIXED, covers: 'writing, moving or removing the guard, its hook registrations, agent settings, .cockpit, the installed cockpit or a command search path, and any command whose effect on them the guard cannot see, such as Git pointed at another repository or curl reading its options from a file' },
 } as const satisfies Readonly<Record<string, GuardRuleDefinition>>
 

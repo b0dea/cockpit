@@ -136,18 +136,18 @@ describe('agent admission', () => {
     // person; every other spelling, malformed ones included, is an ordinary program the CLI judges itself.
     it('holds exactly the commands that change what agents may do or wait for a person', () => {
         for (const args of [['check'], ['up', '--profile', 'jobs'], ['up', '--profile', 'jobs', '--profile', 'mail'], ['session', '--profile=jobs', '--', 'npm', 'test'], ['logs', '--service', 'undeclared'],
-            ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', '--dry-run', 'add', 'opencode'],
+            ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', 'remove', 'codexcli'], ['adopt', '--import-guard', 'old-guard.sh', '--cases', 'cases.json'],
             // use refuses a directory that is not a checkout of the sibling, so a worktree anywhere is the agent's.
             ['use', 'app', '/workspace/app/.worktrees/feature'], ['use', 'app', 'app/feature'], ['use', 'app', '--clear'], ['use', 'app', '/private/tmp/app-feature'], ['use', 'app', '../app/feature'],
             ['sibling', 'add', 'api'], ['sibling', 'remove', 'api'], ['exec', '--service', 'api', '--', 'psql'],
+            ...['--interactive', '--answers=a.toml', '--scaffold-compose=app', '--command=x', '--port=1', '--with=redis']
+                .map(flag => ['init', '.', '--target', 'codexcli', flag]),
             ['init', '.', '--target', 'codexcli'], ['work', 'signoff', '--work-order', 'WO-1'], ['work'], ['unknown'], ['sync'], ['upgrade', '1.2.3'], ['reset', '--apply'],
             ['browser', 'drive'], ['setup', '--write-instruction-files']]) {
             expect(agentMayRun(args, authority), args.join(' ')).toBe(true)
         }
-        for (const args of [['tool', 'remove', 'codexcli'], ['guard-evaluate', '--harness', 'claudecode'],
+        for (const args of [['guard-evaluate', '--harness', 'claudecode'],
             ['approve'], ['approve', '--config', 'cockpit.toml'],
-            ...['--interactive', '--answers=a.toml', '--scaffold-compose=app', '--command=x', '--port=1', '--with=redis']
-                .map(flag => ['init', '.', '--target', 'codexcli', flag]),
             // A profile that mounts an operator-gated sibling never starts without a person.
             ['up', '--profile', 'ops'], ['up', '--profile'], ['session', '--profile', 'jobs', '--profile', 'ops', '--', 'npm', 'test'],
             // The CLI runs a wrapper's positionals before `--` too, which the evaluator would not judge.

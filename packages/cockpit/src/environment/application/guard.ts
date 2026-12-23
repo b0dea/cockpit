@@ -310,8 +310,14 @@ function canonicalAsFarAsExists(path: string): string {
     }
 }
 
+/** The cockpit command `args` spell when it syncs, or undefined: an init given its answers finishes with a sync. */
+function syncingCommand(args: readonly string[]): string | undefined {
+    const { name, rest } = commandSpelling(args)
+    return name === 'sync' || name === 'upgrade' || name === 'init' && rest.some(word => /^--(?:answers|interactive)(?:=|$)/.test(word)) ? name : undefined
+}
+
 /**
- * The refusal of a sync or upgrade, launched as `entry` spells it, that could bind the guard of a linked worktree no sync
+ * The refusal of a command that syncs, launched as `entry` spells it, that could bind the guard of a linked worktree no sync
  * has recorded a guard for to code an agent can write; undefined for any other call. Such a worktree is judged by another
  * checkout's guard, so the cockpit installed in it is no guard's package: an agent may install it and write into it, and
  * a sync run from it would bind the worktree's guard there, so every later call in the worktree ran the agent's code. The
@@ -319,8 +325,8 @@ function canonicalAsFarAsExists(path: string): string {
  * launches cockpit from it, and only a launcher inside the package its main checkout's guard runs is admitted.
  */
 function unboundWorktreeBind(entry: Readonly<{ executable: string; cwd: string; argv: readonly string[]; prefix: number }>, identity: GuardHandlerIdentity): string | undefined {
-    const command = commandSpelling(entry.argv.slice(entry.prefix)).name
-    if (command !== 'sync' && command !== 'upgrade') return undefined
+    const command = syncingCommand(entry.argv.slice(entry.prefix))
+    if (command === undefined) return undefined
     const word = entry.prefix === 0 ? entry.executable : entry.argv[entry.prefix - 1]!
     // A bare name runs whatever npx or the search path finds, which may be the worktree's own install.
     const launcher = word.includes('/') ? canonicalAsFarAsExists(resolve(entry.cwd, word)) : undefined
@@ -1002,10 +1008,10 @@ export async function runGuardEvaluationApplication(
             const nestedPrefix = nested && cockpitLaunch(nested)
             if (nested && nestedPrefix !== undefined) launched.push({ ...nested, cwd: invocation.cwd, prefix: nestedPrefix, nested: true })
         }
-        // Sync or upgrade would apply what the configuration last synced does not grant, and a person reviews it first.
-        const applying = widening ? launched.find(entry => ['sync', 'upgrade'].includes(commandSpelling(entry.argv.slice(entry.prefix)).name ?? '')) : undefined
+        // A command that syncs would apply what the configuration last synced does not grant, and a person reviews it first.
+        const applying = widening ? launched.find(entry => syncingCommand(entry.argv.slice(entry.prefix)) !== undefined) : undefined
         // The widening hold protects the guard itself, so it is guard-integrity's, which no rule setting moves.
-        if (applying) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${commandSpelling(applying.argv.slice(applying.prefix)).name} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
+        if (applying) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${syncingCommand(applying.argv.slice(applying.prefix))} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         // A spelling that does not name cockpit, such as a path into the package through `/./` or another
         // case, still runs it: any cockpit-shaped command naming sync or upgrade is held too.
         const packages = [...policy.cockpitPackageDirectories ?? [], ...policy.executionDirectories]

@@ -48,9 +48,8 @@ the spelling that works, so an agent continues another way instead of waiting fo
   it does not read. Rules that need a command's shape, such as environment
   dumps and removals or writes outside the roots, apply only to shell the guard reads: write plain
   commands joined with `&&`, or put the logic in a script file.
-- **A person is needed only for the cockpit's own controls**: `approve`, `adopt`, `tool remove`, the
-  `init` interview flags, widening edits to `cockpit.toml`, `upgrade`'s install and an
-  operator-gated profile ([Who decides](#who-decides)).
+- **A person is needed only for the cockpit's own controls**: `approve`, widening edits to
+  `cockpit.toml`, `upgrade`'s install and an operator-gated profile ([Who decides](#who-decides)).
 
 A program the guard does not know, a word it cannot expand, a variable, a glob that cannot match a
 secret name, and a read whose form it cannot prove all run. A word whose value decides which file is
@@ -174,7 +173,7 @@ Limits, stated plainly:
   and one more command, run alone from the worktree root: `cockpit sync --bind-worktree` through the
   Node and the cockpit package the main checkout's guard runs, each by absolute path, which the refusal
   prints. No install comes first, since an install runs the worktree's own package scripts and settings.
-  Until the worktree is bound, a `cockpit sync` or `cockpit upgrade` that runs in it, configures it or
+  Until the worktree is bound, a `cockpit sync`, `cockpit upgrade` or `cockpit init --answers` that runs in it, configures it or
   is launched from its own install is refused, however it is spelled, unless it runs the cockpit the
   main checkout's guard runs: an agent can install and write the worktree's copy, and a sync from it
   would bind the worktree's guard to that code. The refusal prints the bind.
@@ -641,7 +640,7 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 | `git-environment` | deny | Git metadata and configuration writes, and keys and options that choose a program | allow, approve, deny |
 | `unread-shell` | approve | shell the guard does not read whose words name nothing it refuses | allow, approve, deny |
 | `mcp-tools` | approve | an MCP tool call `[mcp] allowed_tools` permits | allow, approve, deny |
-| `cockpit-person-commands` | deny | `approve`, `adopt`, `tool remove`, init's interview, an unseeded reset, an operator-gated profile | allow, approve, deny |
+| `cockpit-person-commands` | deny | `approve`, an unseeded reset, an operator-gated profile | allow, approve, deny |
 | `guard-integrity` | deny | the guard, hook registrations, agent settings, `.cockpit`, the installed cockpit and the command search path, and any command whose effect on them the guard cannot see, such as Git pointed at another repository or `curl -K` | fixed: deny |
 
 `outside-write` set to `allow` or `approve` treats every location outside the roots as if a `write_paths`
@@ -1044,7 +1043,7 @@ while each tool was asked to use the feature for real:
 
 The guard treats a cockpit command as it treats any program, by the words it spells, except the
 commands below, which change what agents may do or wait for a person. Every other one runs: `check`,
-`doctor`, `up`, `down`, `logs`, `test-run`, `work`, `grade`, `tool add`, `pull`, `sync`, `upgrade`, `setup` and the rest. A
+`doctor`, `up`, `down`, `logs`, `test-run`, `work`, `grade`, `tool add`, `tool remove`, `init`, `adopt`, `pull`, `sync`, `upgrade`, `setup` and the rest. A
 word in it that names a blocked item is refused as anywhere else, and the command `session` or `exec`
 runs after `--` is judged as a call of its own.
 
@@ -1055,7 +1054,7 @@ runs after `--` is judged as a call of its own.
 | `browser drive` and `browser screenshot` | allowed where `browser.request_preapproval` is on, otherwise refused, for a person to run | They sign in and capture the declared application, so they run for an agent only on the isolated, non-production data the configuration declares. Preapproval is on by default exactly when `browser.data` is isolated, not restored and not reaching production, and off otherwise; an explicit `request_preapproval` wins, and `true` on a posture that does not qualify is refused. |
 | `session` and `exec` with words before `--` | refused | The CLI runs those words as the command, which the guard judges only after `--`. |
 | any command on a configuration other than this cockpit's own, named with `--config <file>` or `--config=<file>` or, for `init`, by the root it names; resolved as the CLI resolves it, links included | refused | Another configuration has no guard of this one's to judge an edit against, and `sync` would publish guards and settings from a file the agent wrote. A person works in another cockpit from a terminal. |
-| `approve`, `adopt`; `init` with `--interactive`, `--answers`, `--scaffold-compose`, `--command`, `--port` or `--with`; `tool remove` | refused, for a person to run | They ask for a person at a terminal, run a program the person names, record a person's setup answers, or delete a tool's guard. `sibling add`, `sibling remove`, `tool add` and `use` run. |
+| `approve` | refused, for a person to run | It applies what only a person may approve. |
 
 A command counts as cockpit when the program it runs names cockpit: `cockpit`, a path to `cockpit` or
 `cockpit.mjs` such as `./node_modules/@b00dea/cockpit/bin/cockpit.mjs`, `node` (or a path to `node`)
@@ -1069,7 +1068,9 @@ An agent's `sync` regenerates the files the configuration declares. `upgrade` in
 after it, for a person there, so clearing the variable that marks an agent's session gains nothing.
 After `cockpit.toml` changes, sync applies the edit only when it [does not
 widen](#edits-the-guard-has-not-applied) what agents may do, so an agent's sync never publishes a
-widening of its own. `setup --write-instruction-files` and `--write-instruction-pointers` write the
+widening of its own. That covers `tool remove`, whose edit deletes a tool's guard and so waits for
+`approve`, and `init --answers`, which ends with the same sync. `adopt` runs the hook program it names,
+which an agent may run directly. `setup --write-instruction-files` and `--write-instruction-pointers` write the
 sibling `AGENTS.md`, `CLAUDE.md` and guide links `setup` proposes, which the agent could write with
 its own tools.
 
@@ -1297,7 +1298,7 @@ protected branch takes effect on the next call, and `check` reports the edit as
 `GUARD_CONFIG_UNSYNCED` until sync records it; an agent's plain `sync` applies it. An edit that
 widens is not applied: the guard keeps judging every call under the configuration last synced, as `.cockpit/local/guard-config` records
 it, so the agent keeps working and the widened rule is not yet in force. While it waits, an agent's
-`cockpit sync` or `cockpit upgrade` is refused (`GUARD_CONFIG_WIDENED`), work-order commands, `test-run`
+`cockpit sync`, `cockpit upgrade` or `cockpit init --answers` is refused (`GUARD_CONFIG_WIDENED`), work-order commands, `test-run`
 and the browser commands refuse while a `[work]`, `[testing]` or `[browser]` field is changed that way, and every refusal ends with a sentence naming the widened fields and `npx --no cockpit approve`.
 
 Sync itself refuses to publish a widening that nobody confirmed (`GUARD_CONFIG_WIDENED`), whoever
@@ -1314,7 +1315,7 @@ program driving a terminal.
 
 When `cockpit.toml` is missing, a link, unreadable or does not load, or loads but the guard cannot
 build its policy from it, every call is judged under the configuration last synced, as with a
-widening edit: nothing is held, the agent's `sync` and `upgrade` are refused, and the agent repairs
+widening edit: nothing is held, the agent's `sync`, `upgrade` and `init --answers` are refused, and the agent repairs
 the file with any tool. Only a missing or mismatched recorded copy, or one that no longer loads,
 holds every guarded call until a person syncs: there is nothing to judge by. Without a recorded copy
 that loads, as after an upgrade that changed the schema, `approve` asks for the yes saying
