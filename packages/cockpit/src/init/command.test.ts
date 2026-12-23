@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { runInitOperatorCommand, type InitCommandIo } from './command.js'
+import { parseSurfaceTools } from '../schema.js'
 import type { InitApplicationInput, InitApplicationOutcome } from '../environment/init-application.js'
 
 const pending = (): InitApplicationOutcome => ({
@@ -238,7 +239,7 @@ describe('init operator command', () => {
             const outcome = await runInitOperatorCommand({ root: '/synthetic', ...input },
                 { interactive: given.typed !== undefined, json: false, ...(given.answers ? { unattended: { answers: given.answers } } : {}) }, {
                     terminal: given.typed !== undefined, writeArtifact: async () => undefined, answerQuestion: async () => given.typed,
-                    proposeTools: async () => ({ value: ['claudecode'], source: 'PATH', reason: 'found on PATH here' }),
+                    tools: { propose: async () => ({ value: ['claudecode'], source: 'PATH', reason: 'found on PATH here' }), parse: parseSurfaceTools },
                 }, async request => {
                     if (request.accepted) applied.push(request.tools)
                     return request.accepted ? { ...pending(), kind: 'complete', status: 0 } : pending()

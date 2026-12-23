@@ -1,10 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { initCommand } from '../fix-catalogue.js'
 import { canonicalJson } from '../canonical-json.js'
-import type { SurfaceTarget } from '../surfaces/contract.js'
-import { SURFACE_TARGETS } from '../surfaces/harness-registry.js'
-import { SurfaceTools } from '../schema.js'
-import { recommendTools, type ToolsProposal } from './derive.js'
+import { SURFACE_TARGETS, type SurfaceTarget } from '../surfaces/contract.js'
 import {
     isTrustDecision,
     runInitApplication,
@@ -14,6 +11,8 @@ import {
     type InitApplicationOutcome,
 } from '../environment/init-application.js'
 import { refusalOutcome as refusal } from '../refusal.js'
+
+type ToolsProposal = Readonly<{ value: readonly SurfaceTarget[]; source: string; reason: string }>
 
 interface InitCommandInput {
     readonly root: string
@@ -48,7 +47,11 @@ export interface InitCommandIo {
     readonly writeArtifact: (destination: string, artifact: string) => Promise<void>
     readonly answerQuestion?: (question: NonNullable<NonNullable<InitApplicationOutcome['result']>['question']>) => Promise<string | undefined>
     readonly chooseCockpitRoot?: (question: CockpitRootQuestion) => Promise<string | undefined>
-    readonly proposeTools?: () => Promise<ToolsProposal>
+    /** Settles the agent tools when --target names none: what to propose, and whether a list is one [surfaces] tools accepts. */
+    readonly tools?: Readonly<{
+        propose: () => Promise<ToolsProposal>
+        parse: (value: unknown) => { tools: readonly SurfaceTarget[] } | { problem: string }
+    }>
     /** Creates and initialises one repository beside the product, or initialises its existing plain directory; it never creates parents. */
     readonly createCockpitRoot?: (path: string) => Promise<void>
 }
@@ -159,10 +162,8 @@ function withToolsProposal(outcome: InitApplicationOutcome, proposal: ToolsPropo
         ...interview.outstanding] } } }
 }
 
-function parseTools(value: unknown): { tools: readonly SurfaceTarget[] } | { refusal: InitApplicationOutcome } {
-    const parsed = SurfaceTools.safeParse(value)
-    return parsed.success ? { tools: parsed.data } : { refusal: refusal('INIT_ANSWER_INVALID',
-        `the answer for ${TOOLS_FIELD} must be a list of tools, such as ["codexcli"]: ${parsed.error.issues.map(issue => issue.message).join('; ')}`) }
+function toolsRefusal(problem: string): InitApplicationOutcome {
+    return refusal('INIT_ANSWER_INVALID', `the answer for ${TOOLS_FIELD} must be a list of tools, such as ["codexcli"]: ${problem}`)
 }
 
 /** Future questions can disappear after an answer; only actual questions and recorded answers count as used. */
@@ -295,14 +296,19 @@ async function drive(
     if ('refusal' in provenance) return provenance.refusal
     const { marks } = provenance
     let tools = input.tools ?? (input.target === undefined ? undefined : [input.target])
-    if (tools === undefined && supplied?.fields.has(TOOLS_FIELD)) {
-        const parsed = parseTools(supplied.fields.get(TOOLS_FIELD))
-        if ('refusal' in parsed) return parsed.refusal
-        tools = parsed.tools
-        asked.add(TOOLS_FIELD)
+    let proposal: ToolsProposal | undefined
+    if (tools === undefined) {
+        if (!io.tools) return refusal('CLI_USAGE_INVALID', 'name the agent tools to set up with --target')
+        if (supplied?.fields.has(TOOLS_FIELD)) {
+            const parsed = io.tools.parse(supplied.fields.get(TOOLS_FIELD))
+            if ('problem' in parsed) return toolsRefusal(parsed.problem)
+            tools = parsed.tools
+            asked.add(TOOLS_FIELD)
+        } else {
+            proposal = await io.tools.propose()
+            tools = proposal.value
+        }
     }
-    const proposal = tools === undefined ? await io.proposeTools?.() ?? recommendTools([]) : undefined
-    tools ??= proposal!.value
     let shared: Omit<InitApplicationInput, 'accepted'> = {
         root: input.root,
         target: tools[0]!,
@@ -339,15 +345,15 @@ async function drive(
     if (!unattended && (!options.interactive || options.json)) return withToolsProposal(preview, proposal)
     if (!unattended && !io.terminal) return refusal('INIT_TERMINAL_REQUIRED',
         'interactive init requires an attached terminal; an agent without one passes --answers instead')
-    if (proposal && !unattended && preview.result?.stage === 'surface-previewed') {
+    if (proposal && io.tools && !unattended && preview.result?.stage === 'surface-previewed') {
         const bytes = await io.answerQuestion?.({ id: `question:${TOOLS_FIELD}`, field: TOOLS_FIELD, source: proposal.source,
             why: `${TOOLS_WHY}. Proposed: ${JSON.stringify(proposal.value)}, ${proposal.reason}. Press Enter to accept it` })
         if (bytes === undefined) return refusal('GREENFIELD_ANSWER_REQUIRED', 'greenfield init requires an explicit answer to the named question')
         if (bytes.trim() !== '') {
             let value: unknown
-            try { value = JSON.parse(bytes) } catch { value = bytes } // Text that is not JSON is no list, which parseTools refuses by name.
-            const parsed = parseTools(value)
-            if ('refusal' in parsed) return parsed.refusal
+            try { value = JSON.parse(bytes) } catch { value = bytes } // Text that is not JSON is no list, which parse refuses.
+            const parsed = io.tools.parse(value)
+            if ('problem' in parsed) return toolsRefusal(parsed.problem)
             shared = { ...shared, target: parsed.tools[0]!, tools: parsed.tools }
             preview = await application({ ...shared, accepted: false })
             noteInterview(asked, preview)

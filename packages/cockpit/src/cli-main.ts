@@ -1,7 +1,7 @@
 import { askApproval, personAbsence, type Approval } from './operator-confirmation.js'
 import { dropRetiredApprovals, readPendingApprovals, recordPendingApproval, removePendingApproval, type PendingApproval } from './pending-approvals.js'
 import { randomUUID } from 'node:crypto'
-import { ComposeProfileName, EVALUATOR_COMMANDS, runningEvaluatorTool, type EvaluatorTool } from './schema.js'
+import { ComposeProfileName, EVALUATOR_COMMANDS, parseSurfaceTools, runningEvaluatorTool, type EvaluatorTool } from './schema.js'
 import { installedPackageMetadata } from './package-metadata.js'
 import { validateTeamMetadata, type TeamMetadataResult } from './team-metadata.js'
 import { renderComposeScaffold, SCAFFOLD_BACKING_SERVICES, writeComposeScaffold, type ScaffoldBackingService } from './init/scaffold.js'
@@ -1349,7 +1349,7 @@ async function dispatchHandler(
             || io.stdin?.isTTY === true && 'isTTY' in io.stdout && io.stdout.isTTY === true,
         writeArtifact: (destination, artifact) => writeFile(destination, artifact, { flag: 'wx', mode: 0o600 }),
         createCockpitRoot: path => createDedicatedCockpitRoot(path, options.env),
-        proposeTools: () => proposeInitTools(options.env),
+        tools: { propose: () => proposeInitTools(options.env), parse: parseSurfaceTools },
         chooseCockpitRoot: async question => {
             if (!io.stdin) return undefined
             io.stderr.write(renderHumanValue(question))
