@@ -584,8 +584,9 @@ Two outcomes are refused for want of proof, each naming the narrower command:
   or let `cockpit pull --config cockpit.toml` fast-forward the cockpit and its siblings; it leaves the
   cockpit as it was when that would change a guard file.
 
-`git bisect` is refused in every repository, since Git chooses the commits it checks out and one may
-carry an agent's settings; check out a commit you choose with `git worktree add` instead.
+`git bisect` is refused in every repository but for `log`, `view`, `terms` and `help`, since Git chooses
+the commits it checks out and one may carry an agent's settings; check out a commit you choose with
+`git worktree add` instead.
 
 Elsewhere a pull is judged against the remote-tracking ref as last fetched, not against what a later
 fetch brings. `git checkout-index -a` and `git read-tree -u` are refused, because they write every indexed
@@ -659,12 +660,15 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 | `cockpit-person-commands` | deny | `approve`, an unseeded reset, an operator-gated profile | allow, approve, deny |
 | `guard-integrity` | deny | the guard, hook registrations, agent settings, `.cockpit`, the installed cockpit and the command search path, a package manager's or tool's own configuration, any other global install, and any command whose effect on them the guard cannot see, such as Git pointed at another repository or `curl -K` | fixed: deny |
 
-`outside-write` set to `allow` or `approve` treats every location outside the roots as if a `write_paths`
-entry covered it, so the shell's, Git's and agent tools' configuration there stays refused. It also
-admits `npm i -g`, `uv tool install`, `pipx install` and `pip install --user` of a registry package by
-its plain name, with or without a version. Such a package can add programs named like ones already on
-the command search path. Every other global install stays refused, since a path, archive, URL or Git
-source can hold a package an agent wrote.
+`outside-write` set to `allow` or `approve` treats every location outside the roots as if a
+`write_paths` entry covered it, so the shell's, Git's and agent tools' configuration there stays
+refused. It also admits `npm i -g`, `uv tool install`, `pipx install` and `pip install --user` of a
+registry package by its plain name, alone or with `latest` or an exact version. Such a package can add
+programs named like ones already on the command search path. Every other global install stays refused,
+since a path, archive, URL or Git source can hold a package an agent wrote.
+
+Under `git-environment`, the pager or editor `git -c` sets is judged only by the names it spells, not
+by the rules that need a command's shape, such as environment dumps.
 
 Ask a person before any Terraform apply, and let agents force-push work branches without a lease:
 
@@ -769,13 +773,17 @@ because its `GET` returns any file the repository holds), and the cockpit comman
   `--no-ignore` and `-u`, and what each makes it read decides whether the search is refused, as
   [Reading secrets and instances](#reading-secrets-and-instances) describes.
 - Under the allow default a word whose value the guard cannot see, such as `$TARGET`, a glob or a
-  command substitution, runs, a reader given one included (`node build.js "$TARGET"`,
-  `cat "$FILE"`). Where it decides which file is removed, what Git writes or which branch is pushed
-  (`git push origin "$BRANCH"`), or which cockpit command runs, it is refused, and as the program name the call is left to the agent tool. An unexpanded glob that can match a secret or credential name (`nl .en?`) is refused, unless it is a reader's, inside the roots, with no command that may write before it, and matches none that is there (`rg start src/.*`), and so
-  is an assignment value or loop item that names one, since the word that uses it is not visible
-  (`f=.env; nl "$f"`). `~` and `$HOME` are expanded unless the call changes HOME.
-  `git commit -m "$(cat <<'EOF' … EOF)"` is read as the literal message it is. Printing the
-  environment or a variable named as a secret (`echo "$API_TOKEN"`) is refused.
+  command substitution, runs, a reader given one included (`node build.js "$TARGET"`, `cat "$FILE"`).
+  Where it decides which file is removed, what Git writes or which branch is pushed
+  (`git push origin "$BRANCH"`), or which cockpit command runs, it is refused, and as the program name
+  the call is left to the agent tool. An unexpanded glob that can match a secret or credential name
+  (`nl .en?`) is refused, unless it is a reader's, inside the roots, with no command that may write
+  before it, and matches none that is there (`rg start src/.*`, which needs none anywhere in the
+  directory that holds `src`, since some shells match `..`), and so is an assignment value or loop item
+  that names one, since the word that uses it is not visible (`f=.env; nl "$f"`). `~` and `$HOME` are
+  expanded unless the call changes HOME. `git commit -m "$(cat <<'EOF' … EOF)"` is read as the literal
+  message it is. Printing the environment or a variable named as a secret (`echo "$API_TOKEN"`) is
+  refused.
 - A push or history rewrite that rests on the current branch is refused when an earlier command in the
   same call could move the branch, such as a checkout, switch, rebase or pull.
 - A pipeline or chain is permitted only when every segment is. Redirecting output to `/dev/null`,
@@ -807,18 +815,17 @@ related_checkouts = ["../../tools/cockpit"]
 ```
 
 A related checkout is an absolute path, a `~/` path or a path relative to the cockpit. Inside it the
-guard admits what it admits inside the cockpit for reading: named files, listings and recursive
-searches walked for secrets, and a read-only Git command run alone with `git -C <checkout>`, such as
-`log`, `status`, `diff` or `show`, under the same proofs as with native external reads, below.
-Every write there, every other Git command (`commit`, `push`, `checkout`) and every other program run
-with its working directory there is a hard denial, whatever `write_paths` says; change it from a
-session started in that checkout. Secret names stay refused there as anywhere. A checkout is granted
-only where it exists as a directory under exactly the spelling declared: one that is missing, or
-reached through a link, grants nothing, and the declared spelling and its missing ancestors are never
-written, so an agent cannot plant a link there. The home directory, a directory above it and one
-overlapping a managed root grant nothing. Adding one widens what agents may read and waits for a person's sync,
-except in a checkout where the entry is, or holds, the cockpit root or a sibling's: one `cockpit.toml`
-serves every checkout of a product, so there the entry is the cockpit itself, which the guard drops.
+guard admits what it admits inside the cockpit for reading: named files, listings and recursive searches
+walked for secrets, and a read-only Git command run alone with `git -C <checkout>`, such as `log`,
+`status`, `diff` or `show`, under the same proofs as with native external reads, below. Anything else
+there counts as a [write outside the roots](#writes-outside-the-roots). Secret names stay refused there
+as anywhere. A checkout is granted only where it exists as a directory under exactly the spelling
+declared: one that is missing, or reached through a link, grants nothing, and the declared spelling and
+its missing ancestors are never written, so an agent cannot plant a link there. The home directory, a
+directory above it and one overlapping a managed root grant nothing. Adding one widens what agents may
+read and waits for a person's sync, except in a checkout where the entry is, or holds, the cockpit root
+or a sibling's: one `cockpit.toml` serves every checkout of a product, so there the entry is the cockpit
+itself, which the guard drops.
 
 `~/` means the home directory of whoever runs the agent. A listed path that does not exist grants
 nothing, and `/` or the home directory itself is never granted. In every mode the guard still
@@ -861,15 +868,14 @@ review. It runs only as the whole call, never as part of a pipeline or chain who
 helper could invalidate.
 
 A Git command in a repository outside the roots, such as
-`git -C /workspace/related worktree list --porcelain`, is left to the agent tool's own permission,
-as any command whose working directory is outside the roots is: a write, a fetch, an alias, an
-external diff, a pager variable and a pipeline included. A `-c` key that chooses a program stays
-refused. In either `external_reads` mode, a command that prints file content there, such as `diff`,
-`show` or `log -p`, alone or in a pipeline, is refused when it prints a `.env*` or `.secrets` file, as
-inside the cockpit. Running it
-runs that repository's configured helpers, such as fsmonitor, clean filters, textconv, signature
-verification and the pager, as running it yourself would, so the agent tool's approval is consent to
-them as well.
+`git -C /workspace/related worktree list --porcelain`, is left to the agent tool's own permission, as
+any command whose working directory is outside the roots is: a write, a fetch, an alias, an external
+diff, a pager variable and a pipeline included. A `-c` key that chooses a program, other than a pager or
+editor, stays refused. In either `external_reads` mode, a command that prints file content there, such
+as `diff`, `show` or `log -p`, alone or in a pipeline, is refused when it prints a `.env*` or `.secrets`
+file, as inside the cockpit. Running it runs that repository's configured helpers, such as fsmonitor,
+clean filters, textconv, signature verification and the pager, as running it yourself would, so the
+agent tool's approval is consent to them as well.
 
 A named file, or a search or listing, under a managed root may follow a package-manager link to a
 target inside a managed root: a named read only to a regular file, a listing or a search also to a
@@ -934,13 +940,18 @@ agent tool's own settings decide the rest. `init` asks this once
 ([`outside_write`](getting-started.md#without-a-terminal)); on an existing cockpit the line widens what
 agents may do, so it waits for a person's `approve`.
 
-Without it, a write outside the cockpit and its siblings is refused unless it lands below a `[guards] write_paths`
-entry or in an [agent workspace](#agent-workspaces), such as a system temporary directory. A
-linked worktree of the repository is a root, not an outside path. The entries follow the rules of `read_paths`: `~/`
-is the home directory of whoever runs the agent, a missing path grants nothing, a linked one is held
-to where it leads, and neither `/` nor the home directory, nor a directory above it, is ever granted.
-With `~/Downloads` readable too, `mv ~/Downloads/a.png public/img/a.png` runs, removing the source
-being a write below the write path.
+The line covers a [related checkout](#external-inputs-and-native-permissions) too. Until it is set, a
+write or removal there, a Git command that is not read-only (`commit`, `push`, `checkout`) and any other
+program run from there are refused, whatever `write_paths` says: change that checkout from a session
+started in it.
+
+Without the line, a write outside the cockpit and its siblings is refused unless it lands below a
+`[guards] write_paths` entry or in an [agent workspace](#agent-workspaces), such as a system temporary
+directory. A linked worktree of the repository is a root, not an outside path. The entries follow the
+rules of `read_paths`: `~/` is the home directory of whoever runs the agent, a missing path grants
+nothing, a linked one is held to where it leads, and neither `/` nor the home directory, nor a directory
+above it, is ever granted. With `~/Downloads` readable too, `mv ~/Downloads/a.png public/img/a.png`
+runs, removing the source being a write below the write path.
 
 ```toml
 [guards]
@@ -948,37 +959,38 @@ read_paths = [{ path = "~/Downloads", reason = "Inputs the person drops in." }]
 write_paths = [{ path = "~/Downloads", reason = "Inputs the person drops in." }]
 ```
 
-A write is judged where it lands: the system's own resolution of every existing link on its way,
-read from `/` when it is spelled through `/System/Volumes/Data` or `/Volumes`. One that lands in the
-cockpit or a sibling is judged there as any write is; in a related checkout, or in the Node or cockpit
-the guard runs, it is refused; and outside every write path it is refused as before. A removal, or the
-source of a move, takes the name itself, so a link goes and what it leads to stays. Staging outside the
-roots is refused, since the guard cannot walk a directory there for secrets, except a file named in a
-repository in a workspace. A write path admits only writes that name each file: an extraction, a sync of a directory,
-a recursive copy, a clone or an archive download writes nothing there, since the guard cannot see
-the names it chooses. One needs no write path: `git worktree add [-b <branch> | -B <branch> | --detach] <path> [<commit-ish>]`
-alone in its call, without `--force`, where `<path>` does not exist yet, lies directly in the directory
-that holds the checkout the command runs in, reached through no link, and is named after the checkout:
-`<checkout>-<suffix>` or `<checkout>_<suffix>`, the suffix of letters, digits, `.`, `_` or `-`. Any other
-name is refused, since tools walk up to some names beside a project, as Node does to `node_modules`. The tree it writes is the
-repository's own committed content, which a checkout inside the roots writes anyway, and a session
-started there is judged by the guard that commit carries. A name a shell, an agent tool or Git loads,
-such as a dot-directory, is still refused, and the agent tool's own permissions still apply. A
-dotfile or dot-directory directly in a write path is refused, and below one these stay
-hard denials, judged as spelled and again where the path's existing links lead: the agent tools' own
-configuration (`~/.claude`, `~/.claude.json`, `~/.codex`, `~/.config/opencode`, `~/.cursor` and the
-others the guard knows, `~/.agents`, a `.mcp.json`); shell startup files (`~/.zshrc`, `~/.zprofile`,
-`~/.zshenv`, `~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.config/fish` and the like) and
-direnv's `.envrc`; tool configuration that chooses programs, such as `~/.gitconfig`, `~/.config/git`
-and `~/.config/gh`; the credential stores of the blocked list; environment files (`.env` and `.env.*`,
-other than the documentation names) and `.secrets` directories anywhere; any cockpit's guard controls and generated hooks, as a `.cockpit`, `.claude`, `.codex` or
+A write is judged where it lands: the system's own resolution of every existing link on its way, read
+from `/` when it is spelled through `/System/Volumes/Data` or `/Volumes`. One that lands in the cockpit
+or a sibling is judged there as any write is; in the Node or cockpit the guard runs, it is refused; and
+outside every write path it is refused as before. A removal, or the source of a move, takes the name
+itself, so a link goes and what it leads to stays. Staging outside the roots is refused, since the guard
+cannot walk a directory there for secrets, except a file named in a repository in a workspace. A write
+path admits only writes that name each file: an extraction, a sync of a directory, a recursive copy, a
+`gh` clone or an archive download writes nothing there, since the guard cannot see the names it chooses.
+`git clone` runs there, since it writes a repository's committed content. One needs no write path:
+`git worktree add [-b <branch> | -B <branch> | --detach] <path> [<commit-ish>]` without `--force` or
+another command in the call that writes there, where `<path>` does not exist yet and lies directly in
+the directory that holds the checkout the command runs in, reached through no link. A dotfile name,
+`node_modules`, `bin`, `lib` and `include` are refused, since tools walk up to those names beside a
+project, as Node does to `node_modules`. The tree it writes is the repository's own committed content,
+which a checkout inside the roots writes anyway, and a session started there is judged by the guard that
+commit carries. A name a shell, an agent tool or Git loads, such as a dot-directory, is still refused,
+and the agent tool's own permissions still apply. A dotfile or dot-directory directly in a write path is
+refused, and below one these stay hard denials, judged as spelled and again where the path's existing
+links lead: the agent tools' own configuration (`~/.claude`, `~/.claude.json`, `~/.codex`,
+`~/.config/opencode`, `~/.cursor` and the others the guard knows, `~/.agents`, a `.mcp.json`); shell
+startup files (`~/.zshrc`, `~/.zprofile`, `~/.zshenv`, `~/.bashrc`, `~/.bash_profile`, `~/.profile`,
+`~/.config/fish` and the like) and direnv's `.envrc`; tool configuration that chooses programs, such as
+`~/.gitconfig`, `~/.config/git` and `~/.config/gh`; the credential stores of the blocked list;
+environment files (`.env` and `.env.*`, other than the documentation names) and `.secrets` directories
+anywhere; any cockpit's guard controls and generated hooks, as a `.cockpit`, `.claude`, `.codex` or
 `.opencode` directory anywhere; Git hooks, as a `.git`, `.husky` or `.githooks` directory anywhere;
 command search path directories; launch agents and daemons, cron and the system's own directories
 (`/etc`, `/Library`, `/System`, `/usr`). The list is the `externalWriteHazard` rule in the
-[evaluator](../packages/cockpit/src/guards/evaluator.ts). Naming a path outside the roots still
-follows `external_reads`, since any command may read what it names. The running agent tool's own
-files are admitted apart from write paths, as [Agent workspaces](#agent-workspaces) describes. Adding a write path widens what
-agents may do and waits for a person's sync; removing one narrows.
+[evaluator](../packages/cockpit/src/guards/evaluator.ts). Naming a path outside the roots still follows
+`external_reads`, since any command may read what it names. The running agent tool's own files are
+admitted apart from write paths, as [Agent workspaces](#agent-workspaces) describes. Adding a write path
+widens what agents may do and waits for a person's sync; removing one narrows.
 
 A path spelled through `/System/Volumes/Data` or `/Volumes` that reaches the cockpit, a sibling, a
 related checkout, a secret path or a write path is refused wherever a call names it, as a word, an
@@ -1183,9 +1195,12 @@ These reads are refused instead of being allowed, with the reason naming what to
   `[guards] secret_paths` entry. The guard asks Git which files that command prints, with the same
   revisions, limits and paths, and refuses only when one of those is among them: `git show HEAD~3` runs
   whatever other commits hold, and a commit that changed, renamed or removed such a file is refused.
-  Limit the command with `-- <path>` to print the rest of it. A command that prints only names, counts or
-  metadata runs. Where Git gives no answer, as for a revision an earlier command in the call creates,
-  the command runs, as does one that prints an object by its id alone, such as `git cat-file -p <id>`;
+  Limit the command with `-- <path>` to print the rest of it. A command that prints only names, counts
+  or metadata runs. Where Git gives no answer, as for a revision an earlier command in the call creates,
+  the command runs, as does one that prints an object by its id alone, such as `git cat-file -p <id>`.
+  Other commands that print or hand over committed content, such as `git reflog -p`,
+  `git stash list -p`, `git status -v`, `git format-patch`, `git archive` and `git difftool`, are judged
+  only by the names they spell;
 - a path that is a symlink or leaves one through `..`, lies outside the configured roots, or has
   another `.env*` name, such as `.envrc`.
 
