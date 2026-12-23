@@ -510,14 +510,18 @@ function toolConfigurationWrite(invocation: ParsedInvocation): 'configuration' |
 // The options that leave a global install where the tool puts it and replace no program another tool installed.
 const PLAIN_INSTALL_OPTIONS: ReadonlySet<string> = new Set(['-g', '--global', '--location=global', '--user', '--upgrade', '-U', '--ignore-scripts', '--no-audit', '--no-fund',
     '-q', '--quiet', '--silent', '-v', '--verbose'])
+// A pre-release is part of a Python version, as in `2.0rc1`.
+const PYTHON_VERSION = /^==\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?$/
+// A name that ends so is a file beside the command to npm, pip, pipx and uv alike.
+const ARCHIVE_NAME = /\.(?:t?(?:ar|gz|bz2?|xz|lz)|lzma|zst|zip|whl|egg)$/i
 // The installers that take a bare name from the registry the person configured, whatever the working directory holds, and
 // how each spells a version. The others read a registry or source from a file an agent may write beside the command.
 const REGISTRY_INSTALLERS: Readonly<Record<string, readonly [verb: RegExp, version: RegExp]>> = {
     'npm': [/^(?:install|i|add)$/, /^@(?:\d+(?:\.\d+){0,2}(?:-(?:alpha|beta|rc|next)(?:\.\d+)?)?|latest|next)$/],
     'uv tool': [/^install$/, /^(?:@|==)(?:\d+(?:\.\d+)*|latest)$/],
-    'pipx': [/^install$/, /^==\d+(?:\.\d+)*$/],
-    'pip': [/^install$/, /^==\d+(?:\.\d+)*$/],
-    'pip3': [/^install$/, /^==\d+(?:\.\d+)*$/],
+    'pipx': [/^install$/, PYTHON_VERSION],
+    'pip': [/^install$/, PYTHON_VERSION],
+    'pip3': [/^install$/, PYTHON_VERSION],
 }
 /**
  * Whether a global install names only packages by their registry name, optionally at a version. A path, archive, URL, Git
@@ -529,7 +533,7 @@ function installsFromRegistry(invocation: ParsedInvocation): boolean {
     const installer = REGISTRY_INSTALLERS[nested ? 'uv tool' : invocation.executable ?? '']
     const [verb, ...packages] = nested ? rest : [first, ...rest]
     return installer !== undefined && installer[0].test(verb ?? '') && packages.length > 0 && invocation.argv.every(arg => !arg.startsWith('-') || PLAIN_INSTALL_OPTIONS.has(arg))
-        && packages.every(word => { const name = /^(?:@[a-z0-9][a-z0-9_-]*\/)?[a-z0-9][a-z0-9_-]*/i.exec(word!)?.[0]; return name !== undefined && fold(name) !== '@b00dea/cockpit' && (word === name || installer[1].test(word!.slice(name.length))) })
+        && packages.every(word => { const name = /^(?:@[a-z0-9][a-z0-9_-]*\/)?[a-z0-9][a-z0-9._-]*/i.exec(word!)?.[0]; return name !== undefined && !ARCHIVE_NAME.test(word!) && fold(name) !== '@b00dea/cockpit' && (word === name || installer[1].test(word!.slice(name.length))) })
 }
 
 function ruleMatches(invocation: ParsedInvocation, rule: GuardDeclaredAllow | GuardDeclaredDeny | GuardDeclaredApproval): boolean {
