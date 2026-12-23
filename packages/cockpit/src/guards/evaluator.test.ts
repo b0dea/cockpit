@@ -2442,20 +2442,21 @@ git status -s | rg -v "^\?\?"`
             agentHomes: [{ tool: 'claude', path: claude }, { tool: 'codex', path: codex }, { tool: 'opencode-data', path: opencode },
                 { tool: 'opencode-config', path: `${home}/.config/opencode` }],
             agentMemoryKeys: ['-workspace-project', '-Workspace-Sibling'], agentType: 'reviewer',
-            agentWorkspaces: [{ kind: 'scratchpad', path: scratch }],
+            agentWorkspaces: [{ kind: 'scratchpad', path: scratch }, { kind: 'temporary', path: '/workspace/tmp' }, { kind: 'temporary', path: '/workspace/user-tmp' }],
             agentReadAreas: [`${claude}/projects/-workspace-project-sub`, `${claude}/file-history/session-one`, session] }
         // `/tmp` leads to the temp directory, and one file there has a second name.
         const lands: PathInspection = request => {
             const path = posix.resolve(request.cwd, request.path)
-            if (request.operation === 'external-write') return { status: 'resolved', path, landsAt: path.replace(/^\/tmp(?=\/)/, '/workspace/tmp'),
+            if (request.operation === 'external-write') return { status: 'resolved', path, landsAt: path.replace(/^\/tmp(?=\/|$)/, '/workspace/tmp'),
                 ...path.endsWith('/linked.txt') ? { links: 2 } : {} }
             return { ...withGit(request), identity: path.startsWith(root) ? null : '8:2' }
         }
-        const judge = (call: object, configured: object = agent) => evaluateGuard(parseGuardInput({ hook_event_name: 'PreToolUse', cwd: root, ...call }), configured, lands)
-        const shell = (command: string, configured: object = agent) => judge({ tool_name: 'Bash', tool_input: { command } }, configured)
+        const judge = (call: object, configured: object = agent, evidence: PathInspection = lands) =>
+            evaluateGuard(parseGuardInput({ hook_event_name: 'PreToolUse', cwd: root, ...call }, { home }), configured, evidence)
+        const shell = (command: string, configured: object = agent, evidence: PathInspection = lands) => judge({ tool_name: 'Bash', tool_input: { command } }, configured, evidence)
         const write = (file_path: string, configured: object = agent) => judge({ tool_name: 'Write', tool_input: { file_path, content: 'x' } }, configured)
 
-        it('admits named writes to the agent\'s own memory, plans and notes, and its scratchpad, never temp', () => {
+        it('admits named writes to the agent\'s own memory, plans and notes', () => {
             for (const path of [`${claude}/projects/-workspace-project/memory/MEMORY.md`, `${claude}/projects/-Workspace-Sibling/memory/MEMORY.md`,
                 `${claude}/projects/-WORKSPACE-project/memory/topic.md`, `${claude}/plans/bright-plan.md`, `${codex}/memories/extensions/ad_hoc/notes/20261113T000000Z-tabs.md`,
                 `${scratch}/notes.md`, `${made}/probe.txt`, `${userMade}/out.log`]) {
@@ -2470,8 +2471,47 @@ git status -s | rg -v "^\?\?"`
             }
             // Without the derived areas the same writes stay refused.
             for (const path of [`${claude}/projects/-workspace-project/memory/MEMORY.md`, `${made}/probe.txt`]) expect(write(path, open()).decision, path).toBe('deny')
-            // Temp holds other programs' state, what mktemp names included.
-            expect(write('/tmp/tmp.AbCdEf1234/probe.txt').decision).toBe('deny')
+        })
+
+        it('lets the agent fill and clear the temporary directories and its scratchpad, with nothing declared', () => {
+            // Git is not asked about a repository outside the roots, and a file that exists reports how many names it has.
+            const unasked: PathInspection = request => request.operation === 'tree' && !request.cwd.startsWith(root) ? { status: 'unavailable', path: request.cwd }
+                : request.operation === 'external-write' && request.path.endsWith('.ts') ? { ...lands(request) as object, links: 1 } : lands(request)
+            for (const area of [made, '/tmp/probe', '/workspace/user-tmp/probe']) {
+                for (const command of [`cp -R src ${area}/src`, `rsync -a src/ ${area}/src/`, `ditto src ${area}/src`, `tar -xf build/a.tar -C ${area}`, `unzip -q build/a.zip -d ${area}`,
+                    `git clone ../origin ${area}/clone`, `git clone --bare --shared . ${area}/r.git`, `gh repo clone o/r ${area}/r`,
+                    `git worktree add --detach ${area}/wt HEAD`, `git worktree add -b topic ${area}/wt origin/topic`, `git -C /workspace/elsewhere/repo worktree add --detach ${area}/wt main`,
+                    `git --git-dir=${area}/r.git worktree add --detach ${area}/wt HEAD`, `git -C ${area}/clone add src/a.ts && git -C ${area}/clone commit -m done`,
+                    `chmod +x ${area}/run.sh`, `install build/tool ${area}/tool`, `ln -s ${root}/README.md ${area}/link.md`, `echo x > ${area}/CLAUDE.md`, `echo x > ${area}/.probe`, `echo KEY= > ${area}/.env.schema`,
+                    `cp src/a.ts ${area}/a.bak && npm test; cp ${area}/a.bak src/a.ts`, `mkdir -p ${area}/a && rmdir ${area}/a`, `rm -r ${area}`, `rm -rf ${area}/clone/.git`, `rm ${area}/linked.txt ${area}/writer.key`,
+                    `find ${area} -name '*.log' -delete`, `mv ${area}/a ${area}/b`]) {
+                    expect(shell(command, agent, unasked), command).toMatchObject({ decision: 'defer', rule: 'outside-reach' })
+                }
+                // What a session, Git, a shell or a command search loads, and a secret, stay refused by name.
+                for (const command of [`echo x > ${area}/proj/.claude/settings.json`, `echo x > ${area}/proj/.git/hooks/pre-commit`, `echo x > ${area}/.envrc`, `echo x > ${area}/x/.cockpit/guards/bash-guard.sh`,
+                    `echo x > ${area}/.env.local`, `cp app/.env ${area}/copy`, `mv app/.env ${area}/copy`, `cp -R env/.secrets ${area}/copy`, `echo x > ${area}/id_ed25519`, `echo x > ${area}/linked.txt`,
+                    `cat ${area}/writer.key`, `ln -s ${root} ${area}/project`, `ln -s ${home}/.ssh ${area}/keys`, `git -C ${area}/clone push --force origin topic`, `git -C ${area}/clone add .`, `git -C ${area}/clone add .env.local`,
+                    `git --git-dir=${area}/r.git worktree add ${root}/wt HEAD`, `git --git-dir=${area}/r.git checkout -f HEAD`]) {
+                    expect(['deny', 'unavailable'], command).toContain(shell(command, agent, unasked).decision)
+                }
+            }
+            expect(shell('git --git-dir=/workspace/elsewhere/repo/.git worktree list --porcelain', agent, unasked)).toMatchObject({ decision: 'defer', rule: 'outside-reach' })
+            // A copy that would carry a secret is refused for the secret, and one agent settings are in, wherever it lands.
+            for (const [found, rule] of [[{ sensitive: [`${root}/app/.env.local`] }, 'secrets'], [{ carried: [`${root}/app/.claude/settings.json`] }, 'guard-integrity']] as const) {
+                expect(shell('cp -R app /tmp/probe/app', agent, request => 'sensitive' in (lands(request) as object) ? { ...lands(request) as object, ...found } : lands(request))).toMatchObject({ decision: 'deny', rule })
+            }
+            // Through a link a write lands where the link leads, and a removal takes only the link.
+            const linked: PathInspection = request => { const path = posix.resolve(request.cwd, request.path)
+                return request.operation === 'external-write' && path.startsWith('/tmp/probe/out') ? { status: 'resolved', path, landsAt: path.replace('/tmp/probe/out', `${home}/Documents`) } : lands(request) }
+            for (const command of ['cp -R src /tmp/probe/out/src', 'echo x > /tmp/probe/out/a.md', 'rm /tmp/probe/out/a.md', 'rm -r /tmp/probe/out/', 'find /tmp/probe/out -delete']) expect(shell(command, agent, linked).decision, command).toBe('deny')
+            expect(shell('rm /tmp/probe/out', agent, linked).decision).toBe('defer')
+            // The whole directory is other programs' too, and one on the command search path runs in place of commands.
+            for (const command of ['rm -rf /workspace/tmp', 'rm -rf /workspace/user-tmp', `rm -rf ${scratch}`]) expect(shell(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('other programs use') })
+            expect(shell('cp build/git /tmp/bin/git', { ...agent, externalSearchDirectories: ['/workspace/tmp/bin'] })).toMatchObject({ decision: 'deny' })
+            // Beside these directories a copy, a clone's worktree and a file staged elsewhere are refused as before.
+            for (const command of ['cp -R src /workspace/elsewhere/src', 'git --git-dir=/workspace/elsewhere/r.git worktree add /workspace/elsewhere/wt', 'git -C /workspace/elsewhere/repo add a.ts']) {
+                expect(['deny', 'unavailable'], command).toContain(shell(command, agent, unasked).decision)
+            }
         })
 
         it('refuses controls, credentials, what the tool writes itself, other projects\' memory and every write it cannot see', () => {
@@ -2492,24 +2532,14 @@ git status -s | rg -v "^\?\?"`
                 [`echo x > ${claude}/PROJECTS/-workspace-elsewhere/MEMORY/MEMORY.md`]: 'another project',
                 [`echo x > ${claude}/agent-memory/planner/MEMORY.md`]: 'subagent other',
                 [`mv ${scratch}/skills ${codex}/memories_v2`]: 'moves', [`mv ${claude}/projects/-workspace-project/memory/a.md ${made}/a.md`]: 'moves',
-                [`echo x > ${made}/proj/.agents/skills/a/SKILL.md`]: 'loads from',
-                [`ln -s ${root}/README.md ${scratch}/link.md`]: 'link', [`ln ${root}/README.md ${made}/hard.md`]: 'link',
-                [`chmod +x ${scratch}/run.sh`]: 'executable', [`chmod 755 ${made}/run.sh`]: 'executable', [`install build/tool ${made}/tool`]: 'executable',
-                [`tar -xf build/a.tar -C ${made}/out`]: 'names it chooses', [`cp -R src ${made}/src`]: 'names it chooses',
-                [`echo x > ${made}/.env.local`]: 'environment file', [`echo x > ${made}/.secrets/a`]: 'environment file',
-                [`echo x > ${made}/id_ed25519`]: 'credential', [`echo x > ${made}/x/.cockpit/guards/bash-guard.sh`]: '.cockpit',
-                [`echo x > ${made}/proj/.claude/settings.json`]: 'loads from', [`echo x > ${made}/proj/CLAUDE.md`]: 'loads from',
-                [`echo x > ${made}/proj/.git/hooks/pre-commit`]: 'Git', [`echo x > ${claude}/plans/bin/git`]: 'search path',
-                [`echo x > ${made}/linked.txt`]: 'hard link', [`rm -rf ${claude}/projects`]: 'not the files', [`rm -rf ${scratch}`]: 'not the files',
+                [`ln -s ${root}/README.md ${claude}/plans/link.md`]: 'link', [`ln ${root}/README.md ${claude}/plans/hard.md`]: 'link',
+                [`chmod +x ${claude}/plans/run.sh`]: 'executable', [`chmod 755 ${claude}/plans/run.sh`]: 'executable', [`install build/tool ${claude}/plans/tool`]: 'executable',
+                [`tar -xf build/a.tar -C ${claude}/plans/out`]: 'names it chooses', [`cp -R src ${claude}/plans/src`]: 'names it chooses',
+                [`echo x > ${claude}/plans/.env.local`]: 'environment file', [`echo x > ${claude}/plans/.secrets/a`]: 'environment file',
+                [`echo x > ${claude}/plans/id_ed25519`]: 'credential', [`echo x > ${claude}/plans/proj/.git/hooks/pre-commit`]: 'Git',
+                [`echo x > ${claude}/plans/bin/git`]: 'search path', [`echo x > ${claude}/plans/linked.txt`]: 'hard link', [`rm -rf ${claude}/projects`]: 'not the files',
             }
             for (const [command, reason] of Object.entries(refusals)) expect(shell(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining(reason) })
-            // Everything else in temp is other programs' state, such as cached packages they run later, and the temp directory itself.
-            for (const path of ['/workspace/tmp/probe.txt', '/workspace/user-tmp/cache/npm/_npx/abc/node_modules/tool/index.js', '/workspace/tmp/tsx-1000/a.js',
-                '/workspace/tmp/claude-1000/-workspace-other/session-two/scratchpad/a.md', `${session}/tasks/b1.output`, '/workspace/user-tmp/cockpit-execution-1/0000-x',
-                '/workspace/tmp/tmp.short/a', '/workspace/tmp/tmp.Ab-Cd_Ef/a']) {
-                expect(write(path).decision, path).toBe('deny')
-            }
-            for (const command of ['rm /workspace/tmp/cc-socks', 'rm -rf /workspace/user-tmp']) expect(shell(command).decision, command).toBe('deny')
         })
 
         it('writes its own subagent\'s user memory, and refuses an entry of a tool home it does not classify', () => {

@@ -24,7 +24,7 @@ the spelling that works, so an agent continues another way instead of waiting fo
 
 - **The agent's own work is the agent's.** The checkout, its declared siblings, every linked worktree of
   those repositories (and the main checkout from one) are roots; the system temporary directories and
-  the running agent tool's own working files are write paths ([Agent workspaces](#agent-workspaces)).
+  the session's scratchpad are its workspaces, to fill and clear ([Agent workspaces](#agent-workspaces)).
   Git, including `worktree add`, plumbing, `submodule`, `pull --ff-only`, `rebase --continue` and
   `--abort`, background jobs, `gh run rerun` and `gh workflow run`, runs like any other program,
   and is refused only where a blocked item below applies.
@@ -32,8 +32,8 @@ the spelling that works, so an agent continues another way instead of waiting fo
   the roots gets no answer from the guard, so Claude Code's permission rules, Codex's sandbox and
   OpenCode's `external_directory` apply ([External inputs and native
   permissions](#external-inputs-and-native-permissions)). A write or removal outside the roots is
-  refused unless it lands below a [`[guards] write_paths`](#writes-outside-the-roots) entry or
-  the temporary directories.
+  refused unless it lands below a [`[guards] write_paths`](#writes-outside-the-roots) entry or in an
+  agent workspace.
 - **Shell the guard does not read is left to the agent tool.** `case`, `[[ … ]]`, `eval`, `watch`,
   `xargs -I`, an expanding heredoc and the like get no answer when their words name nothing the guard
   refuses. Their words are checked first: each run of words that can be a command is judged as one,
@@ -84,7 +84,7 @@ moves a whole rule with [`[guards.rules]`](#rule-overrides):
 | Writes and removals outside the cockpit | Redirects, writer destinations (`cp`, `mv`, `tee`, `touch`, `mkdir`, `ln`, `dd`, `tar -x`, removers), write options (`--output`, `curl -o`, `wget -O`, `sort -o`, `sed -i`), `rsync`, `ditto`, `scp`, `unzip`, `patch` and similar writers, the new repository or bundle of `git clone`, `init` and `bundle create`. Refused unless the write lands in a root, the temporary directories or below a [`[guards] write_paths`](#writes-outside-the-roots) entry. `/dev/null`, `/dev/stdout` and `/dev/stderr` are exempt. A command whose working directory is outside every root, including the directory `git -C` or `make -C` names, is left to the agent tool's own permissions. |
 | Branches and history | Force pushes of any branch (`--force`, a `+` refspec, bundled or abbreviated flags; `git push --force-with-lease --force-if-includes origin <branch>:<branch>` replaces an unprotected branch), pushes to a protected branch, remote branch deletion (`--delete`, `:branch`, `--prune`, `--mirror`; a merged one goes by `git push --force-with-lease=<branch>:<commit> origin :<branch>`), a push that names the program to run (`--receive-pack`, `--exec`) or skips hooks (`--no-verify`), and rewriting, moving, resetting or deleting a protected branch (`commit --amend`, `rebase`, `reset`, `update-ref`, `filter-branch`, a fetch refspec into it). A push that names no destination goes where the repository's `@{push}` points; one whose branch Git cannot tell is refused with `git push origin <branch>:<branch>` as the spelling that works. |
 | Declared hosts | Any spelled use of a `hosted_db_hosts` or `vendor_endpoint_hosts` name. The match is lexical: a CLI with a built-in endpoint, such as `gh`, reaches its host without naming it. So `curl` and `wget` are refused where they take options or URLs from somewhere the guard does not read, which can name hosts, uploads and output files: `curl -K` or `--config`, `wget -i` or `--input-file`, `--config`, and `-e` or `--execute` (a wgetrc command), standard input included, and `CURL_HOME`, `WGETRC`, `HOME` or `XDG_CONFIG_HOME` set for them (curl given `-q` first reads no configuration file). |
-| The guard itself | Writes to an agent tool's settings, hooks or MCP configuration at any depth, since a session started in that directory loads them (`.claude/settings.json`, `.claude/hooks/`, `.mcp.json`, `.codex/config.toml`, `.codex/hooks.json`, `opencode.json(c)`, `.opencode/plugin(s)/`; `doctor` reports existing ones as `AGENT_SETTINGS_NESTED`, and `disableAllHooks` as `AGENT_HOOKS_DISABLED`); a skill, command or agent file whose frontmatter sets `hooks` or `mcpServers`, grants the shell in `allowed-tools` or does not parse, or whose text runs a shell command as it loads, since Claude Code runs what that frontmatter registers outside the guard; writes to hook registrations, `.cockpit/guards`, `.cockpit/local`, the installed cockpit, `node_modules/.bin` and `.npmrc`; widening edits to `cockpit.toml`, which wait for a person's `sync`; `node <copy>/dist/cli.js sync` or `upgrade` from a copy of cockpit inside the roots; cockpit commands its own table does not admit, however spelled (`npm run cockpit:sync`, `pnpm exec cockpit`, a path to `cockpit.mjs`); direct `.git` writes; `git config` keys that choose a program (hooks, fsmonitor, pagers, editors, helpers, aliases, filters, drivers, includes, remotes, templates, submodules), and `git -c` with any of them but a pager or editor that is one program with literal arguments, judged by the names it spells; `--no-verify`; `pre-commit`, `husky` and `lefthook` `uninstall`; `git init` and `clone` with `--template`; transfer options that name a program (`--upload-pack`, `--receive-pack`, `--exec`); Git pointed elsewhere (`--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_CONFIG*`, `GIT_EXEC_PATH`); removing the variable that marks an agent's session or the whole environment (`env -i`, `env -u`, `exec -c`, `arch -c` or `-d`, any shell builtin or loop handed its name, a `${…:=}` expansion); and a hook manager's skip variable (`HUSKY=0`, `SKIP`, `LEFTHOOK=0`). |
+| The guard itself | Writes to an agent tool's settings, hooks or MCP configuration at any depth, since a session started in that directory loads them (`.claude/settings.json`, `.claude/hooks/`, `.mcp.json`, `.codex/config.toml`, `.codex/hooks.json`, `opencode.json(c)`, `.opencode/plugin(s)/`; `doctor` reports existing ones as `AGENT_SETTINGS_NESTED`, and `disableAllHooks` as `AGENT_HOOKS_DISABLED`); a skill, command or agent file whose frontmatter sets `hooks` or `mcpServers`, grants the shell in `allowed-tools` or does not parse, or whose text runs a shell command as it loads, since Claude Code runs what that frontmatter registers outside the guard; writes to hook registrations, `.cockpit/guards`, `.cockpit/local`, the installed cockpit, `node_modules/.bin` and `.npmrc`; widening edits to `cockpit.toml`, which wait for a person's `sync`; `node <copy>/dist/cli.js sync` or `upgrade` from a copy of cockpit inside the roots; cockpit commands its own table does not admit, however spelled (`npm run cockpit:sync`, `pnpm exec cockpit`, a path to `cockpit.mjs`); direct `.git` writes; `git config` keys that choose a program (hooks, fsmonitor, pagers, editors, helpers, aliases, filters, drivers, includes, remotes, templates, submodules), and `git -c` with any of them but a pager or editor that is one program with literal arguments, judged by the names it spells; `--no-verify`; `pre-commit`, `husky` and `lefthook` `uninstall`; `git init` and `clone` with `--template`; transfer options that name a program (`--upload-pack`, `--receive-pack`, `--exec`); Git pointed elsewhere (`--git-dir`, other than for `worktree list` or `worktree add` from a repository in an agent workspace, `--work-tree`, `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_CONFIG*`, `GIT_EXEC_PATH`); removing the variable that marks an agent's session or the whole environment (`env -i`, `env -u`, `exec -c`, `arch -c` or `-d`, any shell builtin or loop handed its name, a `${…:=}` expansion); and a hook manager's skip variable (`HUSKY=0`, `SKIP`, `LEFTHOOK=0`). |
 | Privilege and fetched code | `sudo`, `doas`, `su` and `pkexec`, and a download piped into a shell or interpreter, such as `curl … \| sh` or `bash <(curl …)`. A program a launcher runs (`npx`, `pnpm exec`, `bun run`, `uvx`, `bundle exec`) is judged as if it ran on its own. Programs that run a command the guard cannot see (`script`, `flock`, `parallel`, `entr`, `eval`, `source`, `git rebase -x`, `git bisect run`) are judged by the names their text spells. `xargs` is judged as the command it runs, with the words it reads from standard input appended. |
 | Git updates to guard files | A Git verb that would write a guard control, an agent tool's settings, hooks or MCP configuration, a `.cockpit/guards` path, an environment file or an `.npmrc` from another revision, at any depth: `merge`, `checkout` or `switch` to a revision, `reset --hard`, `cherry-pick`, `revert`, `rebase`, `stash pop` or `apply`, `pull --ff-only`, `checkout-index`, `read-tree -u`, `git am` and `git apply` (see [Git updates to guard files](#git-updates-to-guard-files)). Ordinary checkouts, resets and pulls that change none of them run. |
 | Work loss | `git clean -f` or `-d`, and with `-x` or `-X`, which also delete ignored files, whatever a `[[guards.allow]]` rule says (`-n` runs). A branch deleted or overwritten while neither `HEAD`, its upstream nor the default branch holds its commits: `git branch -D`, `-d -f`, `-f`, `-M` and `-C` (or `-m` and `-c` with `-f`), `git update-ref -d`, and `checkout -B`, `switch -C` and `worktree add -B` onto an existing branch. `git reset --hard`, a forced `checkout` or `switch`, and a `checkout` or `restore` of the whole tree, where Git lists local changes they overwrite. `git stash clear`. `git worktree remove --force` beside another command, or where Git lists changes nobody committed in that worktree, untracked files included, which the refusal names; ignored files, such as build output, do not count. Expiring reflog entries or pruning unreachable objects sooner than Git's defaults (`reflog expire`, `gc --prune`, `prune`, a `gc.*expire` key), and `git repack -a -d` without `-A`, `--cruft` or `-k`, which drops the unreachable objects in the packs it replaces. Each is refused with the command that works: removing named paths, `git branch -d` after a push or merge, committing or stashing first, `git stash drop`, `-A` or `--cruft` for a repack. |
@@ -924,8 +924,8 @@ ran. These runs establish behaviour for these versions only; cockpit imports no 
 
 #### Writes outside the roots
 
-A write outside the cockpit and its siblings is refused unless the write lands below a `[guards] write_paths` entry or in a system temporary directory (`/tmp` and the
-platform's `tmpdir`), which are write paths with nothing declared; the lists below bind them too. A
+A write outside the cockpit and its siblings is refused unless it lands below a `[guards] write_paths`
+entry or in an [agent workspace](#agent-workspaces), such as a system temporary directory. A
 linked worktree of the repository is a root, not an outside path. The entries follow the rules of `read_paths`: `~/`
 is the home directory of whoever runs the agent, a missing path grants nothing, a linked one is held
 to where it leads, and neither `/` nor the home directory, nor a directory above it, is ever granted.
@@ -941,9 +941,10 @@ write_paths = [{ path = "~/Downloads", reason = "Inputs the person drops in." }]
 A write is judged where it lands: the system's own resolution of every existing link on its way,
 read from `/` when it is spelled through `/System/Volumes/Data` or `/Volumes`. One that lands in the
 cockpit or a sibling is judged there as any write is; in a related checkout, or in the Node or cockpit
-the guard runs, it is refused; and outside every write path it is refused as before. A working
-directory outside the roots stays refused, as does staging there, which the guard cannot walk for
-secrets. A write path admits only writes that name each file: an extraction, a sync of a directory,
+the guard runs, it is refused; and outside every write path it is refused as before. A removal, or the
+source of a move, takes the name itself, so a link goes and what it leads to stays. Staging outside the
+roots is refused, since the guard cannot walk a directory there for secrets, except a file named in a
+repository in a workspace. A write path admits only writes that name each file: an extraction, a sync of a directory,
 a recursive copy, a clone or an archive download writes nothing there, since the guard cannot see
 the names it chooses. One needs no write path: `git worktree add [-b <branch> | -B <branch> | --detach] <path> [<commit-ish>]`
 alone in its call, without `--force`, where `<path>` does not exist yet, lies directly in the directory
@@ -976,9 +977,10 @@ a second spelling the guard's rules do not compare. Name it from `/`.
 
 ### Agent workspaces
 
-An agent tool keeps its own working files outside the cockpit: Claude Code's auto memory and plans,
-Codex's memory notes, and Claude Code's session scratchpad. The guard admits writing them by
-default, in every mode and with no configuration, so an agent's memory, plans and scratch files never
+An agent works outside the cockpit too: in the system temporary directories and Claude Code's session
+scratchpad, and in its tool's own files, Claude Code's auto memory and plans and Codex's memory notes. The
+guard admits writing them by default, in every mode and with no configuration, whatever `outside-write` says,
+so an agent's memory, plans and scratch work never
 wait for a person; what the tool itself writes there, the agent reads but does not write. Each location
 is derived on every call from what the harness reports, never from a guessed layout:
 
@@ -988,10 +990,14 @@ is derived on every call from what the harness reports, never from a guessed lay
 | Claude Code's session scratchpad | The payload's `scratchpad_dir`; otherwise `claude-<uid>/<project>/<session_id>/scratchpad` below `CLAUDE_CODE_TMPDIR` or `/tmp`, where `<project>` names the transcript's directory | The payload's `transcript_path` and `session_id`, and the user id |
 | The session's own files, read only | The directory holding that scratchpad, where task output lands; the transcript's project directory; and `file-history/<session_id>/`, the session's checkpoints | As above |
 
-The system temporary directories (`/tmp` and the platform's `tmpdir`) are write paths with nothing
-declared, so scratch files there run like writes below any [write path](#writes-outside-the-roots),
-with the same refusals for what a shell, Git or the system runs later. `$(mktemp)` is a word the guard
-cannot expand, so name the file.
+The system temporary directories (`/tmp` and the platform's `tmpdir`) and the scratchpad are the agent's
+workspaces. It creates, copies, extracts, clones, links and makes files executable there, adds worktrees of
+this or another repository there (`git worktree add --detach /tmp/<name> HEAD`), and removes what it made,
+whatever its name. What stays refused is what a write path refuses too: writing an environment file, a
+secret or key file, an agent tool's configuration, Git hooks or a guard by name, a command search path
+directory, a file with another hard link, and a copy that would carry a secret or agent settings from the
+cockpit. A write through a link is judged where it lands. Removing the whole directory is refused, since
+other programs use it. `$(mktemp)` is a word the guard cannot expand, so name the file.
 
 Only the running tool's own home counts: a Codex session does not write Claude Code's files. Below a
 home, each entry is classified by the table in
@@ -1024,14 +1030,12 @@ instructions only, never a permission grant or a hook.
 A move into or out of a tool's home is refused: a moved directory carries files the guard does not
 see past the entry it classified.
 
-In every area writes name each file, and these stay refused: a link (symbolic or hard) or a moved
+In a tool's home writes name each file, and these stay refused: a link (symbolic or hard) or a moved
 link, a writer whose files the guard cannot see (an extraction, a recursive copy, a sync of a
 directory), a mode with an execute, set-id or sticky bit (`chmod +x`, `chmod 755`, `install` without
 a plain mode), `.env*` and `.secrets` names, key files, a `.cockpit/guards` path, a file with another
 hard link, a command search path directory, a `.git`, `.claude`, `.codex` or other tool directory
-below the area, removing a whole area or a whole entry of a home, and in the scratchpad also
-a `CLAUDE.md`, `AGENTS.md` or `.agents/` a session started there would load and every location the
-[write path list](#writes-outside-the-roots) refuses. Containment is judged on where a path lands once
+below it, and removing a whole entry. Containment is judged on where a path lands once
 every existing link is followed, as for write paths, and a spelling that leaves a link through `..`
 is refused, since the system resolves it from where the link leads. A file copied in keeps its mode,
 so `cp` of an executable script still leaves an executable copy: the guard judges modes only where a

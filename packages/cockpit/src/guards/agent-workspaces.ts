@@ -1,6 +1,6 @@
 // Derives, for one guard call, where the running agent tool keeps its own files: its home
 // directories, the Claude Code project names whose auto memory belongs to this cockpit, the
-// session's scratchpad. Each comes from what the harness reported
+// session's scratchpad and the system temporary directories. Each comes from what the harness reported
 // in the hook payload, the variables it runs with and the machine, never from a guessed layout; the
 // evaluator classifies and judges every path below them.
 //
@@ -10,6 +10,7 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path'
 import { readBoundedFile } from '../bounded-read.js'
 import { claudeProjectKey } from './agent-homes.js'
+import { guardTemporaryDirectories } from './agent-writable.js'
 import { AGENT_TYPE, type GuardAgentHome, type GuardAgentWorkspace } from './evaluator.js'
 
 /** What the hook payload says about the session, as the harness sent it. */
@@ -91,7 +92,8 @@ export function guardAgentAreas(
     const { home: personal, uid, env } = machine
     const homes: GuardAgentHome[] = []
     const home = (tool: GuardAgentHome['tool'], spelled: string) => { const path = located(() => landing(spelled)); if (path) homes.push({ tool, path }) }
-    const workspaces: GuardAgentWorkspace[] = []
+    const workspaces: GuardAgentWorkspace[] = [...new Set(guardTemporaryDirectories().flatMap(spelled => located(() => landing(spelled)) ?? []))]
+        .map(path => ({ kind: 'temporary', path }))
     const readAreas: string[] = []
     const memoryKeys = new Set<string>()
     if (harness === 'claudecode') {

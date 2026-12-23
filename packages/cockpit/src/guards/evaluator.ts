@@ -134,7 +134,7 @@ export interface GuardEvaluationPolicy {
     readonly agentMemoryKeys?: readonly string[]
     /** The subagent the payload names, whose own memory it writes. */
     readonly agentType?: string
-    /** The session's scratchpad. */
+    /** Where the agent works outside the roots: the session's scratchpad and the system temporary directories. */
     readonly agentWorkspaces?: readonly GuardAgentWorkspace[]
     /** Directories the agent reads but does not write: its session's own temp tree. */
     readonly agentReadAreas?: readonly string[]
@@ -144,7 +144,7 @@ export interface GuardEvaluationPolicy {
     readonly checkoutGroups?: readonly (readonly string[])[]
 }
 export interface GuardAgentHome { readonly tool: AgentHomeTool; readonly path: string }
-export interface GuardAgentWorkspace { readonly kind: 'scratchpad'; readonly path: string }
+export interface GuardAgentWorkspace { readonly kind: 'scratchpad' | 'temporary'; readonly path: string }
 interface PathInspectionRequest {
     readonly path: string
     readonly cwd: string
@@ -385,7 +385,7 @@ function agentAreas(p: JsonSnapshotObject): boolean {
     const located = (value: JsonSnapshot | undefined, kinds: readonly string[], kind: 'tool' | 'kind') => record(value) && keys(value, [kind, 'path'])
         && kinds.includes(String(value[kind])) && canonical(value.path) && outsideHome(value.path)
     return (p.agentHomes === undefined || Array.isArray(p.agentHomes) && p.agentHomes.length <= 8 && p.agentHomes.every(item => located(item, AGENT_HOME_TOOLS, 'tool')))
-        && (p.agentWorkspaces === undefined || Array.isArray(p.agentWorkspaces) && p.agentWorkspaces.length <= 16 && p.agentWorkspaces.every(item => located(item, ['scratchpad'], 'kind')))
+        && (p.agentWorkspaces === undefined || Array.isArray(p.agentWorkspaces) && p.agentWorkspaces.length <= 16 && p.agentWorkspaces.every(item => located(item, ['scratchpad', 'temporary'], 'kind')))
         && (p.agentReadAreas === undefined || strings(p.agentReadAreas) && p.agentReadAreas.length <= 16 && p.agentReadAreas.every(path => canonical(path) && outsideHome(path)))
         && (p.agentMemoryKeys === undefined || strings(p.agentMemoryKeys) && p.agentMemoryKeys.length <= 512 && p.agentMemoryKeys.every(key => /^[A-Za-z0-9-]{1,255}$/.test(key)))
         && (p.agentType === undefined || typeof p.agentType === 'string' && AGENT_TYPE.test(p.agentType))
@@ -1595,7 +1595,8 @@ function removedOperands(invocation: ParsedInvocation, git: GitInvocation | unde
     if (name === 'find' && invocation.argv.includes('-delete')) {
         const roots = []
         for (const arg of invocation.argv) { if (arg.startsWith('-') || arg === '!' || arg === '(') break; roots.push(arg) }
-        return { cwd: invocation.cwd, paths: roots.length ? roots : ['.'] }
+        // Told to, find follows a link it is given, so each root names what a link leads to.
+        return { cwd: invocation.cwd, paths: roots.length ? roots.map(root => root.endsWith('/') ? root : `${root}/`) : ['.'] }
     }
     if (git?.verb === 'rm') return { cwd: git.cwd, paths: positionals(git.args) }
     if (git?.verb === 'mv') return { cwd: git.cwd, paths: positionals(git.args).slice(0, -1) }
@@ -1859,8 +1860,6 @@ const NAMED_RUN_CONFIGURATION = new Set(['.cockpit', '.claude', '.codex', '.open
 const NAMED_RUN_FILES = new Set(['opencode.json', 'opencode.jsonc', '.envrc', '.mcp.json'])
 /** A folded name of what runs from a checkout: an agent tool's configuration, a guard, Git hooks or direnv's file. */
 export const runsFromCheckout = (name: string) => NAMED_RUN_CONFIGURATION.has(name) || NAMED_RUN_FILES.has(name)
-// What an agent tool loads from the directory a session starts in, beyond its configuration directory.
-const NAMED_INSTRUCTION_FILES = new Set(['claude.md', 'claude.local.md', 'agents.md', 'agents.override.md'])
 const SECRET_HAZARD = 'an environment file or secrets directory'
 // A write into a secret is the secrets rule's; every other hazard changes what runs later, which is guard-integrity's.
 const hazardRule = (hazard: string): GuardRuleName => hazard === SECRET_HAZARD ? 'secrets' : 'guard-integrity'
@@ -3255,6 +3254,19 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 return paths === null || Array.isArray(paths) && paths.length <= GUARD_LOCATION_LIMITS.sensitivePaths
                     && paths.every((path) => canonical(path) && typeof observedPath === 'string' && within(path, observedPath)) }) ? evidence : undefined
     }
+    // Where a removal or a move away takes a name from: a link itself goes, not what it leads to, and one name of a file with
+    // several leaves the rest, so only the directory's links are followed. A trailing slash names what a link leads to.
+    const removalLanding = (path: string, cwd: string): { readonly landsAt: string; readonly links?: number } | undefined => {
+        const lexical = posix.resolve(cwd, path)
+        if (/(?:^|\/)\.{0,2}$/.test(path)) return externalLanding({ path, cwd, operation: 'write' }, lexical)
+        const parent = externalLanding({ path: posix.dirname(path), cwd, operation: 'write' }, posix.dirname(lexical))
+        return parent && { landsAt: posix.join(parent.landsAt, posix.basename(lexical)) }
+    }
+    // Whether a name a command removes, or a repository it names, is in a workspace.
+    const workspaceLanding = (path: string, cwd: string): boolean => {
+        const landing = agentWorkspaces.length ? removalLanding(path, cwd) : undefined
+        return landing !== undefined && !inRoots(landing.landsAt) && agentWorkspaceOf(landing.landsAt) !== undefined
+    }
     let pathCount = input.paths.length + input.invocations.reduce((sum, item) => sum + item.redirects.length, 0)
     const externalWriteDenial = (path: string, hazard: string) => deny(`Refusing to write ${shownGuardWord(path)}: [guards] write_paths admits writes below the paths it lists, but never into ${hazard}, which changes what agents, the shell or Git run later, or holds credentials. Write elsewhere below the write path.`, hazardRule(hazard))
     const outsideWriteRefusal = deny('Guard path escapes configured roots. This command writes outside every root this cockpit manages, and no [guards] write_paths entry covers where it lands: write inside the cockpit or below a [guards] write_paths entry.', 'outside-write')
@@ -3318,19 +3330,18 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const checkout = resolved.allowedRoots.filter(root => within(git.cwd, root)).sort((a, b) => b.length - a.length)[0]
         return checkout !== undefined && !inRoots(path) && posix.dirname(path) === posix.dirname(checkout) ? path : undefined
     }
-    // The agent tool's own data and workspaces take named files only: no link, no executable, nothing a tool,
-    // a shell or Git loads as configuration, and in the tool's home only the entries its table names as data.
-    // Returns whether the write lands in one of them, so no other rule judges it.
-    const judgeAgentWrite = (request: PathInspectionRequest, lexical: string, landsAt: string, removing: boolean): boolean => {
+    // The agent tool's own home takes named files only: no link, no executable, nothing a tool, a shell or Git loads as
+    // configuration, and only the entries its table names as data. Returns whether the write lands there, so no other
+    // rule judges it.
+    const judgeAgentHomeWrite = (request: PathInspectionRequest, lexical: string, landsAt: string, removing: boolean): boolean => {
         const home = agentHomeOf(landsAt)
-        const workspace = home ? undefined : agentWorkspaceOf(landsAt)
-        if (!home && !workspace) return false
-        const owner = home ? AGENT_HOME_NAMES[home.tool] : 'the session scratchpad'
+        if (!home) return false
+        const owner = AGENT_HOME_NAMES[home.tool]
         const refuse = (why: string, rule: GuardRuleName = 'guard-integrity') => stops(deny(`Refusing to write ${shownGuardWord(request.path)}: ${why}. Write it in your scratchpad instead.`, rule))
         if ((linking) && refuse(`the command makes or moves a link in ${owner}, which a later write could follow anywhere`)) return true
         if ((settingExecutable) && refuse(`the command leaves a file in ${owner} executable, which a later command could run in place of a program the guard judges`)) return true
         // A move carries a whole directory, whose files the guard does not see, into or out of an entry it classified by name.
-        if ((home && moving) && refuse(`the command moves files into or out of ${owner}, and a moved directory carries files the guard does not see`)) return true
+        if (moving && refuse(`the command moves files into or out of ${owner}, and a moved directory carries files the guard does not see`)) return true
         const folded = fold(landsAt)
         for (const spelled of [fold(lexical), folded]) {
             if ((credentialName(spelled, resolved.homeDirectory)) && refuse('it names a credential store or key file', 'credential-stores')) return true
@@ -3339,21 +3350,17 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if ((resolved.externalSearchDirectories ?? []).some(directory => posix.dirname(folded) === fold(directory) || within(fold(directory), folded))) {
             if (refuse('it lands in a command search path directory, where a file runs in place of a command')) return true
         }
-        const relative = fold(posix.relative(home?.path ?? workspace!.path, landsAt))
+        const relative = fold(posix.relative(home.path, landsAt))
         const segments = relative ? relative.split('/') : []
-        if ((removing && segments.length <= (home ? 1 : 0)) && refuse(`it removes ${home ? 'a whole entry of ' : ''}${owner}, not the files in it`)) return true
-        const entry = home && segments.length ? classifyAgentHomeEntry(home.tool, relative) : undefined
+        if (removing && segments.length <= 1 && refuse(`it removes a whole entry of ${owner}, not the files in it`)) return true
+        const entry = segments.length ? classifyAgentHomeEntry(home.tool, relative) : undefined
         if ((entry?.kind === 'control' || entry?.kind === 'credential') && refuse(`it is ${entry.kind === 'credential' ? 'a credential' : 'a control'} in ${owner}: ${entry.why}`, entry.kind === 'credential' ? 'credential-stores' : 'guard-integrity')) return true
         if ((entry?.kind === 'state') && refuse(`${entry.why}, in ${owner}`)) return true
-        if (segments.some(name => NAMED_RUN_CONFIGURATION.has(name)) || NAMED_RUN_FILES.has(segments.at(-1) ?? '')
-            || !home && (NAMED_INSTRUCTION_FILES.has(segments.at(-1) ?? '') || segments.includes('.agents'))) {
+        if (segments.some(name => NAMED_RUN_CONFIGURATION.has(name)) || NAMED_RUN_FILES.has(segments.at(-1) ?? '')) {
             if (refuse(`it is configuration, instructions or Git hooks that an agent tool, a shell or Git loads from ${owner}`)) return true
         }
-        // The scratchpad is judged as any location outside the roots: what a shell, Git or the system runs later stays refused.
-        const hazard = home ? undefined : externalWriteHazard(folded, resolved.homeDirectory, [])
-        if ((hazard) && refuse(`it is ${hazard}`, hazardRule(hazard))) return true
         // The home directory itself, as `mkdir -p` names it on the way to an entry.
-        if (!home || !segments.length) return true
+        if (!segments.length) return true
         if (!entry) {
             hold(deny(`Refusing to write ${shownGuardWord(request.path)}: it is in ${owner} under ${segments[0]}, which cockpit does not classify as the tool's data, a control or a credential. Write it in your scratchpad instead.`, 'guard-integrity'))
             return true
@@ -3374,7 +3381,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             hold(noWritePath)
             return
         }
-        const landing = externalLanding(request, lexical)
+        const landing = removing ? removalLanding(request.path, request.cwd) : externalLanding(request, lexical)
         if (landing === undefined) {
             hold(unavailable(`Guard could not tell where a write outside the configured roots lands, so it cannot rule out a link into a location it protects: ${shownGuardWord(request.path)}. Write to a path that exists up to its parent directory.`))
             return
@@ -3390,23 +3397,29 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             return
         }
         if (guardScriptLocation(folded) && stops(guardScriptDenial)) return
-        if (unseenMembers) {
-            hold(deny(`Refusing ${shownGuardWord(request.path)}: the command writes files whose names it chooses itself, as an extraction, a sync of a directory, a recursive copy, a clone or a download of an archive does, and outside the roots a write path or agent workspace admits only writes that name each file. Write it inside the cockpit and copy the files you need by name.`, 'guard-integrity'))
+        // A workspace is the agent's to fill and clear, with a copy, a clone or an extraction as with a named file.
+        const workspace = agentHomeOf(landsAt) ? undefined : agentWorkspaceOf(landsAt)
+        if (unseenMembers && !workspace) {
+            hold(deny(`Refusing ${shownGuardWord(request.path)}: the command writes files whose names it chooses itself, as an extraction, a sync of a directory, a recursive copy, a clone or a download of an archive does, and outside the roots a write path admits only writes that name each file. Write it inside the cockpit or a temporary directory and copy the files you need by name.`, 'guard-integrity'))
             return
         }
         if (landing.links !== undefined && landing.links > 1 && stops(hardLinkDenial)) return
         if ([...resolved.guardRuntime ?? [], ...resolved.cockpitPackageDirectories ?? [], ...resolved.executionDirectories].some((path) => within(folded, fold(path)))
             && stops(executionDenial)) return
-        if (judgeAgentWrite(request, lexical, landsAt, removing)) return
-        if (!writePaths.length && !writesAnywhere) { hold(noWritePath); return }
-        const declaredArea = writePaths.find((path) => within(landsAt, path))
+        if (judgeAgentHomeWrite(request, lexical, landsAt, removing)) return
+        if (workspace && removing) {
+            if (landsAt === workspace.path) hold(deny(`Refusing to remove ${shownGuardWord(request.path)}: it is a whole temporary directory or scratchpad, which other programs use. Remove what you made in it by name.`, 'outside-write'))
+            return
+        }
+        if (!writePaths.length && !workspace && !writesAnywhere) { hold(noWritePath); return }
+        const declaredArea = workspace?.path ?? writePaths.find((path) => within(landsAt, path))
         if (declaredArea === undefined && !writesAnywhere) { hold(outsideWriteRefusal); return }
         if (declaredArea === undefined) hold(writePaths.length ? outsideWriteRefusal : noWritePath)
         const area = declaredArea ?? '/'
         const hazard = externalWriteHazard(fold(lexical), resolved.homeDirectory, resolved.externalSearchDirectories ?? [])
             ?? externalWriteHazard(folded, resolved.homeDirectory, resolved.externalSearchDirectories ?? [])
             // A dotfile directly in a write path is how a shell, an editor or an agent tool finds its configuration.
-            ?? (landsAt !== area && posix.relative(area, landsAt).split('/')[0]!.startsWith('.') ? 'a dotfile or dot-directory directly in a write path' : undefined)
+            ?? (!workspace && landsAt !== area && posix.relative(area, landsAt).split('/')[0]!.startsWith('.') ? 'a dotfile or dot-directory directly in a write path' : undefined)
         if (hazard) hold(externalWriteDenial(request.path, hazard))
     }
     const inspectPath = (request: PathInspectionRequest, controlCoverage = false, approvedReadCwd = false): JsonSnapshotObject | undefined => {
@@ -3458,6 +3471,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // A working directory outside the roots, as another repository's for `git -C`, is the agent tool's to permit:
             // what the command names there still meets every rule here.
             if (request.operation === 'cwd') return
+            // A named file staged in a repository in a workspace is the agent's own; a directory may hold a secret nobody named.
+            const landed = staging && agentWorkspaces.length ? externalLanding(request, lexical) : undefined
+            if (landed?.links === 1 && !inRoots(landed.landsAt) && agentWorkspaceOf(landed.landsAt)) return
             hold(unavailable('Guard path escapes configured roots. A path in this command is outside every root this cockpit manages, which the guard does not judge. Work inside the cockpit.'))
             return
         }
@@ -3547,7 +3563,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             outside = true
             // Removing in the agent's own data or workspaces, or below a write path, as `mv` does to its source, is a
             // write there; anywhere else outside it is refused.
-            const landing = agentHomes.length || agentWorkspaces.length ? externalLanding({ path, cwd, operation: 'write' }, lexical) : undefined
+            const landing = agentHomes.length || agentWorkspaces.length ? removalLanding(path, cwd) : undefined
             const agentOwn = landing !== undefined && (agentHomeOf(landing.landsAt) !== undefined || agentWorkspaceOf(landing.landsAt) !== undefined)
             if (!agentOwn && (!writePaths.length || !writePaths.some((area) => within(lexical, area))) && !writesAnywhere) return true
             judgeExternalWrite({ path, cwd, operation: 'write' }, lexical, true)
@@ -3692,7 +3708,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 outsideSearch()
                 return
             }
-            if (!evidence || external && evidence.identity === null && !(kind === 'read' && access.revisionOperands)) {
+            // An earlier command in the call may leave the file in a workspace, as a backup restored later in the call is; a
+            // command that makes a link there runs alone, so the name still leads nowhere else.
+            if (!evidence || external && evidence.identity === null && !(kind === 'read' && (access.revisionOperands || agentWorkspaceOf(lexical)))) {
                 // A spelling that leaves a link through `..`, or a path the inspector could not read, may reach a protected file.
                 if (!evidence) block(deny(`Refusing ${shownGuardWord(path)}: it leads through a link the guard does not follow, or could not be inspected${inspectionFailure === undefined ? '' : ` (${inspectionFailure})`}. Name the file it leads to.`, 'secrets'))
                 safe = false
@@ -4114,7 +4132,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 + 'or `cp`, `mv`, `ln` and `install` with plain operands.', 'guard-integrity'))
         } else if (!access && git?.verb !== 'add' && git?.verb !== 'commit') {
             // Staging writes the index, never the named file, and its operands, and a commit's, are inspected as staged below.
-            const covering = git ? !pathsJudgedByTree(invocation, git) : OUTSIDE_WRITERS.has(executableName)
+            // A clone made outside the roots only reads its source; one inside them brings the source's guard files there.
+            const clonesOut = git?.verb === 'clone' && (writerOperands(invocation, git)?.paths ?? []).some(path => !inRoots(posix.resolve(git.cwd, path)))
+            const covering = git ? !clonesOut && !pathsJudgedByTree(invocation, git) : OUTSIDE_WRITERS.has(executableName)
             // A directory Git listed is judged by the paths it lists, below.
             const listed = git ? gitListing(invocation, git).listed : undefined
             for (const arg of git?.args ?? operands) {
@@ -4377,6 +4397,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const launcherPath = (lexical: string) => launch !== undefined && [invocation.executable!, ...invocation.argv.slice(0, launch)]
             .some((spelled) => spelled.includes('/') && posix.resolve(invocation.cwd, spelled) === lexical)
         const varlockOwn = varlockWords(invocation)
+        // Removing a file reads nothing, so in a workspace a remover may name any.
+        const clears = (lexical: string) => REMOVERS.has(executableName) && removed !== undefined && !inRoots(lexical) && workspaceLanding(lexical, invocation.cwd)
         for (const [position, word] of invocation.argv.entries()) {
             // `varlock run` loads the environment file or directory it is given and masks its values. A file it cannot parse as
             // one, it quotes in the error, so any other secret stays refused as its input.
@@ -4404,7 +4426,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 const lexical = posix.resolve(git?.cwd ?? invocation.cwd, candidate)
                 const folded = fold(lexical)
                 // A classified Git, search or script read's words, patterns and option values among them, meet the read checks above instead.
-                const secret = namesOnly || position === scriptAt || access && (git || ['sed', 'awk', 'grep', 'rg', 'jq'].includes(executableName)) ? undefined : wordSecret(folded)
+                const secret = namesOnly || position === scriptAt || clears(lexical) || access && (git || ['sed', 'awk', 'grep', 'rg', 'jq'].includes(executableName)) ? undefined : wordSecret(folded)
                 // A writer's own refusal of the same name says more, so it stands.
                 if (secret && !hardDeny) hold(secret)
                 if (!unclassified) continue
@@ -4497,6 +4519,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // directory is inspected as spelled rather than by the path `cwd` names.
         for (const directory of git.directories) inspectPath({ ...directory, operation: 'cwd' }, false, nativeGit && restReadOnly || approvedExternalRead && readOnly.has(invocation))
         const globals = gitGlobalOptions(invocation.argv)
+        // A worktree another repository makes outside the roots is no checkout of this cockpit.
+        const elsewhere = (!inRoots(git.cwd) || git.uncertain) && !(created?.paths ?? []).some(path => inRoots(posix.resolve(git.cwd, path)))
         const programKey = globals.keys.find(key => GIT_PROGRAM_KEY.test(key) && (!GIT_TERMINAL_KEY.test(key) || !globals.terminal.every(program => LITERAL_PROGRAM.test(program))))
         if (programKey) hold(deny(`Refusing \`git -c ${programKey}\`: that key chooses a program Git runs or where it loads configuration from, such as the hooks. ${GIT_TERMINAL_KEY.test(programKey) ? `Give it one program with literal arguments: \`git -c ${programKey}=cat\`.` : 'Run the command without it.'}`, 'git-environment'))
         // The shell runs a pager or editor, so what its command line names is judged.
@@ -4506,7 +4530,14 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (aliasPush) {
             hold(deny(`Refusing ${named(invocation)}: \`git ${shownGuardWord(git.verb).slice(1, -1)}\` is not one of Git's own commands, and its words spell a forced push, a remote branch deletion or a push to a protected branch.`, aliasPush.rule!))
         }
-        if (git.uncertain && globals.other) holdRefusal(invocation, deny('Refusing Git with --git-dir, --work-tree, --namespace or --config-env: they point Git at state the guard does not inspect. Run Git from the repository, or with -C <directory>.', 'guard-integrity'))
+        // Listing worktrees reads the repository alone, so --git-dir is another way to name it, as -C is; adding one outside
+        // the roots from a repository in a workspace touches nothing but the agent's own.
+        const before = invocation.argv.slice(0, invocation.argv.indexOf('worktree'))
+        const gitDirectories = before.flatMap((arg, at) => arg.startsWith('--git-dir=') ? [arg.slice('--git-dir='.length)] : arg === '--git-dir' ? [before[at + 1] ?? ''] : [])
+        const namesRepository = git.verb === 'worktree' && before.every((arg, at) => arg.startsWith('--git-dir') || before[at - 1] === '--git-dir')
+            && (git.args[0] === 'list' || git.args[0] === 'add' && elsewhere && gitDirectories.every(path => workspaceLanding(posix.resolve(git.cwd, path), git.cwd)))
+        if (gitDirectories.some(path => !inRoots(posix.resolve(git.cwd, path)))) outside = true
+        if (git.uncertain && globals.other && !namesRepository) holdRefusal(invocation, deny('Refusing Git with --git-dir, --work-tree, --namespace or --config-env: they point Git at state the guard does not inspect. Run Git from the repository, or with -C <directory>.', 'guard-integrity'))
         // Git accepts any unambiguous abbreviation of a long option.
         if (git.args.some(arg => /^--no-veri(?:f|fy)?$/.test(arg)) || git.verb === 'commit' && git.args.some(arg => /^-[a-zA-Z]+$/.test(arg) && /^[^mFcCtSu]*n/.test(arg.slice(1)))) {
             hold(deny('Refusing `--no-verify`: it skips the repository\'s hooks. Run the command without it, and fix what a hook reports.', 'hook-bypass'))
@@ -4598,9 +4629,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // A commit never holds the machine-local guard state sync writes, which ignores itself: one that does carries an
         // identity and configuration that a sync in the new worktree would read as what it last synced there.
         const added = worktreeAddTarget(git)
-        const checkedOut = added && treeFacts(git.cwd, added)
+        const checkedOut = added && !elsewhere && treeFacts(git.cwd, added)
         const localState = fold(`/${GUARD_LOCAL_PATHS.directory}`)
-        if (added && !checkedOut) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: the guard could not tell whether the revision it checks out holds ${GUARD_LOCAL_PATHS.directory}, since the revision does not resolve or Git did not answer. Name a revision that exists, or fetch it first.`, 'guard-integrity'))
+        if (added && !elsewhere && !checkedOut) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: the guard could not tell whether the revision it checks out holds ${GUARD_LOCAL_PATHS.directory}, since the revision does not resolve or Git did not answer. Name a revision that exists, or fetch it first.`, 'guard-integrity'))
         else if (checkedOut && checkedOut.changed.some(path => fold(path).endsWith(localState) || fold(path).includes(`${localState}/`))) {
             hold(deny(`Refusing ${named(invocation)}: the revision it checks out holds ${GUARD_LOCAL_PATHS.directory}, the machine-local guard state only sync writes, which no commit carries. Add the worktree from a revision without it.`, 'guard-integrity'))
         }
