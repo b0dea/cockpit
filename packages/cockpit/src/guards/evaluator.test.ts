@@ -1307,11 +1307,14 @@ describe('built-in read-only profile', () => {
             // What Git ignores stays unread by a search of hidden files.
             'rg --hidden needle local',
             // An exclusion the guard reads covers the secret.
-            "rg needle packages -g '!.env*' -g '!**/.secrets'", "rg needle packages/web -g '*.ts' -g '!.secrets/'"]) expect(run(command), command).toBe('allow')
+            "rg needle packages -g '!.env*' -g '!**/.secrets'", "rg needle packages/web -g '*.ts' -g '!.secrets/'",
+            "cd ./packages/web && rg needle . -g '**/*.ts' -g '!.secrets/'"]) expect(run(command), command).toBe('allow')
         for (const command of ['rg needle packages', 'rg needle pack*', 'grep -rn needle local', 'grep -rn needle loc*', 'rg needle packages/*', 'rg needle local/.s*', 'rg needle local/st*', 'rg needle local/.e*',
             'shopt -s dotglob; grep -rn needle packages/web/*', 'GLOBIGNORE=x; grep -rn needle packages/web/*', 'setopt globdots; grep -rn needle packages/web/*',
             // An including glob that may match a secret, or a directory on the way to one, reads it though Git ignores it.
             "rg needle local -g '*'", "rg needle local -g '.env*'", "rg needle . -g 'local/**'", "rg needle local -g '*.{ts,env}'", "rg needle local -g '.state'", "rg needle local -g 'st[a]te'",
+            // `**/` matches no directory too, so it reaches a file directly where it stands.
+            "cd ./packages/web && rg needle . -g '**/*.local' -g '!.secrets/'", "cd ./packages/web && rg needle . -g '/**/.{env.local,x}' -g '!.secrets/'", "rg needle . -g 'packages/web/**/.env.local' -g '!.secrets/'",
             // One that reads what Git ignores is judged by the whole tree, and an including glob undoes an exclusion.
             'rg -uu needle local', 'rg --no-ignore needle local', "rg needle packages -g '!.env*' -g '!.secrets' -g '.env.local'",
             // An exclusion of files leaves directories in, and one of directories a file of that name; a glob the guard does not read excludes nothing.
@@ -1835,7 +1838,7 @@ git status -s | rg -v "^\?\?"`
             expect(run(command).decision, command).toBe('allow')
         }
         // `git grep -O` and GIT_EXTERNAL_DIFF run a program the agent names on what the pathspec selects, so it still reaches a control.
-        for (const command of ["git rm -r -- ':!.cockpit'", 'git rm .cockpit/guards/bash-guard.sh', "git checkout -- '.cockpit/*'", "git grep -Ovim x -- ':(glob).cockpit/**'",
+        for (const command of ["git rm -- ':(glob).cockpit/guards/**/bash-guard.sh'", "git rm -r -- ':!.cockpit'", 'git rm .cockpit/guards/bash-guard.sh', "git checkout -- '.cockpit/*'", "git grep -Ovim x -- ':(glob).cockpit/**'",
             "GIT_EXTERNAL_DIFF=rm git diff -- '.cockpit/*'"]) {
             expect(run(command).decision, command).not.toBe('allow')
         }

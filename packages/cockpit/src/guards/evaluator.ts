@@ -2086,13 +2086,14 @@ function downloadWrites(invocation: ParsedInvocation): { readonly paths: readonl
 }
 
 /**
- * A shell glob as regular-expression source: `*` spans any run, `?` one character, and `[…]` is a class. A `[` without
- * its `]` is a literal, as in the shell, and a backslash in a class stays one; either once made an invalid expression
- * of a word such as `a[k]["x"],b[` that held every call.
+ * A shell glob as regular-expression source: `*` spans any run, `?` one character, `[…]` is a class, and a `**`
+ * directory may be no directory at all, as ripgrep, Git's `:(glob)` and zsh read it. A `[` without its `]` is a
+ * literal, as in the shell, and a backslash in a class stays one; either once made an invalid expression of a word
+ * such as `a[k]["x"],b[` that held every call.
  */
 export function globSource(pattern: string): string {
-    return pattern.split(/(\*+|\?|\[[^\]]*\])/).map((part, at) => at % 2
-        ? part.startsWith('*') ? '.*' : part === '?' ? '.' : part.replace(/\\/g, '\\\\')
+    return pattern.split(/((?<![^/])(?:\*{2,}\/)+|\*+|\?|\[[^\]]*\])/).map((part, at) => at % 2
+        ? part.endsWith('/') ? '(?:.*/)?' : part.startsWith('*') ? '.*' : part === '?' ? '.' : part.replace(/\\/g, '\\\\')
         : part.replace(/[.+^${}()|[\]\\]/g, '\\$&')).join('')
 }
 
