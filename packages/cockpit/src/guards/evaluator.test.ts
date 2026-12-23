@@ -2411,6 +2411,9 @@ git status -s | rg -v "^\?\?"`
         // A working directory outside the roots is the agent tool's to permit; what the command writes there meets the write paths.
         expect(run('cd /tmp/scratch && touch run.log').decision).toBe('defer')
         expect(run(`cp x ${home}/Documents/x`).decision).toBe('deny')
+        // A schema or template holds names, not values, there as in the cockpit; every other `.env.*` name is an environment file.
+        for (const name of ['.env.schema', '.env.example', '.env.sample', '.env.template']) expect(run(`cp x /elsewhere/project/${name}`).decision, name).toBe('defer')
+        for (const name of ['.env', '.env.local', '.env.production', '.env.schema.local']) expect(run(`cp x /elsewhere/project/${name}`), name).toMatchObject({ decision: 'deny', rule: 'secrets' })
         // A dotfile directly in a write path, and a link out of one to a location no write path covers, stay refused.
         expect(run(`cp x ${home}/Downloads/.toolrc`)).toMatchObject({ decision: 'deny' })
         expect(run(`cp x ${home}/Downloads/elsewhere/x`, native, request => request.operation === 'external-write'

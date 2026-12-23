@@ -1877,7 +1877,8 @@ function externalWriteHazard(spelled: string, home: string | undefined, searchDi
     const below = folded.slice(foldedHome.length + 1)
     return HOME_RUN_CONFIGURATION.find(item => within(below, item.path) || within(item.path, below))?.what
 }
-const dotenvName = (name: string) => name === '.env' || name.startsWith('.env.')
+/** A folded name an environment file has: `.env` or `.env.*`, except the documentation names, which hold no value. */
+const dotenvName = (name: string) => (name === '.env' || name.startsWith('.env.')) && !DOTENV_DOCUMENTATION.has(name)
 
 /**
  * Why a checkout may not become an allowed root, or undefined when it may. Every file below a root is the agent's to write,
@@ -2866,7 +2867,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const documentation = (folded: string) => templates.has(folded) || DOTENV_DOCUMENTATION.has(posix.basename(folded))
     // An undeclared `.env` or `.env.*` file is where a product keeps the values its schema names, so
     // no tool reads or writes one by default: the guard only asked for `cat .env` and allowed an edit.
-    const dotenvSecret = (folded: string) => { const name = posix.basename(folded); return (name === '.env' || name.startsWith('.env.')) && !documentation(folded) }
+    const dotenvSecret = (folded: string) => dotenvName(posix.basename(folded)) && !templates.has(folded)
     const dotenvDenial = deny('Refusing to read or write an environment file: `.env` and `.env.*` hold secrets unless named .env.example, .env.sample, .env.template or .env.schema, or declared as a template. '
         + 'Run the process that needs its values with `varlock run --path <file> -- <command>`, or a declared project command or script that wraps Varlock. List variable names with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs env keys --config <your cockpit.toml>`.', 'secrets')
     const manifestPath = absolute(GUARD_CONTROL_FILES[1])

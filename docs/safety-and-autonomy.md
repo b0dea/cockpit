@@ -959,8 +959,8 @@ configuration (`~/.claude`, `~/.claude.json`, `~/.codex`, `~/.config/opencode`, 
 others the guard knows, `~/.agents`, a `.mcp.json`); shell startup files (`~/.zshrc`, `~/.zprofile`,
 `~/.zshenv`, `~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.config/fish` and the like) and
 direnv's `.envrc`; tool configuration that chooses programs, such as `~/.gitconfig`, `~/.config/git`
-and `~/.config/gh`; the credential stores of the blocked list; `.env*` and `.secrets` names
-anywhere; any cockpit's guard controls and generated hooks, as a `.cockpit`, `.claude`, `.codex` or
+and `~/.config/gh`; the credential stores of the blocked list; environment files (`.env` and `.env.*`,
+other than the documentation names) and `.secrets` directories anywhere; any cockpit's guard controls and generated hooks, as a `.cockpit`, `.claude`, `.codex` or
 `.opencode` directory anywhere; Git hooks, as a `.git`, `.husky` or `.githooks` directory anywhere;
 command search path directories; launch agents and daemons, cron and the system's own directories
 (`/etc`, `/Library`, `/System`, `/usr`). The list is the `externalWriteHazard` rule in the
