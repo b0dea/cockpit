@@ -1062,6 +1062,14 @@ describe('built-in read-only profile', () => {
         expect(run(`echo x > ${upstream}/notes.md`, { ...related, writePaths: [upstream] })).toMatchObject({ decision: 'deny', reason: expect.stringContaining('[guards] related_checkouts') })
         expect(evaluateGuard(parseGuardInput({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: root, tool_input: { file_path: `${upstream}/x.md`, content: 'x' } }), related, present))
             .toMatchObject({ decision: 'deny' })
+        // A person who allows outside writes leaves changes there to the agent tool; a write path alone does not.
+        const lands: PathInspection = request => { const path = posix.resolve(request.cwd, request.path)
+            return request.operation === 'external-write' ? { status: 'resolved', path, landsAt: path } : present(request) }
+        const allowing = { ...related, rules: { 'outside-write': 'allow' } }
+        for (const command of [`echo x > ${upstream}/notes.md`, `rm ${upstream}/README.md`, `git -C ${upstream} commit -m x`, `cd ${upstream} && make`]) {
+            expect(run(command, allowing, lands), command).toMatchObject({ decision: 'defer', rule: 'outside-reach' })
+            expect(run(command, { ...related, writePaths: [upstream] }, lands), command).toMatchObject({ decision: 'deny', rule: 'outside-write' })
+        }
         // Its configured helpers run with Git, so Git runs there beside reads only, and a search that would read a secret is refused.
         expect(run(`git -C ${upstream} log -1 | head -n 1`).decision).toBe('defer')
         expect(run(`git -C ${upstream} log -1 && touch notes.md`).decision).toBe('deny')
