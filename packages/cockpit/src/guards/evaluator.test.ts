@@ -621,6 +621,7 @@ describe('resolved guard evaluation', () => {
         }
         // A pull fetches what it merges: in a tree holding guard controls it is refused, elsewhere it is judged as the ref last fetched.
         for (const command of ['git pull --ff-only origin evil', 'git pull --ff-only', 'git pull']) expect(decide(command, { guarded: true }), command).toBe('deny')
+        expect(evaluateGuard(parseGuardInput(shellPayload('git pull --ff-only')), allowing, answering({ guarded: true })).reason).toContain('`cockpit pull --config cockpit.toml`')
         expect(decide('git pull --ff-only origin topic')).toBe('allow')
         expect(decide('git pull --ff-only origin topic', { unresolved: true })).toBe('deny')
         // A bisection checks out commits Git chooses: refused in a tree holding guard controls, elsewhere judged by the commits it names.

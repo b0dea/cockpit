@@ -530,10 +530,14 @@ describe('guard policy construction', () => {
         // before it is fetched, so any pull there is refused with the two calls that do the same, a fast-forward
         // too: what it merges can be newer than the ref last fetched, which let a fast-forward replace the guard.
         for (const command of ['git pull', 'git pull --ff-only']) {
-            expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('Fetch first, then `git merge --ff-only <remote>/<branch>`') })
+            expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringMatching(/Fetch first, then `git merge --ff-only <remote>\/<branch>`.*`cockpit pull --config cockpit\.toml`/) })
         }
         expect(await decide('git pull', { home, xdgConfigHome: join(home, 'xdg') })).toMatchObject({ decision: 'deny', reason: expect.stringContaining('protected branch') })
         git('switch', '-q', 'topic')
+        // A rebase is no fast-forward, so the command that only does one is not named.
+        const rebasing = await decide('git pull --rebase')
+        expect(rebasing).toMatchObject({ decision: 'deny', reason: expect.stringContaining('Fetch first') })
+        expect(rebasing.reason).not.toContain('cockpit pull')
         // A commit that replaces the guard, made without touching this work tree, is refused when merged in.
         const index = join(home, 'evil.index')
         const plumbing = (args: string[], input?: string) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args],
