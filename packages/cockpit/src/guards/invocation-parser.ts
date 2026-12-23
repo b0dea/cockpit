@@ -879,14 +879,14 @@ const COREPACK = /^(npm|npx|pnpm|pnpx|yarn|yarnpkg)(?:@.+)?$/
 /** Where a Python run as `python -m <installer>` names pip, pipx or uv, which it then runs as the command of that name. */
 function pythonInstaller(words: readonly string[], at: number): { readonly index: number; readonly program: string } | undefined {
     for (let index = at + 1; index < words.length; index++) {
-        const attached = /^-[a-zA-Z]*?m(.*)$/.exec(words[index]!)?.[1]
-        if (attached !== undefined) {
-            const program = attached || words[++index]
-            return program !== undefined && ['pip', 'pipx', 'uv'].includes(program) ? { index, program } : undefined
-        }
-        // Only `-W` and `-X` take the next word; anything else that is no option is a script.
-        if (/^-[a-zA-Z]*[WX]$/.test(words[index]!)) index++
-        else if (!/^-[a-zA-Z]/.test(words[index]!)) return undefined
+        // Flags group until an option that takes the rest of its word, or the next one. `-c` holds the program, and a word
+        // that is no short option is a script.
+        const [option, letter, attached] = /^-[a-zA-Z]*?(?:([cmWX])(.*))?$/s.exec(words[index]!) ?? []
+        if (option === undefined || option === '-' || letter === 'c') return undefined
+        if (letter !== undefined && !attached) index++
+        if (letter !== 'm') continue
+        const program = attached || words[index]
+        return program !== undefined && ['pip', 'pipx', 'uv'].includes(program) ? { index, program } : undefined
     }
     return undefined
 }

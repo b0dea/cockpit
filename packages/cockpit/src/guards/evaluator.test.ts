@@ -4753,7 +4753,7 @@ describe('guard rule overrides', () => {
         // configuration, and any package that may be the cockpit's under an agent's hand, stay the guard's.
         for (const command of ['npm i -g left-pad', 'cd web && npm install --global @s/left-pad@1.2.3 other@latest', 'uv tool install ruff@0.9.1', 'pipx install ruff==0.9.1',
             'npm i -g socket.io', 'npm i -g @s/lodash.merge@4.6.2', 'pip install --user zope.interface', 'pip install --user requests==2.0rc1', 'pipx install ruff==1.0.0b2',
-            'pip install --user requests', 'python3 -m pip install --user requests', 'corepack npm i -g left-pad']) {
+            'pip install --user requests', 'python3 -m pip install --user requests', 'python3 -Xtracemalloc -m pip install --user requests', 'python3 -X tracemalloc -Wdefault::ImportWarning -m pip install --user requests', 'corepack npm i -g left-pad']) {
             expect(judge(command, policy()), command).toMatchObject({ decision: 'deny', rule: 'outside-write', reason: expect.stringContaining('Install into the project') })
             expect(judge(command, ruled({ 'outside-write': 'allow' })), command).toMatchObject({ decision: 'defer', rule: 'outside-reach' })
         }
@@ -4775,6 +4775,8 @@ describe('guard rule overrides', () => {
         }
         // An option after `--` is the script's own.
         expect(judge('npm test -- -g checkout', policy()).decision).toBe('allow')
+        // So is one after a program Python is given.
+        for (const command of ['python3 -cpass -m pip install --user requests', 'python3 -c pass -mpip install --user requests', 'python3 app.py -m pip install --user requests']) expect(judge(command, policy()).decision, command).toBe('allow')
         // Allowing writes outside the roots still refuses the locations that change what runs later.
         const lands: PathInspection = request => request.operation === 'external-write'
             ? { status: 'resolved', path: posix.resolve(request.cwd, request.path), landsAt: posix.resolve(request.cwd, request.path) } : inspect(request)
