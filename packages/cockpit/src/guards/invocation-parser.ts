@@ -867,14 +867,38 @@ export function varlockRun(argv: readonly string[]): number | undefined {
     return separator >= 0 && argv.slice(0, separator).includes('run') ? separator : undefined
 }
 
+// The package manager binaries Corepack runs by name, at a version or not.
+const COREPACK = /^(npm|npx|pnpm|pnpx|yarn|yarnpkg)(?:@.+)?$/
+
+/** Where a Python run as `python -m <installer>` names pip, pipx or uv, which it then runs as the command of that name. */
+function pythonInstaller(words: readonly string[], at: number): { readonly index: number; readonly program: string } | undefined {
+    for (let index = at + 1; index < words.length; index++) {
+        const attached = /^-[a-zA-Z]*?m(.*)$/.exec(words[index]!)?.[1]
+        if (attached !== undefined) {
+            const program = attached || words[++index]
+            return program !== undefined && ['pip', 'pipx', 'uv'].includes(program) ? { index, program } : undefined
+        }
+        // Only `-W` and `-X` take the next word; anything else that is no option is a script.
+        if (/^-[a-zA-Z]*[WX]$/.test(words[index]!)) index++
+        else if (!/^-[a-zA-Z]/.test(words[index]!)) return undefined
+    }
+    return undefined
+}
+
 /**
- * Where the program a launcher at `at` runs starts, or undefined when the words there launch nothing the guard unwraps. A
- * cockpit launcher stays whole: the evaluator reads which of its words are cockpit's own.
+ * Where the program a launcher at `at` runs starts, or undefined when the words there launch nothing the guard unwraps;
+ * `program` is its name where the word there spells more. A cockpit launcher stays whole: the evaluator reads which of its
+ * words are cockpit's own.
  */
-function launchedCommand(args: readonly Token[], at: number): { readonly index: number; readonly dropped?: number } | undefined {
+function launchedCommand(args: readonly Token[], at: number): { readonly index: number; readonly dropped?: number; readonly program?: string } | undefined {
     const words = args.map((token) => token.value)
     const manager = posix.basename(words[at]!)
     let index = at + 1
+    if (manager === 'corepack') {
+        const program = COREPACK.exec(words[index] ?? '')?.[1]
+        return program === undefined ? undefined : { index, program }
+    }
+    if (/^python[\d.]*$/.test(manager)) return pythonInstaller(words, at)
     let spelling = Object.hasOwn(launchers, manager) ? manager : undefined
     if (manager === 'varlock') {
         // `varlock run <options> -- <command>` takes no command without the `--`, so every word before it is Varlock's own.
@@ -1163,7 +1187,8 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
     // follows it as a wrapped invocation carrying the launcher's words, as a `sh -c` string's commands do.
     const launched = executableToken && !executableToken.dynamic ? launchedCommand(args, cursor) : undefined
     if (launched !== undefined) {
-        const [program, ...rest] = invocation([...assigned, ...args.slice(launched.index).filter((_, at) => launched.index + at !== launched.dropped)], cwd, context)
+        const [first, ...operands] = args.slice(launched.index).filter((_, at) => launched.index + at !== launched.dropped)
+        const [program, ...rest] = invocation([...assigned, { ...first!, value: launched.program ?? first!.value }, ...operands], cwd, context)
         const launcherWords = args.slice(cursor + 1, launched.index).map((token) => ({ role: 'wrapper-option-value' as const, value: token.value }))
         nested = [{ ...program!, wrapped: true, words: [...launcherWords, ...program!.words] }, ...rest]
     }
