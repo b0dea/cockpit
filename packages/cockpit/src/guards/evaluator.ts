@@ -2817,7 +2817,12 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const agentReadAreas = resolved.agentReadAreas ?? []
     const memoryKeys = new Set((resolved.agentMemoryKeys ?? []).map(fold))
     const agentHomeOf = (path: string) => agentHomes.find(home => within(path, home.path))
-    const agentWorkspaceOf = (path: string) => agentWorkspaces.find(area => within(path, area.path))
+    // The scratchpad and the session's own files lie in a temporary directory, so the deepest area holding a path says what
+    // the agent may do there. A read area is matched folded: it only ever takes away.
+    const agentAreas = [...agentWorkspaces.map(({ path }) => ({ path, workspace: true })), ...agentReadAreas.map(path => ({ path, workspace: false }))]
+        .sort((a, b) => b.path.length - a.path.length)
+    const agentAreaOf = (path: string) => agentAreas.find(area => area.workspace ? within(path, area.path) : within(fold(path), fold(area.path)))
+    const agentWorkspaceOf = (path: string) => { const area = agentAreaOf(path); return area?.workspace ? area : undefined }
     // An agent reads its session's own areas, its workspaces, this cockpit's Claude Code projects, and what it may
     // write in its tool's home; never a credential. Everything else there, other projects' files included, is the agent tool's to permit.
     const agentReadable = (lexical: string) => {
@@ -3303,7 +3308,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const landing = externalLanding(request, lexical)
         if (landing?.missing !== 1 || landing.landsAt !== lexical) return false
         const folded = fold(lexical)
-        if (inRelatedCheckout(lexical) || reservedForRelated(lexical) || guardScriptLocation(folded) || agentHomeOf(lexical) || agentWorkspaceOf(lexical)
+        if (inRelatedCheckout(lexical) || reservedForRelated(lexical) || guardScriptLocation(folded) || agentHomeOf(lexical) || agentAreaOf(lexical)
             || [...resolved.guardRuntime ?? [], ...resolved.cockpitPackageDirectories ?? [], ...resolved.executionDirectories].some((path) => within(folded, fold(path)) || within(fold(path), folded))) return false
         // A resolver, a package manager or a shell walks up to some names beside a project, as Node does to `node_modules`.
         const hazard = externalWriteHazard(folded, resolved.homeDirectory, resolved.externalSearchDirectories ?? [])
@@ -3412,7 +3417,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             && stops(executionDenial)) return
         if (judgeAgentHomeWrite(request, lexical, landsAt, removing)) return
         if (workspace && removing) {
-            if (landsAt === workspace.path) hold(deny(`Refusing to remove ${shownGuardWord(request.path)}: it is a whole temporary directory or scratchpad, which other programs use. Remove what you made in it by name.`, 'outside-write'))
+            if (agentAreas.some(area => within(fold(area.path), folded))) hold(deny(`Refusing to remove ${shownGuardWord(request.path)}: it is or holds a whole temporary directory, the scratchpad or the session's own files, which other programs use. Remove what you made in it by name.`, 'outside-write'))
             return
         }
         const declaredArea = workspace?.path ?? writePaths.find((path) => within(landsAt, path))
@@ -3567,7 +3572,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // Removing in the agent's own data or workspaces, or below a write path, as `mv` does to its source, is a
             // write there; anywhere else outside it is refused.
             const landing = agentHomes.length || agentWorkspaces.length ? removalLanding(path, cwd) : undefined
-            const agentOwn = landing !== undefined && (agentHomeOf(landing.landsAt) !== undefined || agentWorkspaceOf(landing.landsAt) !== undefined)
+            const agentOwn = landing !== undefined && (agentHomeOf(landing.landsAt) !== undefined || agentAreaOf(landing.landsAt) !== undefined)
             if (!agentOwn && (!writePaths.length || !writePaths.some((area) => within(lexical, area))) && !writesAnywhere) return true
             judgeExternalWrite({ path, cwd, operation: 'write' }, lexical, true)
             return false
@@ -3713,7 +3718,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             }
             // An earlier command in the call may leave the file in a workspace, as a backup restored later in the call is; a
             // command that makes a link there runs alone, so the name still leads nowhere else.
-            if (!evidence || external && evidence.identity === null && !(kind === 'read' && (access.revisionOperands || agentWorkspaceOf(lexical)))) {
+            if (!evidence || external && evidence.identity === null && !(kind === 'read' && (access.revisionOperands || agentAreaOf(lexical)))) {
                 // A spelling that leaves a link through `..`, or a path the inspector could not read, may reach a protected file.
                 if (!evidence) block(deny(`Refusing ${shownGuardWord(path)}: it leads through a link the guard does not follow, or could not be inspected${inspectionFailure === undefined ? '' : ` (${inspectionFailure})`}. Name the file it leads to.`, 'secrets'))
                 safe = false

@@ -2425,7 +2425,8 @@ git status -s | rg -v "^\?\?"`
             agentHomes: [{ tool: 'claude', path: claude }, { tool: 'codex', path: codex }, { tool: 'opencode-data', path: opencode },
                 { tool: 'opencode-config', path: `${home}/.config/opencode` }],
             agentMemoryKeys: ['-workspace-project', '-Workspace-Sibling'], agentType: 'reviewer',
-            agentWorkspaces: [{ kind: 'scratchpad', path: scratch }, { kind: 'temporary', path: '/workspace/tmp' }, { kind: 'temporary', path: '/workspace/user-tmp' }],
+            // In the order the application finds them: the scratchpad lies in a temporary directory named before it.
+            agentWorkspaces: [{ kind: 'temporary', path: '/workspace/tmp' }, { kind: 'temporary', path: '/workspace/user-tmp' }, { kind: 'scratchpad', path: scratch }],
             agentReadAreas: [`${claude}/projects/-workspace-project-sub`, `${claude}/file-history/session-one`, session] }
         // `/tmp` leads to the temp directory, and one file there has a second name.
         const lands: PathInspection = request => {
@@ -2489,7 +2490,14 @@ git status -s | rg -v "^\?\?"`
             for (const command of ['cp -R src /tmp/probe/out/src', 'echo x > /tmp/probe/out/a.md', 'rm /tmp/probe/out/a.md', 'rm -r /tmp/probe/out/', 'find /tmp/probe/out -delete']) expect(shell(command, agent, linked).decision, command).toBe('deny')
             expect(shell('rm /tmp/probe/out', agent, linked).decision).toBe('defer')
             // The whole directory is other programs' too, and one on the command search path runs in place of commands.
-            for (const command of ['rm -rf /workspace/tmp', 'rm -rf /workspace/user-tmp', `rm -rf ${scratch}`]) expect(shell(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('other programs use') })
+            for (const command of ['rm -rf /workspace/tmp', 'rm -rf /workspace/user-tmp', `rm -rf ${scratch}`, `rm -rf ${posix.dirname(session)}`, `mv ${scratch} /tmp/kept`]) expect(shell(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('other programs use') })
+            // What the tool writes beside the scratchpad is read, never written or removed; another directory there is the agent's.
+            for (const command of [`echo x > ${session}/tasks/one.output`, `echo x > ${session.toUpperCase().replace('/WORKSPACE/TMP', '/workspace/tmp')}/tasks/one.output`, `rm ${session}/tasks/one.output`, `rm -rf ${session}`]) {
+                expect(shell(command), command).toMatchObject({ decision: 'deny', rule: 'outside-write' })
+            }
+            expect(write(`${session}/tasks/one.output`)).toMatchObject({ decision: 'deny', rule: 'outside-write' })
+            expect(shell(`cp -R src ${session}/src`).decision).toBe('deny')
+            for (const command of ['echo x > /workspace/tmp/claude-1000/notes.md', `rm -rf ${posix.dirname(session)}/session-old`]) expect(shell(command), command).toMatchObject({ decision: 'defer', rule: 'outside-reach' })
             expect(shell('cp build/git /tmp/bin/git', { ...agent, externalSearchDirectories: ['/workspace/tmp/bin'] })).toMatchObject({ decision: 'deny' })
             // Beside these directories a copy, a clone's worktree and a file staged elsewhere are refused as before.
             for (const command of ['cp -R src /workspace/elsewhere/src', 'git --git-dir=/workspace/elsewhere/r.git worktree add /workspace/elsewhere/wt', 'git -C /workspace/elsewhere/repo add a.ts']) {
