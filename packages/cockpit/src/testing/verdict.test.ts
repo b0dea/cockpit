@@ -10,9 +10,7 @@ describe('run verdicts', () => {
     it('reserves PASS for complete current evidence and keeps grading vocabulary separate', () => {
         expect(RUN_VERDICTS).toEqual(['PASS', 'FAIL', 'PARTIAL', 'DEGRADED', 'VOID'])
         expect(classifyRun(input())).toMatchObject({ verdict: 'PASS', satisfiesGate: true, executed: 1 })
-        for (const scope of ['subset', 'staged'] as const) {
-            expect(classifyRun(input({ scope }))).toMatchObject({ verdict: 'PARTIAL', satisfiesGate: false })
-        }
+        expect(classifyRun(input({ scope: 'subset' }))).toMatchObject({ verdict: 'PARTIAL', satisfiesGate: false })
         expect(classifyRun(input({ declared: ['unit', 'browser'] })).verdict).toBe('PARTIAL')
         expect(classifyRun(input({ observations: [{ ...passed, outputBytes: 0 }] }))).toMatchObject({ verdict: 'PASS', satisfiesGate: true, reasons: [] })
     })

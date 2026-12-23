@@ -372,10 +372,10 @@ describe('work-order lifecycle', () => {
         expect((await work(root, ['work', 'status'])).diagnostics[0]?.message)
             .toMatch(/cockpit\.toml changes work\.grading since the guards were generated, which widens what agents may do; this needs a person: they run `cd .+ && npx --no cockpit approve` in a terminal outside the agent/)
         // test-run reads the grading to judge test weakening, so it waits for that sync too.
-        expect((await work(root, ['test-run', '--gate', 'quick', '--mode', 'canonical'])).diagnostics[0]?.message).toMatch(/changes work\.grading since the guards were generated/)
+        expect((await work(root, ['test-run', '--gate', 'quick'])).diagnostics[0]?.message).toMatch(/changes work\.grading since the guards were generated/)
         // [testing] says which files hold tests and what each stage runs, so an edit of it waits as well.
         writeFileSync(join(root, 'cockpit.toml'), `${checksToml}\n[testing]\ntest_files = ["nothing/**"]\n\n[[testing.stages]]\nid = "unit"\ncommand = ["node", "--version"]\nrequires_stack = false\n\n[[testing.gates]]\nid = "quick"\ntier = "targeted"\nstages = ["unit"]\nchanges = "any change"\n`)
-        for (const args of [['work', 'status'], ['test-run', '--gate', 'quick', '--mode', 'canonical']]) {
+        for (const args of [['work', 'status'], ['test-run', '--gate', 'quick']]) {
             expect((await work(root, args)).diagnostics[0]?.message, args.join(' ')).toMatch(/cockpit\.toml changes testing\S* since the guards were generated/)
         }
         // [browser] decides what a browser command reaches, so browser commands wait for that sync as well.
@@ -564,7 +564,7 @@ describe('work-order lifecycle', () => {
         writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a + b\n// sums two numbers\n')
         rmSync(join(root, 'test/extra.test.mjs'))
         // Where a model grades, a test-run reports the weakening for the grade to judge instead of failing on it.
-        expect(await run(['test-run', '--gate', 'quick', '--mode', 'canonical'])).toMatchObject({ status: 0, result: { testProtection: {
+        expect(await run(['test-run', '--gate', 'quick'])).toMatchObject({ status: 0, result: { testProtection: {
             orders: [{ id: 'WO-7', findings: [expect.stringContaining('test/extra.test.mjs: test-file-removed')] }], note: expect.stringContaining('test-changes-justified') } } })
         // A deleted file whose name is now a directory holding a credential file: the file's own diff must not carry it.
         rmSync(join(root, 'src/notes')); mkdirSync(join(root, 'src/notes')); writeFileSync(join(root, 'src/notes/.env'), 'SYNTHETIC_TOKEN=never-shown\n')
@@ -668,7 +668,7 @@ describe('work-order lifecycle', () => {
         expect(await run(['work', 'grade', '--work-order', 'WO-20'])).toMatchObject({ status: 0, result: { state: 'graded', outOfScope: [],
             testProtection: { findings: [] }, otherOrders: { 'WO-21': held } } })
         expect((await run(['work', 'acknowledge', '--work-order', 'WO-20', '--note', 'not this order\'s'])).diagnostics[0]?.message).toContain('WO-20 weakens no tests since its base')
-        expect(await run(['test-run', '--gate', 'quick', '--mode', 'canonical'])).toMatchObject({ status: 2,
+        expect(await run(['test-run', '--gate', 'quick'])).toMatchObject({ status: 2,
             diagnostics: [{ code: 'WORK_TEST_WEAKENED', message: expect.stringMatching(/^WO-21: tests were weakened since the base \(lib\/legacy\.test\.mjs: test-file-removed/) }],
             result: { testProtection: { orders: [{ id: 'WO-20', findings: [] }, { id: 'WO-21', findings: [expect.stringContaining('lib/legacy.test.mjs: test-file-removed'), expect.stringContaining('lib/next.test.mjs: test-skipped')] }] } } })
         // The quick path with a scope leaves it to the open order too.
@@ -964,7 +964,7 @@ describe('work-order lifecycle', () => {
         git(root, 'add', '-A'); git(root, 'commit', '-qm', 'checks')
         writeFileSync(join(root, 'workorders/WO-5.md'), order('WO-5'))
         expect((await work(root, ['work', 'accept', '--work-order', 'WO-5'])).status).toBe(0)
-        const run = () => work(root, ['test-run', '--gate', 'quick', '--mode', 'canonical'])
+        const run = () => work(root, ['test-run', '--gate', 'quick'])
         expect(await run()).toMatchObject({ status: 0, result: { testProtection: { comparedWith: ["WO-5's base"], orders: [{ id: 'WO-5', findings: [], testFiles: '[testing] test_files in cockpit.toml' }] } } })
 
         // test/ is no longer a test directory once test_files names another; checks/ is.

@@ -1523,8 +1523,8 @@ describe('work command routing', () => {
             ['browser-drive', ['--route', 'settings', '--fail-on-findings'], { operation: 'browser-drive', route: 'settings', failOnFindings: true }],
             ['browser-screenshot', ['--role', '1worker'], { operation: 'browser-screenshot', role: '1worker' }],
             ['browser-screenshot', [], { operation: 'browser-screenshot' }],
-            ['test-run', ['--gate', 'unit', '--mode', 'canonical', '--select', 'file:src/example.ts'], { operation: 'test-run', gate: 'unit', mode: 'canonical', select: { kind: 'file', value: 'src/example.ts' } }],
-            ['test-run', ['--gate', 'unit', '--mode', 'canonical', '--select', 'test:' + 'é'.repeat(2048)], { operation: 'test-run', gate: 'unit', mode: 'canonical', select: { kind: 'test', value: 'é'.repeat(2048) } }],
+            ['test-run', ['--gate', 'unit', '--select', 'file:src/example.ts'], { operation: 'test-run', gate: 'unit', select: { kind: 'file', value: 'src/example.ts' } }],
+            ['test-run', ['--gate', 'unit', '--select', 'test:' + 'é'.repeat(2048)], { operation: 'test-run', gate: 'unit', select: { kind: 'test', value: 'é'.repeat(2048) } }],
         ]
         for (const [operation, args, request, evaluator] of cases) {
             let stdout = '', stderr = ''
@@ -1572,12 +1572,12 @@ describe('work command routing', () => {
             ['work-signoff', '--work-order', 'WO-1', '--partial', '--abandon'], ['work-recover'],
             ['grade-criteria'], ['grade-criteria', '--criteria', '../outside.md'], ['grade-criteria', '--criteria', '/absolute.md'],
             ['test-run', '--gate', 'unit', '--select', 'unknown:value'],
-            ['test-run', '--gate', 'unit', '--mode', 'arbitrary'],
-            ['test-run', '--gate', 'unit', '--mode', 'canonical', '--select', 'test:' + 'é'.repeat(2049)],
+            ['test-run'], ['test-run', '--gate', 'unit', '--mode', 'canonical'],
+            ['test-run', '--gate', 'unit', '--select', 'test:' + 'é'.repeat(2049)],
             ['browser-drive', '--role', 'bad\nrole'], ['browser-drive', '--route', 'Not A Route'], ['browser-drive', '--route', '//outside.test/'],
             ...['Bad', 'bad role', '../outside', 'x'.repeat(65)].flatMap(value => [
                 ['browser-drive', '--role', value],
-                ['test-run', '--gate', value, '--mode', 'canonical'],
+                ['test-run', '--gate', value],
             ]),
         ]
         for (const args of cases) {

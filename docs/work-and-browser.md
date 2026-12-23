@@ -636,7 +636,7 @@ keep the stage shape and change the command:
 <!-- cockpit:ref path=packages/cockpit/src/testing/verdict.ts --> Only a complete, stable declared
 gate whose checks all pass can report PASS. If a check ran and failed, the result is FAIL. If
 results are unavailable or malformed, it is DEGRADED. Otherwise, if the listed files changed or are
-stale, it is VOID. Otherwise, a subset or staged run is PARTIAL. A target selector passes your
+stale, it is VOID. Otherwise, a run narrowed with `--select` is PARTIAL. A selector passes your
 selection to the product's own tool and never substitutes a made-up pass. Every verdict returns the
 same result, with each stage's observation; any verdict but PASS also exits non-zero with
 `TEST_GATE_UNSATISFIED`.

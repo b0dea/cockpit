@@ -116,7 +116,6 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     'instruction-pointer': 'Offer a marked AGENTS.md link for this separate sibling',
     interactive: 'Ask the init questions in a terminal',
     json: 'Emit one machine-readable JSON response',
-    mode: 'Declared gate execution mode',
     mount: 'How the stack uses the sibling: always, none or profile:<name>',
     note: 'What was checked, or what was and was not done',
     path: 'The schema to print: <slug>:<relative directory>/.env.schema in a sibling, or .env.schema in the cockpit root, as env keys prints it',
@@ -464,7 +463,7 @@ const sources = [
     // A gate runs only the stages a person declared in the reviewed cockpit.toml, which is the trust
     // `up` already has; a selector reaches a stage only through the arguments that stage declares.
     { name: 'test-run', handler: 'test-run', stage: 'test-and-grade', summary: 'Run a declared product test gate and report which tests it selected', visibility: 'public',
-        flags: { ...configured, gate: str(), mode: str('canonical'), select: str() } },
+        flags: { ...configured, gate: str(), select: str() } },
     // A step that would let the agent lower the bar its own work is held to waits for a person at approve.
     { name: 'work status', handler: 'work-status', stage: 'test-and-grade', summary: 'Report each work order, its state and how it closed', visibility: 'public',
         flags: { ...configured, 'work-order': str() } },
