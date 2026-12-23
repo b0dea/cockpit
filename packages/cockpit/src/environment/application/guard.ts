@@ -1014,7 +1014,7 @@ export async function runGuardEvaluationApplication(
         if (unproven) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${[unproven.executable ?? '', ...unproven.argv].find(word => /(?:^|:)upgrade$/.test(word)) ? 'upgrade' : 'sync'} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         const unbound = launched.map(entry => unboundWorktreeBind(entry, identity)).find(reason => reason !== undefined)
         if (unbound) return refused({ decision: 'deny', rule: 'guard-integrity', reason: unbound })
-        const authority = { grants: ordinaryGrants(config), profiles: agentProfiles(config) }
+        const authority = { grants: ordinaryGrants(config), operatorProfiles: operatorProfiles(config) }
         // A cockpit command acts on the configuration it loads, so an agent's runs only on this guard's own,
         // resolved as the CLI resolves it, links included. Another has no guard of this one's to judge an
         // edit against, and sync would publish guards and settings from a file the agent wrote.
@@ -1117,11 +1117,10 @@ function ordinaryGrants(config: CockpitConfig): readonly OrdinaryGrant[] {
         ...config.environment.seed ? ['seeded-reset' as const] : []]
 }
 
-// `up --profile` and `session --profile` start that profile's services for one run. Only the default
-// set a person declared is theirs to name, and a profile that mounts an operator-gated sibling, which
-// touches live data or local hardware, never starts without a person.
-function agentProfiles(config: CockpitConfig): readonly string[] {
-    return config.environment.profiles.filter(profile => !config.sibling.some(row => row.gate === 'operator' && row.mount === `profile:${profile}`))
+// `up --profile` and `session --profile` start that profile's services for one run. One that mounts an
+// operator-gated sibling, which touches live data or local hardware, never starts without a person.
+function operatorProfiles(config: CockpitConfig): readonly string[] {
+    return config.sibling.flatMap(row => row.gate === 'operator' && row.mount.startsWith('profile:') ? [row.mount.slice('profile:'.length)] : [])
 }
 
 type SiblingRoot = Readonly<{ sibling: CockpitConfig['sibling'][number]; index: number; root: string }>

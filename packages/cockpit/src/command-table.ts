@@ -557,10 +557,11 @@ export function commandConfiguration(args: readonly string[], cwd: string): stri
 
 /**
  * Whether an agent may run the cockpit command `args` spell (the words after the launcher) in `cwd`
- * without a person. `grants` is what cockpit.toml grants an agent; `profiles` the Compose profiles an
- * agent may name with --profile, since any other starts services no person declared for it. A spelling the table does not know is an ordinary program, which the CLI refuses itself.
+ * without a person. `grants` is what cockpit.toml grants an agent; `operatorProfiles` the Compose profiles
+ * only a person names with --profile, since each mounts an operator-gated sibling. A spelling the table does not
+ * know is an ordinary program, which the CLI refuses itself.
  */
-export function agentMayRun(args: readonly string[], authority: Readonly<{ grants: readonly OrdinaryGrant[]; profiles: readonly string[] }>): boolean {
+export function agentMayRun(args: readonly string[], authority: Readonly<{ grants: readonly OrdinaryGrant[]; operatorProfiles: readonly string[] }>): boolean {
     const spelling = commandSpelling(args)
     const definition = [...commands, ...internalCommands].find(row => row.name === spelling.name)
     if (!definition) return true
@@ -578,5 +579,5 @@ export function agentMayRun(args: readonly string[], authority: Readonly<{ grant
         && (limits.requires === undefined || values['dry-run'] === true || authority.grants.includes(limits.requires))
         && (limits.flagGrant === undefined || !limits.flagGrant.flags.some(name => values[name] !== undefined && values[name] !== false)
             || authority.grants.includes(limits.flagGrant.grant))
-        && (!('profile' in definition.options) || profiles.every(profile => typeof profile === 'string' && authority.profiles.includes(profile)))
+        && (!('profile' in definition.options) || profiles.every(profile => typeof profile === 'string' && !authority.operatorProfiles.includes(profile)))
 }

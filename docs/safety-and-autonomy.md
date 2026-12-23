@@ -641,7 +641,7 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 | `git-environment` | deny | Git metadata and configuration writes, and keys and options that choose a program | allow, approve, deny |
 | `unread-shell` | approve | shell the guard does not read whose words name nothing it refuses | allow, approve, deny |
 | `mcp-tools` | approve | an MCP tool call `[mcp] allowed_tools` permits | allow, approve, deny |
-| `cockpit-person-commands` | deny | `approve`, `adopt`, `tool remove`, init's interview, an unseeded reset, an ungranted profile | allow, approve, deny |
+| `cockpit-person-commands` | deny | `approve`, `adopt`, `tool remove`, init's interview, an unseeded reset, an operator-gated profile | allow, approve, deny |
 | `guard-integrity` | deny | the guard, hook registrations, agent settings, `.cockpit`, the installed cockpit and the command search path, and any command whose effect on them the guard cannot see, such as Git pointed at another repository or `curl -K` | fixed: deny |
 
 `outside-write` set to `allow` or `approve` treats every location outside the roots as if a `write_paths`
@@ -1051,7 +1051,7 @@ runs after `--` is judged as a call of its own.
 | Command | Decision | Why |
 | --- | --- | --- |
 | `reset` | allowed with `--apply` where `[environment] seed` is declared, otherwise refused, for a person to run | It deletes stack data, which the seed refills. The command itself also refuses while an edit that widens what agents may do waits for a person. |
-| `up --profile <profile>`, and `session --profile <profile>` | allowed for a profile in `environment.profiles` that mounts no sibling with `gate = "operator"`, otherwise refused, for a person to run | Another profile starts services no person declared for agents, and an operator-gated sibling touches live data or local hardware. |
+| `up --profile <profile>`, and `session --profile <profile>` | allowed for every profile except one that mounts a sibling with `gate = "operator"`, which is refused, for a person to run | An operator-gated sibling touches live data or local hardware. |
 | `browser drive` and `browser screenshot` | allowed where `browser.request_preapproval` is on, otherwise refused, for a person to run | They sign in and capture the declared application, so they run for an agent only on the isolated, non-production data the configuration declares. Preapproval is on by default exactly when `browser.data` is isolated, not restored and not reaching production, and off otherwise; an explicit `request_preapproval` wins, and `true` on a posture that does not qualify is refused. |
 | `session` and `exec` with words before `--` | refused | The CLI runs those words as the command, which the guard judges only after `--`. |
 | any command on a configuration other than this cockpit's own, named with `--config <file>` or `--config=<file>` or, for `init`, by the root it names; resolved as the CLI resolves it, links included | refused | Another configuration has no guard of this one's to judge an edit against, and `sync` would publish guards and settings from a file the agent wrote. A person works in another cockpit from a terminal. |

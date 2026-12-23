@@ -1788,7 +1788,7 @@ describe('guard policy construction', () => {
         }
     })
 
-    it('admits --profile only for a declared default profile that mounts no operator-gated sibling', async () => {
+    it('admits --profile for every profile but one that mounts an operator-gated sibling', async () => {
         const { configPath } = fixture()
         const root = realpathSync(dirname(configPath))
         const source = CockpitConfig.parse(parse(readFileSync(new URL('../../../../fixtures/registries/generated-environment.toml', import.meta.url), 'utf8')))
@@ -1807,13 +1807,11 @@ describe('guard policy construction', () => {
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'claudecode', cwd: root,
             searchPath: '/usr/bin:/bin', payload: shellPayload(command, root) }, adapters)).decision.decision
-        expect(await decide(`${launcher} up --config ${config} --profile jobs`)).toBe('allow')
-        expect(await decide(`${launcher} session --config ${config} --profile jobs -- ${launcher} check --config ${config}`)).toBe('allow')
-        // An operator gate keeps a live-data lane a person's, and an undeclared profile was never theirs to give.
+        // An operator gate keeps a live-data lane a person's, named alone or beside another; `mail` is in no default set.
         // ACK: the guard never asks, so a person's cockpit command is refused, naming who runs it.
-        for (const profile of ['ops', 'mail']) {
-            expect(await decide(`${launcher} up --config ${config} --profile ${profile}`), profile).toBe('deny')
-            expect(await decide(`${launcher} session --config ${config} --profile ${profile} -- ${launcher} check --config ${config}`), profile).toBe('deny')
+        for (const [profile, decision] of [['jobs', 'allow'], ['mail', 'allow'], ['ops', 'deny'], ['mail --profile ops', 'deny'], ['mail --profile=ops', 'deny']] as const) {
+            expect(await decide(`${launcher} up --config ${config} --profile ${profile}`), profile).toBe(decision)
+            expect(await decide(`${launcher} session --config ${config} --profile ${profile} -- ${launcher} check --config ${config}`), profile).toBe(decision)
         }
     }, 120_000)
 

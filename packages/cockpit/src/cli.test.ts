@@ -124,7 +124,7 @@ describe('invocation publication', () => {
 })
 
 describe('agent admission', () => {
-    const authority = { grants: ['browser-preapproval', 'seeded-reset'] as const, profiles: ['jobs'] }
+    const authority = { grants: ['browser-preapproval', 'seeded-reset'] as const, operatorProfiles: ['ops'] }
 
     it('keeps the guard-only command out of the public table', () => {
         expect(internalCommands).toMatchObject([{ name: 'guard-evaluate', visibility: 'internal' }])
@@ -135,7 +135,7 @@ describe('agent admission', () => {
     // The guard asks a person only for a cockpit command that changes what agents may do or waits for a
     // person; every other spelling, malformed ones included, is an ordinary program the CLI judges itself.
     it('holds exactly the commands that change what agents may do or wait for a person', () => {
-        for (const args of [['check'], ['up', '--profile', 'jobs'], ['session', '--profile=jobs', '--', 'npm', 'test'], ['logs', '--service', 'undeclared'],
+        for (const args of [['check'], ['up', '--profile', 'jobs'], ['up', '--profile', 'jobs', '--profile', 'mail'], ['session', '--profile=jobs', '--', 'npm', 'test'], ['logs', '--service', 'undeclared'],
             ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', '--dry-run', 'add', 'opencode'],
             // use refuses a directory that is not a checkout of the sibling, so a worktree anywhere is the agent's.
             ['use', 'app', '/workspace/app/.worktrees/feature'], ['use', 'app', 'app/feature'], ['use', 'app', '--clear'], ['use', 'app', '/private/tmp/app-feature'], ['use', 'app', '../app/feature'],
@@ -149,7 +149,7 @@ describe('agent admission', () => {
             ...['--interactive', '--answers=a.toml', '--scaffold-compose=app', '--command=x', '--port=1', '--with=redis']
                 .map(flag => ['init', '.', '--target', 'codexcli', flag]),
             // A profile that mounts an operator-gated sibling never starts without a person.
-            ['up', '--profile', 'ops'], ['session', '--profile', 'jobs', '--profile', 'ops', '--', 'npm', 'test'],
+            ['up', '--profile', 'ops'], ['up', '--profile'], ['session', '--profile', 'jobs', '--profile', 'ops', '--', 'npm', 'test'],
             // The CLI runs a wrapper's positionals before `--` too, which the evaluator would not judge.
             ['session', 'cockpit', 'tool', 'remove', 'codexcli', '--', '--config', 'cockpit.toml'], ['session', 'rm', '--', '-rf', '/elsewhere'],
             ['exec', '--service', 'api', 'sh', '--', '-c', 'id'], ['session', 'npm', 'test']]) {
