@@ -5,18 +5,20 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readAnchoredBoundedFile, readBoundedFile } from './bounded-read.js'
 
-const during = vi.hoisted(() => ({ open: undefined as (() => unknown) | undefined, close: undefined as (() => unknown) | undefined }))
+const during = vi.hoisted(() => ({ open: undefined as (() => unknown) | undefined, read: undefined as (() => unknown) | undefined, close: undefined as (() => unknown) | undefined }))
 
-// Runs `during.open` as a file is about to be opened and `during.close` once it is closed again.
+// Runs `during.open` as a file is about to be opened, `during.read` as it is about to be read, and `during.close` once it
+// is closed again.
 vi.mock('node:fs', async importOriginal => {
     const actual = await importOriginal<typeof import('node:fs')>()
     return { ...actual,
         openSync: (...args: Parameters<typeof actual.openSync>) => { during.open?.(); return actual.openSync(...args) },
+        readSync: ((...args: Parameters<typeof actual.readSync>) => { during.read?.(); return actual.readSync(...args) }) as typeof actual.readSync,
         closeSync: (descriptor: number) => { actual.closeSync(descriptor); during.close?.() } }
 })
 
 const roots: string[] = []
-afterEach(() => { during.open = during.close = undefined; for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
+afterEach(() => { during.open = during.read = during.close = undefined; for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
 function root(): string {
     const path = mkdtempSync(join(tmpdir(), 'cockpit-bounded-read-'))
@@ -39,6 +41,33 @@ describe('bounded file read', () => {
         expect(() => readBoundedFile(join(directory, 'link'), 64)).toThrow(expect.objectContaining({ code: 'ELOOP' }))
         execFileSync('mkfifo', [join(directory, 'pipe')])
         expect(() => readBoundedFile(join(directory, 'pipe'), 64)).toThrow(expect.objectContaining({ code: 'EISDIR' }))
+    })
+})
+
+describe('bounded file read while the file changes', () => {
+    const once = (change: () => void) => { during.read = () => { during.read = undefined; change() } }
+    function recorded(): string {
+        const path = join(root(), 'guard.sh')
+        writeFileSync(path, 'recorded')
+        return path
+    }
+    const changed = expect.objectContaining({ code: 'EIO' })
+
+    it('refuses a file rewritten with the same length, or longer, during the read', () => {
+        for (const text of ['replaced', 'recorded and more']) {
+            const path = recorded()
+            once(() => writeFileSync(path, text))
+            expect(() => readBoundedFile(path, 64), text).toThrow(changed)
+        }
+    })
+
+    it('refuses a file whose name moved to another file, or to a link back to it, during the read', () => {
+        const path = recorded()
+        writeFileSync(`${path}.new`, 'recorded')
+        once(() => renameSync(`${path}.new`, path))
+        expect(() => readBoundedFile(path, 64)).toThrow(changed)
+        once(() => { renameSync(path, `${path}.kept`); symlinkSync(`${path}.kept`, path) })
+        expect(() => readBoundedFile(path, 64)).toThrow(changed)
     })
 })
 

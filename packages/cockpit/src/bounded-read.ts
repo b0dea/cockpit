@@ -41,8 +41,8 @@ export function readBoundedFile(path: string, maxBytes: number): BoundedRead {
     }
 }
 
-// Each attempt takes well under a millisecond, so even a directory something writes to all the time is still between
-// two of its changes within a few.
+// An attempt takes well under a millisecond, so the files other work creates seldom meet two in a row. Only something
+// creating them without a pause outlasts these.
 const ANCHORED_ATTEMPTS = 32
 
 /** The directory at `path` and every one above it, none of them a link. */
