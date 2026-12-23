@@ -259,6 +259,12 @@ describe('guard protected locations', () => {
         }
         expect(await printed('log -p --follow -- settings.txt')).toEqual([env])
         expect(await printed('grep SYNTHETIC HEAD~2')).toEqual([env, instance])
+        // Whatever colour the command or the configuration asks for, the names it is asked for come plain.
+        expect(await printed('grep --color=always SYNTHETIC HEAD~2')).toEqual([env, instance])
+        run('config', 'color.ui', 'always')
+        expect(await printed('grep SYNTHETIC HEAD~2')).toEqual([env, instance])
+        expect(await printed('grep --color=always one')).toEqual([])
+        run('config', '--unset', 'color.ui')
         // From below the top, names still come from the top.
         expect(await printed('show --relative HEAD~1', join(root, 'src'))).toEqual([env, instance])
         write('.env', 'SYNTHETIC=2\n')

@@ -390,7 +390,20 @@ const GIT_SEPARATE_VALUES = set('--grep', '--author', '--committer', '--since', 
     '--diff-filter', '--word-diff-regex', '--stat-width', '--anchored', '--output-indicator-new', '--output-indicator-old', '--output-indicator-context', '--find-object',
     '-I', '-S', '-G', '-n', '-l', '-L')
 // The same for `git grep`, whose `-f` value is a file it reads, so it is not listed.
-const GIT_GREP_SEPARATE_VALUES = set('-e', '--regexp', '-A', '-B', '-C', '--after-context', '--before-context', '--context', '-m', '--max-count', '--max-depth')
+const GIT_GREP_SEPARATE_VALUES = set('-e', '--regexp', '-A', '-B', '-C', '--after-context', '--before-context', '--context', '-m', '--max-count', '--max-depth', '--threads')
+
+/** The options of `git grep`, without the values they take in the next word, and where they end: Git reads none after its first operand. */
+function gitGrepOptions(args: readonly string[]): { readonly options: readonly string[]; readonly end: number } {
+    const options: string[] = []
+    let at = 0
+    for (; at < args.length && (/^-(?!-$|-end-of-options$)./.test(args[at]!) || ['(', ')'].includes(args[at]!)); at++) {
+        const arg = args[at]!
+        options.push(arg)
+        // A cluster ends in the short option that takes the next word, and Git takes a long option by any unique prefix.
+        if (/^-[^-efABCmO]*[efABCm]$/.test(arg) || [...GIT_GREP_SEPARATE_VALUES].some(option => option.startsWith('--') && abbreviates(arg, option, 4))) at++
+    }
+    return { options, end: Math.min(at, args.length) }
+}
 
 /**
  * The words of a Git command that prints content which can name a revision or a path: before the
@@ -444,7 +457,9 @@ export function gitPrintedFiles(verb: string, args: readonly string[]): readonly
     if (verb === 'grep') {
         // `-l`, `-L`, `-c` and `-q` print no line, `-O` opens a pager on what it finds, and `--no-index` is judged as a search of its trees.
         if (gitGrepReadsIgnored(args) || options.some(arg => /^-[^-efABCm]*[lLcqO]/.test(arg) || /^--(?:files-with|name-only|count|quiet|op)/.test(arg))) return undefined
-        return ['grep', '-l', '-z', '--full-name', ...args.filter((arg, at) => !(at < options.length && arg === '--textconv'))]
+        // The last of two options that disagree wins, so these follow the command's own.
+        const { end: operands } = gitGrepOptions(args)
+        return ['grep', ...args.slice(0, operands), '-l', '-z', '--full-name', '--no-color', '--no-textconv', ...args.slice(operands)]
     }
     const stash = verb === 'stash' && args[0] === 'show'
     if (!stash && !['diff', 'log', 'show', 'whatchanged', 'diff-tree', 'diff-index', 'diff-files'].includes(verb)

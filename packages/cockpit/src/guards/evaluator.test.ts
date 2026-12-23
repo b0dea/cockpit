@@ -1357,7 +1357,7 @@ describe('built-in read-only profile', () => {
         decide('git log --stdin -p')
         decide('git grep -n KEY HEAD~3 -- src')
         expect(asked).toEqual([['log', ...names, '-3', '--since', 'yesterday', '-S', 'KEY', 'main', '--', 'src'], ['log', '--no-walk=unsorted', '--cc', ...names, 'HEAD~3', 'v1'],
-            ['diff', ...names, 'a...b'], ['log', ...names, '--all'], ['grep', '-l', '-z', '--full-name', '-n', 'KEY', 'HEAD~3', '--', 'src']])
+            ['diff', ...names, 'a...b'], ['log', ...names, '--all'], ['grep', '-n', '-l', '-z', '--full-name', '--no-color', '--no-textconv', 'KEY', 'HEAD~3', '--', 'src']])
         for (const documented of [printing([`${root}/.env.local`], [`${root}/.env.local`]), printing([`${root}/.env.schema`, `${root}/apps/web/.env.template`]), printing([]), printing(null)]) {
             for (const command of ['git diff', 'git show HEAD~3', 'git log -p']) expect(documented(command).decision, command).toBe('allow')
         }
