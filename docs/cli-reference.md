@@ -515,7 +515,6 @@ Reads `cockpit.toml` from `--config`.
 | `--config` | string | unset |
 | `--json` | boolean | `false` |
 | `--gate` | string | unset |
-| `--mode` | string | `"canonical"` |
 | `--select` | string | unset |
 
 | Exit | Meaning |

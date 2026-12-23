@@ -115,7 +115,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `mount` | How the stack uses the checkout: always mounted, mounted under a profile, host only, or not mounted. | string |  | required; either (one of `"always"`, `"host"`, `"none"`) or (pattern `^profile:[a-z0-9-]+$`) |
 | `acquire` | How the checkout reaches disk: cloned by setup, cloned by a person, or not a repository. | string |  | required; one of `"auto"`, `"manual"`, `"none"` |
 | `var` | Name of the exported *_DIR environment variable that points at the checkout. | string |  | required; pattern `^(?!(?:DOCKER_\|COMPOSE_\|LD_\|DYLD_\|LIBPATH$\|SHLIB_PATH$\|NODE_OPTIONS$\|NODE_PATH$\|BASH_ENV$\|ENV$\|PATH$\|IFS$))[A-Z][A-Z0-9_]*$` |
-| `toolchain` | Toolchain that installs and tests the sibling; none for a directory of data. | string | `"none"` | one of `"node"`, `"python"`, `"ruby"`, `"go"`, `"rust"`, `"dotnet"`, `"none"` |
+| `toolchain` | Toolchain whose install_policies rows name the lockfiles watched in the sibling; none watches the common lockfile names. | string | `"none"` | one of `"node"`, `"python"`, `"ruby"`, `"go"`, `"rust"`, `"dotnet"`, `"none"` |
 | `gate` | Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it. | string |  | exactly `"operator"` |
 | `host_reason` | Why the sibling cannot join the stack; required when mount is host. | string |  | at least 1 character |
 | `guides` | Guide files the sibling publishes, copied into the cockpit's root AGENTS.md by sync. | array of string | `["CLAUDE.md","AGENTS.md"]` | each item: pattern [P1](#patterns) |
@@ -126,8 +126,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `derives` | Facts about the sibling that cockpit derives rows or MCP servers from. | table: [`[sibling.derives]`](#siblingderives) |  |  |
 
 - Must match `{"oneOf":[{"properties":{"acquire":{"enum":["none"]}},"not":{"required":["remote"]}},{"properties":{"acquire":{"enum":["auto","manual"]}},"required":["remote"]}]}`.
-- Must match `{"anyOf":[{"properties":{"mount":{"enum":["host"]}},"required":["host_reason"]},{"properties":{"mount":{"not":{"enum":["host"]}}}}]}`.
-- Must match `{"anyOf":[{"properties":{"gate":{"enum":["operator"]}},"required":["gate"]},{"not":{"anyOf":[{"properties":{"mount":{"enum":["host"]}}},{"properties":{"purpose":{"pattern":"\\b(?:[lL][iI][vV][eE]|[pP][rR][oO][dD][uU][cC][tT][iI][oO][nN]|[hH][aA][rR][dD][wW][aA][rR][eE]|[sS][iI][mM][uU][lL][aA][tT][oO][rR])\\b"}}}]}}]}`.
+- Must match `{"anyOf":[{"properties":{"mount":{"enum":["host"]},"gate":{"enum":["operator"]}},"required":["host_reason","gate"]},{"properties":{"mount":{"not":{"enum":["host"]}}}}]}`.
 
 ### `[[sibling.environment_files]]`
 
@@ -147,16 +146,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
 | `path` | JSON file in the sibling with a top-level mcpServers object, as agent tools read from .mcp.json. | string |  | required; pattern [P1](#patterns); at most 4096 characters |
-| `provenance` | Where this MCP source declaration came from. | table: [`[sibling.derives.mcp_sources.provenance]`](#siblingderivesmcp_sourcesprovenance) |  |  |
-
-### `[sibling.derives.mcp_sources.provenance]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `source` | File or place the value came from, relative to the repository. | string |  | required; pattern [P1](#patterns); at most 4096 characters |
-| `observed_on` | Date the source was looked at, for the reviewer. | string |  | format `date`; pattern `^(?:(?:\d\d[2468][048]\|\d\d[13579][26]\|\d\d0[48]\|[02468][048]00\|[13579][26]00)-02-29\|\d{4}-(?:(?:0[13578]\|1[02])-(?:0[1-9]\|[12]\d\|3[01])\|(?:0[469]\|11)-(?:0[1-9]\|[12]\d\|30)\|(?:02)-(?:0[1-9]\|1\d\|2[0-8])))$` |
-| `kind` | How the value was established: declared by this file, measured, or inferred. | string |  | one of `"declared"`, `"measured"`, `"inferred"` |
-| `reason` | Why the value is what it is. | string |  | required; pattern `\S`; 1–4096 characters |
 
 ### `[ports]`
 
@@ -395,25 +384,14 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | --- | --- | --- | --- | --- |
 | `addressing` | How the product is reached locally: by host name or by leased port. | string |  | one of `"hostname"`, `"port"` |
 | `authentication` | How the product signs in locally: real sign-in, bypassed, or none. | string |  | one of `"real"`, `"bypassed"`, `"none"` |
-| `posture_requirements` | Posture facts the product relies on, each tagged with the posture it depends on. | array of table: [`[[environment.posture_requirements]]`](#environmentposture_requirements) |  | 1–128 items |
 | `machine` | Least the container runtime must offer before the stack starts. | table: [`[environment.machine]`](#environmentmachine) |  |  |
 | `resettable_volumes` | Compose volumes that reset may delete and recreate, named by their Compose key. | array of string | `[]` | unique items; each item: pattern `^[a-z0-9][a-z0-9_.-]*$` |
 | `generated_host_paths` | Host paths cockpit generates and owns, relative to the cockpit. | array of string | `[]` | unique items; each item: pattern [P1](#patterns) |
 | `compose_files` | Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written. | array of string | `[]` | unique items; each item: pattern [P1](#patterns), pattern `^[^:]+$` |
 | `profiles` | Compose profiles every up and session activates; up --profile adds more for one run. | array of string | `[]` | at most 64 items; each item: pattern `^[a-z0-9][a-z0-9_.-]*$`, at most 64 characters |
 | `entrypoint_derivatives` | Addresses derived from leased ports, such as application origins and callback URLs. | array of table: [`[[environment.entrypoint_derivatives]]`](#environmententrypoint_derivatives) | `[]` |  |
-| `install_policies` | The build and test commands the guard admits for each toolchain and lockfile. | array of table: [`[[environment.install_policies]]`](#environmentinstall_policies) | `[]` |  |
+| `install_policies` | Lockfiles watched for each toolchain, in place of the common lockfile names, to warn when a running stack is stale. | array of table: [`[[environment.install_policies]]`](#environmentinstall_policies) | `[]` |  |
 | `seed` | Command up runs once the stack is healthy, whenever a resettable volume was created since the last successful seed. | table: [`[environment.seed]`](#environmentseed) |  |  |
-
-### `[[environment.posture_requirements]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `requirement` | Name of the posture requirement the product relies on. | string |  | required; pattern `^[a-z][a-z0-9-]*$`; 1–64 characters |
-| `addressing` | Addressing posture this requirement depends on; set at least one of addressing and authentication. | string |  | one of `"hostname"`, `"port"` |
-| `authentication` | Authentication posture this requirement depends on; set at least one of addressing and authentication. | string |  | one of `"real"`, `"bypassed"`, `"none"` |
-
-- Must match at least one of `[{"required":["addressing"]},{"required":["authentication"]}]`.
 
 ### `[environment.machine]`
 
@@ -439,10 +417,8 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `toolchain` | Toolchain of the siblings this policy applies to. | string |  | required; one of `"node"`, `"python"`, `"ruby"`, `"go"`, `"rust"`, `"dotnet"` |
-| `lockfile` | Lockfile, relative to the sibling, that selects this policy. | string |  | required; pattern [P1](#patterns) |
-| `build` | Build command, as an argument list, when the product owns one. | array of string |  | 1–32 items; each item: pattern [P3](#patterns) |
-| `test` | Test command, as an argument list, when the product owns one. | array of string |  | 1–32 items; each item: pattern [P3](#patterns) |
+| `toolchain` | Toolchain of the siblings whose lockfile this row names. | string |  | required; one of `"node"`, `"python"`, `"ruby"`, `"go"`, `"rust"`, `"dotnet"` |
+| `lockfile` | Lockfile, relative to the sibling, whose change leaves a running stack stale. | string |  | required; pattern [P1](#patterns) |
 
 ### `[environment.seed]`
 
@@ -524,7 +500,6 @@ cockpit checks these rules when it loads the configuration (`x-cockpit-runtime-c
 | `environment.compose_files[]` | `unique` |  |
 | `environment.entrypoint_derivatives[].name` | `unique` | yes |
 | `environment.install_policies[].toolchain+lockfile` | `unique` | yes |
-| `environment.posture_requirements[].requirement` | `unique` | yes |
 | `environment.entrypoint_derivatives[].port` | `declared_in_ports.bases` | yes |
 | `browser.artifacts` | `exact_environment.generated_host_paths_coverage` | yes |
 | `browser` | `matches_environment_addressing_authentication_and_client_cap` | yes |
