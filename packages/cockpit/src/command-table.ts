@@ -160,7 +160,7 @@ export function describePublicOption(name: string): string {
 
 /**
  * What keeps an agent from running a command unprompted: it changes what agents may do, or it waits for
- * a person. The guard asks a person for such a spelling; it treats every other cockpit command as an
+ * a person. The guard refuses such a spelling; it treats every other cockpit command as an
  * ordinary program, judged by the words it spells.
  */
 type AgentLimits = Readonly<{

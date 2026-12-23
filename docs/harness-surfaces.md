@@ -188,16 +188,15 @@ user, so no committed path fits every clone.
 ### Claude Code command rules
 
 Claude Code's default mode runs no shell command without an allow rule, so the generated
-`.claude/settings.json` allows, by prefix, the cockpit commands the shipped skills tell an agent to
-run and the [guard admits](safety-and-autonomy.md#cockpit-commands-an-agent-can-run), spelled as
+`.claude/settings.json` allows, by prefix, the cockpit commands the shipped skills tell an agent to run
+and the [guard admits](safety-and-autonomy.md#cockpit-commands-an-agent-can-run), spelled as
 `./node_modules/@b00dea/cockpit/bin/cockpit.mjs <command>`, `npx --no cockpit <command>` or
-`./node_modules/.bin/cockpit <command>`. A command with no rule, such as `init`, `adopt` or
-`tool remove`, makes Claude Code ask first. A command the policy decides,
-such as `sync`, has one: the guard hook still runs first, and its deny wins. Claude Code
-ignores a project's allow rules until a person has trusted the workspace by starting Claude Code
-there once. Measured with Claude Code 2.1.316 on 2026-11-02 beside a command with no rule. The same
-file denies `Edit(...)` on the [guard files](safety-and-autonomy.md#guard-files-and-the-agent-tool);
-deny rules apply in an untrusted workspace too.
+`./node_modules/.bin/cockpit <command>`. A command with no rule makes Claude Code ask first. A command
+the policy decides, such as `sync`, has one: the guard hook still runs first, and its deny wins. Claude
+Code ignores a project's allow rules until a person has trusted the workspace by starting Claude Code
+there once. Measured with Claude Code 2.1.316 on 2026-11-02 beside a command with no rule. The same file
+denies `Edit(...)` on the [guard files](safety-and-autonomy.md#guard-files-and-the-agent-tool); deny
+rules apply in an untrusted workspace too.
 
 OpenCode allows shell commands unless configured otherwise, and Codex runs them inside its sandbox
 without asking, so cockpit writes no command rules for either.
@@ -511,7 +510,7 @@ ride along. The guard
 refuses an agent's `upgrade` (`GUARD_CONFIG_WIDENED`) while an unsynced widening waits. `--dry-run`
 is never gated. Until
 `sync` finishes, the guard holds every guarded agent tool call, because it trusts only the cockpit
-and `cockpit.toml` it was generated for. A second Node install does not hold calls, since the hook
+it was generated for. A second Node install does not hold calls, since the hook
 runs Node by the path sync found on the search path, but a change to that Node file does, a Node
 upgrade included, until a person runs sync. A built-in that one of your overlays replaces and the
 release changed is reported as `OVERRIDDEN_CORE_CHANGED`. Then follow the `next:` lines.

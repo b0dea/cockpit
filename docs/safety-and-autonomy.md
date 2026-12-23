@@ -217,11 +217,12 @@ Limits, stated plainly:
   deadline and refuses at it ([Native adapter behavior](#native-adapter-behavior)).
 
 `[[guards.deny]]` adds commands to the blocked list. `[[guards.allow]]` is the exception mechanism: it
-admits a command the guard would otherwise refuse for want of proof, such as a program it does not
-know or a Git verb whose facts it cannot read, and never overrides a hard denial: a protected
-branch or forced push, a secret, a guard file or agent setting, a declared host, a cockpit command its
-table does not admit, `--no-verify`, Git run with `--git-dir` or `--work-tree`, a patch whose targets it
-cannot read, a `gh` repository edit, or a write to the project's `.npmrc`.
+admits an exact command the guard otherwise refuses: `git clean` of untracked files, a `git config` read
+that can print a credential and, under `external_reads = "grant"`, a read of a named file outside the
+cockpit. It never overrides any other refusal: a protected branch or forced push, a secret, a guard file
+or agent setting, a declared host, a cockpit command its table does not admit, `--no-verify`, Git run
+with `--git-dir` or `--work-tree`, a patch whose targets it cannot read, a `gh` repository edit, or a
+write to the project's `.npmrc`.
 
 There is no strict mode: a team that needs a boundary the guard does not give runs the agent tool in
 its own OS sandbox.
@@ -1315,7 +1316,7 @@ inside an agent tool's session, in CI, with `--json` and without a terminal.
 | An amendment that removes a criterion or gate, or that no model can judge under `checks` grading, or that follows a grade finding the agent's amendments lowered the bar; a signoff after such a finding or one that would leave another order's changes ungraded; acknowledging test weakening under `checks` grading | a person, at `npx --no cockpit approve` | Each lowers the bar the agent's own work is held to. |
 | `browser drive` and `screenshot` without a person | on exactly where the data is isolated, see `[browser] request_preapproval` | On data that is not isolated, restored or reaches production, preapproval is refused. |
 | Starting a profile that mounts an operator-gated sibling | a person | It touches live data or local hardware (`gate = "operator"` on the sibling). |
-| A command the guard refuses for want of proof | the agent, by respelling it as the refusal says; or a `[[guards.allow]]` rule a person wrote | A boundary the guard cannot resolve, such as a push whose destination Git cannot name. A rule never overrides a blocked item. |
+| A command the guard refuses for want of proof | the agent, by respelling it as the refusal says; or a `[[guards.allow]]` rule a person wrote | `[[guards.allow]]` covers [only a few of them](#the-default-allow-except-the-blocked-list). |
 | Reading secrets and declared instances, writing guard controls | nobody | `secrets` and `guard-integrity` are fixed at `deny`. |
 | Every other built-in refusal, such as a protected-branch push | nobody by default; a person moves it in [`[guards.rules]`](#rule-overrides) | A widening setting waits for `approve`. |
 | Trusting Codex's hooks, trusting a workspace in Claude Code, signing in to a secrets provider | the person's own tool | `doctor` and `check` report missing Codex hook trust as `CODEX_HOOK_UNTRUSTED`; cockpit cannot observe the other two. |

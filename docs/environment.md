@@ -267,12 +267,12 @@ the cockpit's own checkout, where the guard refuses `git pull`. It leaves that c
 update would change a guard file, an agent setting or a declared secret path, and says what a person
 runs instead.
 
-A checkout with modified tracked files, a diverged branch, a missing upstream or a failed fetch is
-left as it was and reported with `PULL_SKIPPED` and the command that resolves it; a detached HEAD or
-a branch tracking nothing is listed and skipped without a warning. Its Git reads only each
-repository's own configuration, so a credential helper set only globally is not used, and a
-repository whose attributes name a filter defined only there, such as Git LFS, is skipped rather
-than checked out as placeholder files; run `git pull --ff-only` in it yourself.
+A checkout with modified tracked files, a diverged branch, a missing upstream or a failed fetch is left
+as it was and reported with `PULL_SKIPPED` and the command that resolves it; a detached HEAD or a branch
+tracking nothing is listed and skipped without a warning. Its Git reads only each repository's own
+configuration, so a credential helper set only globally is not used, and a repository whose attributes
+name a filter defined only there, such as Git LFS, is skipped rather than checked out as placeholder
+files; run `git fetch` in it, then `git merge --ff-only '@{upstream}'` in a call of its own.
 
 ## Lifecycle and ownership
 

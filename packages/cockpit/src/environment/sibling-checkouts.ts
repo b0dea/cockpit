@@ -303,7 +303,7 @@ export async function missingEnvironmentFiles(served: ServedSibling, sibling: Pi
     return (sibling.environment_files ?? []).filter((_, index) => !present[index]).map(file => ({ template: file.template, instance: file.instance }))
 }
 
-/** One warning per environment file an overriding checkout lacks, naming who must create it and from what. */
+/** One warning per environment file an overriding checkout lacks, with the command that brings it over. */
 export function missingEnvironmentFileDiagnostics(served: ServedSibling,
     missing: readonly Readonly<{ template: string; instance: string }>[]): readonly EnvironmentDiagnostic[] {
     return missing.map(file => ({
@@ -311,6 +311,6 @@ export function missingEnvironmentFileDiagnostics(served: ServedSibling,
         code: 'SIBLING_ENVIRONMENT_FILE_MISSING' satisfies typeof ENVIRONMENT_CODES.SIBLING_ENVIRONMENT_FILE_MISSING,
         message: `sibling ${served.slug} is served from ${served.served}, which has no ${file.instance}; the services that read it would start without its settings`,
         target: join(served.served, file.instance),
-        fix: `a person creates ${join(served.served, file.instance)} from the template ${join(served.served, file.template)}, or copies the one in ${served.declared}; cockpit never copies environment files between checkouts`,
+        fix: `copy the one in the declared checkout, alone in its call: ${formatShellCommand(['cp', join(served.declared, file.instance), join(served.served, file.instance)])}; if it has none, a person creates the file from the template ${join(served.served, file.template)}`,
     }))
 }

@@ -71,7 +71,7 @@ export async function fastForwardCheckout(git: GitRunner, path: string,
     const command = await commandBearingKey(git, path)
     if (typeof command === 'object') return skipped(command.reason, `inspect it with ${shell('config', '--list')}`)
     if (command !== undefined) return skipped(`its Git configuration sets ${command}, which would run a command during the fetch`,
-        `review ${shell('config', '--list', '--show-origin')}; if you trust the setting, run ${shell('pull', '--ff-only')} yourself`)
+        `review ${shell('config', '--list', '--show-origin')}; if you trust the setting, run ${shell('fetch')}, then ${shell('merge', '--ff-only', '@{upstream}')} in a call of its own`)
     const fetched = await git.run(path, 'pull:fetch', ['fetch', '--quiet', '--prune'], { timeoutMs: 120_000 })
     if (fetched.kind !== 'complete') {
         return skipped(`fetching ${before.upstream} failed (${fetched.detail})`,
@@ -90,7 +90,7 @@ export async function fastForwardCheckout(git: GitRunner, path: string,
     const filters = await unconfiguredFilters(git, path)
     if ('reason' in filters) return skipped(filters.reason, `inspect it with ${shell('check-attr', '-a', '--', '<path>')}`)
     if (filters.length > 0) return skipped(`it uses the Git filter ${filters.join(', ')} (Git LFS, for one), which is configured only outside the repository, `
-        + 'so a fast-forward here would check out its placeholder files instead of their content', `run ${shell('pull', '--ff-only')} yourself`)
+        + 'so a fast-forward here would check out its placeholder files instead of their content', `run ${shell('fetch')}, then ${shell('merge', '--ff-only', '@{upstream}')} in a call of its own`)
     // The commit is named once, so what is merged is what was judged.
     const target = await git.run(path, 'pull:target', ['rev-parse', '--verify', '@{upstream}^{commit}'])
     if (target.kind !== 'complete') return skipped(`${upstream} could not be read (${target.detail})`, `inspect it with ${shell('log', '-1', '@{upstream}')}`)
