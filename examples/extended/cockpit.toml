@@ -38,7 +38,6 @@ fix = "Use the local environment."
 [[surfaces.overlays]]
 name = "verify-workflow"
 feature = "skills"
-source = "cockpit.toml"
 sources = [
   { path = "skills/verify-workflow/SKILL.md" },
   { path = "skills/verify-workflow/procedures/verify.md" },
@@ -47,5 +46,4 @@ sources = [
 [[surfaces.overlays]]
 name = "verify-before-write"
 feature = "hooks"
-source = "cockpit.toml"
 sources = [{ path = "hooks.jsonc" }]

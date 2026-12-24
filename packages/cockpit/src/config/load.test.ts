@@ -414,7 +414,7 @@ install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], te
             expect(message, key).toContain(`${key} was removed; delete it: `)
         // Once per key, however many rows hold it.
         for (const key of ['environment.install_policies[].build', 'environment.install_policies[].test', 'sibling[].derives.mcp_sources[].provenance',
-            'surfaces.overlays[].sources[].bytes']) {
+            'surfaces.overlays[].sources[].bytes', 'surfaces.overlays[].source']) {
             expect(message.split(`${key} was removed; delete it from every row: `), key).toHaveLength(2)
         }
         expect(message).toContain('declare [environment] seed to let an agent reset')

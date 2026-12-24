@@ -115,10 +115,9 @@ const stackConfig = {
 const surfaceDeclaration = {
     name: 'consumer-guide',
     feature: 'rules',
-    source: 'surfaces/consumer-guide.json',
     sources: [{ path: 'rules/consumer-guide.md' }],
 }
-const loadedDeclaration = { ...surfaceDeclaration, sources: [{ path: 'rules/consumer-guide.md', bytes: '# Consumer guide\n' }] }
+const loadedDeclaration = { ...surfaceDeclaration, source: 'surfaces/consumer-guide.json', sources: [{ path: 'rules/consumer-guide.md', bytes: '# Consumer guide\n' }] }
 
 describe('consumer surface declarations', () => {
     it('accepts strict overlay sources', () => {
@@ -200,7 +199,7 @@ describe('consumer surface declarations', () => {
             feature,
             sources: [{ path: feature === 'mcp' ? 'mcp.jsonc' : 'permissions.jsonc' }],
         }
-        expect(SurfaceDeclaration.safeParse({ ...declaration, sources: [{ ...declaration.sources[0], bytes: '{}\n' }] }).success).toBe(true)
+        expect(SurfaceDeclaration.safeParse({ ...declaration, source: 'surfaces/authority.json', sources: [{ ...declaration.sources[0], bytes: '{}\n' }] }).success).toBe(true)
         expect(SurfaceOverlay.safeParse(declaration).success).toBe(false)
         expect(CockpitConfig.safeParse({
             cockpit: { name: 'synthetic' },

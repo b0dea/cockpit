@@ -159,7 +159,7 @@ describe('the published cockpit schema', () => {
             ...structuredClone(validConfig),
             surfaces: {
                 overlays: [{
-                    name: 'consumer-guide', feature: 'rules', source: 'surfaces/consumer-guide.json',
+                    name: 'consumer-guide', feature: 'rules',
                     sources: [{ path: 'rules/consumer-guide.md' }],
                 }],
             },
@@ -175,7 +175,7 @@ describe('the published cockpit schema', () => {
 
     it('names the runtime-only source namespace relation for editors', () => {
         const config = { ...structuredClone(validConfig), surfaces: { overlays: [{
-            name: 'mixed', feature: 'rules', source: 'surfaces/mixed.json',
+            name: 'mixed', feature: 'rules',
             sources: [{ path: 'skills/mixed/SKILL.md' }],
         }] } }
         expect(CockpitConfig.safeParse(config).success).toBe(false)
@@ -190,7 +190,7 @@ describe('the published cockpit schema', () => {
 
     it.each(['mcp', 'permissions'])('rejects raw %s overlays in runtime and editor schemas', (feature) => {
         const config = { ...structuredClone(validConfig), surfaces: { overlays: [{
-            name: 'raw-control', feature, source: 'surfaces/raw-control.json',
+            name: 'raw-control', feature,
             sources: [{ path: feature === 'mcp' ? 'mcp.jsonc' : 'permissions.jsonc' }],
         }] } }
         expect(CockpitConfig.safeParse(config).success).toBe(false)

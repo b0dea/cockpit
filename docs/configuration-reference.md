@@ -441,14 +441,13 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `name` | Name of the declaration; an overlay that reuses a core name replaces it. | string |  | required; pattern `^[a-z0-9][a-z0-9-]*$`; at most 128 characters |
 | `feature` | Kind of surface the overlay provides. | string |  | required; one of `"rules"`, `"subagents"`, `"skills"`, `"hooks"` |
 | `sources` | Files that make up the declaration. | array of table: [`[[surfaces.overlays.sources]]`](#surfacesoverlayssources) |  | required; 1–256 items |
-| `source` | Where the declaration was read from. | string |  | required; pattern [P1](#patterns); pattern [P6](#patterns); at most 4096 characters |
 | `replaces` | Core declaration this overlay replaces; required when the name matches a core one. | table: [`[surfaces.overlays.replaces]`](#surfacesoverlaysreplaces) |  |  |
 
 ### `[[surfaces.overlays.sources]]`
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `path` | Path of the source file, relative to cockpit.toml. Sync reads its text there: UTF-8, at most 65536 bytes. | string |  | required; pattern [P1](#patterns); pattern [P6](#patterns); at most 4096 characters |
+| `path` | Path of the source file below cockpit/overlays/ beside cockpit.toml. Sync reads its text there: UTF-8, at most 65536 bytes. | string |  | required; pattern [P1](#patterns); pattern `^(?!.*(?:^\|\/)(?:\.git\|internal\|node_modules)(?:\/\|$)).+$`; at most 4096 characters |
 
 ### `[surfaces.overlays.replaces]`
 
@@ -481,7 +480,6 @@ Long patterns that several keys share, cited by name in the tables.
 | P3 | `^[^\x00-\x1f\x7f-\x9f\uD800-\uDFFF]{1,128}(?![\s\S])` |
 | P4 | `^(?!(?:[a-z0-9][a-z0-9-]{0,63}:)?(?:.*\/)?\.\.?(?:\/\|$))(?:[a-z0-9][a-z0-9-]{0,63}:)?(?![/])[A-Za-z0-9._@+\-/]*[A-Za-z0-9._@+-]$` |
 | P5 | `^(?:0\|[1-9]\d*)\.(?:0\|[1-9]\d*)\.(?:0\|[1-9]\d*)(?:-(?:0\|[1-9]\d*\|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0\|[1-9]\d*\|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$` |
-| P6 | `^(?!.*(?:^\|\/)(?:\.git\|internal\|node_modules)(?:\/\|$)).+$` |
 
 ## Checks beyond the schema
 

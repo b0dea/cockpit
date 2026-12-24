@@ -11,7 +11,7 @@ import { adoptedCopyPath, mergeAdoptedSurface } from '../../surfaces/adoption.js
 import { generateSurfaceEstate, type SurfaceEstateGenerationOutcome } from '../../surfaces/generator-adapter.js'
 import { keptRenders } from '../../surfaces/kept-renders.js'
 import { mergeSurfaceDeclarations } from '../../surfaces/merge.js'
-import { overlaySourcePaths, overlaySourcesSha256 } from '../../surfaces/overlay-sources.js'
+import { overlaySourceFile, overlaySourcePaths, overlaySourcesSha256 } from '../../surfaces/overlay-sources.js'
 import {
     CORE_EVALUATOR_ASSET as EVALUATOR_ASSET,
     CORE_PROCEDURE_ASSETS as PROCEDURE_ASSETS,
@@ -125,7 +125,8 @@ export async function prepareSurfaces(
         const root = prepared.siblingRoots.siblings.get(source.slug)?.root
         return root ? [{ source, read: { root, path: source.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const } }] : []
     })
-    const overlayReads = overlaySourcePaths(config).map(path => ({ root: prepared.root, path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const }))
+    const overlayPaths = overlaySourcePaths(config)
+    const overlayReads = overlayPaths.map(path => ({ root: prepared.root, path: overlaySourceFile(path), maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const }))
     // Only Claude Code renders the Claude guide, so only then is the existing one worth reading early.
     const claudeRead = listedSurfaceTargets(config.surfaces.tools).includes('claudecode')
         ? [{ root: prepared.root, path: 'CLAUDE.md', maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-entry' as const }] : []
@@ -223,10 +224,10 @@ export async function prepareSurfaces(
         declarations.push(...parsed.declarations)
         evidence.push({ kind: 'mcp' as const, root, path: source.path, sha256: read.sha256, identity: sourceIdentity(read.identity) })
     }
-    const overlayText = new Map<string, string>()
+    const overlayText = new Map<string, Readonly<{ bytes: string; sha256: string }>>()
     for (const [index, { path }] of overlayReads.entries()) {
         const read = overlayRows[index] ?? await readAnchoredFile(prepared.root, path, MAX_SURFACE_FILE_BYTES, prepared.node, adapters)
-        const unusable = (reason: string) => refuse('SURFACE_SOURCE_UNAVAILABLE', `the overlay source file ${path}, which cockpit.toml names under [[surfaces.overlays]], ${reason}`, path,
+        const unusable = (reason: string) => refuse('SURFACE_SOURCE_UNAVAILABLE', `the overlay source file ${join(prepared.root, path)}, which cockpit.toml names under [[surfaces.overlays]], ${reason}`, path,
             `make ${join(prepared.root, path)} hold the overlay's text, or remove the source from cockpit.toml, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>`)
         if (read.kind === 'missing') return unusable('does not exist')
         if (read.kind !== 'complete') return unusable(`is not a readable regular file of at most ${MAX_SURFACE_FILE_BYTES} bytes, or is reached through a link`)
@@ -235,9 +236,9 @@ export async function prepareSurfaces(
             // undecodable bytes are malformed input the caller refuses.
             return unusable('is not UTF-8')
         }
-        const source = SurfaceSource.safeParse({ path, bytes })
-        if (!source.success) return refuse('SURFACE_INPUT_INVALID', `the overlay source file ${path} is invalid: ${source.error.issues[0]!.message}`, path)
-        overlayText.set(path, bytes)
+        const source = SurfaceSource.safeParse({ path: overlayPaths[index], bytes })
+        if (!source.success) return refuse('SURFACE_INPUT_INVALID', `the overlay source file ${join(prepared.root, path)} is invalid: ${source.error.issues[0]!.message}`, path)
+        overlayText.set(overlayPaths[index]!, { bytes, sha256: read.sha256 })
         evidence.push({ kind: 'overlay' as const, root: prepared.root, path, sha256: read.sha256, identity: sourceIdentity(read.identity) })
     }
     // Only the digests a person approved at `cockpit approve` are approved. That preview renders
@@ -394,13 +395,13 @@ export async function prepareSurfaces(
     if (!coreDeclarations) return refuse('SURFACE_INPUT_INVALID', 'the shipped core surface declarations could not be read', 'skills/collection.json')
     const shippedSkills = coreDeclarations.filter(declaration => declaration.feature === 'skills').map(declaration => declaration.name)
     const merge = mergeSurfaceDeclarations(coreDeclarations, config.surfaces.overlays.map(overlay => ({
-        ...overlay, sources: overlay.sources.map(({ path }) => ({ path, bytes: overlayText.get(path) })) })))
+        ...overlay, source: overlaySourceFile(overlay.sources[0]!.path), sources: overlay.sources.map(({ path }) => ({ path, bytes: overlayText.get(path)?.bytes })) })))
     if (merge.kind !== 'complete') return refuse(merge.code, merge.message, 'surfaces')
     const mergedSources: SurfaceSourceFile[] = []
     for (const source of merge.surfaces.flatMap(surface => surface.sources)) {
         if (!source.path.startsWith('rules/')) { mergedSources.push({ path: source.path, bytes: source.bytes }); continue }
         const rule = alwaysLoadedRule(source.bytes)
-        if (rule.kind === 'refusal') return refuse('SURFACE_RULE_SCOPE_UNSUPPORTED', `rules overlay ${source.path} ${rule.reason}`, source.path,
+        if (rule.kind === 'refusal') return refuse('SURFACE_RULE_SCOPE_UNSUPPORTED', `rules overlay ${overlaySourceFile(source.path)} ${rule.reason}`, overlaySourceFile(source.path),
             'remove `globs` from the rule frontmatter, or narrow the rule text itself to the files it is about, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>')
         mergedSources.push({ path: source.path, bytes: rule.bytes })
     }
@@ -529,7 +530,7 @@ export async function prepareSurfaces(
         rootInode: String(rootStat.ino),
         configPath: prepared.configPath, configSha256: prepared.sourceSha256,
         configInode: String(configStat.ino),
-        overlaysSha256: overlaySourcesSha256(evidence.filter(row => row.kind === 'overlay')),
+        overlaysSha256: overlaySourcesSha256(overlayPaths.map(path => ({ path, sha256: overlayText.get(path)!.sha256 }))),
         node, nodeSha256: prepared.node.sha256, nodeFingerprint, nodeStat, module: modulePath, moduleSha256: moduleRead.sha256 }
     const restrictions = expandRestrictions({
         canonicalProjectRoot: prepared.root,

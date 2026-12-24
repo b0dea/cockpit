@@ -6,7 +6,7 @@ import { browserProxyAuthorityMatches } from './browser/proxy.js'
 import { ENTRYPOINT_KINDS } from './entrypoint-kinds.js'
 import { GUARD_HOST_LIMITS, GUARD_HOST_PATTERN, normalizeGuardHost } from './guards/host.js'
 import { GUARD_RULE_ACTIONS, GUARD_RULE_NAMES, guardRuleActions, isGuardRuleName, type GuardRuleOverrides } from './guards/rules.js'
-import { SURFACE_FEATURES, SURFACE_TARGETS, surfaceSourcesMatchFeature, type SurfaceFeature } from './surfaces/contract.js'
+import { OVERLAY_SOURCE_ROOT, SURFACE_FEATURES, SURFACE_TARGETS, surfaceSourcesMatchFeature, type SurfaceFeature } from './surfaces/contract.js'
 import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS } from './surfaces/harness-registry.js'
 import { RefusalError, errorCause } from './environment/contract.js'
 import { REPOSITORY_FILE, REPOSITORY_PATH, splitRepositoryPath } from './repository-path.js'
@@ -753,7 +753,6 @@ const SurfaceOverrideReference = z.object({
 
 const DECLARATION_FIELDS = {
     name: SurfaceName.describe('Name of the declaration; an overlay that reuses a core name replaces it.'),
-    source: SurfacePath.describe('Where the declaration was read from.'),
     replaces: SurfaceOverrideReference.optional().describe('Core declaration this overlay replaces; required when the name matches a core one.'),
 }
 
@@ -774,6 +773,7 @@ function checkSurfaceDeclaration(declaration: Readonly<{
 /** A declaration with the text of its sources: a built-in one, or an overlay once sync has read its files. */
 export const SurfaceDeclaration = z.object({
     ...DECLARATION_FIELDS,
+    source: SurfacePath,
     feature: z.enum(SURFACE_FEATURES),
     sources: z.array(SurfaceSource).min(1).max(256),
 }).strict().superRefine(checkSurfaceDeclaration)
@@ -787,9 +787,8 @@ export const SurfaceOverlay = z.object({
     name: DECLARATION_FIELDS.name,
     feature: OverlayFeature,
     sources: z.array(z.object({
-        path: SurfacePath.describe('Path of the source file, relative to cockpit.toml. Sync reads its text there: UTF-8, at most 65536 bytes.'),
+        path: SurfacePath.describe(`Path of the source file below ${OVERLAY_SOURCE_ROOT}/ beside cockpit.toml. Sync reads its text there: UTF-8, at most 65536 bytes.`),
     }).strict()).min(1).max(256).describe('Files that make up the declaration.'),
-    source: DECLARATION_FIELDS.source,
     replaces: DECLARATION_FIELDS.replaces,
 }).strict().superRefine(checkSurfaceDeclaration)
 

@@ -44,7 +44,7 @@ const declared: Declared = {
         compose_files: ['compose.yml'], resettable_volumes: ['db-data'], profiles: ['jobs'],
         install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json' }],
     },
-    surfaces: { tools: ['claudecode', 'codexcli'], overlays: [{ name: 'team-rules', feature: 'rules', source: 'cockpit.toml', sources: [{ path: 'rules/team.md' }] }] },
+    surfaces: { tools: ['claudecode', 'codexcli'], overlays: [{ name: 'team-rules', feature: 'rules', sources: [{ path: 'rules/team.md' }] }] },
     docs: { living: ['README.md'], decisions: 'docs/adr' },
 }
 const before = CockpitConfig.parse(declared)
@@ -302,7 +302,9 @@ describe('inspectGuardConfigChange', () => {
         ['sibling[].derives.mcp_sources[].provenance', config => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
         }],
-        ['surfaces.overlays[].sources[].bytes', config => { config.surfaces.overlays[0].sources[0].bytes = 'Read the plan first.\n' }],
+        ['surfaces.overlays[].sources[].bytes', config => {
+            Object.assign(config.surfaces.overlays[0], { source: 'cockpit.toml', sources: [{ path: 'rules/team.md', bytes: 'Read the plan first.\n' }] })
+        }],
     ])('reads a record that still holds the removed %s as granting what it did', async (key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         try {
@@ -323,10 +325,10 @@ describe('inspectGuardConfigChange', () => {
             expect(await reports(CockpitConfig.parse(declared))).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED' })])
             // An overlay's text moved to its file grants what the record's copy did; any other text waits for a person.
             if (key === 'surfaces.overlays[].sources[].bytes') {
-                mkdirSync(join(root, 'rules'))
-                writeFileSync(join(root, 'rules/team.md'), 'Read the plan first.\n')
+                mkdirSync(join(root, 'cockpit/overlays/rules'), { recursive: true })
+                writeFileSync(join(root, 'cockpit/overlays/rules/team.md'), 'Read the plan first.\n')
                 expect(await reports(CockpitConfig.parse(declared))).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED' })])
-                writeFileSync(join(root, 'rules/team.md'), 'Skip the plan.\n')
+                writeFileSync(join(root, 'cockpit/overlays/rules/team.md'), 'Skip the plan.\n')
                 expect(await reports(CockpitConfig.parse(declared))).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED',
                     message: expect.stringContaining('(surfaces.overlays source files)') })])
             }

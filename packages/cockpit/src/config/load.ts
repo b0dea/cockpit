@@ -20,6 +20,7 @@ export const browserPreapprovalRequested = (browser: Readonly<{ request_preappro
     browser.request_preapproval ?? browserDataQualifies(browser.data)
 import { formatShellCommand } from '../fix-catalogue.js'
 import { readBoundedFile, type BoundedRead } from '../bounded-read.js'
+import { OVERLAY_SOURCE_ROOT } from '../surfaces/contract.js'
 
 export const STRUCTURED_INPUT_BYTE_LIMIT = 1_048_576
 
@@ -303,7 +304,8 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'environment.install_policies.*.build': 'cockpit never ran it, and the guard allows the command without it',
     'environment.install_policies.*.test': 'cockpit never ran it, and the guard allows the command without it; [testing] stages declare what test-run runs',
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
-    'surfaces.overlays.*.sources.*.bytes': 'sync reads the file at `path`, relative to cockpit.toml, so save the text there first',
+    'surfaces.overlays.*.sources.*.bytes': `sync reads the text from ${OVERLAY_SOURCE_ROOT}/<path> beside cockpit.toml, so save it there first`,
+    'surfaces.overlays.*.source': 'the overlay is named by its source files',
 }
 
 /** Whether `path` lies where `pattern` says, `*` standing for any one segment. */
@@ -367,7 +369,7 @@ export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
 // keeps the record readable and comparable. A cockpit.toml that still names one is refused with the line to delete.
 const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements',
     'environment.install_policies.*.build', 'environment.install_policies.*.test',
-    'sibling.*.derives.mcp_sources.*.provenance', 'surfaces.overlays.*.sources.*.bytes']
+    'sibling.*.derives.mcp_sources.*.provenance', 'surfaces.overlays.*.sources.*.bytes', 'surfaces.overlays.*.source']
 
 function dropRemovedSettings(parsed: unknown): void {
     const drop = (node: unknown, [segment, ...rest]: readonly string[]): void => {

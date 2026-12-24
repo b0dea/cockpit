@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { readBoundedFile } from '../bounded-read.js'
 import { hasErrorCode } from '../environment/contract.js'
 import { sha256Hex } from '../sha256.js'
-import { SURFACE_FILE_MAX_BYTES } from './contract.js'
+import { OVERLAY_SOURCE_ROOT, SURFACE_FILE_MAX_BYTES } from './contract.js'
 
 type OverlayDeclarations = Readonly<{ surfaces: Readonly<{ overlays: readonly Readonly<{ sources: readonly Readonly<{ path: string }>[] }>[] }> }>
 type OverlaySourceDigest = Readonly<{ path: string; sha256: string }>
@@ -16,7 +16,10 @@ export function overlaySourcePaths(config: OverlayDeclarations): readonly string
     return config.surfaces.overlays.flatMap(overlay => overlay.sources.map(source => source.path))
 }
 
-/** One digest over the path and content of every overlay source, whatever order they are declared in. */
+/** The file that holds the source declared as `path`, below the cockpit root. */
+export const overlaySourceFile = (path: string): string => `${OVERLAY_SOURCE_ROOT}/${path}`
+
+/** One digest over the declared path and content of every overlay source, whatever order they are declared in. */
 export function overlaySourcesSha256(sources: readonly OverlaySourceDigest[]): string {
     return sha256Hex(JSON.stringify(sources.map(({ path, sha256 }) => [path, sha256]).sort(([left], [right]) => left! < right! ? -1 : 1)))
 }
@@ -26,7 +29,7 @@ export function currentOverlaySourcesSha256(root: string, config: OverlayDeclara
     const sources: OverlaySourceDigest[] = []
     for (const path of overlaySourcePaths(config)) {
         try {
-            const read = readBoundedFile(join(root, path), SURFACE_FILE_MAX_BYTES)
+            const read = readBoundedFile(join(root, overlaySourceFile(path)), SURFACE_FILE_MAX_BYTES)
             if (read.kind !== 'complete') return undefined
             sources.push({ path, sha256: sha256Hex(read.bytes) })
         } catch (error) {

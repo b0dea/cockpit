@@ -88,24 +88,24 @@ export function createGeneratedCommandFixture() {
         return { ...result, services }
     }
 
-    /** An overlay with its source files' text, by their path below the cockpit root. */
+    /** An overlay with its source files' text, by their declared path. */
     interface OverlayFixture {
         readonly name: string
         readonly feature: 'rules' | 'subagents' | 'skills' | 'hooks'
         readonly files: Readonly<Record<string, string>>
     }
 
-    /** Writes the overlay's files below `root` and returns the declaration that names them. */
+    /** Writes the overlay's files below `root`/cockpit/overlays and returns the declaration that names them. */
     async function declareOverlay(root: string, { name, feature, files }: OverlayFixture, extra = ''): Promise<string> {
         for (const [path, text] of Object.entries(files)) {
-            await mkdir(dirname(join(root, path)), { recursive: true })
-            await writeFile(join(root, path), text)
+            const file = join(root, 'cockpit/overlays', path)
+            await mkdir(dirname(file), { recursive: true })
+            await writeFile(file, text)
         }
         return `
     [[surfaces.overlays]]
     name = ${JSON.stringify(name)}
     feature = ${JSON.stringify(feature)}
-    source = ${JSON.stringify(`surfaces/${name}.json`)}
     ${extra}
     sources = [${Object.keys(files).map(path => `{ path = ${JSON.stringify(path)} }`).join(', ')}]
     `

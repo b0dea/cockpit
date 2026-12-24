@@ -91,7 +91,7 @@ describe('public surface publication transaction', () => {
             await writeFile(fixture.configPath, pinnedConfig)
             expect(await syncGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'complete' })
             await writeFile(fixture.configPath, staleConfig)
-            const changed = expect.objectContaining({ code: 'OVERRIDDEN_CORE_CHANGED', target: 'surfaces/cockpit-setup.json',
+            const changed = expect.objectContaining({ code: 'OVERRIDDEN_CORE_CHANGED', target: 'cockpit/overlays/skills/cockpit-setup/SKILL.md',
                 message: expect.stringContaining(originalSha256) })
             expect(await syncGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'refusal', diagnostics: [changed] })
             expect(await checkGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'refusal', diagnostics: [changed] })
@@ -103,11 +103,11 @@ describe('public surface publication transaction', () => {
             const application = generatedApplicationProjection(synced.result.application)
             expect(application?.activeSurfaceOverrides).toEqual([{
                 name: 'cockpit-setup', feature: 'skills', originalSha256, recordedSha256,
-                overlaySource: 'surfaces/cockpit-setup.json',
+                overlaySource: 'cockpit/overlays/skills/cockpit-setup/SKILL.md',
             }])
             expect(application?.changedOverrideOriginals).toEqual([{
                 code: 'OVERRIDDEN_CORE_CHANGED', name: 'cockpit-setup', recordedSha256,
-                currentSha256: originalSha256, overlaySource: 'surfaces/cockpit-setup.json',
+                currentSha256: originalSha256, overlaySource: 'cockpit/overlays/skills/cockpit-setup/SKILL.md',
             }])
             expect(generatedApplicationProjection({ ...synced.result.application })).toBeUndefined()
             await writeFile(fixture.configPath, pinnedConfig)

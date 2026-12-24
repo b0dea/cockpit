@@ -6,5 +6,4 @@
 !/Makefile
 !/scripts/
 !/api/
-!/skills/
-!/hooks.jsonc
+!/cockpit/

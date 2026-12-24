@@ -74,7 +74,7 @@ describe('generated environment command', () => {
 
     it('writes a rules overlay with Rulesync frontmatter into the always-loaded guide and refuses a scoped one by name', async () => {
         const fixture = await surfaceConsumer('rules-frontmatter', { rules: true })
-        const withFrontmatter = (frontmatter: string) => writeFile(join(fixture.root, 'rules/synthetic.md'),
+        const withFrontmatter = (frontmatter: string) => writeFile(join(fixture.root, 'cockpit/overlays/rules/synthetic.md'),
             `---\n${frontmatter}---\nRead the synthetic sibling guide before editing.\n`)
         await withFrontmatter('root: false\ntargets: ["*"]\ndescription: Synthetic rule\nglobs: ["**/*"]\n')
         const synced = await syncGeneratedEnvironment({ configPath: fixture.configPath })
@@ -82,14 +82,14 @@ describe('generated environment command', () => {
         expect(await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')).toContain('Read the synthetic sibling guide before editing.')
         await withFrontmatter('root: false\nglobs: ["src/**"]\n')
         expect(await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })).toMatchObject({ kind: 'refusal',
-            diagnostics: [expect.objectContaining({ code: 'SURFACE_RULE_SCOPE_UNSUPPORTED', target: 'rules/synthetic.md' })] })
+            diagnostics: [expect.objectContaining({ code: 'SURFACE_RULE_SCOPE_UNSUPPORTED', target: 'cockpit/overlays/rules/synthetic.md' })] })
     })
 
     // cockpit.toml names the file and never changes here, so only reading the file can tell.
     it('fails check once an overlay source file changes, until a person approves the text and sync publishes it', async () => {
         const fixture = await surfaceConsumer('overlay-source', { rules: true })
         const { configPath } = fixture
-        const source = join(fixture.root, 'rules/synthetic.md')
+        const source = join(fixture.root, 'cockpit/overlays/rules/synthetic.md')
         const check = () => checkGeneratedEnvironment({ configPath })
         expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
         expect(await check()).toMatchObject({ kind: 'complete' })
@@ -119,8 +119,9 @@ describe('generated environment command', () => {
         ['not UTF-8', source => writeFile(source, Buffer.from([0xff, 0xfe]))],
     ])('names an overlay source file that is %s in sync and check', async (_label, arrange) => {
         const fixture = await surfaceConsumer('overlay-source-unusable', { rules: true })
-        await arrange(join(fixture.root, 'rules/synthetic.md'))
-        const refused = { kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'SURFACE_SOURCE_UNAVAILABLE', target: 'rules/synthetic.md' })] }
+        await arrange(join(fixture.root, 'cockpit/overlays/rules/synthetic.md'))
+        const refused = { kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'SURFACE_SOURCE_UNAVAILABLE', target: 'cockpit/overlays/rules/synthetic.md',
+            message: expect.stringContaining(join(fixture.root, 'cockpit/overlays/rules/synthetic.md')) })] }
         expect(await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })).toMatchObject(refused)
         expect(await checkGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject(refused)
     })
@@ -294,7 +295,7 @@ describe('generated environment command', () => {
         await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' })
         expect(result).toMatchObject({
             kind: 'refusal',
-            diagnostics: [expect.objectContaining({ code: 'SURFACE_INPUT_INVALID', target: 'subagents/synthetic-agent.md' })],
+            diagnostics: [expect.objectContaining({ code: 'SURFACE_INPUT_INVALID', target: 'cockpit/overlays/subagents/synthetic-agent.md' })],
         })
     })
 

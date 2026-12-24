@@ -20,19 +20,19 @@ manages only the generated files in its ownership manifest.
 
 ## Write an overlay
 
-Keep each text in its own file and name it by path, relative to `cockpit.toml`:
+Keep each text in its own file under `cockpit/overlays/` beside `cockpit.toml`, and name it by its path
+there. This one is `cockpit/overlays/skills/verify-workflow/SKILL.md`:
 
 ```toml
 [[surfaces.overlays]]
 name = "verify-workflow"
 feature = "skills"
-source = "cockpit.toml"
 sources = [{ path = "skills/verify-workflow/SKILL.md" }]
 ```
 
 The feature sets the path: `rules/<name>.md`, `subagents/<name>.md`, `skills/<name>/SKILL.md` with any
-other files of that skill beside it, or `hooks.jsonc`. Each is a regular UTF-8 file of at most 64 KiB
-below the cockpit root, not a link.
+other files of that skill beside it, or `hooks.jsonc`. Each is a regular UTF-8 file of at most 64 KiB,
+not a link.
 
 `sync` reads the files and `check` fails once one changes, until `sync` publishes the new text. That
 sync waits for a person's `npx --no cockpit approve`, as a widening edit of `cockpit.toml` does.
