@@ -8,7 +8,7 @@ cockpit:
     claudecode: [Bash]
     codexcli: [shell]
     opencode: [bash]
-  commands: [work status, work accept, work check, work note, work decide, work answer, work acknowledge, work grade, work signoff, work retry, work recover, docs check, test-run]
+  commands: [work status, work accept, work check, work note, work decide, work acknowledge, work grade, work signoff, docs check, test-run]
   procedure: procedures/work.md
   entry-point-lines: 9
 claudecode:

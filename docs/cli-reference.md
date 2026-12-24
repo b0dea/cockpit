@@ -579,7 +579,7 @@ Reads `cockpit.toml` from `--config`.
 
 ## cockpit work note
 
-Record a note on an order, an open question with --ask, or a decision with --decision.
+Record a note on an order.
 
 Reads `cockpit.toml` from `--config`.
 
@@ -589,8 +589,6 @@ Reads `cockpit.toml` from `--config`.
 | `--json` | boolean | `false` |
 | `--work-order` | string | unset |
 | `--text` | string | unset |
-| `--ask` | boolean | `false` |
-| `--decision` | boolean | `false` |
 
 | Exit | Meaning |
 | --- | --- |
@@ -600,7 +598,7 @@ Reads `cockpit.toml` from `--config`.
 
 ## cockpit work decide
 
-Resolve a recorded decision: write or cite its decision record, or say it is not lasting.
+Record a lasting decision an order made, writing its decision record or citing one.
 
 Reads `cockpit.toml` from `--config`.
 
@@ -609,32 +607,10 @@ Reads `cockpit.toml` from `--config`.
 | `--config` | string | unset |
 | `--json` | boolean | `false` |
 | `--work-order` | string | unset |
-| `--decision` | string | unset |
+| `--text` | string | unset |
 | `--record` | boolean | `false` |
 | `--record-file` | string | unset |
 | `--supersedes` | string | unset |
-| `--none` | boolean | `false` |
-| `--reason` | string | unset |
-
-| Exit | Meaning |
-| --- | --- |
-| 0 | success |
-| 2 | failure |
-| 130 | cancelled |
-
-## cockpit work answer
-
-Answer an open question on an order.
-
-Reads `cockpit.toml` from `--config`.
-
-| Flag | Type | Default |
-| --- | --- | --- |
-| `--config` | string | unset |
-| `--json` | boolean | `false` |
-| `--work-order` | string | unset |
-| `--question` | string | unset |
-| `--text` | string | unset |
 
 | Exit | Meaning |
 | --- | --- |
@@ -672,9 +648,6 @@ Reads `cockpit.toml` from `--config`.
 | `--config` | string | unset |
 | `--json` | boolean | `false` |
 | `--work-order` | string | unset |
-| `--verdict` | string | unset |
-| `--note` | string | unset |
-| `--from-subagent` | boolean | `false` |
 | `--evaluator` | string | unset |
 
 | Exit | Meaning |
@@ -697,44 +670,6 @@ Reads `cockpit.toml` from `--config`.
 | `--partial` | boolean | `false` |
 | `--abandon` | boolean | `false` |
 | `--note` | string | unset |
-
-| Exit | Meaning |
-| --- | --- |
-| 0 | success |
-| 2 | failure |
-| 130 | cancelled |
-
-## cockpit work retry
-
-Give an order at its attempt cap fresh attempts, recording the root cause of the failed ones.
-
-Reads `cockpit.toml` from `--config`.
-
-| Flag | Type | Default |
-| --- | --- | --- |
-| `--config` | string | unset |
-| `--json` | boolean | `false` |
-| `--work-order` | string | unset |
-| `--note` | string | unset |
-
-| Exit | Meaning |
-| --- | --- |
-| 0 | success |
-| 2 | failure |
-| 130 | cancelled |
-
-## cockpit work recover
-
-Inspect or remove a crashed command's work-order lock.
-
-Reads `cockpit.toml` from `--config`.
-
-| Flag | Type | Default |
-| --- | --- | --- |
-| `--config` | string | unset |
-| `--json` | boolean | `false` |
-| `--work-order` | string | unset |
-| `--apply` | boolean | `false` |
 
 | Exit | Meaning |
 | --- | --- |

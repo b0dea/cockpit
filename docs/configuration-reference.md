@@ -51,11 +51,7 @@ The values cockpit uses for a key the configuration leaves out.
     "starts_stack": {}
   },
   "work": {
-    "grading": "independent",
-    "attempt_cap": 2,
-    "wip_cap": 3,
-    "verification_timeout_seconds": 1800,
-    "evaluator_timeout_seconds": 900
+    "grading": "independent"
   },
   "environment": {
     "resettable_volumes": [],
@@ -237,12 +233,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `grading` | How an order earns done: independent (a separate agent tool process grades it and cockpit reads that process directly), subagent (the working agent relays the verdict of a read-only subagent it spawned, which cockpit cannot verify), checks (cockpit ran every criterion's check and all passed), self (the agent reports met or unmet with a note) or off (the grader is optional: nothing judges and nothing blocks on grading, and the order closes as ungraded). | string | `"independent"` | one of `"independent"`, `"subagent"`, `"checks"`, `"self"`, `"off"` |
-| `evaluators` | Agent tools that run the independent grader for work grade and cockpit grade, tried in order: codexcli, claudecode, opencode. Defaults to the tools surfaces.tools lists that can evaluate, in that order, with the tool running the command moved last when it is detected (Claude Code or Codex), so another tool grades first. A list given here is used exactly as written. | array of string |  | 1–3 items; each item: one of `"codexcli"`, `"claudecode"`, `"opencode"` |
-| `attempt_cap` | Grades with an unmet verdict before an order is blocked; failed checks do not count, and grading modes that judge nothing have no cap. May be lowered but not raised. | integer | `2` | 1–2 |
-| `wip_cap` | Accepted orders that may be unfinished at once; may be lowered but not raised. | integer | `3` | 1–3 |
-| `verification_timeout_seconds` | Seconds one criterion's check command may run before it is stopped and reported as not run. | integer | `1800` | 1–7200 |
-| `evaluator_timeout_seconds` | Seconds one independent grading run may take before it is stopped. | integer | `900` | 1–7200 |
+| `grading` | How an order earns done: independent (a separate agent tool process grades it and cockpit reads that process directly), checks (cockpit ran every criterion's check and all passed) or off (the grader is optional: nothing judges and nothing blocks on grading, and the order closes as ungraded). | string | `"independent"` | one of `"independent"`, `"checks"`, `"off"` |
 
 ### `[browser]`
 
@@ -528,6 +519,6 @@ Agent tools load every skill's frontmatter into each session, so cockpit caps it
 | cursor | frontmatter_bytes | 8192 | each skill's procedure |
 | grokcli | frontmatter_bytes | 8192 | each skill's procedure |
 
-Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `15bb5cfa9b7f3197589bce3d0c8e17303aa1fa3934773abd22a4637b8e9c9391`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `ea86b658235244e154bcaba976853738e75e7fb23098b2d0587f0c5bdabfab84`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `1d9c41f9313480b1e994e00e953c60684baea293e0881689d3dff20f2e60d364`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `ec0de70d6fc4ce381072a161f93347dc25b6f008a24881c817b69d505af31844`).
+Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `73c3a5a0730fdbd3f5e8852dc58e4d52267af0c04005f1fafdc1fea8dbba769d`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `ea86b658235244e154bcaba976853738e75e7fb23098b2d0587f0c5bdabfab84`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `1d9c41f9313480b1e994e00e953c60684baea293e0881689d3dff20f2e60d364`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `803abdaea125d85af4c452e34e52b18127049b1880e68c5ba9120f22b3516db7`).
 
 <!-- cockpit:ref schema=cockpit.guide_cap --> `cockpit.guide_cap` limits always-loaded guidance to 200 lines by default. The measured cost depends on each configuration's sibling guides, so it is not listed here.

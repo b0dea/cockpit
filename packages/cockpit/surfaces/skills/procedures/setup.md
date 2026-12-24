@@ -120,8 +120,8 @@ it until the `cockpit-installed` gap is cleared.
      its reason: `independent` with two or more listed tools on `PATH`, so each grades the other's
      work; `independent` as a separate run with one, with a warning where the running tool is detected;
      `checks` with none. The grader is optional: `off` is reasonable when tracking matters but grading
-     is not wanted. A tool without subagents, or a sandbox that blocks a nested CLI, changes the
-     path and not the rule: list another tool, or let the person choose `checks`, `self` or `off`,
+     is not wanted. A sandbox that blocks a nested CLI changes the path and not the rule:
+     list another tool, or let the person choose `checks` or `off`,
      and never pick something weaker yourself without marking it.
    - **Environment access.** Inspect filenames and declared scripts without opening plaintext
      dotenv or credential files. If a repository has dotenv files or templates, follow **Secret

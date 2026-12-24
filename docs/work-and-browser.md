@@ -51,14 +51,13 @@ Notes and plan go here.
 A refusal names each field it rejects. The digest an acceptance binds covers the front-matter, the
 bytes of every `source`, and the commit each repository stood at when accepted. A check runs like a
 product test stage: from the directory holding `cockpit.toml`, with `PATH` and the same non-secret
-variables, judged by exit status, for at most `work.verification_timeout_seconds`.
+variables, judged by exit status, for at most 30 minutes.
 
 ## Accept, check, grade and close
 
 <!-- cockpit:ref command=work status --> <!-- cockpit:ref command=work accept -->
 <!-- cockpit:ref command=work check --> <!-- cockpit:ref command=work grade -->
 <!-- cockpit:ref command=work acknowledge --> <!-- cockpit:ref command=work signoff -->
-<!-- cockpit:ref command=work retry -->
 
 ```sh
 npx --no cockpit work accept --config cockpit.toml --work-order WO-1
@@ -69,10 +68,9 @@ npx --no cockpit work status --config cockpit.toml
 ```
 
 An order moves draft → accepted → graded → done. `work status` also shows three states it
-derives: **stale** when the file or a source changed since acceptance, **blocked** while an open
-question waits or the attempt cap is reached, and **draft** before acceptance. `partial` and
-`abandoned` are closures. The work-in-progress cap, `work.wip_cap`, counts accepted orders that are
-not closed, and `work accept` refuses a new one past it. A grade whose verdict is `unmet` counts an
+derives: **stale** when the file or a source changed since acceptance, **blocked** once the attempt
+cap is reached, and **draft** before acceptance. `partial` and `abandoned` are closures. At most three
+accepted orders may be open at once; `work accept` refuses a new one past that. A grade whose verdict is `unmet` counts an
 attempt; a failed check does not, since its cause may be cockpit's. A grade that a cockpit or machine
 error ends before it reaches a verdict counts none: a check that could not run (its command is not on
 cockpit's search path, or the executor or a gate failed), a gate left DEGRADED only by stages the
@@ -84,15 +82,9 @@ lock. It answers `WORK_GRADE_INTERRUPTED` with that error's code and fix, and th
 the same way and never shows the evaluator a check that could not run. Which errors count is decided
 by cockpit's own codes, so a check or stage that times out, prints too much or names a command file
 the work removed still fails the grade, and so does a gate the checkouts changed under (VOID). Under `checks` and `off` nothing
-judges, so there is no cap. At `work.attempt_cap` the order is blocked until it is closed or given
-fresh attempts. An amendment a person accepts resets the count. One the agent accepts keeps it, or
-reordering a list in its own contract would undo the cap. When the contract is right and the
-attempts failed for a cause now fixed, the agent runs
-`work retry --work-order <id> --note <the root cause>`, which gives a fresh set of attempts at the same
-contract and base. The record keeps who retried, the failed count, the cause and, in brief, what
-failed. The number of retries is bounded, by `MAX_RETRIES` in
-[the record store](../packages/cockpit/src/work-orders/store.ts); past it the agent closes the order
-as partial or abandoned and reports what keeps failing.
+judges, so there is no cap. After eight attempts the order is blocked: the agent closes it as partial or
+abandoned and reports what keeps failing. An amendment a person accepts resets the count. One the
+agent accepts keeps it, or reordering a list in its own contract would undo the cap.
 
 - **accept** records the contract. Run it again after editing an accepted order to accept the change
   (an [amendment](#amendments)). The check base stays the commits recorded at first acceptance.
@@ -109,17 +101,14 @@ as partial or abandoned and reports what keeps failing.
 - **signoff** closes a graded order as done; under `off` it closes any open order, as `ungraded`
   unless it already holds a passing grade. `--partial --note <what is left>` or
   `--abandon --note <why>` closes any open order without a passing grade. Every closure first needs
-  each [decision](#decisions) recorded on the order to be resolved.
-- <!-- cockpit:ref command=work note --> <!-- cockpit:ref command=work answer --> **note** records a
-  note; `--ask` records an open question, which blocks the order until
-  `work answer --question <n> --text <answer>` answers it.
-- <!-- cockpit:ref command=work recover --> **recover** inspects the lock a crashed command left on
-  an order, naming its holder and what it checked. `--apply`, which an agent may run, removes the
-  lock only once the holder is shown gone: the lock records the writer's host and whether it ran in
-  a container, a holder on another host or in a container this machine's Docker does not list stays
-  unknown, a container cockpit labels counts as gone only when it is stopped, and a holder on this
-  machine is probed by process. When Docker is installed but cannot be read, it refuses. What it
-  checked goes into the order's record under `recoveries`.
+  the record of each [decision](#decisions) the order made to be filled in.
+- <!-- cockpit:ref command=work note --> **note** records a note on the order, such as a question for
+  the person or the cause of a failed grade. It holds nothing up.
+
+A command that records something holds the order's lock while it writes. The next command takes over a
+lock a crashed one left once its holder is shown gone from this machine. A holder that cannot be
+checked (another host, or another container or sandbox) is not taken for gone: the refusal names the
+lock file, which a person removes once no cockpit command is running on the order.
 
 <!-- cockpit:ref path=packages/cockpit/src/guards/evaluator.ts --> cockpit keeps what happened in
 `.cockpit/work-orders/<id>.json`, committed with the work: who passed each step, each check's
@@ -147,7 +136,7 @@ only through a person.
 
 ## Who passes each gate
 
-The agent accepts, amends, answers, retries and signs off its own work orders; the grade still judges the
+The agent accepts, amends and signs off its own work orders; the grade still judges the
 work. A few steps lower the bar the agent's own work is held to, so they are a person's. The command
 refuses with `WORK_PERSON_REQUIRED` and records the step; a person runs `npx --no cockpit approve` in a terminal
 outside the agent, which re-checks the step, shows what is being decided and applies it only on a
@@ -191,9 +180,11 @@ record, `work status` and `doctor` always say which way each order closed:
 | --- | --- | --- |
 | `independent` (default) | runs the checks, then an evaluator grades each criterion against them and the change | `graded` |
 | `checks` | runs the checks; every criterion needs one, and the grade passes only when cockpit ran each and all passed and nothing changed outside `scope` | `checks-passed` |
-| `subagent` | runs the checks, then records the verdict the working agent submits with `--from-subagent`, `--verdict` and `--note`, under the same rules as `self`; with none of the three, a separate evaluator grades as under `independent` and the record says so | `subagent-reported`, or `graded` when the evaluator answered |
-| `self` | runs the checks, then records the agent's `--verdict met` or `unmet` with a `--note` saying what it checked; the verdict covers the standing criteria too, so the note must name each path changed outside `scope` and each flagged test file (or a directory above it), and a failed check still fails it | `self-reported` |
 | `off` | refuses, because nothing grades; `work signoff` closes the order, whatever its checks showed | `ungraded`, unless it already holds a passing grade of its accepted contract |
+
+An order graded under a mode an earlier release had keeps what its record says: `work status` and
+`doctor` report a closure as `subagent-reported` or `self-reported`, and `work verify` accepts it. One
+still open is graded again under the current mode before it closes as done.
 
 The signoff gate applies on top in every mode. A grade counts only if it was made under a mode at least
 as strong as the one now in force: after `[work] grading` moves to a stronger mode, `work signoff`
@@ -207,44 +198,38 @@ moves to one at least as strong.
 
 | Choice | Configure | Who answers cockpit | What it proves | Falls back to, and when it cannot run |
 | --- | --- | --- | --- | --- |
-| Another CLI | `evaluators = ["codexcli"]` from a Claude Code session, or both tools listed | cockpit reads that process directly | a separate process of another tool judged the change, read-only by its tool's mechanism | the next listed tool, when one is missing, signed out, rate-limited, timed out or refused by its environment; when none answers, a refusal names each cause |
-| Same CLI, separate run | one tool listed, or `--evaluator <tool>` | cockpit reads that process directly, with a warning | the same, but one tool is judging its own kind of work | as above for a list; `--evaluator` runs only that tool. The warning (`EVALUATOR_IS_RUNNING_TOOL`) appears only where the running tool is detected: Claude Code and Codex |
-| Native subagent in the session | `grading = "subagent"` | the working agent relays it | only that the working agent says a subagent answered: cockpit cannot verify one ran; read-only is enforced by the generated tool list in Claude Code and instructed elsewhere | a separate process as above, stronger, when the agent runs `work grade` with nothing submitted because it cannot spawn one; refused when no process answers either. Once that process finds the work unmet, a relayed verdict cannot replace it, not even after an amendment the agent accepts; only one a person accepts clears it |
+| Another CLI | two or more tools in `[surfaces] tools`, or `--evaluator <tool>` | cockpit reads that process directly | a separate process of another tool judged the change, read-only by its tool's mechanism | the next listed tool, when one is missing, signed out, rate-limited, timed out or refused by its environment; when none answers, a refusal names each cause |
+| Same CLI, separate run | one tool in `[surfaces] tools`, or `--evaluator <tool>` naming the tool doing the work | cockpit reads that process directly, with a warning | the same, but one tool is judging its own kind of work | as above for a list; `--evaluator` runs only that tool. The warning (`EVALUATOR_IS_RUNNING_TOOL`) appears only where the running tool is detected: Claude Code and Codex |
 | Checks only | `grading = "checks"` | nothing judged by a model | cockpit ran every criterion's check, all passed, and nothing changed outside `scope`; it cannot judge whether a test proves its criterion, or a change's quality, documentation or decisions | needs no agent tool, so it always runs; a criterion with no check makes `work grade` refuse, so it cannot pass |
-| The agent itself | `grading = "self"` | the working agent | only the agent's own claim; a failed check still fails it | needs no agent tool, so it always runs |
 | No grader | `grading = "off"` | nothing | nothing is judged; the order is a tracked record, and a failed or unrun check stays on it | needs nothing, so it always runs |
 
-The independent choices are stronger because cockpit reads the grader's answer directly, whereas a
-subagent's answer is relayed by the agent being graded. When no process answers, the refusal lists
-what you can do: sign in, list another tool in `work.evaluators`, or have a person move
-`[work] grading` to `checks`, `self` or `off`.
+When no process answers, the refusal lists what you can do: sign in, grade with another tool through
+`--evaluator <tool>`, or have a person move `[work] grading` to `checks` or `off`.
 
-`doctor` reports `EVALUATOR_UNAVAILABLE` when `independent` or `subagent` cannot run here, once the
-cockpit has a `workorders/` directory or `cockpit.toml` sets `[work] grading`. It observes only `PATH` and the listed tools, so signing in, network and a sandbox
-refusing a nested run show only when a grade runs; whether an agent can spawn a subagent cannot be
-observed ahead of time (`SUBAGENT_AVAILABILITY_UNOBSERVED` says so). Under `checks`, `self` or `off`
-it says nothing about evaluators, though `cockpit grade --criteria` runs one in every mode.
+`doctor` reports `EVALUATOR_UNAVAILABLE` when `independent` cannot run here, once the cockpit has a
+`workorders/` directory or `cockpit.toml` sets `[work] grading`. It observes only `PATH` and the listed
+tools, so signing in, network and a sandbox refusing a nested run show only when a grade runs. Under
+`checks` or `off` it says nothing about evaluators, though `cockpit grade --criteria` runs one in every
+mode.
 
-`subagent` needs the generated evaluator definition. Every shipped tool has one, and the
-[capability matrix](capability-matrix.md) records which tools were shown to offer it. Cursor and Grok Build have no guard, cannot be listed in
-`work.evaluators` and are only ever listed beside a guarded tool. From them, `independent` runs a
-listed Claude Code, Codex or OpenCode on `PATH`; `subagent` writes the definition, which no run has
-shown either tool offering; `checks`, `self` and `off` need no tool.
+Cursor and Grok Build have no guard and cannot evaluate, and are only ever listed beside a guarded
+tool. From them, `independent` runs a listed Claude Code, Codex or OpenCode on `PATH`; `checks` and
+`off` need no tool.
 
 Under `off`, nothing inside a work order judges standing criteria, test protection or
 documentation: `test-run` still reports weakened tests but does not fail on them, and a
-test-protection check you run in CI is a separate guard and unchanged. Orders still accept, note,
-answer and close as `done`, with an optional `--note`, or as `partial` or `abandoned`, which need
-one as ever; a decision recorded on an order must still be
-resolved before it closes. The attempt cap does not apply. `cockpit grade --criteria` stays an
-explicit independent grade in every mode.
+test-protection check you run in CI is a separate guard and unchanged. Orders still accept, note
+and close as `done`, with an optional `--note`, or as `partial` or `abandoned`, which need
+one as ever; the record of a decision an order made must still be filled in before it closes. The
+attempt cap does not apply. `cockpit grade --criteria` stays an explicit independent grade in every
+mode.
 
-Under `independent` and `self` grading cockpit adds standing criteria when they apply, judged with
+Under `independent` grading cockpit adds standing criteria when they apply, judged with
 the order's own: `scope-changes-necessary` when files changed outside `scope`,
 `test-changes-justified` when [test protection](#test-protection) flags a change,
 `amendments-hold-bar` when an agent [amended](#amendments) the contract, and the
 [decision and documentation](#decisions) criteria when `[docs]` is declared. An order may not name a
-criterion with one of these ids. Under `subagent` the relayed verdict covers them as under `self`.
+criterion with one of these ids.
 Under `checks` no model reads the change, so a change outside scope, an unacknowledged weakening and
 an unjudgeable amendment are decided by rule instead.
 
@@ -257,7 +242,7 @@ way that may lower the bar, before and after:
 | Change | Who passes it |
 | --- | --- |
 | A criterion or gate removed | needs a person, in every grading mode |
-| A criterion rewritten (its text, check or source), `scope` widened | under `independent` and `self`, passes and is judged at the next grade; under `subagent`, passes and is judged by the verdict the agent relays, so by the agent whose rewrite it is, unless a separate evaluator already found the work unmet (see below); under `checks`, needs a person |
+| A criterion rewritten (its text, check or source), `scope` widened | under `independent`, passes and is judged at the next grade; under `checks`, needs a person |
 | A non-goal dropped or reworded, the objective changed | passes, and is judged at the next grade where a model grades |
 | A criterion or gate added, `scope` narrowed, a non-goal added | passes |
 
@@ -268,10 +253,6 @@ since the base. When it is not met the grade fails, and the next
 amendment and any closure are a person's: revert or rewrite the order, then a person runs
 `npx --no cockpit approve` for the amendment the agent's `work accept` recorded. The order records the finding, so a later `work check` or grade does
 not clear it; only an amendment a person accepts does.
-
-Under `subagent` the same holds for a separate evaluator's `unmet`: an agent cannot reword the
-criterion, accept that itself and relay a pass. Until a person accepts an amendment, the order
-is graded only by running `work grade` with nothing submitted.
 
 <!-- cockpit:ref command=grade --> For a change that needs no order,
 `cockpit grade --config cockpit.toml --criteria <file>` (a file inside the repository, relative or
@@ -316,8 +297,7 @@ similar) is always watched.
 
 How a finding is decided depends on [`[work] grading`](#how-an-order-earns-done): under
 `independent`, and in `cockpit grade`, the findings become the standing criterion
-`test-changes-justified`, judged against the diff with any acknowledgement notes as context; under
-`self` and `subagent`, the submitted verdict covers it and its `--note` must name each flagged file;
+`test-changes-justified`, judged against the diff with any acknowledgement notes as context;
 under `checks`, a finding fails the grade as the criterion `test-protection` until it is
 acknowledged; under `off`, nothing decides it and `test-run` only reports it.
 
@@ -336,8 +316,8 @@ acknowledgement the agent recorded under another mode does not pass the check.
 
 <!-- cockpit:ref schema=docs.decisions --> <!-- cockpit:ref command=work decide --> A work order can
 record the lasting decisions it makes, and cockpit holds the order open until each one is written
-down. This needs a directory of decision records in `cockpit.toml`; without it, both commands refuse
-and name the setting:
+down. This needs a directory of decision records in `cockpit.toml`; without it, the command refuses
+and names the setting:
 
 ```toml
 [docs]
@@ -346,12 +326,11 @@ decisions_index = "docs/adr/README.md"  # optional; new records are appended to 
 ```
 
 ```sh
-npx --no cockpit work note   --config cockpit.toml --work-order WO-1 --decision --text "Cache by tenant"
-npx --no cockpit work decide --config cockpit.toml --work-order WO-1 --decision 3 --record
+npx --no cockpit work decide --config cockpit.toml --work-order WO-1 --text "Cache by tenant" --record
 ```
 
-`work note --decision` records the decision on the order; `work status` lists it under
-`openDecisions` until `work decide` resolves it:
+`--text` is the decision's title. `work status` lists the decision under `openDecisions` until its
+record is filled in. The record is one of:
 
 - `--record` writes a new record, `NNNN-<slug>.md` with the next free number (or
   `YYYY-MM-DD-<slug>.md` in a directory named by date), with the title, `Status: accepted`, a
@@ -361,11 +340,11 @@ npx --no cockpit work decide --config cockpit.toml --work-order WO-1 --decision 
 - `--record-file <path>` cites an existing record under `decisions` that has a `Work order: <id>`
   line (or a `work_order:` front-matter field). `--supersedes` does not apply: a cited record
   carries its own `Supersedes:` line, and the older record's status is the agent's to change.
-- `--none --reason <why>` says the decision is not a lasting one.
 
-`work signoff` refuses any closure, partial and abandoned too, while a decision is unresolved or its
-record is missing, no longer cites the order, or still holds the template's placeholders. A `--none`
-resolution and its reason are shown in the signoff prompt. The `decisions` directory and
+A decision that does not last needs no record: say it in a `work note`.
+
+`work signoff` refuses any closure, partial and abandoned too, while a decision's record is missing, no
+longer cites the order, or still holds the template's placeholders. The `decisions` directory and
 `decisions_index` never count as outside an order's `scope`, under every grading mode; a criteria
 file passed to `cockpit grade --criteria` has no such allowance. `work verify` checks each cited
 record still exists and names its order, but does not compare bodies, because superseding
@@ -374,9 +353,8 @@ legitimately edits an older record.
 `work accept` and `work status` list, under `relatedDecisions`, the records whose text names a path
 inside the order's `scope`, so earlier decisions about that code are in front of the agent.
 
-When `[docs]` is declared, every grade under `independent` or `self` grading carries standing
-criteria. A model judges them: the evaluator in `independent` mode, the agent's own verdict in
-`self`.
+When `[docs]` is declared, every grade under `independent` grading carries standing criteria, which
+the evaluator judges:
 
 - `decisions-recorded`, when `decisions` is set: every lasting decision in the change is recorded on
   the order or in a decision record.
@@ -384,24 +362,18 @@ criteria. A model judges them: the evaluator in `independent` mode, the agent's 
   describes it.
 
 Under `checks` grading no model reads the change, so both are instructions in the work skill and are
-not enforced. Recording a decision at all is also instructed: an agent that never runs
-`work note --decision` is caught only by the `decisions-recorded` criterion, and only where a model
-grades. A relayed `subagent` verdict counts as a model's here; under `off` neither is enforced.
+not enforced. Recording a decision at all is also instructed: an agent that never runs `work decide`
+is caught only by the `decisions-recorded` criterion, under `independent` grading.
 
 ## The independent evaluator
 
-<!-- cockpit:ref schema=work.evaluators -->
-<!-- cockpit:ref schema=work.evaluator_timeout_seconds -->
-<!-- cockpit:ref schema=work.evaluators -->
-<!-- cockpit:ref schema=work.evaluator_timeout_seconds --> The grader runs headless in an agent tool
-from `work.evaluators`, whichever tool did the work, so `independent` grading needs one on `PATH`
-and signed in.
+<!-- cockpit:ref schema=surfaces.tools --> The grader runs headless in an agent tool `[surfaces] tools`
+lists, whichever tool did the work, so `independent` grading needs one on `PATH` and signed in.
 
-- **Order.** By default the tools `surfaces.tools` lists that can evaluate, in that order. When the
-  command runs inside Claude Code or Codex, detected from `CLAUDECODE` or `CODEX_THREAD_ID` as
-  measured 2026-11-03, that tool moves last so another listed tool grades first. A list you write is
-  used exactly as written, and `--evaluator <tool>` runs only that tool for that run, with no
-  fallback.
+- **Order.** The listed tools that can evaluate, in that order. When the command runs inside Claude
+  Code or Codex, detected from `CLAUDECODE` or `CODEX_THREAD_ID` as measured 2026-11-03, that tool
+  moves last so another listed tool grades first. `--evaluator <tool>` runs only that tool for that
+  run, listed or not, with no fallback.
 - **Falling over.** A tool that is missing, too old, signed out, rate-limited or timed out is passed
   over, and the record names who answered and who was passed over. When the tool that answered is
   the one running the command, a warning names each tool passed over and why, because that is the
@@ -412,7 +384,7 @@ and signed in.
   session that did the work; an answer from a session that already answered is refused. Each run
   starts in a private directory outside the repository, so the tool does not load the repository's
   `AGENTS.md`, `CLAUDE.md` or project configuration, which the agent being graded can write. Each
-  may take `work.evaluator_timeout_seconds`.
+  may take 15 minutes.
 
 | Tool | Runs | Read-only by | Install and sign in |
 |---|---|---|---|
@@ -448,8 +420,8 @@ Code, it is held by the tool list `sync` writes into its definition: `Read`, `Gr
 exactly the browser tools this cockpit lets Claude Code call (every tool of the `playwright` server,
 or those `[mcp.allowed_tools]` lists), so Claude Code refuses its file writes and shell commands; the
 [capability matrix](capability-matrix.md) dates that measurement. In Codex and OpenCode a subagent's
-read-only is instructed, not enforced. Either way the working agent relays the verdict, which is the
-`grading = "subagent"` path, and why it never reads as independent.
+read-only is instructed, not enforced. A spawned evaluator is only a second opinion for the working
+agent: no grade counts it.
 
 ### Checks seen failing
 
@@ -469,8 +441,7 @@ reason, such as a missing file, as no evidence that the test covers the criterio
 `work check` once a criterion's tests exist and before its code.
 
 Only a grader that reads the change uses this: a check never seen failing refuses nothing and fails
-no grade by itself, and under `checks`, `self` and `off` it decides nothing. An evaluator spawned
-under `subagent` sees only what `work check` reports, which is when the check failed and not its output.
+no grade by itself, and under `checks` and `off` it decides nothing.
 
 ## Browser evidence
 
