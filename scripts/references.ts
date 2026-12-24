@@ -126,7 +126,7 @@ function replaceRegion(document: string, bytes: string): string {
 
 // --- Capability matrix ------------------------------------------------------------------------
 
-const CAPABILITY_COLUMNS = [['guard-firing', 'Guard firing'], ['instruction-loading', 'Instruction loading'], ['skill-parity', 'Skills'], ['session-start', 'Session-start check'], ['subagent-grader', 'Evaluator subagent'], ['remote-mcp', 'Remote MCP servers'], ['mcp-tool-restrictions', 'MCP tool restrictions'], ['served-checkout-grant', 'Worktree grants'], ['guard-files-edit', 'Guard files: file tools'], ['guard-files-shell', 'Guard files: shell']] as const
+const CAPABILITY_COLUMNS = [['guard-firing', 'Guard firing'], ['instruction-loading', 'Instruction loading'], ['skill-parity', 'Skills'], ['session-start', 'Session-start check'], ['remote-mcp', 'Remote MCP servers'], ['mcp-tool-restrictions', 'MCP tool restrictions'], ['served-checkout-grant', 'Worktree grants'], ['guard-files-edit', 'Guard files: file tools'], ['guard-files-shell', 'Guard files: shell']] as const
 interface CapabilityCell {
     readonly target: SurfaceTarget
     readonly capability: typeof CAPABILITY_COLUMNS[number][0]
@@ -178,11 +178,6 @@ async function capabilityCells(sources: ReferenceSources) {
         const start = harnessFact(target).sessionStart
         cells.push({ target, capability: 'session-start', state: start.state, evidence: start.evidence, provenance: start.provenance,
             measuredOn: start.measuredOn, measuredVersion: start.measuredVersion, location: null })
-    }
-    for (const target of SURFACE_TARGETS) {
-        const grader = harnessFact(target).subagentGrader
-        cells.push({ target, capability: 'subagent-grader', state: grader.state, evidence: grader.evidence, provenance: grader.provenance,
-            measuredOn: grader.measuredOn, measuredVersion: grader.measuredVersion, location: null })
     }
     for (const target of SURFACE_TARGETS) {
         const remote = harnessFact(target).remoteMcp
@@ -251,7 +246,7 @@ function renderCapabilityMatrix(cells: readonly CapabilityCell[], manifestSha256
     return documentHeading('Capability matrix')
         + `<!-- Source manifest: ${manifestSha256} -->\n\n`
         + 'This generated page is for users checking what cockpit actually enforces in each agent tool. ' + MATRIX_STATES
-        + `Guard firing is the generated hook refusing a protected operation. Instruction loading is the tool reading the guidance cockpit writes for it, including the guides of sibling repositories. Evaluator subagent is the tool offering the generated evaluator definition to the working agent, whose answer is a second opinion no grade counts: \`instructed\` there means offered, with no subagent run and read-only never claimed, and \`enforced\` means a spawned evaluator was refused the file writes and shell commands its generated tool list leaves out. Skills records native listing or explicit body loading, as each measurement states; neither proves trigger selection or correct behavior: ${listed(skills.map(code))}. The session-start check is the tool running \`cockpit check\` as a session starts and showing its drift report to the agent. Remote MCP servers are the tool connecting to an approved streamable HTTP server with the credential cockpit spells for it: an environment reference or a headers helper. MCP tool restrictions deny calls outside a server's exact \`[mcp.allowed_tools]\` list; they do not inspect allowed tools' arguments or implementation. Worktree grants are the tool letting the agent write a checkout \`cockpit use\` serves from outside the declared one, through a machine-local file cockpit writes. Guard files are the files the guard depends on: its script, its machine-local identity, the policy sync accepted and every hook registration and native configuration it authenticates, plus each repository's \`.git/hooks\` and \`.git/config\`; \`cockpit.toml\` is not one, since the guard judges each edit to it. File tools is the tool refusing its own edit and write tools there, and shell is the tool refusing a program run from its shell there, which the guard cannot judge.\n\n`
+        + `Guard firing is the generated hook refusing a protected operation. Instruction loading is the tool reading the guidance cockpit writes for it, including the guides of sibling repositories. Skills records native listing or explicit body loading, as each measurement states; neither proves trigger selection or correct behavior: ${listed(skills.map(code))}. The session-start check is the tool running \`cockpit check\` as a session starts and showing its drift report to the agent. Remote MCP servers are the tool connecting to an approved streamable HTTP server with the credential cockpit spells for it: an environment reference or a headers helper. MCP tool restrictions deny calls outside a server's exact \`[mcp.allowed_tools]\` list; they do not inspect allowed tools' arguments or implementation. Worktree grants are the tool letting the agent write a checkout \`cockpit use\` serves from outside the declared one, through a machine-local file cockpit writes. Guard files are the files the guard depends on: its script, its machine-local identity, the policy sync accepted and every hook registration and native configuration it authenticates, plus each repository's \`.git/hooks\` and \`.git/config\`; \`cockpit.toml\` is not one, since the guard judges each edit to it. File tools is the tool refusing its own edit and write tools there, and shell is the tool refusing a program run from its shell there, which the guard cannot judge.\n\n`
         + grid
         + '\n## Measurements\n\nEach line gives the date and tool version of the run and what it showed.\n\n' + measured.join('')
         + '\n## Without a measurement\n\n' + unmeasured.join('')

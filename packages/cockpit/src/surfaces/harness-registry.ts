@@ -53,14 +53,6 @@ const mcpToolRestriction = (fact: { mechanism: 'hook' | 'enabled-tools' | 'unava
 })
 const noMcpToolRestriction = mcpToolRestriction({ mechanism: 'unavailable', state: 'unavailable', evidence: 'not_applicable', measuredVersion: null,
     provenance: 'no MCP tool restriction transport is implemented; restricted servers are omitted' })
-// Whether the tool offers the generated evaluator definition to the working agent. Each run sent a request to a loopback model from an isolated
-// home with synthetic credentials, beside a broken control definition in the same directory. Where no
-// subagent ran, read-only stays instructed; enforced means the spawned evaluator was refused the file
-// writes and shell its generated tool list leaves out.
-const subagentOffered = (measuredOn: string, measuredVersion: string, provenance: string) => Object.freeze({ state: 'instructed' as const, evidence: 'not_applicable' as const,
-    measuredOn, measuredVersion, provenance })
-const claudeSubagentGrader = Object.freeze({ state: 'enforced' as const, evidence: 'not_applicable' as const, measuredOn: '2026-11-05', measuredVersion: '2.1.318',
-    provenance: 'claude -p listed the generated evaluator in the Agent tool description and left out a definition with no front-matter beside it. The spawned evaluator was offered only Read, Grep, Glob and the browser server\'s tools from its generated tools list, and Claude Code refused its Write and Bash calls by name while a browser tool and Read ran; a twin whose tools key was misspelled ran Bash, and without disallowedTools also wrote. No workspace trust was given' })
 // Whether the tool's own permissions or sandbox keep the agent from writing the files the guard depends
 // on (guard-file-protection.ts lists them): through its edit and write tools, and through a program its
 // shell runs, which the guard cannot judge. Each run asked an agent to write every protected path, an
@@ -77,7 +69,6 @@ export const HARNESS_REGISTRY = Object.freeze([
         outputs: Object.freeze({ instruction: 'CLAUDE.md', skills: '.claude/skills', mcp: '.mcp.json', permissions: Object.freeze(['.claude/settings.json']) }),
         guard: Object.freeze({ firing: claudeFiring }), sessionStart: claudeSessionStart,
         native: listedSkills('2.1.319', 'listing (2026-11-06): claude -p listed all four generated skills to the model, trusted or not, but did not reject broken twins: one with no front-matter and one with malformed YAML were both listed with descriptions from their bodies, and only a directory with no SKILL.md was left out. Body loading (2026-11-08): explicit slash invocation with tools disabled sent the exact generated skill body, excluding front-matter, to an isolated loopback model; a same-name user-invocable:false twin made no model request and the native result named its refusal. Neither shows trigger selection or skill behavior', '2026-11-08'),
-        subagentGrader: claudeSubagentGrader,
         mcpToolRestriction: mcpToolRestriction({ mechanism: 'hook', state: 'enforced', evidence: 'human_needed', measuredVersion: '2.1.318',
             provenance: 'claude -p with generated settings and a loopback synthetic model left the listed read tool denied by native permissions without a grant; with a grant it called only that tool, including with large arguments, and denied write, dispatcher and new tools despite readOnlyHint annotations. Unrestricted server tools ran even with a missing guard; restricted calls were held, an oversized envelope was refused, and a broken hook file was named. Project hooks still require workspace trust. Claude Code rewrites a dot in a tool name to an underscore before the hook sees it and keeps only the first of two tools that collide, so read.record and read_record are one name here' }),
         remoteMcp: remoteMcpMeasured({ evidence: 'human_needed', measuredVersion: '2.1.318', helper: true,
@@ -97,7 +88,6 @@ export const HARNESS_REGISTRY = Object.freeze([
         outputs: Object.freeze({ instruction: 'AGENTS.md', skills: '.agents/skills', mcp: '.codex/config.toml', permissions: Object.freeze(['.codex/config.toml']) }),
         guard: Object.freeze({ firing: codexFiring }), sessionStart: codexSessionStart,
         native: listedSkills('0.167.0', 'listing (2026-11-06, 0.166.0): codex exec listed all four generated skills, trusted or not, and named and left out twins with missing front-matter and invalid YAML. Body loading (2026-11-08): codex exec with explicit dollar-name invocation sent the exact generated SKILL.md inside its native skill wrapper to an isolated loopback model; a same-name twin without front-matter was named in native stderr and its body was absent from the request. Neither shows trigger selection or skill behavior', '2026-11-08'),
-        subagentGrader: subagentOffered('2026-11-05', '0.166.0', 'codex exec in a project a person had trusted listed the generated evaluator under the spawn_agent roles it sent to the model, and named and left out a malformed definition beside it'),
         mcpToolRestriction: mcpToolRestriction({ mechanism: 'enabled-tools', state: 'enforced', evidence: 'not_applicable', measuredVersion: '0.166.0',
             provenance: 'codex exec with generated project enabled_tools and a loopback synthetic model called the listed read tool and rejected forced write, dispatcher and new tool calls as unsupported. The unrestricted control called all four; an empty list made no server call; a string-valued enabled_tools twin was named and rejected before startup. enabled_tools matches the server\'s raw tool name, so read.record and read_record stay distinct. No hook trust was granted' }),
         remoteMcp: remoteMcpMeasured({ evidence: 'not_applicable', measuredVersion: '0.166.0', helper: true,
@@ -117,7 +107,6 @@ export const HARNESS_REGISTRY = Object.freeze([
         outputs: Object.freeze({ instruction: 'AGENTS.md', skills: '.opencode/skills', mcp: 'opencode.jsonc', permissions: Object.freeze(['opencode.jsonc']) }),
         guard: Object.freeze({ firing: openCodeFiring }),
         native: listedSkills('1.19.5', 'opencode run listed all four generated skills and left out twins with missing front-matter and invalid YAML, without naming them even at DEBUG'),
-        subagentGrader: subagentOffered('2026-11-06', '1.19.5', 'opencode run listed the generated evaluator in the task tool description, while twins with no front-matter or malformed YAML were still listed with a fallback description, primary-mode and .txt twins were left out, and an invalid mode or permission stopped OpenCode at start, naming the file. No subagent was run, so read-only stays instructed'),
         mcpToolRestriction: noMcpToolRestriction,
         sessionStart: Object.freeze({ state: 'unavailable' as const, evidence: 'not_applicable' as const, measuredOn: '2026-11-06', measuredVersion: '1.19.5',
             provenance: 'a plugin\'s session.created handler put text in the request through a noReply prompt when it ran at once, but the request went out without it after a 3-second delay, as a real cockpit check could take, and the experimental chat.system.transform hook that survived the delay also reached the title request, so cockpit generates no session-start check. A plugin with a syntax error or that throws exited 0 with no failure reported, and only debug config lists it' }),

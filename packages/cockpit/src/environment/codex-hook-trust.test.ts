@@ -170,7 +170,7 @@ describe('Codex hook trust', () => {
         const read = (name: string) => readFile(new URL(`../../surfaces/guards/${name}`, import.meta.url), 'utf8')
         const expanded = expandRestrictions({ canonicalProjectRoot: '/workspace/product', guardTemplate: await read('bash-guard.sh'),
             guardPath: '.cockpit/guards/bash-guard.sh', instances: [], configFile: 'cockpit.toml',
-            policy: { hosted_db_hosts: [], protected_branches: ['main'], readonly: { kind: 'agent', name: 'evaluator' } } })
+            policy: { hosted_db_hosts: [], protected_branches: ['main'] } })
         if (expanded.kind !== 'complete') throw new Error(expanded.message)
         const fixture = await estate(expanded.targets.find(row => row.target === 'codexcli')!.files[0]!.bytes)
         await fixture.trust(fixture.root, {

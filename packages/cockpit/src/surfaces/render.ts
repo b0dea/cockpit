@@ -118,15 +118,6 @@ function sharedScope(contributions: readonly Contribution[]): 'always' | 'scoped
     return scopes.size === 1 ? contributions[0]?.scope : undefined
 }
 
-function frontmatter(base: string, fragment: string): string | undefined {
-    if (!base.startsWith('---\n')) return undefined
-    const close = base.indexOf('\n---\n', 4)
-    if (close < 0 || !fragment.endsWith('\n')) return undefined
-    const key = fragment.startsWith('disallowedTools:') ? 'disallowedTools' : fragment.startsWith('permission:\n') ? 'permission' : undefined
-    if (!key || new RegExp(`^${key}:`, 'm').test(base.slice(4, close))) return undefined
-    return `${base.slice(0, close)}\n${fragment}${base.slice(close + 1)}`
-}
-
 type HookSettingsComposition =
     | Readonly<{ kind: 'complete'; value: Record<string, unknown> }>
     | Readonly<{ kind: 'refusal'; key: string; reason: 'malformed' | 'divergent' }>
@@ -384,7 +375,6 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
     const markdown = new Map<string, Contribution[]>()
     const native = new Map<string, NativeSurfaceFragment[]>()
     const browserMcp = new Map<string, Contribution>()
-    const readonly = new Map<string, string>()
     const add = (map: Map<string, Contribution[]>, path: string, contribution: Contribution) => map.set(path, [...map.get(path) ?? [], contribution])
     for (const target of BUILT_INS) if (configuredSet.has(target)) for (const reference of skillReferences) {
         add(whole, `${harnessFact(target).outputs.skills}/${reference.skill}/${reference.path}`, {
@@ -446,18 +436,12 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
         harnesses: restrictedHarnesses, scope: 'always', capability: 'instructed', bytes: captured.restrictions.sharedGuard.bytes as string,
     })
     for (const target of captured.restrictions.targets) {
-        if (!object(target) || typeof target.target !== 'string' || !configuredSet.has(target.target) || !Array.isArray(target.files) || !object(target.readonly)) {
+        if (!object(target) || typeof target.target !== 'string' || !configuredSet.has(target.target) || !Array.isArray(target.files)) {
             return refuse('SURFACE_INPUT_INVALID', 'restriction output is malformed')
         }
         for (const file of target.files) {
             if (!validFile(file)) return refuse('SURFACE_INPUT_INVALID', 'restriction file is malformed')
             add(whole, file.path as string, { harnesses: [target.target], scope: 'always', capability: 'instructed', bytes: file.bytes as string })
-        }
-        if (target.readonly.fragment !== null) {
-            const fragment = target.readonly.fragment
-            if (!validFile(fragment)) return refuse('SURFACE_INPUT_INVALID', 'readonly fragment is malformed')
-            if (readonly.has(fragment.path as string)) return refuse('SURFACE_PATH_CONFLICT', 'readonly fragment conflicts', fragment.path as string)
-            readonly.set(fragment.path as string, fragment.bytes as string)
         }
     }
 
@@ -484,14 +468,6 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
         if (!bytes) return refuse('SURFACE_PATH_CONFLICT', 'browser MCP conflicts with an existing server', path)
         whole.set(path, [{ harnesses: [...bases[0]!.harnesses, ...contribution.harnesses], scope: 'always',
             capability: weakest([bases[0]!.capability, contribution.capability]), bytes }])
-    }
-
-    for (const [path, fragment] of readonly) {
-        const bases = whole.get(path)
-        if (!bases || bases.length !== 1) return refuse('SURFACE_PATH_CONFLICT', 'readonly fragment requires one generated agent file', path)
-        const combined = frontmatter(bases[0]!.bytes, fragment)
-        if (combined === undefined) return refuse('SURFACE_PATH_CONFLICT', 'readonly frontmatter conflicts with the generated agent file', path)
-        whole.set(path, [{ ...bases[0]!, bytes: combined }])
     }
 
     const entries: SurfaceDesiredEntry[] = []

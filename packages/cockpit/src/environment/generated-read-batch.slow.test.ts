@@ -222,7 +222,6 @@ describe('generated application authenticated read batching', () => {
                 `${prefix}/cockpit-setup/references/test-data-and-personas.md`,
             ]),
             ...skills.map(name => `.agents/skills/${name}/agents/openai.yaml`),
-            '.claude/agents/evaluator.md', '.codex/agents/evaluator.toml', '.opencode/agents/evaluator.md',
             ...wrappers, '.mcp.json',
             '.claude/settings.json', '.cockpit/guards/bash-guard.sh', '.codex/config.toml', '.codex/hooks.json',
             '.opencode/plugin/cockpit-guards.js',

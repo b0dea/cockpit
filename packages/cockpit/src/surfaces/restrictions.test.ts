@@ -65,7 +65,6 @@ function pureInput(shipped: Awaited<ReturnType<typeof shippedInputs>>): Restrict
         instances: [{ kind: 'instance', name: 'service-instance', path: 'env/service.env' }],
         policy: {
             hosted_db_hosts: ['db.example.test'], protected_branches: ['main'],
-            readonly: { kind: 'agent', name: 'evaluator' },
         },
         configFile: 'cockpit.toml',
     }
@@ -85,7 +84,6 @@ async function input(overrides: Partial<RestrictionExpansionInput> = {}): Promis
         policy: {
             hosted_db_hosts: ['db.example.test'],
             protected_branches: ['main'],
-            readonly: { kind: 'agent', name: 'evaluator' },
         },
         configFile: 'cockpit.toml',
         ...overrides,
@@ -490,13 +488,6 @@ describe('restriction expansion', () => {
         const baseInput = await input()
         const result = complete(expandRestrictions(baseInput))
 
-        expect(target(result, 'claudecode').readonly.fragment).toMatchObject({
-            path: '.claude/agents/evaluator.md', bytes: 'disallowedTools: Edit, Write, NotebookEdit\n',
-        })
-        expect(target(result, 'codexcli').readonly.fragment).toBeNull()
-        expect(target(result, 'opencode').readonly.fragment).toMatchObject({
-            path: '.opencode/agents/evaluator.md', bytes: 'permission:\n  edit: deny\n',
-        })
         expect(target(result, 'claudecode').files[0]).toMatchObject({ path: '.claude/settings.json' })
         // Claude Code's Monitor tool runs a command in the background, so it reaches the guard too.
         expect(target(result, 'claudecode').files[0]!.bytes).toContain('Bash|Edit|Write|NotebookEdit|Monitor')
@@ -542,12 +533,7 @@ describe('restriction expansion', () => {
         expect(runGuard(branchChanged, bash('git push origin main'))).toMatchObject(permitted)
         expect(runGuard(branchChanged, bash('git push origin release')).stdout)
             .toContain('permissionDecision":"deny')
-
-        const reviewer = complete(expandRestrictions(await input({ policy: {
-            ...baseInput.policy, readonly: { kind: 'agent', name: 'reviewer' },
-        } })))
-        expect(target(reviewer, 'opencode').readonly.fragment?.path).toBe('.opencode/agents/reviewer.md')
-        expect(JSON.stringify(reviewer)).not.toContain('credential-canary')
+        expect(JSON.stringify(branchChanged)).not.toContain('credential-canary')
     })
 
     it('normalizes exact, dot-relative and absolute instance paths and refuses escapes', async () => {
@@ -814,8 +800,7 @@ while (Date.now() < end) {
         const expansion = expandRestrictions({
             canonicalProjectRoot: directory, guardPath, configFile: 'cockpit.toml',
             ...await shippedInputs(), instances: [],
-            policy: { hosted_db_hosts: ['db.example.test'], protected_branches: ['main'],
-                readonly: { kind: 'agent', name: 'evaluator' } },
+            policy: { hosted_db_hosts: ['db.example.test'], protected_branches: ['main'] },
         })
         expect(expansion.kind).toBe('complete')
         if (expansion.kind !== 'complete') throw new Error(JSON.stringify(expansion))

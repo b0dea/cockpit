@@ -24,7 +24,6 @@ export interface InstancePathTarget {
 export interface RestrictionPolicy {
     readonly hosted_db_hosts: readonly string[]
     readonly protected_branches: readonly string[]
-    readonly readonly: { readonly kind: 'agent'; readonly name: string }
 }
 
 interface GuardAdapter {
@@ -32,18 +31,13 @@ interface GuardAdapter {
     readonly path: string
     /** The tool names the hook fires on; the OpenCode plugin maps tool names itself. */
     readonly matcher?: string
-    /** The agent-definition line that makes the grading agent read-only; null where the tool has none that holds. */
-    readonly readonlyAgent: Readonly<{ directory: string; bytes: string }> | null
 }
 
-// An agent role's edit restrictions did nothing in Codex when tried, so it has no read-only agent line.
 // Codex trusts a hook by its content: changing its matcher makes every person trust it again.
 export const GUARD_ADAPTERS = Object.freeze({
-    claudecode: { path: '.claude/settings.json', matcher: 'Bash|Edit|Write|NotebookEdit|Monitor',
-        readonlyAgent: { directory: '.claude/agents', bytes: 'disallowedTools: Edit, Write, NotebookEdit\n' } },
-    codexcli: { path: '.codex/hooks.json', matcher: 'Bash|Edit|Write|apply_patch', readonlyAgent: null },
-    opencode: { path: '.opencode/plugin/cockpit-guards.js',
-        readonlyAgent: { directory: '.opencode/agents', bytes: 'permission:\n  edit: deny\n' } },
+    claudecode: { path: '.claude/settings.json', matcher: 'Bash|Edit|Write|NotebookEdit|Monitor' },
+    codexcli: { path: '.codex/hooks.json', matcher: 'Bash|Edit|Write|apply_patch' },
+    opencode: { path: '.opencode/plugin/cockpit-guards.js' },
 } satisfies Record<SurfaceTarget, GuardAdapter>)
 
 export interface RestrictionExpansionInput {
@@ -72,7 +66,6 @@ export interface RestrictionFile {
 export interface RestrictionTargetOutput {
     readonly target: SurfaceTarget
     readonly files: readonly RestrictionFile[]
-    readonly readonly: Readonly<{ fragment: RestrictionFile | null }>
 }
 
 export interface RestrictionExpansionComplete {
@@ -134,14 +127,12 @@ function boundedUniqueStrings(value: JsonSnapshot | undefined, pattern: RegExp, 
 }
 
 function capturePolicy(value: JsonSnapshot | undefined): RestrictionPolicy | undefined {
-    if (!object(value) || !exactKeys(value, ['hosted_db_hosts', 'protected_branches', 'readonly'])) return undefined
+    if (!object(value) || !exactKeys(value, ['hosted_db_hosts', 'protected_branches'])) return undefined
     const hosted = value.hosted_db_hosts
     if (!Array.isArray(hosted) || hosted.length > GUARD_HOST_LIMITS.rows || !hosted.every(isGuardHost)
         || new Set(hosted.map(normalizeGuardHost)).size !== hosted.length) return undefined
     const branches = boundedUniqueStrings(value.protected_branches, BRANCH, MAX_POLICY_ROWS)
-    if (!hosted || !branches
-        || !object(value.readonly) || !exactKeys(value.readonly, ['kind', 'name']) || value.readonly.kind !== 'agent'
-        || typeof value.readonly.name !== 'string' || !NAME.test(value.readonly.name)) return undefined
+    if (!hosted || !branches) return undefined
     return value as unknown as RestrictionPolicy
 }
 
@@ -259,11 +250,6 @@ function registration(target: SurfaceTarget, input: RestrictionExpansionInput): 
         ? `^(?:${[matcher, ...(input.restrictedMcpServers ?? []).map(name => `mcp__${name}__.*`)].join('|')})$` : matcher, input.configFile))
 }
 
-function readonlyFragment(target: SurfaceTarget, agent: string): RestrictionFile | null {
-    const { readonlyAgent } = GUARD_ADAPTERS[target]
-    return readonlyAgent && file(`${readonlyAgent.directory}/${agent}.md`, readonlyAgent.bytes)
-}
-
 function renderGuard(input: CapturedRestrictionExpansionInput): string | undefined {
     if (!validGuardTemplate(input.guardTemplate)) return undefined
     let rendered = input.guardTemplate
@@ -286,7 +272,7 @@ function outputWithinLimits(value: RestrictionExpansionComplete): boolean {
         return Object.values(candidate).every(visit)
     }
     for (const row of value.targets) {
-        files += row.files.length + (row.readonly.fragment === null ? 0 : 1)
+        files += row.files.length
     }
     return files <= RESTRICTION_OUTPUT_LIMITS.fileCount && visit(value)
         && Buffer.byteLength(JSON.stringify(value)) <= RESTRICTION_OUTPUT_LIMITS.aggregateBytes
@@ -300,8 +286,7 @@ export function expandRestrictions(input: unknown): RestrictionExpansionResult {
         return refusal('RESTRICTION_TEMPLATE_INVALID', 'guard template must contain every transport identity marker exactly once')
     }
 
-    const targets = SURFACE_TARGETS.map((target): RestrictionTargetOutput => ({ target,
-        files: [registration(target, captured)], readonly: { fragment: readonlyFragment(target, captured.policy.readonly.name) } }))
+    const targets = SURFACE_TARGETS.map((target): RestrictionTargetOutput => ({ target, files: [registration(target, captured)] }))
     const result: RestrictionExpansionComplete = {
         kind: 'complete', sharedGuard: file(captured.guardPath, guardBytes), targets,
     }

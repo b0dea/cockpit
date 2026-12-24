@@ -321,13 +321,12 @@ describe('reference pages', () => {
         const section = (heading: string) => matrix.slice(matrix.indexOf(`## ${heading}\n`)).split(/\n(?=## )/)[0]!
         // One row per harness, one column per capability. Guard firing is enforced only where a dated
         // run of the real tool showed a refusal, and Codex's holds only once a person trusts the hook.
-        // The session-start check is generated only where a dated run saw the hook fire and reach the agent. The evaluator
-        // subagent is instructed only where a dated run saw the tool offer the generated definition. Guard
+        // The session-start check is generated only where a dated run saw the hook fire and reach the agent. Guard
         // files are protected from the shell only where the tool's own sandbox refused a program's write.
-        expect(matrix).toContain('| Tool | Guard firing | Instruction loading | Skills | Session-start check | Evaluator subagent | Remote MCP servers | MCP tool restrictions | Worktree grants | Guard files: file tools | Guard files: shell |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n'
-            + '| Claude Code (`claudecode`) | enforced | instructed | instructed | instructed | enforced | instructed (needs a person) | enforced (needs a person) | enforced | enforced | enforced (needs a person) |\n'
-            + '| Codex (`codexcli`) | enforced (needs a person) | instructed | instructed | instructed (needs a person) | instructed | instructed | enforced | unavailable | unavailable | unavailable |\n'
-            + '| OpenCode (`opencode`) | enforced | instructed | instructed | unavailable | instructed | instructed | unavailable | enforced | enforced | unavailable |\n')
+        expect(matrix).toContain('| Tool | Guard firing | Instruction loading | Skills | Session-start check | Remote MCP servers | MCP tool restrictions | Worktree grants | Guard files: file tools | Guard files: shell |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n'
+            + '| Claude Code (`claudecode`) | enforced | instructed | instructed | instructed | instructed (needs a person) | enforced (needs a person) | enforced | enforced | enforced (needs a person) |\n'
+            + '| Codex (`codexcli`) | enforced (needs a person) | instructed | instructed | instructed (needs a person) | instructed | enforced | unavailable | unavailable | unavailable |\n'
+            + '| OpenCode (`opencode`) | enforced | instructed | instructed | unavailable | instructed | unavailable | enforced | enforced | unavailable |\n')
         expect(section('Without a measurement')).toContain('- MCP tool restrictions in OpenCode: no MCP tool restriction transport is implemented')
         expect(section('Measurements')).toMatch(/^- Codex, guard firing \(\d{4}-\d{2}-\d{2}, version [^)]+\): only after a person trusts the hook: [^\n]+\.$/m)
         expect(section('Measurements')).toMatch(/^- Codex, MCP tool restrictions \(\d{4}-\d{2}-\d{2}, version [^)]+\): [^\n]+No hook trust was granted\.$/m)

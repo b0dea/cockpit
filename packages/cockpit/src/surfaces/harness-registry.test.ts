@@ -50,12 +50,6 @@ describe('shipped harness registry', () => {
             && Object.isFrozen(row.guard) && Object.isFrozen(row.native))).toBe(true)
     })
 
-    it('records how far each shipped tool takes the generated evaluator definition', () => {
-        // A definition the tool was shown to offer is measured, and enforced only where a spawned evaluator was refused writes; one only written is not called more than that.
-        expect(HARNESS_REGISTRY.map(row => [row.target, row.subagentGrader.state, row.subagentGrader.measuredVersion])).toEqual([
-            ['claudecode', 'enforced', '2.1.318'], ['codexcli', 'instructed', '0.166.0'], ['opencode', 'instructed', '1.19.5']])
-    })
-
     it('accepts a measurement date only as a real calendar day that is not in the future', () => {
         const today = new Date('2026-11-03T12:00:00.000Z')
         expect(['2026-11-03', '2026-09-26', '2024-02-29'].map(date => isMeasurementDate(date, today))).toEqual([true, true, true])

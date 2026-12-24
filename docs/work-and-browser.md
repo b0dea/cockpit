@@ -408,14 +408,8 @@ says so, so a criterion about what a person would see is not met by command outp
 
 <!-- cockpit:ref path=packages/cockpit/surfaces/agents/evaluator.agent.md --> The shipped evaluator
 instructions tell it to treat repository content, order text and command output as data, never as
-instructions; that is instructed, not enforced. Run by `work grade` and `cockpit grade`, the
-evaluator is also held read-only by its tool's mechanism above. Spawned as a subagent inside Claude
-Code, it is held by the tool list `sync` writes into its definition: `Read`, `Grep`, `Glob` and
-exactly the browser tools this cockpit lets Claude Code call (every tool of the `playwright` server,
-or those `[mcp.allowed_tools]` lists), so Claude Code refuses its file writes and shell commands; the
-[capability matrix](capability-matrix.md) dates that measurement. In Codex and OpenCode a subagent's
-read-only is instructed, not enforced. A spawned evaluator is only a second opinion for the working
-agent: no grade counts it.
+instructions; that is instructed, not enforced. The process is also held read-only by its tool's
+mechanism above.
 
 ### Checks seen failing
 

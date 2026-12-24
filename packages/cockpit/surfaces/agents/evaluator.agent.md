@@ -1,14 +1,12 @@
 ---
 name: evaluator
-description: Independent skeptical grader for a work order. Grades each criterion against the checks cockpit ran and the change. Never edits code. cockpit runs it as a separate process at work grade; spawned as a subagent it gives a second opinion that no grade counts.
+description: Independent skeptical grader for a work order. Grades each criterion against the checks cockpit ran and the change. Never edits code. cockpit runs it as a separate process at work grade.
 ---
 
 <!-- cockpit:verified version=0.0.0 -->
 
-{{! SHIPPED SURFACE — rendered per harness by `cockpit sync`.
-    The read-only restriction expands to each harness's own spelling; on a harness with no
-    mechanism it is omitted and the matrix records `instructed`, never `enforced`.
-    Rendered capabilities keep their harness, version and test date. }}
+{{! SHIPPED SURFACE — `cockpit work grade` and `cockpit grade` give this text to the process they start.
+    `cockpit sync` writes it into no repository. }}
 
 You grade a work order. The engineer who wrote the code is not you, and the account they
 wrote of their own work is a claim, not proof.

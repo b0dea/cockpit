@@ -387,9 +387,7 @@ export async function prepareSurfaces(
         : TESTING_GUIDE_REGISTRY
     const configuredHarnesses = [...tools].sort()
     const coreAssets = new Map(assets.map(row => [row.path, row] as const))
-    // The browser server as Claude Code gets it, so the evaluator's tool list admits exactly its tools.
-    const claudeBrowser = browser ? mcp.result.harnesses.find(row => row.target === 'claudecode')?.servers.find(server => server.name === 'playwright') : undefined
-    const coreDeclarations = coreSurfaceDeclarations(coreAssets, tools, claudeBrowser)
+    const coreDeclarations = coreSurfaceDeclarations(coreAssets, tools)
     if (!coreDeclarations) return refuse('SURFACE_INPUT_INVALID', 'the shipped core surface declarations could not be read', 'skills/collection.json')
     const shippedSkills = coreDeclarations.filter(declaration => declaration.feature === 'skills').map(declaration => declaration.name)
     const merge = mergeSurfaceDeclarations(coreDeclarations, config.surfaces.overlays.map(overlay => ({
@@ -538,8 +536,7 @@ export async function prepareSurfaces(
         instances: prepared.registry.secretPaths.filter(row => siblingRoots.has(row.slug)).map(row => ({
             kind: 'instance' as const, name: `${row.slug}-${sha256(row.path).slice(0, 12)}`, root: siblingRoots.get(row.slug)!, path: row.path,
         })),
-        policy: { hosted_db_hosts: config.guards.hosted_db_hosts, protected_branches: config.guards.protected_branches,
-            readonly: { kind: 'agent', name: 'evaluator' } },
+        policy: { hosted_db_hosts: config.guards.hosted_db_hosts, protected_branches: config.guards.protected_branches },
         configFile: relative(prepared.root, prepared.configPath),
     })
     if (restrictions.kind !== 'complete') return refuse(restrictions.code, restrictions.message, 'surfaces')

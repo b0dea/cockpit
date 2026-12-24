@@ -27,7 +27,7 @@ function input() {
         projection: { kind: 'complete', guides: [] as unknown[], grants },
         mcp: { kind: 'complete', result: mcpResult, diagnostics: [] },
         restrictions: { kind: 'complete', sharedGuard: guard, targets: [
-            { target: 'claudecode', files: [], readonly: { fragment: null } },
+            { target: 'claudecode', files: [] },
         ] },
         nativeMcp: { modelSha256: surfaceModelSha256(mcpResult)!, fragments: [] },
         nativeGrants: { modelSha256: surfaceModelSha256(grants)!, fragments: [{ target: 'opencode', path: 'opencode.jsonc',
@@ -194,21 +194,15 @@ describe('surface rendering', () => {
         }
     })
 
-    it('attaches readonly frontmatter and combines only the known hook slot', () => {
+    it('combines only the known hook slot', () => {
         const value = input()
-        const agent = '---\nname: grader\n---\nbody\n'
         const settings = '{"permissions":{"allow":[]}}\n'
         const hook = '{"hooks":{"PreToolUse":[{"matcher":"Bash"}]}}\n'
-        const readonly = 'disallowedTools: Edit, Write, NotebookEdit\n'
-        value.generated.files.push(file('claudecode', '.claude/agents/grader.md', agent), file('claudecode', '.claude/settings.json', settings))
+        value.generated.files.push(file('claudecode', '.claude/settings.json', settings))
         value.restrictions.targets[0]!.files.push({ path: '.claude/settings.json', bytes: hook, sha256: digest(hook) } as never)
-        value.restrictions.targets[0]!.readonly.fragment = { path: '.claude/agents/grader.md', bytes: readonly, sha256: digest(readonly) } as never
         const result = renderSurfaceSet(value)
         expect(result).toMatchObject({ kind: 'complete' })
         if (result.kind !== 'complete') return
-        expect(result.entries.find(entry => entry.path === '.claude/agents/grader.md')).toMatchObject({
-            bytes: '---\nname: grader\ndisallowedTools: Edit, Write, NotebookEdit\n---\nbody\n',
-        })
         expect(result.entries.find(entry => entry.path === '.claude/settings.json')).toMatchObject({
             bytes: expect.stringContaining('"permissions"'),
         })
