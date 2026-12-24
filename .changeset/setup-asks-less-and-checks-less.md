@@ -7,7 +7,7 @@ Setup is smaller: commands and settings nobody used are gone, and a changed `ini
 Delete each of these from `cockpit.toml`; until then every command that reads it refuses with one message that names them all:
 
 - **`cases` under `[guards]`:** only `guard prove` read it.
-- **`decisions_index` under `[docs]`:** `work decide --record` no longer appends to an index, and `docs check` no longer compares one with the records. Link a new record from your index yourself. The codes `DECISION_UNINDEXED` and `DECISION_INDEX_ENTRY_MISSING` are gone.
+- **`decisions_index` under `[docs]`:** `work decide --record` no longer appends to an index, and `docs check` no longer compares one with the records. Link a new record from your index yourself.
 - **`spec` and `route` in a testing stage's `select`:** use `file` or `test`. `test-run --select` and a work order's `check` take only those two kinds.
 
 Deleting the keys does not widen what agents may do, so `sync` applies it without a second approval.
