@@ -50,7 +50,10 @@ async function surfaceOverrideFixture() {
     await Promise.all([
         mkdir(join(root, 'app'), { recursive: true }),
         mkdir(join(root, 'fixtures'), { recursive: true }),
+        mkdir(join(root, 'cockpit/overlays/skills/cockpit-setup/procedures'), { recursive: true }),
     ])
+    await writeFile(join(root, 'cockpit/overlays/skills/cockpit-setup/SKILL.md'), entryPoint.replace('Bootstrap this cockpit', 'Bootstrap this synthetic cockpit'))
+    await writeFile(join(root, 'cockpit/overlays/skills/cockpit-setup/procedures/setup.md'), procedure)
     await writeFile(join(root, 'app/AGENTS.md'), 'Synthetic sibling guide.\n')
     await writeFile(join(root, 'fixtures/personas.json'), '[{"id":"first"}]\n')
     await writeFile(configPath, `${declaration.replace(
@@ -60,11 +63,10 @@ async function surfaceOverrideFixture() {
 [[surfaces.overlays]]
 name = "cockpit-setup"
 feature = "skills"
-source = "surfaces/bootstrap-override.json"
 replaces = { name = "cockpit-setup", sha256 = "${'a'.repeat(64)}" }
 sources = [
-  { path = "skills/cockpit-setup/SKILL.md", bytes = ${JSON.stringify(entryPoint.replace('Bootstrap this cockpit', 'Bootstrap this synthetic cockpit'))} },
-  { path = "skills/cockpit-setup/procedures/setup.md", bytes = ${JSON.stringify(procedure)} },
+  { path = "skills/cockpit-setup/SKILL.md" },
+  { path = "skills/cockpit-setup/procedures/setup.md" },
 ]
 `)
     return { root, configPath }
@@ -810,13 +812,13 @@ describe('production health adapter composition', { timeout: 180_000 }, () => {
                 name: 'cockpit-setup',
                 feature: 'skills',
                 recordedSha256: 'a'.repeat(64),
-                overlaySource: 'surfaces/bootstrap-override.json',
+                overlaySource: 'cockpit/overlays/skills/cockpit-setup/SKILL.md',
             }],
             changedOverrideOriginals: [{
                 code: 'OVERRIDDEN_CORE_CHANGED',
                 name: 'cockpit-setup',
                 recordedSha256: 'a'.repeat(64),
-                overlaySource: 'surfaces/bootstrap-override.json',
+                overlaySource: 'cockpit/overlays/skills/cockpit-setup/SKILL.md',
             }],
         })
         expect(execute).toHaveBeenCalled()

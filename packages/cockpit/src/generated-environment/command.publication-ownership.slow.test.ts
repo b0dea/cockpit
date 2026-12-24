@@ -14,11 +14,12 @@ import { executeProbe } from '../environment-exec/execute.js'
 import { generatedApplicationProjection } from '../environment/generated-application/authorities.js'
 import { type GeneratedStaleRemovalApprovalRequest } from '../environment/generated-application/shared.js'
 import { surfaceDeclarationSha256 } from '../surfaces/merge.js'
+import { overlaySourcesSha256 } from '../surfaces/overlay-sources.js'
 import { DEFAULT_SURFACE_TOOLS } from '../surfaces/harness-registry.js'
 import { checkGeneratedEnvironment, syncGeneratedEnvironment, syncTeamGeneratedEnvironment } from './command.js'
 import { createGeneratedCommandFixture } from '../../test-support/generated-fixtures.js'
 
-const { roots, cleanup, publicationGroups, consumer, surfaceConsumer, digest, ownership, bytes } = createGeneratedCommandFixture()
+const { roots, cleanup, publicationGroups, consumer, declareOverlay, surfaceConsumer, digest, ownership, bytes } = createGeneratedCommandFixture()
 afterEach(cleanup)
 
 // Codex shares only AGENTS.md, so dropping it leaves every other file of its own stale.
@@ -38,7 +39,7 @@ describe('public surface publication transaction', () => {
             const removed = withoutCodex(await readFile(fixture.configPath, 'utf8'))
             await writeFile(fixture.configPath, removed)
             // Dropping a tool may widen what agents do, so this stands for the sync a person confirmed.
-            const confirmed = { configPath: fixture.configPath, guardWidening: { configSha256: createHash('sha256').update(removed).digest('hex') } }
+            const confirmed = { configPath: fixture.configPath, guardWidening: { configSha256: createHash('sha256').update(removed).digest('hex'), overlaysSha256: overlaySourcesSha256([]) } }
             const manifest = '{"private":true}\n'
             await writeFile(join(fixture.root, 'package.json'), manifest)
             const before = await bytes(fixture.root, ['package.json', '.gitignore', codexFile, '.cockpit/generated-environment-ownership.json'])
@@ -74,25 +75,15 @@ describe('public surface publication transaction', () => {
                 ],
             })
             const recordedSha256 = 'a'.repeat(64)
-            const replacementSources = [
-                { path: 'skills/cockpit-setup/SKILL.md', bytes: entryPoint.replace('Bootstrap this cockpit', 'Bootstrap this synthetic cockpit') },
-                { path: 'skills/cockpit-setup/procedures/setup.md', bytes: procedure },
-                ...(additionalSkill ? [
-                    { path: 'skills/inspect/SKILL.md', bytes: entryPoint.replace('name: cockpit-setup', 'name: inspect') },
-                    { path: 'skills/inspect/procedures/setup.md', bytes: procedure },
-                ] : []),
-            ]
             const declaration = await readFile(fixture.configPath, 'utf8')
-            await writeFile(fixture.configPath, `${declaration}
-[[surfaces.overlays]]
-name = "cockpit-setup"
-feature = "skills"
-source = "surfaces/bootstrap-override.json"
-replaces = { name = "cockpit-setup", sha256 = "${recordedSha256}" }
-sources = [
-${replacementSources.map(source => `  { path = ${JSON.stringify(source.path)}, bytes = ${JSON.stringify(source.bytes)} },`).join('\n')}
-]
-`)
+            await writeFile(fixture.configPath, declaration + await declareOverlay(fixture.root, { name: 'cockpit-setup', feature: 'skills', files: {
+                'skills/cockpit-setup/SKILL.md': entryPoint.replace('Bootstrap this cockpit', 'Bootstrap this synthetic cockpit'),
+                'skills/cockpit-setup/procedures/setup.md': procedure,
+                ...(additionalSkill ? {
+                    'skills/inspect/SKILL.md': entryPoint.replace('name: cockpit-setup', 'name: inspect'),
+                    'skills/inspect/procedures/setup.md': procedure,
+                } : {}),
+            } }, `replaces = { name = "cockpit-setup", sha256 = "${recordedSha256}" }`))
 
             // The pin records which built-in the overlay was reviewed against: a preview names the
             // change, and sync and check refuse until the pin is updated.
@@ -101,7 +92,7 @@ ${replacementSources.map(source => `  { path = ${JSON.stringify(source.path)}, b
             await writeFile(fixture.configPath, pinnedConfig)
             expect(await syncGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'complete' })
             await writeFile(fixture.configPath, staleConfig)
-            const changed = expect.objectContaining({ code: 'OVERRIDDEN_CORE_CHANGED', target: 'surfaces/bootstrap-override.json',
+            const changed = expect.objectContaining({ code: 'OVERRIDDEN_CORE_CHANGED', target: 'cockpit/overlays/skills/cockpit-setup/SKILL.md',
                 message: expect.stringContaining(originalSha256) })
             expect(await syncGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'refusal', diagnostics: [changed] })
             expect(await checkGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'refusal', diagnostics: [changed] })
@@ -113,11 +104,11 @@ ${replacementSources.map(source => `  { path = ${JSON.stringify(source.path)}, b
             const application = generatedApplicationProjection(synced.result.application)
             expect(application?.activeSurfaceOverrides).toEqual([{
                 name: 'cockpit-setup', feature: 'skills', originalSha256, recordedSha256,
-                overlaySource: 'surfaces/bootstrap-override.json',
+                overlaySource: 'cockpit/overlays/skills/cockpit-setup/SKILL.md',
             }])
             expect(application?.changedOverrideOriginals).toEqual([{
                 code: 'OVERRIDDEN_CORE_CHANGED', name: 'cockpit-setup', recordedSha256,
-                currentSha256: originalSha256, overlaySource: 'surfaces/bootstrap-override.json',
+                currentSha256: originalSha256, overlaySource: 'cockpit/overlays/skills/cockpit-setup/SKILL.md',
             }])
             expect(generatedApplicationProjection({ ...synced.result.application })).toBeUndefined()
             await writeFile(fixture.configPath, pinnedConfig)

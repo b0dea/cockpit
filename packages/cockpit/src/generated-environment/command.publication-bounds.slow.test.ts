@@ -6,14 +6,14 @@ import { executeProbe } from '../environment-exec/execute.js'
 import { checkGeneratedEnvironment, syncGeneratedEnvironment } from './command.js'
 import { createGeneratedCommandFixture } from '../../test-support/generated-fixtures.js'
 
-const { cleanup, publicationGroups, consumer, skillSurfaces, surfaceConsumer, bytes } = createGeneratedCommandFixture()
+const { cleanup, publicationGroups, consumer, skillOverlays, surfaceConsumer, bytes } = createGeneratedCommandFixture()
 afterEach(cleanup)
 
 describe('generated environment command', () => {
 describe('public surface publication transaction', () => {
         it('publishes shipped and extension skills within the bounded sequential schedule', async () => {
             const fixture = await surfaceConsumer('extension-skill-publication', {
-                custom: await skillSurfaces(['alpha', 'beta', 'zeta']),
+                overlays: await skillOverlays(['alpha', 'beta', 'zeta']),
             })
 
             const result = await syncGeneratedEnvironment({ configPath: fixture.configPath })
@@ -94,14 +94,8 @@ describe('public surface publication transaction', () => {
 
         it('refuses generated Markdown ownership delimiters before publication', async () => {
             for (const marker of ['<!-- cockpit:instructions:start -->', '<!-- cockpit:instructions:end -->']) {
-                const fixture = await surfaceConsumer('markdown-delimiter', { custom: `
-    [[surfaces.overlays]]
-    name = "delimiter-rules"
-    feature = "rules"
-    source = "surfaces/delimiter-rules.json"
-    sources = [{ path = "rules/delimiter.md", bytes = ${JSON.stringify(`${marker}
-`)} }]
-    ` })
+                const fixture = await surfaceConsumer('markdown-delimiter', {
+                    overlays: [{ name: 'delimiter-rules', feature: 'rules', files: { 'rules/delimiter.md': `${marker}\n` } }] })
                 const existing = 'consumer instructions\n'
                 await writeFile(join(fixture.root, 'AGENTS.md'), existing)
                 let preparations = 0

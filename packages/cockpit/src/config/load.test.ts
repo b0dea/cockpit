@@ -407,7 +407,8 @@ entrypoint_derivatives = []
 install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], test = ["b"] }, { toolchain = "node", lockfile = "b.lock", test = ["b"] }]\n
 [docs]\ndecisions = "docs/adr"\ndecisions_index = "docs/adr/README.md"\n
 [testing]\nstages = [{ id = "unit", command = ["npm", "test"], requires_stack = false, select = { spec = ["{value}"], route = ["{value}"] } }]
-gates = [{ id = "quick", tier = "targeted", stages = ["unit"], changes = "any change" }]\n`
+gates = [{ id = "quick", tier = "targeted", stages = ["unit"], changes = "any change" }]\n
+[[surfaces.overlays]]\nname = "a"\nfeature = "rules"\nsource = "cockpit.toml"\nsources = [{ path = "rules/a.md", bytes = "A" }, { path = "rules/b.md", bytes = "B" }]\n`
             .replace('step = 100', 'step = 100\ncount = 4').replace('mount = "always"', 'mount = "always"\nhost_reason = "Needs a display"')
             .replace('purpose = "Synthetic API"', 'purpose = "Synthetic API"\ninstruction_pointer = true\nderives = { mcp_sources = [{ path = ".mcp.json", provenance = { source = "docs/mcp.md", reason = "Written there" } }] }')
         const outcome = await loadCockpitConfig(fixture(source))
@@ -421,7 +422,7 @@ gates = [{ id = "quick", tier = "targeted", stages = ["unit"], changes = "any ch
             expect(message, key).toContain(`${key} was removed; delete it: `)
         // Once per key, however many rows hold it.
         for (const key of ['environment.install_policies[].build', 'environment.install_policies[].test', 'sibling[].instruction_pointer', 'sibling[].host_reason', 'sibling[].derives.mcp_sources[].provenance',
-            'testing.stages[].select.spec', 'testing.stages[].select.route']) {
+            'testing.stages[].select.spec', 'testing.stages[].select.route', 'surfaces.overlays[].sources[].bytes', 'surfaces.overlays[].source']) {
             expect(message.split(`${key} was removed; delete it from every row: `), key).toHaveLength(2)
         }
         expect(message).toContain('declare [environment] seed to let an agent reset')

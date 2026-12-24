@@ -419,7 +419,7 @@ describe('CLI help', () => {
 })
 
 // What sync decides by, in place of a cockpit.toml on disk and this machine's guard record.
-const quietPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
+const quietPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
 const widenedPolicy = async (): Promise<OperatorPolicy> => ({ ...await quietPolicy(), widened: ['guards.write_paths'] })
 
 describe('generated environment process contract', () => {
@@ -759,7 +759,7 @@ describe('generated environment process contract', () => {
             },
         }, person)).toBe(0)
         expect(calls).toEqual([{ configPath: 'cockpit.toml', dryRun: true, approveDeclaredMcp: true },
-            expect.objectContaining({ configPath: 'cockpit.toml', guardWidening: { configSha256: 'a'.repeat(64) } })])
+            expect.objectContaining({ configPath: 'cockpit.toml', guardWidening: { configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64) } })])
         expect(confirmations).toBe(0)
         // A person at a terminal had nothing to approve, and sync printed nothing at all: they could
         // not tell it ran, nor that it left files to commit.

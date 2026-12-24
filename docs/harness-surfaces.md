@@ -37,7 +37,8 @@ leaves it alone; removing the import makes `check` report drift. Because which f
 decides what every agent session loads, review those changes in the diff `sync` leaves.
 
 **Overlays.** Core declarations and `[surfaces].overlays` merge by name;
-[Extending cockpit](extending.md) lists every extension point. An overlay reusing a core name must
+[Extending cockpit](extending.md) lists every extension point. An overlay names its
+[source files](extending.md#write-an-overlay), which `sync` reads from `cockpit/overlays/`. One reusing a core name must
 set `replaces` to that name and the recorded SHA-256 of the original, and cannot replace
 `permissions` or `mcp`. When a later version changes an original you overrode,
 `OVERRIDDEN_CORE_CHANGED` names the overlay and the current digest, and `sync` and `check` refuse

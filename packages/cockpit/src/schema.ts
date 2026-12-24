@@ -5,7 +5,7 @@ import { parseDocument } from 'yaml'
 import { browserProxyAuthorityMatches } from './browser/proxy.js'
 import { GUARD_HOST_LIMITS, GUARD_HOST_PATTERN, normalizeGuardHost } from './guards/host.js'
 import { GUARD_RULE_ACTIONS, GUARD_RULE_NAMES, guardRuleActions, isGuardRuleName, type GuardRuleOverrides } from './guards/rules.js'
-import { SURFACE_FEATURES, SURFACE_TARGETS, surfaceSourcesMatchFeature } from './surfaces/contract.js'
+import { OVERLAY_SOURCE_ROOT, SURFACE_FEATURES, SURFACE_TARGETS, surfaceSourcesMatchFeature, type SurfaceFeature } from './surfaces/contract.js'
 import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS } from './surfaces/harness-registry.js'
 import { RefusalError, errorCause } from './environment/contract.js'
 import { REPOSITORY_FILE, REPOSITORY_PATH, splitRepositoryPath } from './repository-path.js'
@@ -648,9 +648,10 @@ function hasYamlOnlyMarkdownFrontmatter(path: string, bytes: string): boolean {
     } catch { return false } // The caller reports front matter that is not plain YAML; parser text would quote the file.
 }
 
-const SurfaceSource = z.object({
-    path: SurfacePath.describe('Path of the source file.'),
-    bytes: SurfaceBytes.describe('Full text of the source.'),
+/** One source with its text: a built-in asset, or an overlay's file as sync read it. */
+export const SurfaceSource = z.object({
+    path: SurfacePath,
+    bytes: SurfaceBytes,
 }).strict().superRefine((source, ctx) => {
     if (!hasYamlOnlyMarkdownFrontmatter(source.path, source.bytes)) {
         ctx.addIssue({
@@ -666,14 +667,15 @@ const SurfaceOverrideReference = z.object({
     sha256: SurfaceSha256.describe('SHA-256 of the original core declaration, recorded so a later change to it is reported.'),
 }).strict()
 
-export const SurfaceDeclaration = z.object({
+const DECLARATION_FIELDS = {
     name: SurfaceName.describe('Name of the declaration; an overlay that reuses a core name replaces it.'),
-    feature: z.enum(SURFACE_FEATURES).describe('Kind of surface the declaration provides.'),
-    sources: z.array(SurfaceSource).min(1).max(256).describe('Files that make up the declaration.'),
-    source: SurfacePath.describe('Where the declaration was read from.'),
     replaces: SurfaceOverrideReference.optional().describe('Core declaration this overlay replaces; required when the name matches a core one.'),
-}).strict().superRefine((declaration, ctx) => {
-    if (!surfaceSourcesMatchFeature(declaration.sources, declaration.feature)) {
+}
+
+function checkSurfaceDeclaration(declaration: Readonly<{
+    name: string; feature: SurfaceFeature; sources: readonly Readonly<{ path: string; bytes?: string }>[]; replaces?: Readonly<{ name: string }> | undefined
+}>, ctx: z.RefinementCtx): void {
+    if (!surfaceSourcesMatchFeature(declaration.sources.map(({ path, bytes = '' }) => ({ path, bytes })), declaration.feature)) {
         ctx.addIssue({ code: 'custom', path: ['sources'], message: 'surface sources must match their feature and include every skill definition' })
     }
     if (hasDuplicate(declaration.sources.map((source) => source.path))) {
@@ -682,11 +684,29 @@ export const SurfaceDeclaration = z.object({
     if (declaration.replaces && declaration.replaces.name !== declaration.name) {
         ctx.addIssue({ code: 'custom', path: ['replaces', 'name'], message: 'an override must name its declaration identity' })
     }
-})
+}
 
-export const SurfaceOverlay = SurfaceDeclaration.safeExtend({
-    feature: z.enum(['rules', 'subagents', 'skills', 'hooks']).describe('Kind of surface the overlay provides.'),
-})
+/** A declaration with the text of its sources: a built-in one, or an overlay once sync has read its files. */
+export const SurfaceDeclaration = z.object({
+    ...DECLARATION_FIELDS,
+    source: SurfacePath,
+    feature: z.enum(SURFACE_FEATURES),
+    sources: z.array(SurfaceSource).min(1).max(256),
+}).strict().superRefine(checkSurfaceDeclaration)
+
+const OverlayFeature = z.enum(['rules', 'subagents', 'skills', 'hooks']).describe('Kind of surface the overlay provides.')
+
+export const LoadedSurfaceOverlay = SurfaceDeclaration.safeExtend({ feature: OverlayFeature })
+
+/** An overlay as cockpit.toml declares it: its files are named, never repeated. */
+export const SurfaceOverlay = z.object({
+    name: DECLARATION_FIELDS.name,
+    feature: OverlayFeature,
+    sources: z.array(z.object({
+        path: SurfacePath.describe(`Path of the source file below ${OVERLAY_SOURCE_ROOT}/ beside cockpit.toml. Sync reads its text there: UTF-8, at most 65536 bytes.`),
+    }).strict()).min(1).max(256).describe('Files that make up the declaration.'),
+    replaces: DECLARATION_FIELDS.replaces,
+}).strict().superRefine(checkSurfaceDeclaration)
 
 const SurfaceTools = z.array(z.enum(SURFACE_TARGETS, { error: `cockpit sets up ${SURFACE_TARGETS.join(', ')}; delete any other tool from the list` }))
     .min(1, 'list at least one tool').max(SURFACE_TARGETS.length)

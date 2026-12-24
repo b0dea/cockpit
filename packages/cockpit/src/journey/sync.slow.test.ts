@@ -47,7 +47,7 @@ reason = "Throwaway previews land there"
 // sync recorded it.
 function olderGuardRecord(product: Product, machine: Machine, config = product.read('.cockpit/local/guard-config')): void {
     const [format, node, module, fields] = product.read('.cockpit/local/guard-identity').split('\n') as [string, string, string, string]
-    const { nodeStat, ...previous } = JSON.parse(fields) as Record<string, string>
+    const { nodeStat, overlaysSha256: _later, ...previous } = JSON.parse(fields) as Record<string, string>
     expect(nodeStat).toEqual(expect.any(String))
     product.write('.cockpit/local/guard-config', config)
     const identity = `${format}\n${node}\n${module}\n${JSON.stringify({ ...previous, configSha256: createHash('sha256').update(config).digest('hex') })}\n`

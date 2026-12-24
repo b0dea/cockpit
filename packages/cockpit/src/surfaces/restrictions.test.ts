@@ -10,6 +10,7 @@ import { encodeOwnershipManifest } from './ownership.js'
 import { publicationCockpitId } from '../environment/identity.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { encodeGuardLocalIdentity, nodeStatLine, type GuardHandlerIdentity } from '../guards/local-identity.js'
+import { overlaySourcesSha256 } from './overlay-sources.js'
 import { fileFingerprint } from '../environment-exec/verified-digest.js'
 import { GUARD_RECOVERY_SHELL } from './guard-recovery.js'
 import { GUARD_INPUT_LIMITS, parseGuardInput } from '../guards/invocation-parser.js'
@@ -122,7 +123,7 @@ async function input(overrides: Partial<RestrictionExpansionInput> = {}): Promis
     const configStat = lstatSync(configPath)
     const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
     const handler = { root: canonical, rootInode: String(rootStat.ino), configPath,
-        configInode: String(configStat.ino), configSha256: hash(configPath),
+        configInode: String(configStat.ino), configSha256: hash(configPath), overlaysSha256: overlaySourcesSha256([]),
         node, nodeSha256: hash(node), nodeFingerprint: fileFingerprint(node, lstatSync(node)), nodeStat: nodeStatLine(node), module, moduleSha256: hash(module) }
     pendingContext = { root: canonical, alias, api, source, configPath, handler }
     return { ...value, canonicalProjectRoot: canonical, allowedProjectRoots: roots, instances }

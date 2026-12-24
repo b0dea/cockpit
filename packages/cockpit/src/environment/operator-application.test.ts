@@ -10,7 +10,7 @@ import {
 
 // The policy adapter in place of cockpit.toml on disk and this machine's guard record.
 const policyOf = (policy: Partial<OperatorPolicy> = {}): OperatorPolicy =>
-    ({ configSha256: 'a'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: vi.fn(async () => 'e'.repeat(64)), ...policy })
+    ({ configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: vi.fn(async () => 'e'.repeat(64)), ...policy })
 const policyAdapter = (policy = policyOf()) => ({ load: vi.fn(async () => policy) })
 
 const preview = Object.freeze({
@@ -167,7 +167,7 @@ describe('operator application admission', () => {
         expect(approved.outcome.status).toBe(0)
         expect(approved.confirmWidening).toHaveBeenCalledExactlyOnceWith({ widens: ['guards.write_paths'], unrecorded: false, mcpServers: [server] })
         expect(approved.approveMcp).toHaveBeenCalledExactlyOnceWith([server])
-        expect(approved.writes).toEqual([expect.objectContaining({ guardWidening: { configSha256: 'e'.repeat(64) } })])
+        expect(approved.writes).toEqual([expect.objectContaining({ guardWidening: { configSha256: 'e'.repeat(64), overlaysSha256: 'b'.repeat(64) } })])
         const declined = await run(false)
         expect(declined.outcome).toMatchObject({ status: 130, diagnostics: [] })
         expect(declined.approveMcp).not.toHaveBeenCalled()

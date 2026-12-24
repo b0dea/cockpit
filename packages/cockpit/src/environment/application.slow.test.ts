@@ -116,7 +116,7 @@ describe('guard policy construction', () => {
         const digest = '0'.repeat(64)
         const identity = {
             root, rootInode: '0', configPath, configSha256: digest,
-            configInode: '0', node: process.execPath, nodeSha256: digest,
+            configInode: '0', overlaysSha256: digest, node: process.execPath, nodeSha256: digest,
             nodeFingerprint: 'synthetic', nodeStat: '1 1 1 1 1', module: join(base, 'other-cli.js'), moduleSha256: digest,
         }
         const result = await runGuardEvaluationApplication({ identity, guardRoot: root, payload: {}, harness: 'claudecode', cwd: root }, {
@@ -141,7 +141,7 @@ describe('guard policy construction', () => {
         const digest = '0'.repeat(64)
         const identity = {
             root, rootInode: String(rootStatus.ino), configPath, configSha256: digest,
-            configInode: '0', node: process.execPath, nodeSha256: digest,
+            configInode: '0', overlaysSha256: digest, node: process.execPath, nodeSha256: digest,
             nodeFingerprint: 'synthetic', nodeStat: '1 1 1 1 1', module: realpathSync(fileURLToPath(new URL('../../dist/cli.js', import.meta.url))), moduleSha256: digest,
         }
         const result = await runGuardEvaluationApplication({ identity, guardRoot: root, payload: {}, harness: 'claudecode', cwd: root }, {

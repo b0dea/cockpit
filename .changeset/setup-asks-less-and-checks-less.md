@@ -4,7 +4,7 @@
 
 Setup is smaller: commands and settings nobody used are gone, and a changed `init` answer simply counts.
 
-Delete each of these from `cockpit.toml`; until then every command that reads it refuses with one message that names them all:
+Delete each of these from `cockpit.toml`. They are ignored until you do, and `check` fails with one message that names them all:
 
 - **`cases` under `[guards]`:** only `guard prove` read it.
 - **`decisions_index` under `[docs]`:** `work decide --record` no longer appends to an index, and `docs check` no longer compares one with the records. Link a new record from your index yourself.

@@ -89,7 +89,6 @@ export function renderCockpitSchema(): string {
         { path: 'surfaces.overlays[].name', rule: 'unique' },
         { path: 'surfaces.overlays[].sources[].path', rule: 'unique' },
         { path: 'surfaces.overlays[].sources', rule: 'feature_namespace_and_complete_skill_definitions' },
-        { path: 'surfaces.overlays[].sources[].bytes', rule: 'utf8_byte_length_at_most_65536' },
         { path: 'surfaces.overlays[].replaces.name', rule: 'matches_declaration_name' },
         // secrets and guard-integrity take only deny.
         { path: 'guards.rules', rule: 'each_rule_takes_only_its_actions' },
@@ -107,7 +106,6 @@ export function renderCockpitSchema(): string {
         { path: 'surfaces.overlays[].name', rule: 'unique' },
         { path: 'surfaces.overlays[].sources[].path', rule: 'unique' },
         { path: 'surfaces.overlays[].sources', rule: 'feature_namespace_and_complete_skill_definitions' },
-        { path: 'surfaces.overlays[].sources[].bytes', rule: 'utf8_byte_length_at_most_65536' },
         { path: 'surfaces.overlays[].replaces.name', rule: 'matches_declaration_name' },
         // secrets and guard-integrity take only deny.
         { path: 'guards.rules', rule: 'each_rule_takes_only_its_actions' },

@@ -240,7 +240,7 @@ function repository(options: { branch?: string } = {}) {
     const calls = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []
     const pendingPath = join(project, PENDING_APPROVALS_PATH)
     const pending = () => existsSync(pendingPath) ? JSON.parse(readFileSync(pendingPath, 'utf8')).items as { argv: string[] }[] : []
-    const loadPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
+    const loadPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
     // One run of the CLI in the given environment, with what it printed.
     const cli = async (args: readonly string[], runEnv: Record<string, string> = env, io: Partial<CliIo> = {}, overrides: Parameters<typeof runCli>[2] = {}) => {
         let stdout = '', stderr = ''
@@ -360,7 +360,7 @@ describe('cockpit upgrade for an agent and a person', () => {
         writeFileSync(join(bound, 'dist/cli.js'), '')
         mkdirSync(join(f.project, GUARD_LOCAL_PATHS.directory), { recursive: true })
         writeFileSync(join(f.project, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ root: f.project, rootInode: '1', configPath: f.config,
-            configSha256: 'a'.repeat(64), configInode: '1', node: '/opt/sdk/node/bin/node', nodeSha256: 'a'.repeat(64), nodeFingerprint: 'synthetic',
+            configSha256: 'a'.repeat(64), configInode: '1', overlaysSha256: 'a'.repeat(64), node: '/opt/sdk/node/bin/node', nodeSha256: 'a'.repeat(64), nodeFingerprint: 'synthetic',
             nodeStat: '1 1 1 1 1', module: join(bound, 'dist/cli.js'), moduleSha256: 'a'.repeat(64) }))
         const worktree = join(f.project, '..', 'project-feature')
         f.git('worktree', 'add', '--quiet', worktree)
@@ -502,7 +502,7 @@ describe('cockpit upgrade for an agent and a person', () => {
             return { status: 0, diagnostics: [], result: { action: 'sync', dryRun: input.dryRun === true, sourceSha256: 'a'.repeat(64), changes: [] } }
         }
         const policy = (widened: string[]) => async (): Promise<OperatorPolicy> =>
-            ({ configSha256: 'a'.repeat(64), widened, unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
+            ({ configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64), widened, unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
         const queue = async () => {
             await f.cli(['upgrade', '--config', f.config, '--json'], { ...f.env, CLAUDECODE: '1' })
             await recordPendingApproval(f.project, { argv: ['sync', '--config', f.config], config: f.config, title: 'Apply the cockpit.toml change', at: 'now' })
@@ -514,18 +514,18 @@ describe('cockpit upgrade for an agent and a person', () => {
         }
         await queue()
         // A no applies neither, and the change still waits on its own.
-        const declined = await person(['guards.allow'], false)
+        const declined = await person(['guards.write_paths'], false)
         expect(declined.shown).toHaveLength(1)
         expect(applied).toEqual([])
         expect(f.pending().map(item => item.argv[0])).toEqual(['sync'])
 
         await queue()
-        const widening = await person(['guards.allow'], true)
+        const widening = await person(['guards.write_paths'], true)
         expect(widening.run.stdout).toContain('Approved 1, declined 0, failed 0.\n')
         expect(widening.shown).toHaveLength(1)
-        expect(widening.shown[0]).toMatchObject({ title: `Upgrade cockpit from ${installedPackageMetadata.version} to 9.9.9`, details: expect.arrayContaining(['Widens guards.allow']) })
+        expect(widening.shown[0]).toMatchObject({ title: `Upgrade cockpit from ${installedPackageMetadata.version} to 9.9.9`, details: expect.arrayContaining(['Widens guards.write_paths']) })
         // The upgrade's own sync has nobody to ask, so what the person read is applied before the install.
-        expect(applied).toEqual([expect.objectContaining({ guardWidening: { configSha256: 'a'.repeat(64) } })])
+        expect(applied).toEqual([expect.objectContaining({ guardWidening: { configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64) } })])
         expect(f.pending()).toEqual([])
 
         // An edit that widens nothing is left to the upgrade's sync, with nothing more to read.

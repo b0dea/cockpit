@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { browserPreapprovalRequested } from './config/load.js'
 import { Browser, Docs, Environment, Sibling, Testing, Work } from './schema.js'
-import { CockpitConfig, Guards, SurfaceDeclaration, SurfaceOverlay } from './schema.js'
+import { CockpitConfig, Guards, LoadedSurfaceOverlay, SurfaceDeclaration, SurfaceOverlay } from './schema.js'
 import { renderCockpitSchema } from './schema-json.js'
 import { compileDraft04Schema } from '../test-support/draft04-validator.js'
 import { parse as parseToml, stringify } from 'smol-toml'
@@ -98,13 +98,13 @@ const stackConfig = {
 const surfaceDeclaration = {
     name: 'consumer-guide',
     feature: 'rules',
-    source: 'surfaces/consumer-guide.json',
-    sources: [{ path: 'rules/consumer-guide.md', bytes: '# Consumer guide\n' }],
+    sources: [{ path: 'rules/consumer-guide.md' }],
 }
+const loadedDeclaration = { ...surfaceDeclaration, source: 'surfaces/consumer-guide.json', sources: [{ path: 'rules/consumer-guide.md', bytes: '# Consumer guide\n' }] }
 
 describe('consumer surface declarations', () => {
     it('accepts strict overlay sources', () => {
-        expect(SurfaceDeclaration.safeParse(surfaceDeclaration).success).toBe(true)
+        expect(SurfaceDeclaration.safeParse(loadedDeclaration).success).toBe(true)
         expect(SurfaceOverlay.safeParse(surfaceDeclaration).success).toBe(true)
         const parsed = CockpitConfig.parse({
             cockpit: { name: 'synthetic' },
@@ -151,7 +151,7 @@ describe('consumer surface declarations', () => {
     })
 
     it.each(['yaml', 'javascript', 'js', 'toml'])('rejects %s-qualified Markdown frontmatter', (language) => {
-        expect(SurfaceOverlay.safeParse({
+        expect(LoadedSurfaceOverlay.safeParse({
             name: 'synthetic-agent',
             feature: 'subagents',
             source: 'surfaces/synthetic-agent.json',
@@ -163,7 +163,7 @@ describe('consumer surface declarations', () => {
     })
 
     it('rejects executable Markdown frontmatter after a byte-order mark', () => {
-        expect(SurfaceOverlay.safeParse({
+        expect(LoadedSurfaceOverlay.safeParse({
             name: 'synthetic-agent',
             feature: 'subagents',
             source: 'surfaces/synthetic-agent.json',
@@ -178,9 +178,9 @@ describe('consumer surface declarations', () => {
         const declaration = {
             ...surfaceDeclaration,
             feature,
-            sources: [{ path: feature === 'mcp' ? 'mcp.jsonc' : 'permissions.jsonc', bytes: '{}\n' }],
+            sources: [{ path: feature === 'mcp' ? 'mcp.jsonc' : 'permissions.jsonc' }],
         }
-        expect(SurfaceDeclaration.safeParse(declaration).success).toBe(true)
+        expect(SurfaceDeclaration.safeParse({ ...declaration, source: 'surfaces/authority.json', sources: [{ ...declaration.sources[0], bytes: '{}\n' }] }).success).toBe(true)
         expect(SurfaceOverlay.safeParse(declaration).success).toBe(false)
         expect(CockpitConfig.safeParse({
             cockpit: { name: 'synthetic' },

@@ -1328,35 +1328,15 @@
                           "pattern": "^(?!.*(?:^|\\/)(?:\\.git|internal|node_modules)(?:\\/|$)).+$"
                         }
                       ],
-                      "description": "Path of the source file."
-                    },
-                    "bytes": {
-                      "type": "string",
-                      "maxLength": 65536,
-                      "description": "Full text of the source."
+                      "description": "Path of the source file below cockpit/overlays/ beside cockpit.toml. Sync reads its text there: UTF-8, at most 65536 bytes."
                     }
                   },
                   "required": [
-                    "path",
-                    "bytes"
+                    "path"
                   ],
                   "additionalProperties": false
                 },
                 "description": "Files that make up the declaration."
-              },
-              "source": {
-                "allOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$"
-                  },
-                  {
-                    "type": "string",
-                    "maxLength": 4096,
-                    "pattern": "^(?!.*(?:^|\\/)(?:\\.git|internal|node_modules)(?:\\/|$)).+$"
-                  }
-                ],
-                "description": "Where the declaration was read from."
               },
               "replaces": {
                 "description": "Core declaration this overlay replaces; required when the name matches a core one.",
@@ -1384,8 +1364,7 @@
             "required": [
               "name",
               "feature",
-              "sources",
-              "source"
+              "sources"
             ],
             "additionalProperties": false
           }
@@ -1507,10 +1486,6 @@
       "rule": "feature_namespace_and_complete_skill_definitions"
     },
     {
-      "path": "surfaces.overlays[].sources[].bytes",
-      "rule": "utf8_byte_length_at_most_65536"
-    },
-    {
       "path": "surfaces.overlays[].replaces.name",
       "rule": "matches_declaration_name"
     },
@@ -1567,10 +1542,6 @@
     {
       "path": "surfaces.overlays[].sources",
       "rule": "feature_namespace_and_complete_skill_definitions"
-    },
-    {
-      "path": "surfaces.overlays[].sources[].bytes",
-      "rule": "utf8_byte_length_at_most_65536"
     },
     {
       "path": "surfaces.overlays[].replaces.name",

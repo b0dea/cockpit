@@ -1,7 +1,10 @@
+import { dirname } from 'node:path'
+
 import { loadCockpitConfig, readBoundedInput } from '../config/load.js'
 import { recordMcpApprovals } from '../config/mcp-approved-toml.js'
 import { guardWideningUnconfirmedDiagnostic, observeGuardConfigChange } from '../guards/policy-change.js'
 import { sha256Hex } from '../sha256.js'
+import { currentOverlaySourcesSha256 } from '../surfaces/overlay-sources.js'
 import { ENVIRONMENT_CODES } from './contract.js'
 import { EXIT_CODES } from '../invocation.js'
 import { refusalOutcome as refusal } from '../refusal.js'
@@ -32,7 +35,8 @@ export type McpApproval = Readonly<{ name: string; sha256: string; approved: boo
  */
 // `unrecorded`: a guard was generated here, but the record of the configuration it was generated from is
 // missing or no longer loads, as after an upgrade that changed the schema, so no change can be shown.
-export type OperatorPolicy = Readonly<{ configSha256: string; widened: readonly string[]; unrecorded: boolean; seeded: boolean
+// `overlaysSha256`: the overlay source files as read with it; undefined when one cannot be read.
+export type OperatorPolicy = Readonly<{ configSha256: string; overlaysSha256: string | undefined; widened: readonly string[]; unrecorded: boolean; seeded: boolean
     approveMcp: (approvals: readonly McpApproval[]) => Promise<string | OperatorCommandOutcome> }>
 
 interface OperatorCommandOutcome {
@@ -76,8 +80,9 @@ export async function loadOperatorPolicy(configPath: string): Promise<OperatorPo
     const loaded = await loadCockpitConfig(configPath)
     if (loaded.kind !== 'complete') return { status: 2, result: null, diagnostics: loaded.diagnostics }
     const { config, source } = loaded.result
-    const change = await observeGuardConfigChange(source.path, { sha256: source.sha256, config })
-    return { configSha256: source.sha256, widened: change?.kind === 'widening' ? change.fields : [], unrecorded: change?.kind === 'unrecorded',
+    const overlaysSha256 = currentOverlaySourcesSha256(dirname(source.path), config)
+    const change = await observeGuardConfigChange(source.path, { sha256: source.sha256, config, overlaysSha256 })
+    return { configSha256: source.sha256, overlaysSha256, widened: change?.kind === 'widening' ? change.fields : [], unrecorded: change?.kind === 'unrecorded',
         seeded: config.environment.seed !== undefined,
         approveMcp: async approvals => {
             const read = await readBoundedInput(source.path)
@@ -209,9 +214,10 @@ export async function runSyncOperatorApplication(
     const approvals = declared.filter(row => !row.approved)
     // Where the change since the last sync cannot be shown, every server the yes leaves enabled is listed.
     const mcpServers = declared.filter(row => !row.approved || policy.unrecorded || policy.widened.includes(`mcp.approved.${row.name}`))
-    const changed = () => refusal(ENVIRONMENT_CODES.CONFIG_CHANGED_DURING_EXECUTION, 'cockpit.toml changed during review; nothing was written', input.configPath,
+    const changed = () => refusal(ENVIRONMENT_CODES.CONFIG_CHANGED_DURING_EXECUTION, 'cockpit.toml or an overlay source file changed during review; nothing was written', input.configPath,
         'run `cd <the cockpit root> && npx --no cockpit approve` again in a terminal outside the agent and review the fresh preview')
-    if ((preview.result as { sourceSha256?: unknown }).sourceSha256 !== policy.configSha256) return changed()
+    const { overlaysSha256 } = policy
+    if ((preview.result as { sourceSha256?: unknown }).sourceSha256 !== policy.configSha256 || overlaysSha256 === undefined) return changed()
     let configSha256 = policy.configSha256
     if (policy.widened.length || policy.unrecorded || mcpServers.length) {
         if (!await adapters.confirmWidening({ widens: policy.widened, unrecorded: policy.unrecorded, mcpServers })) {
@@ -227,5 +233,5 @@ export async function runSyncOperatorApplication(
         }
     }
     // The team sync publishes a widening only as exactly the bytes the person approved.
-    return adapters.synchronize({ ...input, guardWidening: { configSha256 }, authorizeStaleRemoval: approveStaleRemoval })
+    return adapters.synchronize({ ...input, guardWidening: { configSha256, overlaysSha256 }, authorizeStaleRemoval: approveStaleRemoval })
 }
