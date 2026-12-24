@@ -267,7 +267,7 @@ settings, and the FAQ says [when not to use cockpit](docs/faq.md#when-should-i-n
 - **Codex** runs the guard hook only after a person trusts it once per machine; `cockpit doctor`
   warns until then.
 - **Measured, per tool.** The [capability matrix](docs/capability-matrix.md) says what each tool
-  enforces, measured on which date and version. Cursor and Grok Build get files but no guard.
+  enforces, measured on which date and version.
 - Enabling an MCP server and widening what agents may do need a person's one yes at
   `npx --no cockpit approve`; so does `reset` where no seed is declared
   ([Who decides](docs/safety-and-autonomy.md#who-decides)).

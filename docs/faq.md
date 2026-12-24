@@ -43,7 +43,7 @@ It depends on the tool. The guard script denies the operation whenever a tool ru
 closed on input it cannot read; what differs is whether the tool runs it. The
 [capability matrix](capability-matrix.md) has each tool's state, with the date and tool version of
 each measurement. In short: Claude Code and OpenCode are `enforced`; Codex only after a person
-[trusts the hook](harness-surfaces.md#trust-the-codex-hook); Cursor and Grok Build get no guard.
+[trusts the hook](harness-surfaces.md#trust-the-codex-hook).
 
 ## Does cockpit change my product code?
 

@@ -8,7 +8,7 @@ cockpit:
     claudecode: [Bash]
     codexcli: [shell]
     opencode: [bash]
-  commands: [init, setup, sync, check, doctor, up, preflight, upgrade, sibling, tool, pull, use, stacks, rebuild, down, env keys, env schema]
+  commands: [init, setup, sync, check, doctor, up, preflight, upgrade, sibling, pull, use, stacks, rebuild, down, env keys, env schema]
   procedure: procedures/setup.md
   entry-point-lines: 14
 claudecode:

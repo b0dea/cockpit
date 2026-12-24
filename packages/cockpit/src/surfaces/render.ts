@@ -4,7 +4,7 @@ import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
 
 import { snapshotGeneratedJson, type JsonSnapshot, type JsonSnapshotObject, tryParseJson } from '../environment/contract.js'
 import { safeSurfacePath as safePath, type SurfaceTarget } from './contract.js'
-import { GUARD_SURFACE_TARGETS, SURFACE_TARGETS, harnessFact } from './harness-registry.js'
+import { SURFACE_TARGETS, harnessFact } from './harness-registry.js'
 import { RULESYNC_VERSION, type SurfaceGenerationOutcome, type SurfaceGenerationWarning } from './generator-adapter.js'
 import type { SurfaceMergeResult } from './merge.js'
 import type { McpCollectionOutcome } from './mcp.js'
@@ -70,7 +70,6 @@ const SHA256 = /^[a-f0-9]{64}$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const MARKDOWN_PATHS = new Set(['AGENTS.md', 'CLAUDE.md'])
 const BUILT_INS = new Set<SurfaceTarget>(SURFACE_TARGETS)
-const NATIVE_BUILT_INS = new Set<SurfaceTarget>(GUARD_SURFACE_TARGETS)
 const SKILL_REFERENCE_PATH = /^references\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
@@ -267,10 +266,10 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
         return refuse('SURFACE_INPUT_INVALID', 'configured harness identities must be sorted and unique')
     }
     const configuredSet = new Set(configured as readonly string[])
-    // The listed built-in tools: any non-empty subset that includes a guarded one, as the schema admits.
-    const listedNative = new Set([...NATIVE_BUILT_INS].filter(target => configuredSet.has(target)))
+    // The listed built-in tools: any non-empty subset, as the schema admits.
+    const listedNative = new Set([...BUILT_INS].filter(target => configuredSet.has(target)))
     if ([...configuredSet].some(name => !BUILT_INS.has(name as SurfaceTarget))
-        || listedNative.size === 0) return refuse('SURFACE_INPUT_INVALID', 'configured harness identities must be built-in tools including a guarded one')
+        || listedNative.size === 0) return refuse('SURFACE_INPUT_INVALID', 'configured harness identities must be built-in tools')
     const browser = captured.browser === null ? null : object(captured.browser)
         && exactKeys(captured.browser, ['rows', 'files', 'mcp', 'clients', 'graderBrowserAccess'])
         && captured.browser.graderBrowserAccess === 'retained' && Array.isArray(captured.browser.rows)
@@ -402,7 +401,7 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
     }
     if (browser && Array.isArray(browser.files)) for (const candidate of browser.files) {
         if (!object(candidate) || !exactKeys(candidate, ['target', 'path', 'bytes', 'sha256']) || typeof candidate.target !== 'string'
-            || !NATIVE_BUILT_INS.has(candidate.target as SurfaceTarget) || !configuredSet.has(candidate.target) || !validFileFields(candidate)) {
+            || !BUILT_INS.has(candidate.target as SurfaceTarget) || !configuredSet.has(candidate.target) || !validFileFields(candidate)) {
             return refuse('SURFACE_INPUT_INVALID', 'browser surface output is malformed')
         }
         const path = candidate.path as string

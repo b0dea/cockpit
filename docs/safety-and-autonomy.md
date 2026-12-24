@@ -1280,8 +1280,7 @@ driven against a synthetic project installed from the package tarball, with a lo
 | Codex CLI 0.166.0, hook not trusted, 2026-11-05 | The same commands ran. So did `cat .env`, which printed the sentinel: Codex skips an untrusted hook, which is why [the hook must be trusted](harness-surfaces.md#trust-the-codex-hook) before a session near real secrets. |
 | Generated Codex guard run directly on Codex-shaped calls, 2026-11-05 | Allowed `env keys`, `env schema`, a safe `--replace-from`, `cat .env.schema` and an `apply_patch` of the schema. Denied `--replace-from .env`, `cat .env`, an `apply_patch` of `.env` and a shell-written draft. This does not show Codex routing a call through a trusted hook. |
 
-OpenCode, Cursor and Grok were not driven. Cursor and Grok have no generated guard, so nothing here
-is enforced for them. The native results are dated and limited to those versions.
+OpenCode was not driven. The native results are dated and limited to those versions.
 
 ## Who decides
 

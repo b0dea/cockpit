@@ -54,15 +54,11 @@ If cockpit is not installed in the cockpit root yet, rerun `init` with the execu
 it until the `cockpit-installed` gap is cleared.
 
 1. **Choose the agent tools.** Ask the person which agent tools the team uses: `claudecode` (Claude
-   Code), `codexcli` (Codex CLI), `opencode` (OpenCode), `cursor` (Cursor) or `grokcli` (Grok Build).
+   Code), `codexcli` (Codex CLI) or `opencode` (OpenCode), the tools cockpit sets up.
    One tool is a complete choice; for several, pass them all, yours first and comma-separated
-   (`--target claudecode,opencode`). Without `--target`, init proposes the ones cockpit can guard that
-   it finds on this machine's `PATH`, which may not be all the team uses. The list needs at least one of
-   `claudecode`, `codexcli` and `opencode`, the tools cockpit can guard. init writes it as
-   `[surfaces] tools`, and sync writes instructions, skills and settings for those tools only. Cursor
-   and Grok Build get files nobody has tested them loading (see
-   `./node_modules/@b00dea/cockpit/docs/capability-matrix.md`), so propose them only when the team uses
-   them. Done when you hold the `--target` value.
+   (`--target claudecode,opencode`). Without `--target`, init proposes the ones
+   it finds on this machine's `PATH`, which may not be all the team uses. init writes the list as
+   `[surfaces] tools`, and sync writes instructions, skills and settings for those tools only. Done when you hold the `--target` value.
 2. **Preview.** Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs init . --target <tool> --json`.
    The preview writes nothing. Read
    `result.interview.outstanding`: every field the interview will ask, each with its `proposals`

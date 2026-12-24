@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -7,6 +8,7 @@ import { checkGeneratedEnvironment, syncGeneratedEnvironment } from '../generate
 import { HARNESS_REGISTRY, type SurfaceTarget } from '../surfaces/harness-registry.js'
 
 const fixture = resolve('fixtures/registries/generated-environment.toml')
+const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const roots: string[] = []
 
 afterEach(async () => {
@@ -31,8 +33,6 @@ const TOOL_DIRECTORIES: Readonly<Record<SurfaceTarget, readonly string[]>> = {
     claudecode: ['.claude/', 'CLAUDE.md', '.mcp.json'],
     codexcli: ['.codex/', '.agents/'],
     opencode: ['.opencode/', 'opencode.jsonc'],
-    cursor: ['.cursor/'],
-    grokcli: ['.grok/'],
 }
 const owner = (path: string) => (Object.keys(TOOL_DIRECTORIES) as SurfaceTarget[])
     .filter(target => TOOL_DIRECTORIES[target].some(prefix => prefix.endsWith('/') ? path.startsWith(prefix) : path === prefix))
@@ -53,22 +53,32 @@ describe('tool selection', () => {
         expect(await checkGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
     }, 120_000)
 
-    it('writes an unmeasured tool once it is listed and leaves its files to the stale-removal approval once it is not', async () => {
-        const { root, configPath } = await consumer(['claudecode'])
-        expect(await syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
-        await expect(access(join(root, '.cursor'))).rejects.toMatchObject({ code: 'ENOENT' })
+    it('removes the files of a tool taken off the list, and those an earlier release wrote for a tool cockpit no longer sets up', async () => {
+        const { root, configPath } = await consumer(['claudecode', 'codexcli'])
+        const first = await syncGeneratedEnvironment({ configPath })
+        expect(first, JSON.stringify(first.diagnostics)).toMatchObject({ kind: 'complete' })
+        if (first.kind !== 'complete') return
+        const retired = '.cursor/skills/cockpit-setup/SKILL.md'
+        const bytes = 'Written by an earlier release.\n'
+        await mkdir(join(root, '.cursor/skills/cockpit-setup'), { recursive: true })
+        await writeFile(join(root, retired), bytes)
+        const ledger = join(root, '.cockpit/generated-environment-ownership.json')
+        const { integrity: _integrity, ...payload } = JSON.parse(await readFile(ledger, 'utf8'))
+        payload.entries = [...payload.entries, { kind: 'file', path: retired, harnesses: ['cursor'], scope: 'always', capability: 'instructed',
+            writer: 'cockpit', schemaVersion: 1, ownership: 'whole-file', sha256: digest(bytes) }]
+            .sort((left, right) => left.path < right.path ? -1 : 1)
+        await writeFile(ledger, JSON.stringify({ ...payload, integrity: digest(JSON.stringify(payload)) }))
+        await writeFile(configPath, (await readFile(configPath, 'utf8')).replace('["claudecode","codexcli"]', '["claudecode"]'))
 
-        const listed = (await readFile(configPath, 'utf8')).replace('tools = ["claudecode"]', 'tools = ["claudecode","cursor"]')
-        await writeFile(configPath, listed)
-        expect(await checkGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'refusal',
-            diagnostics: expect.arrayContaining([expect.objectContaining({ code: 'GENERATED_ARTIFACT_DRIFT', target: expect.stringMatching(/^\.cursor\//) })]) })
-        const added = await syncGeneratedEnvironment({ configPath })
-        expect(added).toMatchObject({ kind: 'complete' })
-        await access(join(root, '.cursor/skills/cockpit-setup/SKILL.md'))
-
-        await writeFile(configPath, listed.replace('tools = ["claudecode","cursor"]', 'tools = ["claudecode"]'))
-        const removed = await syncGeneratedEnvironment({ configPath })
-        expect(removed).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'GENERATED_STALE_APPROVAL_REQUIRED' })] })
-        await access(join(root, '.cursor/skills/cockpit-setup/SKILL.md'))
+        const stale = [...first.result.paths.filter(path => owner(path).includes('codexcli')), retired]
+        expect(stale.length).toBeGreaterThan(1)
+        // `cockpit sync` gives this approval itself; a caller that does not is refused.
+        expect(await syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'refusal',
+            diagnostics: [expect.objectContaining({ code: 'GENERATED_STALE_APPROVAL_REQUIRED' })] })
+        const synced = await syncGeneratedEnvironment({ configPath }, {
+            authorizeStaleRemoval: async request => ({ format: 'cockpit-stale-removal-approval/v1', digest: request.digest }) })
+        expect(synced, JSON.stringify(synced.diagnostics)).toMatchObject({ kind: 'complete' })
+        for (const path of stale) await expect(access(join(root, path)), path).rejects.toMatchObject({ code: 'ENOENT' })
+        expect(await checkGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
     }, 120_000)
 })

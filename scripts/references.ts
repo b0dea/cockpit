@@ -9,7 +9,7 @@ import { commandStages, commands } from '../packages/cockpit/src/command-table.j
 import { EXIT_CODES } from '../packages/cockpit/src/invocation.js'
 import { configurationDefaults } from '../packages/cockpit/src/schema.js'
 import { renderCockpitSchema } from '../packages/cockpit/src/schema-json.js'
-import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS, harnessFact, SURFACE_TARGETS, type GuardSurfaceTarget, type HarnessRegistryRow, type SurfaceTarget } from '../packages/cockpit/src/surfaces/harness-registry.js'
+import { GUARD_SURFACE_TARGETS, harnessFact, SURFACE_TARGETS, type SurfaceTarget } from '../packages/cockpit/src/surfaces/harness-registry.js'
 import { shippedInstructionCapabilities } from '../packages/cockpit/src/surfaces/projection.js'
 import { GUARD_ADAPTERS } from '../packages/cockpit/src/surfaces/restrictions.js'
 import { inspectSkillSet } from '../packages/cockpit/src/surfaces/skill-contract.js'
@@ -138,10 +138,9 @@ interface CapabilityCell {
     // The directory the skills render into; null for the cells that are not skills.
     readonly location: string | null
 }
-const MATRIX_STATES = 'Each cell holds one of four states:\n\n'
+const MATRIX_STATES = 'Each cell holds one of three states:\n\n'
     + '- `enforced`: a dated run of the real tool, beside a deliberately broken control, showed it refusing the forbidden operation.\n'
     + '- `instructed`: cockpit writes the guidance or setting, but nothing makes the agent follow it.\n'
-    + '- `generated`: cockpit writes the files, but nobody has checked that the tool even loads them.\n'
     + '- `unavailable`: cockpit writes nothing for this cell.\n\n'
     + 'Only a dated run of the real tool changes a state; writing a file or passing cockpit\'s own tests never does.\n\n'
 
@@ -157,21 +156,14 @@ async function capabilityCells(sources: ReferenceSources) {
     const skills = await inspectSkillSet({ sources: skillSources, collection, procedures })
     if (skills.kind !== 'complete') throw new Error(`shipped skills: ${skills.diagnostics.map(row => row.message).join('; ')}`)
     const cells: CapabilityCell[] = []
-    for (const target of GUARD_SURFACE_TARGETS) {
-        const { firing } = (harnessFact(target) as Extract<HarnessRegistryRow, { target: GuardSurfaceTarget }>).guard
+    for (const target of SURFACE_TARGETS) {
+        const { firing } = harnessFact(target).guard
         cells.push({ target, capability: 'guard-firing', state: firing.state, evidence: firing.evidence,
             provenance: firing.provenance, measuredOn: firing.measuredOn, measuredVersion: firing.measuredVersion, location: null })
     }
-    // Without an adapter no guard is generated, so nothing was probed; the registry's date only
-    // records when that was decided.
-    for (const target of SURFACE_TARGETS) {
-        const guard = harnessFact(target).guard
-        if (guard.capability === 'unavailable') cells.push({ target, capability: 'guard-firing', state: guard.capability,
-            evidence: 'not_applicable', provenance: guard.reason, measuredOn: NEVER_PROBED, measuredVersion: null, location: null })
-    }
     for (const row of shippedInstructionCapabilities()) cells.push({ target: row.target, capability: 'instruction-loading',
         state: row.capability, evidence: row.evidence, provenance: row.provenance,
-        measuredOn: row.capability === 'generated' ? NEVER_PROBED : row.characterizedOn, measuredVersion: row.measuredVersion, location: null })
+        measuredOn: row.characterizedOn, measuredVersion: row.measuredVersion, location: null })
     // A skill's verdict is the harness's, so each harness gets one skills cell: a row per skill
     // repeated one sentence and buried the cells that differ.
     for (const target of SURFACE_TARGETS) {
@@ -179,35 +171,34 @@ async function capabilityCells(sources: ReferenceSources) {
         for (const skill of skills.skills) {
             if (!skills.files.some(row => row.target === target && row.path === `${location}/${skill}/SKILL.md`)) throw new Error(`shipped skill output is missing for ${target}:${skill}`)
         }
-        cells.push(native.state === 'generated'
-            ? { target, capability: 'skill-parity', state: native.state, evidence: 'pending_evidence', provenance: native.reason, measuredOn: NEVER_PROBED, measuredVersion: null, location }
-            : { target, capability: 'skill-parity', state: native.state, evidence: 'not_applicable', provenance: native.provenance, measuredOn: native.measuredOn, measuredVersion: native.measuredVersion, location })
+        cells.push({ target, capability: 'skill-parity', state: native.state, evidence: 'not_applicable', provenance: native.provenance,
+            measuredOn: native.measuredOn, measuredVersion: native.measuredVersion, location })
     }
     for (const target of SURFACE_TARGETS) {
         const start = harnessFact(target).sessionStart
         cells.push({ target, capability: 'session-start', state: start.state, evidence: start.evidence, provenance: start.provenance,
-            measuredOn: start.measuredVersion === null ? NEVER_PROBED : start.measuredOn, measuredVersion: start.measuredVersion, location: null })
+            measuredOn: start.measuredOn, measuredVersion: start.measuredVersion, location: null })
     }
     for (const target of SURFACE_TARGETS) {
         const grader = harnessFact(target).subagentGrader
         cells.push({ target, capability: 'subagent-grader', state: grader.state, evidence: grader.evidence, provenance: grader.provenance,
-            measuredOn: grader.measuredVersion === null ? NEVER_PROBED : grader.measuredOn, measuredVersion: grader.measuredVersion, location: null })
+            measuredOn: grader.measuredOn, measuredVersion: grader.measuredVersion, location: null })
     }
     for (const target of SURFACE_TARGETS) {
         const remote = harnessFact(target).remoteMcp
         cells.push({ target, capability: 'remote-mcp', state: remote.state, evidence: remote.evidence, provenance: remote.provenance,
-            measuredOn: remote.state === 'unavailable' ? NEVER_PROBED : remote.measuredOn, measuredVersion: remote.measuredVersion, location: null })
+            measuredOn: remote.measuredOn, measuredVersion: remote.measuredVersion, location: null })
     }
     for (const target of SURFACE_TARGETS) {
         const grant = harnessFact(target).servedCheckoutGrant
         cells.push({ target, capability: 'served-checkout-grant', state: grant.state, evidence: grant.evidence, provenance: grant.provenance,
-            measuredOn: grant.measuredVersion === null ? NEVER_PROBED : grant.measuredOn, measuredVersion: grant.measuredVersion, location: null })
+            measuredOn: grant.measuredOn, measuredVersion: grant.measuredVersion, location: null })
     }
     for (const target of SURFACE_TARGETS) {
         const { fileTools, shell } = harnessFact(target).guardFiles
         for (const [capability, fact] of [['guard-files-edit', fileTools], ['guard-files-shell', shell]] as const) {
             cells.push({ target, capability, state: fact.state, evidence: fact.evidence, provenance: fact.provenance,
-                measuredOn: fact.measuredVersion === null ? NEVER_PROBED : fact.measuredOn, measuredVersion: fact.measuredVersion, location: null })
+                measuredOn: fact.measuredOn, measuredVersion: fact.measuredVersion, location: null })
         }
     }
     for (const target of SURFACE_TARGETS) {
@@ -232,9 +223,8 @@ function renderCapabilityMatrix(cells: readonly CapabilityCell[], manifestSha256
     }
     // A verdict that holds only once a person acts says so where the reader looks first.
     const state = (row: CapabilityCell) => row.measuredOn !== NEVER_PROBED && row.evidence === 'human_needed' ? `${row.state} (needs a person)` : row.state
-    const rendered = (target: SurfaceTarget) => (DEFAULT_SURFACE_TOOLS as readonly string[]).includes(target) ? 'by default' : 'when listed'
-    const grid = `| Tool | Written | ${CAPABILITY_COLUMNS.map(([, label]) => label).join(' | ')} |\n| --- | --- |${' --- |'.repeat(CAPABILITY_COLUMNS.length)}\n`
-        + SURFACE_TARGETS.map(target => `| ${cell(name(target))} (${code(target)}) | ${rendered(target)} | ${CAPABILITY_COLUMNS.map(([capability]) => cell(state(at(target, capability)))).join(' | ')} |\n`).join('')
+    const grid = `| Tool | ${CAPABILITY_COLUMNS.map(([, label]) => label).join(' | ')} |\n| --- |${' --- |'.repeat(CAPABILITY_COLUMNS.length)}\n`
+        + SURFACE_TARGETS.map(target => `| ${cell(name(target))} (${code(target)}) | ${CAPABILITY_COLUMNS.map(([capability]) => cell(state(at(target, capability)))).join(' | ')} |\n`).join('')
     const entries = CAPABILITY_COLUMNS.flatMap(([capability, label]) => SURFACE_TARGETS.map(target => ({ label, row: at(target, capability) })))
     const measured = entries.filter(({ row }) => row.measuredOn !== NEVER_PROBED).map(({ label, row }) =>
         `- ${cell(name(row.target))}, ${label.replace(/^[A-Z](?=[a-z])/, first => first.toLowerCase())} (${row.measuredOn}, version ${cell(row.measuredVersion ?? 'not recorded')}): ${cell(row.provenance)}.\n`)
@@ -261,7 +251,6 @@ function renderCapabilityMatrix(cells: readonly CapabilityCell[], manifestSha256
     return documentHeading('Capability matrix')
         + `<!-- Source manifest: ${manifestSha256} -->\n\n`
         + 'This generated page is for users checking what cockpit actually enforces in each agent tool. ' + MATRIX_STATES
-        + `Written says whether \`sync\` writes the tool's files for a cockpit.toml that lists no tools: the tools whose guard firing is measured are the default \`[surfaces] tools\`, and any other tool is written only once listed.\n\n`
         + `Guard firing is the generated hook refusing a protected operation. Instruction loading is the tool reading the guidance cockpit writes for it, including the guides of sibling repositories. Evaluator subagent is the tool offering the generated evaluator definition to the working agent for \`[work] grading = "subagent"\`: \`instructed\` there means offered, with no subagent run and read-only never claimed, and \`enforced\` means a spawned evaluator was refused the file writes and shell commands its generated tool list leaves out; the verdict the working agent relays is its word either way. Skills records native listing or explicit body loading, as each measurement states; neither proves trigger selection or correct behavior: ${listed(skills.map(code))}. The session-start check is the tool running \`cockpit check\` as a session starts and showing its drift report to the agent. Remote MCP servers are the tool connecting to an approved streamable HTTP server with the credential cockpit spells for it: an environment reference or a headers helper. MCP tool restrictions deny calls outside a server's exact \`[mcp.allowed_tools]\` list; they do not inspect allowed tools' arguments or implementation. Worktree grants are the tool letting the agent write a checkout \`cockpit use\` serves from outside the declared one, through a machine-local file cockpit writes. Guard files are the files the guard depends on: its script, its machine-local identity, the policy sync accepted and every hook registration and native configuration it authenticates, plus each repository's \`.git/hooks\` and \`.git/config\`; \`cockpit.toml\` is not one, since the guard judges each edit to it. File tools is the tool refusing its own edit and write tools there, and shell is the tool refusing a program run from its shell there, which the guard cannot judge.\n\n`
         + grid
         + '\n## Measurements\n\nEach line gives the date and tool version of the run and what it showed.\n\n' + measured.join('')

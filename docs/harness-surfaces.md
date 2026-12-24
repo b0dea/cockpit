@@ -1,8 +1,7 @@
 # Harness surfaces
 
-What `cockpit sync` writes for each agent tool (Claude Code, Codex CLI, OpenCode, Cursor and Grok
-Build), how product-specific additions enter, and how far each generated feature is confirmed to
-work.
+What `cockpit sync` writes for each agent tool (Claude Code, Codex CLI and OpenCode), how
+product-specific additions enter, and how far each generated feature is confirmed to work.
 
 ## Publish and verify
 
@@ -58,7 +57,7 @@ only when the files reported match those read back from the isolated output dire
 ## Capability states
 
 The [capability matrix](capability-matrix.md) is the one record of each built-in harness's state,
-defines the four states (`enforced`, `instructed`, `generated`, `unavailable`), and dates each
+defines the three states (`enforced`, `instructed`, `unavailable`), and dates each
 measurement. Those versions say nothing about the version you have installed. Generating a file
 never upgrades a state: a feature moves to `enforced` only after a dated run of the real tool.
 
@@ -68,18 +67,12 @@ established by running the real tool. Codex is `enforced` only after a person
 hook; generated `Read` deny rules
 [keep them off secrets](safety-and-autonomy.md#reading-secrets-and-instances).
 
-Cursor and Grok Build are `generated`, and written only when listed. Cockpit writes rules, skills,
-subagents, hooks, MCP and permission files for them (`rulesyncFeatures` in
-[the harness registry](../packages/cockpit/src/surfaces/harness-registry.ts)), but nobody has
-verified either tool loads those files, and neither gets a guard hook.
-
 ### Choose the tools
 
 `[surfaces] tools` lists the agent tools `sync` writes and `check` compares; it defaults to
-`claudecode`, `codexcli` and `opencode`, the tools whose guard is measured, and must name at least
-one of them. A tool left out gets no files, and doctor and check give no advice about it.
+all three: `claudecode`, `codexcli` and `opencode`. A tool left out gets no files, and doctor and check give no advice about it.
 
-`init` takes the list from `--target`, comma-separated. Without it, `init` proposes the guarded tools it
+`init` takes the list from `--target`, comma-separated. Without it, `init` proposes those it
 finds on `PATH`, or all three when it finds none, as the `surfaces.tools` answer: `--interactive` asks
 you to accept or change it, and an answers file can name others. One tool is a complete setup: the
 instructions, skills and guard are written for that tool alone. Grading works with one tool too: a
@@ -299,14 +292,14 @@ overlapping native server namespaces are refused.
 Widening the list needs a person's yes at `npx --no cockpit approve`, as other increases in agent
 authority do, and so does removing a server's list. Adding a restriction or removing tools narrows
 access, so an agent can sync it: when the restriction leaves a listed tool with no servers, `sync`
-removes that tool's MCP-only file (`.mcp.json` or `.cursor/mcp.json`) as long as its bytes are
+removes that tool's MCP-only file (`.mcp.json`) as long as its bytes are
 still what cockpit generated. A hand-edited file is a conflict.
 
 | Tool | Mechanism |
 |---|---|
 | Codex | `enabled_tools` in its generated server configuration, which does not depend on hook trust. It matches the raw tool name. |
 | Claude Code | An authenticated `PreToolUse` guard scoped to the restricted server namespaces. It denies unlisted tools and defers listed tools to Claude Code's existing permission rules; listing a tool grants no native permission. Start Claude Code from the cockpit checkout and trust the workspace so its project hooks load. Claude Code rewrites a dot in a tool name to an underscore and keeps only the first of two tools that collide, so a listed `read_record` also admits a server tool named `read.record`. |
-| Other harnesses | Omit restricted servers and report `MCP_TRANSPORT_UNAVAILABLE`. |
+| OpenCode | None: a restricted server is left out, with `MCP_TRANSPORT_UNAVAILABLE`. |
 
 Unrestricted servers do not pass through this guard.
 
@@ -346,7 +339,6 @@ in the digest.
 | Claude Code | `headers` in `.mcp.json`, expanded from its environment | `headersHelper` |
 | Codex | `bearer_token_env_var` and `env_http_headers` in `.codex/config.toml` | `http_headers_helper` |
 | OpenCode | `{env:NAME}` in the `headers` of a `remote` server | none: the server is not written |
-| Cursor, Grok Build | not written | not written |
 
 A tool that cannot carry a server's credential gets nothing for that server, and `sync` and `check`
 report `MCP_TRANSPORT_UNAVAILABLE`. Claude Code runs a `headersHelper` from the project `.mcp.json`
@@ -409,8 +401,6 @@ control beside it:
 - Codex 0.166.0, `codex exec`: Codex reads no machine-local project file. `--add-dir <dir>` at start
   made the worktree writable, and without it the same write was refused, so `use` writes nothing for
   Codex and prints that flag.
-
-Cursor and Grok Build were not installed, so `use` writes nothing for them and says so.
 
 **Guide cap.** `[cockpit].guide_cap` applies to always-loaded guidance, copied guides included;
 going over makes `sync`, `check` and `preflight` report `GUIDE_CAP_EXCEEDED`. The same code reports

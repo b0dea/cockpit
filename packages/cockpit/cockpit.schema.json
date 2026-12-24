@@ -1648,18 +1648,16 @@
             "codexcli",
             "opencode"
           ],
-          "description": "Agent tools whose instructions, skills and settings sync writes and check compares. Defaults to the tools whose guard is measured (claudecode, codexcli, opencode); the other shipped targets are written only when listed.",
+          "description": "Agent tools whose instructions, skills and settings sync writes and check compares. Defaults to all of them (claudecode, codexcli, opencode); sync removes the files of a tool taken off the list.",
           "minItems": 1,
-          "maxItems": 5,
+          "maxItems": 3,
           "type": "array",
           "items": {
             "type": "string",
             "enum": [
               "claudecode",
               "codexcli",
-              "opencode",
-              "cursor",
-              "grokcli"
+              "opencode"
             ]
           }
         },

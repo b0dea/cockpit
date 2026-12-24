@@ -215,16 +215,20 @@ describe('consumer surface declarations', () => {
         expect(CockpitConfig.safeParse({ ...base, surfaces: { overlays: [surfaceDeclaration, surfaceDeclaration] } }).success).toBe(false)
     })
 
-    it('defaults to the measured tools and lists any other shipped tool only when asked, never none or only unguarded ones', () => {
+    it('defaults to every tool cockpit sets up, keeps a shorter list as written and names those tools when it holds another', () => {
         const base = {
             cockpit: { name: 'synthetic' },
             sibling: [{ slug: 'app', dir: 'app', mount: 'none', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic source' }],
             ports: { bases: {} },
         }
         expect(CockpitConfig.parse(base).surfaces).toEqual({ tools: ['claudecode', 'codexcli', 'opencode'], overlays: [] })
-        expect(CockpitConfig.parse({ ...base, surfaces: { tools: ['claudecode', 'cursor'] } }).surfaces.tools).toEqual(['claudecode', 'cursor'])
-        for (const tools of [[], ['cursor'], ['cursor', 'grokcli'], ['claudecode', 'claudecode'], ['claudecode', 'unknown']]) {
+        expect(CockpitConfig.parse({ ...base, surfaces: { tools: ['opencode', 'claudecode'] } }).surfaces.tools).toEqual(['opencode', 'claudecode'])
+        for (const tools of [[], ['claudecode', 'claudecode'], ['claudecode', 'unknown']]) {
             expect(CockpitConfig.safeParse({ ...base, surfaces: { tools } }).success, JSON.stringify(tools)).toBe(false)
+        }
+        for (const tool of ['cursor', 'grokcli']) {
+            expect(CockpitConfig.safeParse({ ...base, surfaces: { tools: ['claudecode', tool] } }).error?.issues).toEqual([expect.objectContaining({
+                path: ['surfaces', 'tools', 1], message: 'cockpit sets up claudecode, codexcli, opencode; delete any other tool from the list' })])
         }
     })
 })

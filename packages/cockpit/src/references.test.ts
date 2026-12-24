@@ -321,27 +321,22 @@ describe('reference pages', () => {
         const section = (heading: string) => matrix.slice(matrix.indexOf(`## ${heading}\n`)).split(/\n(?=## )/)[0]!
         // One row per harness, one column per capability. Guard firing is enforced only where a dated
         // run of the real tool showed a refusal, and Codex's holds only once a person trusts the hook.
-        // Every tool stays in the matrix; the unmeasured ones are written only when listed. The session-start
-        // check is generated only where a dated run saw the hook fire and reach the agent. The evaluator
+        // The session-start check is generated only where a dated run saw the hook fire and reach the agent. The evaluator
         // subagent is instructed only where a dated run saw the tool offer the generated definition. Guard
         // files are protected from the shell only where the tool's own sandbox refused a program's write.
-        expect(matrix).toContain('| Tool | Written | Guard firing | Instruction loading | Skills | Session-start check | Evaluator subagent | Remote MCP servers | MCP tool restrictions | Worktree grants | Guard files: file tools | Guard files: shell |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n'
-            + '| Claude Code (`claudecode`) | by default | enforced | instructed | instructed | instructed | enforced | instructed (needs a person) | enforced (needs a person) | enforced | enforced | enforced (needs a person) |\n'
-            + '| Codex (`codexcli`) | by default | enforced (needs a person) | instructed | instructed | instructed (needs a person) | instructed | instructed | enforced | unavailable | unavailable | unavailable |\n'
-            + '| OpenCode (`opencode`) | by default | enforced | instructed | instructed | unavailable | instructed | instructed | unavailable | enforced | enforced | unavailable |\n'
-            + '| Cursor (`cursor`) | when listed | unavailable | generated | generated | unavailable | generated | unavailable | unavailable | unavailable | unavailable | unavailable |\n'
-            + '| Grok Build (`grokcli`) | when listed | unavailable | generated | generated | unavailable | generated | unavailable | unavailable | unavailable | unavailable | unavailable |\n')
-        expect(section('Without a measurement')).toContain('- Remote MCP servers in Cursor and Grok Build: cockpit writes no remote MCP server for this tool')
+        expect(matrix).toContain('| Tool | Guard firing | Instruction loading | Skills | Session-start check | Evaluator subagent | Remote MCP servers | MCP tool restrictions | Worktree grants | Guard files: file tools | Guard files: shell |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n'
+            + '| Claude Code (`claudecode`) | enforced | instructed | instructed | instructed | enforced | instructed (needs a person) | enforced (needs a person) | enforced | enforced | enforced (needs a person) |\n'
+            + '| Codex (`codexcli`) | enforced (needs a person) | instructed | instructed | instructed (needs a person) | instructed | instructed | enforced | unavailable | unavailable | unavailable |\n'
+            + '| OpenCode (`opencode`) | enforced | instructed | instructed | unavailable | instructed | instructed | unavailable | enforced | enforced | unavailable |\n')
+        expect(section('Without a measurement')).toContain('- MCP tool restrictions in OpenCode: no MCP tool restriction transport is implemented')
         expect(section('Measurements')).toMatch(/^- Codex, guard firing \(\d{4}-\d{2}-\d{2}, version [^)]+\): only after a person trusts the hook: [^\n]+\.$/m)
         expect(section('Measurements')).toMatch(/^- Codex, MCP tool restrictions \(\d{4}-\d{2}-\d{2}, version [^)]+\): [^\n]+No hook trust was granted\.$/m)
-        expect(section('Measurements')).not.toMatch(/Cursor|Grok Build/)
         expect(matrix).toContain('neither proves trigger selection or correct behavior: `cockpit-setup`, `cockpit-explain`, `cockpit-fix` and `cockpit-work`.')
         expect(matrix).not.toContain('))}')
         // Body loading and skill selection are different claims; keep the broken twin in the provenance.
         expect(section('Measurements')).toContain('- Codex, skills (2026-11-08, version 0.167.0): listing (2026-11-06, 0.166.0): codex exec listed all four generated skills, trusted or not, and named and left out twins with missing front-matter and invalid YAML. Body loading (2026-11-08): codex exec with explicit dollar-name invocation sent the exact generated SKILL.md inside its native skill wrapper to an isolated loopback model; a same-name twin without front-matter was named in native stderr and its body was absent from the request. Neither shows trigger selection or skill behavior.')
         // A date reads as a run of the tool, so cells nobody ran carry none.
         expect(section('Without a measurement')).not.toMatch(/\d{4}-\d{2}-\d{2}/)
-        expect(section('Without a measurement')).toContain('- Guard firing in Cursor and Grok Build: no guard adapter is checked in, so cockpit generates no guard hook.\n')
         expect(section('Without a measurement')).toContain('- Browser native transports (the playwright MCP tools and the pinned Playwright CLI) in Claude Code, Codex and OpenCode: ')
         expect(matrix).not.toMatch(/pending_evidence|human_needed|not_applicable/)
 

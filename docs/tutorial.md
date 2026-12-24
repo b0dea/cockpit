@@ -72,8 +72,8 @@ trust step Codex needs before it runs the guard hook.
 | Generated | What it is |
 |---|---|
 | AGENTS.md, CLAUDE.md | Shared root instructions in AGENTS.md; CLAUDE.md imports them with `@AGENTS.md`. Existing team text stays outside the regions cockpit writes. |
-| .claude/, .codex/, .opencode/, opencode.jsonc, .agents/skills/ | Each listed harness's generated skills, subagents, hooks and supported permissions, in its own spelling (`.cursor/` and `.grok/` too once `[surfaces] tools` lists them) |
-| .cockpit/guards/bash-guard.sh | The shared guard script. cockpit installs its hook for Claude Code, Codex CLI and OpenCode only, not for Cursor or Grok Build |
+| .claude/, .codex/, .opencode/, opencode.jsonc, .agents/skills/ | Each listed harness's generated skills, subagents, hooks and supported permissions, in its own spelling |
+| .cockpit/guards/bash-guard.sh | The shared guard script. cockpit installs its hook for each listed tool |
 | compose.cockpit.yml | The ownership override cockpit adds after your Compose file; it never edits **compose.yml** |
 | .cockpit/generated-environment-ownership.json | The ownership manifest: what cockpit wrote and the bytes it expects |
 | .cockpit/local/guard-identity | This machine's Node and cockpit handler identity for the guard. It ignores itself in Git, so the committed files stay identical on every clone; each clone's `sync` writes its own |

@@ -376,6 +376,9 @@ function dropRemovedSettings(parsed: unknown): void {
         else for (const child of segment === '*' ? Object.values(record) : [record[segment]]) drop(child, rest)
     }
     for (const path of REMOVED_FROM_RECORDS) drop(parsed, path.split('.'))
+    // Neither tool ever had a guard, so a record without them guards the same tools.
+    const surfaces = (parsed as { surfaces?: { tools?: unknown } }).surfaces
+    if (Array.isArray(surfaces?.tools)) surfaces.tools = surfaces.tools.filter(tool => tool !== 'cursor' && tool !== 'grokcli')
 }
 
 function parseConfigBytes(bytes: Uint8Array, recorded = false): Readonly<{ parsed: unknown; config: CockpitConfig }> | undefined {

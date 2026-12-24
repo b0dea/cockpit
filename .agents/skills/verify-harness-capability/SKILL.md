@@ -11,12 +11,11 @@ metadata:
 
 **This skill is for developing cockpit; cockpit does not ship it to consumers.**
 
-A capability-matrix cell is one of four states, and only driving the tool tells them apart:
+A capability-matrix cell is one of three states, and only driving the tool tells them apart:
 
 - **enforced**: the tool refused the forbidden operation, and you hold its refusal.
 - **instructed**: the guidance reached the agent and nothing would stop it acting otherwise. This is
   a legitimate state; hiding it inside "supported" is the defect this skill exists to prevent.
-- **generated**: cockpit writes the files, but no run has shown the tool loads them.
 - **unavailable**: the tool offers no mechanism, so cockpit emits nothing for the cell. A line that
   reads as a control and enforces nothing is worse than its absence, because the next reader
   budgets for a control that is not there.

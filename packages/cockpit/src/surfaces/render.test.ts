@@ -17,14 +17,12 @@ function input() {
     const openCodeBase = '{"$schema":"schema.json","instructions":[]}\n'
     const openCodePermissions = `${JSON.stringify({ ...JSON.parse(openCodeBase), permission: { external_directory: {}, read: {}, edit: {} } })}\n`
     return {
-        configuredHarnesses: ['claudecode', 'codexcli', 'cursor', 'grokcli', 'opencode'],
+        configuredHarnesses: ['claudecode', 'codexcli', 'opencode'],
         merge: { kind: 'complete', surfaces: [], overrides: [], findings: [] },
         generated: { kind: 'complete', status: 0, diagnostics: [], mechanism: { package: 'rulesync', version: RULESYNC_VERSION, role: 'spelling' }, files: [
             file('codexcli', 'AGENTS.md', 'base instructions\n'),
             file('opencode', 'AGENTS.md', 'base instructions\n'),
             file('opencode', 'opencode.jsonc', openCodeBase),
-            file('cursor', '.cursor/rules/base.mdc', 'base instructions\n'),
-            file('grokcli', 'AGENTS.md', 'base instructions\n'),
         ] },
         projection: { kind: 'complete', guides: [] as unknown[], grants },
         mcp: { kind: 'complete', result: mcpResult, diagnostics: [] },
@@ -142,7 +140,7 @@ describe('surface rendering', () => {
         if (result.kind !== 'complete') return
         const agents = result.entries.find(entry => entry.path === 'AGENTS.md')
         expect(agents).toMatchObject({
-            kind: 'shared-region', harnesses: ['codexcli', 'grokcli', 'opencode'],
+            kind: 'shared-region', harnesses: ['codexcli', 'opencode'],
             region: { bytes: 'base instructions\n' },
         })
         expect(result.entries.find(entry => entry.path === 'opencode.jsonc')).toMatchObject({
@@ -181,14 +179,14 @@ describe('surface rendering', () => {
         if (admittedResult.kind === 'complete') expect(admittedResult.entries.find(entry => entry.path === '.mcp.json')).toMatchObject({ bytes: nativeFinal })
 
         const scopedResult = { ...admitted.mcp.result, harnesses: [
-            { target: 'claudecode', servers: [transport] }, { target: 'grokcli', servers: [] },
+            { target: 'claudecode', servers: [transport] }, { target: 'codexcli', servers: [] },
         ] }
         const scoped = { ...admitted, mcp: { ...admitted.mcp, result: scopedResult },
             nativeMcp: { ...admitted.nativeMcp, modelSha256: surfaceModelSha256(scopedResult)! } }
         const scopedRendering = renderSurfaceSet(scoped)
         expect(scopedRendering).toMatchObject({ kind: 'complete' })
-        if (scopedRendering.kind === 'complete') expect(scopedRendering.entries.some(entry => entry.path === '.grok/config.toml')).toBe(false)
-        for (const row of [{ target: 'grokcli', servers: [] }, { target: 'cursor' }]) {
+        if (scopedRendering.kind === 'complete') expect(scopedRendering.entries.some(entry => entry.path === '.codex/config.toml')).toBe(false)
+        for (const row of [{ target: 'codexcli', servers: [] }, { target: 'opencode' }]) {
             const malformed = { ...scopedResult, harnesses: [...scopedResult.harnesses, row] }
             expect(renderSurfaceSet({ ...scoped, mcp: { ...scoped.mcp, result: malformed },
                 nativeMcp: { ...scoped.nativeMcp, modelSha256: surfaceModelSha256(malformed)! },

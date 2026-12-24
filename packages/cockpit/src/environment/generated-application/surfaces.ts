@@ -6,7 +6,7 @@ import { renderBrowserSurfaces } from '../../browser/surfaces.js'
 import { resolveBrowserRuntime } from '../../browser/runtime.js'
 import { resolveObservationPostures } from '../posture-observation.js'
 import { ADOPTABLE_SURFACE_PATHS, SURFACE_FEATURES, SURFACE_TARGETS, type RenderedSurfaceFile, type SurfaceSourceFile, type SurfaceTarget } from '../../surfaces/contract.js'
-import { GUARD_SURFACE_TARGETS, harnessFact, isGuardSurfaceTarget, listedSurfaceTargets } from '../../surfaces/harness-registry.js'
+import { harnessFact, isGuardSurfaceTarget, listedSurfaceTargets } from '../../surfaces/harness-registry.js'
 import { adoptedCopyPath, mergeAdoptedSurface } from '../../surfaces/adoption.js'
 import { generateSurfaceEstate, type SurfaceEstateGenerationOutcome } from '../../surfaces/generator-adapter.js'
 import { keptRenders } from '../../surfaces/kept-renders.js'
@@ -142,7 +142,6 @@ export async function prepareSurfaces(
     }
     // Only the listed tools are rendered and drift-checked; an unlisted tool's files become stale.
     const tools = listedSurfaceTargets(config.surfaces.tools)
-    const guardedTools = GUARD_SURFACE_TARGETS.filter(target => tools.includes(target))
     // Generated files are one per checkout, so they follow the declared default profile set; a
     // profile one run adds with `up --profile` reaches the stack, not the agents' instructions.
     const selected = mounted(config, config.environment.profiles)
@@ -557,7 +556,7 @@ export async function prepareSurfaces(
     const rootInstructions = distinctGeneratedRoots[0]
     const commonRootInstructions = [rootInstructions?.replace(/\n+$/u, ''), instructions.replace(/\n+$/u, '')]
         .filter((value): value is string => value !== undefined && value.length > 0).join('\n') + '\n'
-    projectionInput.standingSources = guardedTools.map(target => ({
+    projectionInput.standingSources = tools.map(target => ({
         target,
         path: 'AGENTS.md',
         content: commonRootInstructions,

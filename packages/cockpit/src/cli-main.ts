@@ -17,7 +17,7 @@ import { parseArgs } from 'node:util'
 import { createInvocationRecord, EXIT_CODES } from './invocation.js'
 import { commandGroups, commandSpelling, commandStages, commands, describePublicOption, internalCommands, isWorkHandler, isRecordedAnswerField, schemaFileReference, type CommandDefinition, type HandlerIdentifier, type WorkHandlerIdentifier } from './command-table.js'
 import { SURFACE_TARGETS, type SurfaceTarget } from './surfaces/contract.js'
-import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS, isGuardSurfaceTarget } from './surfaces/harness-registry.js'
+import { DEFAULT_SURFACE_TOOLS } from './surfaces/harness-registry.js'
 import { bindConfigPath, cockpitCommand, formatShellCommand, initCommand, oneCommandLine, type FixContext } from './fix-catalogue.js'
 import { boundApproveArgv, linkedWorktreeBinding } from './guards/linked-worktree.js'
 import { type Diagnostic, renderHumanDiagnostics, renderHumanValue, renderJsonResponse, reportListsDiagnostics } from './diagnostics.js'
@@ -1046,9 +1046,6 @@ async function decodeRequest(
         if (extraRoots.length || tools === undefined && parsed.values.target !== undefined || tools && (!tools.every(tool => SURFACE_TARGETS.some(value => value === tool))
             || new Set(tools).size !== tools.length)) {
             return usageOutcome('CLI_USAGE_INVALID', `init takes at most one root (default: the current directory) and --target with one or more distinct tools, comma-separated: ${SURFACE_TARGETS.join('|')} (default: those of ${DEFAULT_SURFACE_TOOLS.join(',')} on PATH)`)
-        }
-        if (tools && !tools.some(tool => isGuardSurfaceTarget(tool))) {
-            return usageOutcome('CLI_USAGE_INVALID', `--target must include a tool cockpit has a guard for (${GUARD_SURFACE_TARGETS.join(', ')})`, '--target')
         }
         const named = tools ? { target: tools[0] as SurfaceTarget, tools: tools as SurfaceTarget[] } : {}
         const absoluteRoot = resolve(root)

@@ -1677,8 +1677,7 @@ describe('init command admission', () => {
     it('binds one explicit root and one or more tools, the first as the target, and keeps JSON preview read-only', async () => {
         for (const [args, target, tools] of [
             ...GUARD_SURFACE_TARGETS.map(tool => [['--target', tool], tool, [tool]] as const),
-            [['--target', 'claudecode,cursor'], 'claudecode', ['claudecode', 'cursor']],
-            [['--target', 'cursor,opencode'], 'cursor', ['cursor', 'opencode']],
+            [['--target', 'opencode,claudecode'], 'opencode', ['opencode', 'claudecode']],
         ] as const) {
             let stdout = ''
             const application = vi.fn(async (input: import('./environment/init-application.js').InitApplicationInput) => ({
@@ -1870,7 +1869,7 @@ describe('init command admission', () => {
         for (const args of [
             ['.', '.', '--target', 'codexcli'], ['.', '.'],
             ['.', '--target', 'unknown'], ['.', '--target', 'codexcli', '--target', 'opencode'], ['.', '--target', 'codexcli,codexcli'], ['.', '--target', 'codexcli,unknown'],
-            ['.', '--target', 'cursor,grokcli'],
+            ['.', '--target', 'claudecode,cursor'],
         ]) {
             const application = vi.fn()
             expect(await runCli(['init', ...args, '--json'], { stdout: { write: () => true }, stderr: { write: () => true } }, { init: application })).toBe(2)

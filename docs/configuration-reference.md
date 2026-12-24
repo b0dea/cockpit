@@ -429,7 +429,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `tools` | Agent tools whose instructions, skills and settings sync writes and check compares. Defaults to the tools whose guard is measured (claudecode, codexcli, opencode); the other shipped targets are written only when listed. | array of string | `["claudecode","codexcli","opencode"]` | 1–5 items; each item: one of `"claudecode"`, `"codexcli"`, `"opencode"`, `"cursor"`, `"grokcli"` |
+| `tools` | Agent tools whose instructions, skills and settings sync writes and check compares. Defaults to all of them (claudecode, codexcli, opencode); sync removes the files of a tool taken off the list. | array of string | `["claudecode","codexcli","opencode"]` | 1–3 items; each item: one of `"claudecode"`, `"codexcli"`, `"opencode"` |
 | `overlays` | Team-owned rules, subagents, skills and hooks added to the generated surfaces. | array of table: [`[[surfaces.overlays]]`](#surfacesoverlays) | `[]` | at most 256 items |
 
 ### `[[surfaces.overlays]]`
@@ -516,16 +516,14 @@ cockpit checks these rules when it loads the configuration (`x-cockpit-runtime-c
 
 ## Skill size limits
 
-Agent tools load every skill's frontmatter into each session, so cockpit caps its total size per tool; the shipped skills keep their detail in a procedure file the agent reads only when it needs it. The limits come from `packages/cockpit/surfaces/skills/collection.json`, SHA-256 `d5ae65d3f69fbb6a33db2e8a63f93b936a37c8c0566cabdc3f248de6018ed7da`.
+Agent tools load every skill's frontmatter into each session, so cockpit caps its total size per tool; the shipped skills keep their detail in a procedure file the agent reads only when it needs it. The limits come from `packages/cockpit/surfaces/skills/collection.json`, SHA-256 `a6e5d7501d8ae318eb3c523b45f49e22eab6411bdb1710a1be9a1371e8f306f0`.
 
 | Target | Measured as | Limit | Detail moved to |
 | --- | --- | --- | --- |
 | claudecode | frontmatter_bytes | 8192 | each skill's procedure |
 | codexcli | frontmatter_bytes | 8192 | each skill's procedure |
 | opencode | frontmatter_bytes | 8192 | each skill's procedure |
-| cursor | frontmatter_bytes | 8192 | each skill's procedure |
-| grokcli | frontmatter_bytes | 8192 | each skill's procedure |
 
-Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `a7c178082144b24a29a5f85f3dae2d666466ab3a42f3a1ce4efcb3284399e27f`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `ea86b658235244e154bcaba976853738e75e7fb23098b2d0587f0c5bdabfab84`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `1d9c41f9313480b1e994e00e953c60684baea293e0881689d3dff20f2e60d364`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `ec0de70d6fc4ce381072a161f93347dc25b6f008a24881c817b69d505af31844`).
+Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `d5498b0aae7d458caaf492ac58835322fd75d0d179fb1a66a2874b52d2f3ae6e`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `ea86b658235244e154bcaba976853738e75e7fb23098b2d0587f0c5bdabfab84`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `1d9c41f9313480b1e994e00e953c60684baea293e0881689d3dff20f2e60d364`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `ec0de70d6fc4ce381072a161f93347dc25b6f008a24881c817b69d505af31844`).
 
 <!-- cockpit:ref schema=cockpit.guide_cap --> `cockpit.guide_cap` limits always-loaded guidance to 200 lines by default. The measured cost depends on each configuration's sibling guides, so it is not listed here.

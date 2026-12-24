@@ -302,6 +302,7 @@ describe('inspectGuardConfigChange', () => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
         }],
         ['sibling[].instruction_pointer', config => { config.sibling[0].instruction_pointer = true }],
+        ['tools in surfaces.tools', config => { config.surfaces.tools.push('cursor', 'grokcli') }],
     ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         try {

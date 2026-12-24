@@ -370,7 +370,7 @@ export function planObservedSurfaces(
     priorOwned: readonly SurfacePriorOwnedEntry[],
     state: SurfaceState,
 ): SurfaceChangePlanResult {
-    const plan = planSurfaceChanges({ configuredHarnesses: [...new Set([...prepared.configuredHarnesses, ...priorOwned.flatMap(row => row.harnesses)])].sort(),
+    const plan = planSurfaceChanges({ configuredHarnesses: [...prepared.configuredHarnesses].sort(),
         desired: prepared.surfaces.filter(row => !state.opaque.has(row.path)),
         priorOwned: priorOwned.filter(row => !state.opaque.has(row.path)), observed: state.observed })
     if (plan.kind !== 'complete') return plan

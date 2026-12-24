@@ -53,7 +53,7 @@ it('captures one exact complete batch as a caller-independent copy', () => {
     expect(captured?.expectedOutputs.claudecode?.[0]).toBe('CLAUDE.md')
 
     expectTypeOf(captured).toEqualTypeOf<SurfaceBatch | undefined>()
-    expectTypeOf<SurfaceTarget>().toEqualTypeOf<'claudecode' | 'codexcli' | 'opencode' | 'cursor' | 'grokcli'>()
+    expectTypeOf<SurfaceTarget>().toEqualTypeOf<'claudecode' | 'codexcli' | 'opencode'>()
     expectTypeOf<SurfaceFeature>().toEqualTypeOf<'rules' | 'mcp' | 'subagents' | 'skills' | 'hooks' | 'permissions'>()
     expectTypeOf<SurfaceSourceFile>().toMatchTypeOf<Readonly<{ path: string; bytes: string }>>()
 })

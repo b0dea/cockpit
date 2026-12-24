@@ -251,8 +251,6 @@ committed grants. For one outside it, `use` grants the tools that read a machine
   sibling.
 - **Codex** has no machine-local setting for extra writable roots: start it with
   `--add-dir <checkout>`.
-- **Cursor** and **Grok Build** have no measured grant, so `use` writes nothing and they may ask
-  before editing.
 
 `use` lists which tools got the grant (`agentGrants` with `--json`). Restart a running agent so it
 reads the new grant. [Harness surfaces](harness-surfaces.md#sibling-projection-and-standing-cost)
