@@ -3739,7 +3739,23 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // runs them in a product container that mounts the checkouts and may hold their credentials, so
     // that command is judged as one more invocation: neither admits more than the guard would. The
     // name-based denials apply to exec's command as to any other.
-    const invocations = input.invocations.flatMap((invocation): ParsedInvocation[] => {
+    // The command behind `varlock run --` is one more invocation too, run as written, so a launcher in front of it is judged
+    // by its own words alone and the command as it would be without them.
+    const varlockCommands = new Set<ParsedInvocation>()
+    const own = new Map<ParsedInvocation, ParsedInvocation>()
+    for (const [at, command] of input.invocations.entries()) {
+        const runs = input.invocations[at - 1]
+        if (!runs || posix.basename(runs.executable ?? '') !== 'varlock' || varlockRun(runs.argv) === undefined || !command.wrapped || !launchedBy(command, runs)) continue
+        varlockCommands.add(command)
+        const length = command.argv.length + 1
+        for (let index = at - 1; index >= 0 && (index === at - 1 || input.invocations[index + 1]!.wrapped && launchedBy(input.invocations[index + 1]!, input.invocations[index]!)); index--) {
+            const { dynamic: _, ...launcher } = input.invocations[index]!
+            const last = launcher.words.flatMap((word, position) => word.role === 'argument' ? [position] : []).slice(-length)
+            const words = launcher.words.filter((_, position) => !last.includes(position))
+            own.set(input.invocations[index]!, { ...launcher, argv: launcher.argv.slice(0, -length), words, ...words.some(word => word.dynamic) ? { dynamic: true as const } : {} })
+        }
+    }
+    const invocations = input.invocations.map(invocation => own.get(invocation) ?? invocation).flatMap((invocation): ParsedInvocation[] => {
         const cockpit = cockpitArgs(invocation)
         const command = cockpit && innerCommand(cockpit)
         if (!command) return [invocation]
@@ -3749,7 +3765,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     })
     const accesses = new Map(invocations.map((invocation) => {
         const cockpit = cockpitArgs(invocation)
-        return [invocation, classifyReadOnlyInvocation(invocation, { ripgrepConfigActive: resolved.ripgrepConfigActive, ...(cockpit ? { cockpit } : {}) })]
+        return [invocation, classifyReadOnlyInvocation(varlockCommands.has(invocation)
+            ? { ...invocation, wrapped: false, words: invocation.words.filter(word => word.role !== 'wrapper-option-value') } : invocation, { ripgrepConfigActive: resolved.ripgrepConfigActive, ...(cockpit ? { cockpit } : {}) })]
     }))
     // A definition or a `cd` runs nothing, so it cannot create a path before a search reads it; a bare redirect writes one.
     const externalGit = (invocation: ParsedInvocation, access: ReadOnlyAccess | undefined) => invocation.executable === 'git' && access !== undefined
@@ -3992,7 +4009,11 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // `curl -K -` and `wget -i -` read their URLs from a heredoc.
         holdHostUse(invocation)
         // Inline interpreter code can do anything a command can, so its text meets the whole deny list.
-        for (const code of inlineCode(invocation)) { const refusal = pick(textDenials(code, invocation.cwd, true)); if (refusal) hold(refusal) }
+        // A shell's string holds commands judged on their own, Varlock's words among them, which may name the file it loads.
+        const loads = invocations.flatMap(({ executable, argv }) => posix.basename(executable ?? '') === 'varlock' && varlockRun(argv) !== undefined
+            ? [new RegExp(`(?<=varlock\\s+)${argv.slice(0, varlockRun(argv)).map(word => word.replace(/[^\w\s]/g, '\\$&')).join('\\s+')}(?=\\s+--\\s)`, 'g')] : [])
+        const codes = inlineCode(invocation).map(code => /^(?:ba|z)?sh$/.test(posix.basename(invocation.executable ?? '')) ? loads.reduce((text, words) => text.replace(words, 'run'), code) : code)
+        for (const code of codes) { const refusal = pick(textDenials(code, invocation.cwd, true)); if (refusal) hold(refusal) }
         // An expansion can name the home directory however it likes, as `$(getent passwd $USER | cut -d: -f6)` does, but
         // the literal rest after it still names the file.
         for (const word of invocation.words) {
@@ -4788,7 +4809,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // Named as a person pastes it after `!`, which Claude Code runs without the hook.
     if (hardDeny === stagedControlDenial) return deny(`Refusing to stage guard files that differ from what the last cockpit sync recorded. Review them; they are staged from a terminal: ! git add -- ${stagedControls.map(shellWord).join(' ')}`, 'guard-integrity')
     if (hardDeny) return hardDeny
-    for (const invocation of invocations) {
+    for (const invocation of [...input.invocations, ...invocations]) {
         const declared = resolved.declaredDenies.find(rule => ruleMatches(invocation, rule))
         if (declared) return declaredDenial(declared)
     }

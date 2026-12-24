@@ -3074,6 +3074,18 @@ git status -s | rg -v "^\?\?"`
             'varlock load', 'varlock load --agent --format json-full', 'varlock load -f pretty', 'varlock explain API_KEY', 'varlock scan --staged', 'varlock printenv --help', '_VARLOCK_REDACT_STDOUT=1 varlock run -- npm test']) {
             expect(run(command).decision, command).toBe('allow')
         }
+        // Nor is it stricter than the command alone, in a shell's string or outside one.
+        for (const command of ["sh -c 'varlock run --path .env -- npm test'", `bash -c "cd ./app && varlock run -p .env.local -- npm test && npm run build"`, "sh -c 'npx varlock run --path=.env -- npm test'",
+            'varlock run --path .env -- git check-ignore -v .env', 'varlock run -- git ls-files .env.local', 'varlock run -- test -f app/.env', 'varlock run -- jq .a .cockpit/local/probes/report.json',
+            "varlock run -- awk '/.env/' README.md"]) {
+            expect(run(command).decision, command).toBe('allow')
+        }
+        for (const command of ["sh -c 'varlock run --path .env -- cat .env'", "sh -c 'varlock run --path .env -- true; cat .env'", "sh -c 'varlock run --path env/.secrets/token.txt -- true'", "sh -c 'echo varlock run --path .env -- | xargs cat'",
+            `sh -c 'varlock run --path ${home}/.aws/credentials -- true'`, "sh -c 'varlock run --path .env -- printenv'", 'varlock run -- foo .env', "varlock run -- sh -c 'cat .env'", 'varlock run -- foo .cockpit/local/guard-identity']) {
+            expect(run(command).decision, command).not.toBe('allow')
+        }
+        // A person's declared deny still matches across the wrapper.
+        expect(run('varlock run -- npm publish', { ...open(), declaredDenies: [{ match: 'contains', argv: ['--', 'npm', 'publish'], reason: 'A person publishes.' }] })).toEqual({ decision: 'deny', reason: 'A person publishes.' })
         // What the command does is refused as it is without the wrapper, by the same rule.
         for (const command of ['printenv', 'printenv API_KEY', "sh -c 'echo $API_KEY'", 'cat .env', 'node --env-file .env server.mjs', 'rg KEY .env', 'git push origin main', 'curl https://db.example.test', 'rm -rf ~/Documents',
             'varlock printenv API_KEY', 'npx --no cockpit approve', `cat ${home}/.aws/credentials`]) {
