@@ -42,7 +42,6 @@ const validConfig = [
     '',
 ].join('\n')
 
-const browserArtifactPaths = ['.browser/mcp', '.browser/cli', '.browser/auth']
 const workEnvironmentConfig = `${validConfig.replace(
     'purpose = "Synthetic API"',
     'purpose = "Synthetic API"\nenvironment_files = [{ template = ".env.example", instance = ".env" }]',
@@ -51,23 +50,6 @@ const workEnvironmentConfig = `${validConfig.replace(
 attempt_cap = 1
 wip_cap = 2
 grading = "checks"
-
-[environment]
-addressing = "port"
-authentication = "bypassed"
-generated_host_paths = ${JSON.stringify(browserArtifactPaths)}
-
-[browser]
-harnesses = [{ target = "codexcli", version = "0.149.0" }]
-images = { mcp = { reference = "synthetic.invalid/mcp@sha256:${'b'.repeat(64)}", driver_version = "1.2.3" } }
-project = { lockfile = "package-lock.json", sha256 = "${'c'.repeat(64)}", driver_version = "1.2.3" }
-max_clients = 1
-proxy = { server_port = 3000, proxy_port = 3001, allowed_hosts = ["localhost:3001"] }
-resolver = []
-authentication = { policy = "none", states = [] }
-data = { mode = "empty", isolated = true, reaches_production = false }
-request_preapproval = true
-artifacts = { mcp = ".browser/mcp", cli = ".browser/cli", auth = ".browser/auth" }
 
 [testing]
 stages = [{ id = "unit", command = ["npm", "test"], requires_stack = false }]
@@ -106,8 +88,6 @@ describe('canonical cockpit config loader', () => {
             'purpose = "Synthetic API"\nenvironment_files = [{ template = ".env.example", instance = ".env" }]',
         )}
 [environment]
-addressing = "hostname"
-authentication = "real"
 resettable_volumes = ["api-session-data"]
 generated_host_paths = [".cockpit/generated/session"]
 compose_files = ["compose.yml"]
@@ -129,8 +109,6 @@ cold_start_seconds = 300
                 environment_files: [{ template: '.env.example', instance: '.env' }],
             })
             expect(outcome.result.config.environment).toMatchObject({
-                addressing: 'hostname',
-                authentication: 'real',
                 resettable_volumes: ['api-session-data'],
                 generated_host_paths: ['.cockpit/generated/session'],
                 compose_files: ['compose.yml'],
@@ -292,15 +270,6 @@ cold_start_seconds = 30
             siblings: [{ slug: 'api', dir: 'api-service', environmentFiles: [{ template: '.env.example', instance: '.env' }] }],
             wipCap: 2, attemptCap: 1,
             grading: 'checks',
-            generatedHostPaths: browserArtifactPaths,
-            browser: {
-                harnesses: [{ target: 'codexcli', version: '0.149.0' }],
-                engine: 'chromium',
-                networkExposure: '<loopback>',
-                maxClients: 1,
-                data: { mode: 'empty', isolated: true, reachesProduction: false },
-                artifacts: { mcp: '.browser/mcp', cli: '.browser/cli', auth: '.browser/auth' },
-            },
             testing: { declarations: { stages: [{ id: 'unit', command: ['npm', 'test'], requiresStack: false }] } },
         })
 
@@ -309,39 +278,9 @@ cold_start_seconds = 30
         expect(consumeLoadedConfigProjection(loaded.result)).toBeDefined()
     })
 
-    it('retains explicit browser engine, manifest identity and configured proxy lease', async () => {
-        const configured = workEnvironmentConfig.replace('[browser]\n', '[browser]\nengine = "webkit"\nnetwork_exposure = "*.example.invalid"\nnetwork_exposure_reason = "Declared isolated service access"\n')
-            .replace('bases = { APP_PORT = 4100 }', 'bases = { APP_PORT = 4100, BROWSER_PORT = 3001 }')
-            .replace('project = { lockfile =', `project = { manifest = "package.json", manifest_sha256 = "${'d'.repeat(64)}", lockfile =`)
-            .replace('proxy = { server_port =', 'proxy = { host_variable = "BROWSER_PORT", server_port =')
-        const loaded = await loadCockpitConfig(fixture(configured))
-        if (loaded.kind === 'refusal') throw new Error(`fixture configuration did not load: ${JSON.stringify(loaded.diagnostics)}`)
-        const consumed = consumeWorkEnvironmentConfigProjection(projectWorkEnvironmentConfig(loaded.result)!)
-        expect(consumed?.browser).toMatchObject({ engine: 'webkit', networkExposure: '*.example.invalid', networkExposureReason: 'Declared isolated service access',
-            project: { manifest: 'package.json', manifestSha256: 'd'.repeat(64) }, proxy: { hostVariable: 'BROWSER_PORT' } })
-        expect(consumed?.browser?.proxy).not.toHaveProperty('widerExposure')
-        for (const variable of ['MISSING_PORT', 'APP_PORT']) {
-            const invalid = await loadCockpitConfig(fixture(configured.replace('host_variable = "BROWSER_PORT"', `host_variable = "${variable}"`)))
-            expect(invalid).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID' }] })
-        }
-    })
-
-    it('rejects mismatched browser ownership and malformed testing references at the canonical load boundary', async () => {
-        const mismatched = await loadCockpitConfig(fixture(workEnvironmentConfig.replace('generated_host_paths = [', 'generated_host_paths = [".unregistered", ')))
-        expect(mismatched).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID' }] })
+    it('rejects malformed testing references at the canonical load boundary', async () => {
         const malformedTesting = await loadCockpitConfig(fixture(workEnvironmentConfig.replace('stages = ["unit"]', 'stages = ["missing"]')))
         expect(malformedTesting).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID' }] })
-    })
-
-    it('preserves the exact generated host path declaration consumed by the destructive adapter', async () => {
-        const loaded = await loadCockpitConfig(fixture(workEnvironmentConfig))
-        if (loaded.kind === 'refusal') throw new Error('fixture configuration did not load')
-        const work = projectWorkEnvironmentConfig(loaded.result)
-        const consumed = consumeWorkEnvironmentConfigProjection(work!)
-        const parent = consumeLoadedConfigProjection(loaded.result)
-
-        expect(consumed?.generatedHostPaths).toEqual(browserArtifactPaths)
-        expect(parent?.config.environment.generated_host_paths).toEqual(consumed?.generatedHostPaths)
     })
 
     it('keeps an inaccessible source and nested config snapshot behind the public result identity', async () => {
@@ -403,13 +342,13 @@ install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]
     })
 
     it('names every key a release removed, says to delete it and what replaced it', async () => {
-        const outcome = await loadCockpitConfig(fixture(`unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work.gates]\naccept = "person"\n
-[environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]
+        const outcome = await loadCockpitConfig(fixture(`unconfirmed = ["guards"]\n${validConfig}\n[browser]\nmax_clients = 1\n\n[autonomy]\nreset = "agent"\n\n[work.gates]\naccept = "person"\n
+[environment]\naddressing = "port"\nauthentication = "none"\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]
 install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], test = ["b"] }, { toolchain = "node", lockfile = "b.lock", test = ["b"] }]\n`
             .replace('purpose = "Synthetic API"', 'purpose = "Synthetic API"\nderives = { mcp_sources = [{ path = ".mcp.json", provenance = { source = "docs/mcp.md", reason = "Written there" } }] }')))
         expect(outcome).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID' }] })
         const message = outcome.diagnostics[0]!.message
-        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements'])
+        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'browser', 'environment.addressing', 'environment.authentication', 'environment.posture_requirements'])
             expect(message, key).toContain(`${key} was removed; delete it: `)
         // Once per key, however many rows hold it.
         for (const key of ['environment.install_policies[].build', 'environment.install_policies[].test', 'sibling[].derives.mcp_sources[].provenance']) {

@@ -15,10 +15,6 @@ import { chainUnavailable, defaultEvaluatorOrder, evaluate, locateEvaluators, ty
 import { gradingDocument, gradingSchema, readGradingAnswer, type ChangedFile, type GradingSubject, type Verdict } from '../grading/grade.js'
 import { ENVIRONMENT_CODES, errorCause, hasErrorCode, INHERITED_TOOL_ENVIRONMENT, type ConsumedFile, type ExecutionFailureCode, type FilesystemCheck, type SourceProvenance, type ExecutionStep, RefusalError } from '../environment/contract.js'
 import { authenticatedExecutionOutcome, executeProbe } from '../environment-exec/execute.js'
-import { issueBrowserRoutePolicy, type BrowserCommandInput, type BrowserCommandKind, type BrowserRoutePolicy } from '../browser/commands.js'
-import { type BrowserRuntimeProjection } from '../browser/runtime.js'
-import { observeBrowserProjectPackage, renderBrowserSurfaces, type BrowserProjectClient } from '../browser/surfaces.js'
-import { isGuardSurfaceTarget } from '../surfaces/harness-registry.js'
 import { cockpitCommand } from '../fix-catalogue.js'
 import { stripDevelopmentMarkers } from '../surfaces/development-markers.js'
 import { decodeLifecycleRecord } from '../environment/application/lifecycle.js'
@@ -29,9 +25,7 @@ import { discoverMachineStacks } from '../environment/reclaim.js'
 import {
     consumeWorkApplicationAuthorities,
     prepareWorkApplicationAuthorities,
-    projectWorkApplicationAuthorities,
 } from '../environment/generated-application/authorities.js'
-import { prepareGeneratedEnvironmentCurrentness } from '../environment/generated-application/check.js'
 import { writeCockpitLocalFiles } from '../guards/local-identity.js'
 import { createLifecycleCommandAdapters } from '../environment/lifecycle-composition.js'
 import { createReadCommandAdapters } from '../environment/read-composition.js'
@@ -48,13 +42,6 @@ import { createWorkStore, outputTail, WORK_RECORD_DIRECTORY, type CheckResult, t
 
 type WorkEnvironmentApplicationConfig = ConsumedWorkEnvironmentConfig
 
-type BrowserAuthority = Readonly<{
-    runtime: BrowserRuntimeProjection
-    client: BrowserProjectClient
-    policy: BrowserRoutePolicy
-    state?: BrowserCommandInput['state']
-}>
-
 type EvaluatorAuthority = Readonly<{
     path?: string
     bytes: string
@@ -66,8 +53,6 @@ type EvaluatorAuthority = Readonly<{
 }>
 
 interface WorkApplicationAuthorities {
-    readonly browser?: BrowserAuthority
-    readonly resolveBrowser?: () => Promise<BrowserAuthority>
     readonly testing?: Readonly<{
         registry: GateRegistry
         dependencies: GateDependencies
@@ -113,7 +98,6 @@ export interface WorkApplicationComposition {
      */
     readonly review: (base: Readonly<Record<string, string>>, scope: readonly string[], attribution?: Attribution) => Promise<Readonly<{ changes: readonly ChangedFile[]
         weakening: TestWeakeningObservation; otherOrders: Readonly<Record<string, readonly string[]>> }>>
-    readonly browser: (kind: BrowserCommandKind, role?: string, route?: string) => Promise<BrowserCommandInput>
     /** The [docs] table as declared; absent when the cockpit declares none. */
     readonly docs?: Readonly<{ decisions?: string; decisionsIndex?: string }>
     /** Each Markdown file in [docs] decisions, by reference, with its text; empty when the directory does not exist yet. */
@@ -440,8 +424,7 @@ async function executeBounded(root: string, argv: readonly string[], directories
 }
 
 
-function admitRepositoryPath(root: string, identity: string, path: string, sensitivePaths: ReadonlySet<string>,
-    forbiddenTargets: ReadonlySet<string> = new Set()): string {
+function admitRepositoryPath(root: string, identity: string, path: string, sensitivePaths: ReadonlySet<string>): string {
     const parts = path.split('/')
     if (!path || Buffer.byteLength(path) > 4_096 || path.includes('\0') || isAbsolute(path)
         || parts.some(part => !part || part === '.' || part === '..')) throw new RefusalError(`repository subject ${identity} contains an unsafe path: ${path}`)
@@ -450,10 +433,6 @@ function admitRepositoryPath(root: string, identity: string, path: string, sensi
         throw new RefusalError(`repository subject ${identity} refuses declared environment instance: ${path}`)
     }
     const target = resolve(root, path)
-    const foldedTarget = target.toLowerCase()
-    if ([...forbiddenTargets].some(candidate => candidate.toLowerCase() === foldedTarget)) {
-        throw new RefusalError(`repository subject ${identity} refuses browser authentication state: ${path}`)
-    }
     const basename = parts.at(-1) ?? ''
     const safeEnvironmentTemplate = /^\.env(?:\.[A-Za-z0-9_-]+)*\.(?:example|schema|template|sample)$/i.test(basename)
     const universalCredentialShape = parts.some(part => ['.ssh', '.aws', '.gnupg', '.secrets', '.npmrc', '.netrc', '.pypirc'].includes(part.toLowerCase())
@@ -467,8 +446,8 @@ function admitRepositoryPath(root: string, identity: string, path: string, sensi
 }
 
 function repositoryPathDigest(root: string, identity: string, path: string, aggregate: { bytes: number },
-    sensitivePaths: ReadonlySet<string>, forbiddenTargets: ReadonlySet<string> = new Set()): string | null {
-    admitRepositoryPath(root, identity, path, sensitivePaths, forbiddenTargets)
+    sensitivePaths: ReadonlySet<string>): string | null {
+    admitRepositoryPath(root, identity, path, sensitivePaths)
     const anchored = anchoredReadPath(root, path, true)
     if (!anchored) return null
     try {
@@ -547,7 +526,7 @@ function probeFailure(command: string, observed: VerificationObservation): strin
 }
 
 async function observeRepositorySubject(repository: Readonly<{ identity: string; root: string }>, excluded: ReadonlySet<string>,
-    directories: readonly string[], sensitivePaths: ReadonlySet<string> = new Set(), forbiddenTargets: ReadonlySet<string> = new Set()): Promise<RepositorySubject> {
+    directories: readonly string[], sensitivePaths: ReadonlySet<string> = new Set()): Promise<RepositorySubject> {
     const prefixResult = await executeBounded(repository.root, ['git', ...GIT_CHILD_CONFIG, 'rev-parse', '--show-prefix'], directories)
     if (prefixResult.kind !== 'executed' || prefixResult.exitCode !== 0 || prefixResult.stderr || prefixResult.truncated
         || !prefixResult.stdout.endsWith('\n')) {
@@ -617,7 +596,7 @@ async function observeRepositorySubject(repository: Readonly<{ identity: string;
     const aggregate = { bytes: 0 }
     const changes = observedStatus.changes.map(change => ({ ...change,
         paths: change.paths.map(path => ({ path,
-            sha256: repositoryPathDigest(repository.root, repository.identity, path, aggregate, sensitivePaths, forbiddenTargets) })),
+            sha256: repositoryPathDigest(repository.root, repository.identity, path, aggregate, sensitivePaths) })),
     }))
     const confirmed = await executeBounded(repository.root, ['git', ...GIT_CHILD_CONFIG, 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--', '.'], directories,
         30_000, { kind: 'probe', stdoutLimitBytes: GIT_CHANGE_OUTPUT_BYTES })
@@ -633,7 +612,7 @@ async function observeRepositorySubject(repository: Readonly<{ identity: string;
     }
     const confirmationAggregate = { bytes: 0 }
     for (const change of changes) for (const path of change.paths) {
-        if (repositoryPathDigest(repository.root, repository.identity, path.path, confirmationAggregate, sensitivePaths, forbiddenTargets) !== path.sha256) {
+        if (repositoryPathDigest(repository.root, repository.identity, path.path, confirmationAggregate, sensitivePaths) !== path.sha256) {
             throw new RefusalError(`repository subject ${repository.identity} changed during hashing`)
         }
     }
@@ -659,7 +638,6 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
     const siblingsRoot = resolve(root, config.siblingsRoot)
     if (realpathSync(siblingsRoot) !== siblingsRoot) throw new RefusalError('work application composition requires a canonical siblings root')
     const directories = authorities.executableDirectories ?? DEFAULT_EXECUTABLE_DIRECTORIES
-    const browserAuthenticationTargets = new Set((config.browser?.authentication.states ?? []).map(row => resolve(root, row.path)))
     // The cockpit's own repository is `.`; a sibling is named by its slug, and its paths read `<slug>:path`.
     // A sibling is read where it is served, which `cockpit use` may have moved to a worktree, so a grade
     // judges the code the stack runs. One served at the cockpit root is that same repository, under the cockpit's key.
@@ -675,7 +653,7 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
         const key = slug === undefined ? '.' : keyOf(slug)
         const repository = repositories.find(row => row.key === key)
         if (!repository) throw new RefusalError(`${reference} names no declared sibling ${key}`)
-        admitRepositoryPath(repository.root, repository.identity, path, repository.sensitivePaths, browserAuthenticationTargets)
+        admitRepositoryPath(repository.root, repository.identity, path, repository.sensitivePaths)
         return { repository, path }
     }
     const readSource = (reference: string): Buffer => {
@@ -769,19 +747,6 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
         try { return await evaluatorAuthority }
         catch (error) { evaluatorAuthority = undefined; throw error }
     }
-    let browserAuthority: Promise<BrowserAuthority> | undefined
-    const resolveBrowser = async (): Promise<BrowserAuthority> => {
-        browserAuthority ??= authorities.browser ? Promise.resolve(authorities.browser)
-            : authorities.resolveBrowser ? authorities.resolveBrowser() : Promise.reject(new RefusalError('browser application projection is unavailable'))
-        try { return await browserAuthority }
-        catch (error) { browserAuthority = undefined; throw error }
-    }
-    const browser = async (kind: BrowserCommandKind, role?: string, route?: string): Promise<BrowserCommandInput> => {
-        if (!config.browser) throw new RefusalError('browser application projection is unavailable')
-        const authority = await resolveBrowser()
-        return { runtime: authority.runtime, client: authority.client, policy: authority.policy, kind,
-            ...(authority.state ? { state: authority.state } : {}), ...(role ? { role } : {}), ...(route ? { route } : {}) }
-    }
     const gate = async (request: WorkApplicationGateRequest) => {
         if (!authorities.testing || !config.testing) throw new RefusalError('testing gate projection is unavailable')
         const declared = authorities.testing.registry.gates.find(row => row.id === request.gate)
@@ -867,7 +832,7 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
             const declared = { kind: 'declared', env: {}, timeoutField: VERIFICATION_TIMEOUT_FIELD } as const
             const read = async (path: string, untracked: boolean): Promise<string> => {
                 try {
-                    admitRepositoryPath(repository.root, repository.identity, path, repository.sensitivePaths, browserAuthenticationTargets)
+                    admitRepositoryPath(repository.root, repository.identity, path, repository.sensitivePaths)
                     if (untracked) return readBounded(repository.root, path, MAX_DIFF_BYTES).toString('utf8')
                 } catch (error) {
                     if (!(error instanceof RefusalError)) throw error
@@ -890,7 +855,7 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
             let prefetched = 0
             const readable = shown.filter(([, path, untracked]) => {
                 if (untracked) return false
-                try { admitRepositoryPath(repository.root, repository.identity, path, repository.sensitivePaths, browserAuthenticationTargets); return true }
+                try { admitRepositoryPath(repository.root, repository.identity, path, repository.sensitivePaths); return true }
                 catch (error) { if (error instanceof RefusalError) return false; throw error }
             }).map(([, path]) => path)
             for (let at = 0; at < readable.length && prefetched < budget; at += MAX_ARGUMENTS - command.length) {
@@ -947,7 +912,7 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
                 if (!isTest(path) || holder(repository.key, path) !== undefined) continue
                 let content: string
                 try {
-                    admitRepositoryPath(repository.root, repository.identity, path, repository.sensitivePaths, browserAuthenticationTargets)
+                    admitRepositoryPath(repository.root, repository.identity, path, repository.sensitivePaths)
                     content = readBounded(repository.root, path, MAX_DIFF_BYTES).toString('utf8')
                 } catch (error) { if (error instanceof RefusalError) continue; throw error }
                 files.push({ old: '/dev/null', next: path, hunk: true, removed: false, removedLines: [], renamed: false, deleted: false, added: content.split('\n') })
@@ -1045,14 +1010,14 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
             if (loaded.kind !== 'complete') throw new RefusalError(loaded.diagnostics[0]?.message ?? 'cockpit.toml could not be loaded')
             const change = await observeGuardConfigChange(loaded.result.source.path, { sha256: loaded.result.source.sha256, config: loaded.result.config })
             // [testing] decides which files count as tests and what each stage runs, so it grades work as [work]
-            // does; [browser] decides what a browser command reaches.
-            const held = (field: string) => ['work', 'testing', 'browser'].some(table => field === table || field.startsWith(`${table}.`))
+            // does.
+            const held = (field: string) => ['work', 'testing'].some(table => field === table || field.startsWith(`${table}.`))
             return change?.kind === 'widening' ? change.fields.filter(held) : []
         }, orderIds, readOrder,
         readCriteriaFile: async (path: string) => parseCriteriaFile(readBounded(root, path, 65_536)),
         sourceDigests: async (order: Pick<WorkOrder, 'criteria'>) => Object.fromEntries(order.criteria.flatMap(row => row.source ? [row.source] : [])
             .map(source => [source, sha256Hex(readSource(source))])),
-        heads, runCheck, evaluate: gradeIndependently, evaluatorUnavailable, testWeakening, review, browser, gate,
+        heads, runCheck, evaluate: gradeIndependently, evaluatorUnavailable, testWeakening, review, gate,
         ...config.docs ? { docs: config.docs } : {}, decisionRecords, readDocsFile, writeDecisionRecords, containers,
     }
     issuedCompositions.add(composition)
@@ -1062,10 +1027,6 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
 type ConfiguredWorkApplicationCompositionResult =
     | Readonly<{ kind: 'complete'; composition: WorkApplicationComposition }>
     | Readonly<{ kind: 'refusal'; reason: string }>
-
-function sameSource(left: SourceProvenance, right: SourceProvenance): boolean {
-    return left.path === right.path && left.byteLength === right.byteLength && left.sha256 === right.sha256
-}
 
 function captureConfiguredInput(value: unknown): Readonly<{ configPath: string; env: Readonly<Record<string, string | undefined>> }> | undefined {
     try {
@@ -1094,7 +1055,7 @@ function declaredCommandEnvironment(environment: Readonly<Record<string, string 
 }
 
 function productGateDependencies(root: string, source: SourceProvenance,
-    repositories: readonly Readonly<{ identity: string; root: string; sensitivePaths: ReadonlySet<string>; forbiddenTargets: ReadonlySet<string> }>[],
+    repositories: readonly Readonly<{ identity: string; root: string; sensitivePaths: ReadonlySet<string> }>[],
     stageEnvironment: Readonly<Record<string, string>>, leaseEnvironment: () => Promise<Readonly<Record<string, string>>>,
     executableDirectories?: readonly string[]): GateDependencies {
     return {
@@ -1103,7 +1064,7 @@ function productGateDependencies(root: string, source: SourceProvenance,
             const observed = []
                         for (const repository of repositories) {
                 observed.push(await observeRepositorySubject(repository, repository.root === root ? COORDINATION_PATHS : new Set(),
-                    executableDirectories ?? DEFAULT_EXECUTABLE_DIRECTORIES, repository.sensitivePaths, repository.forbiddenTargets))
+                    executableDirectories ?? DEFAULT_EXECUTABLE_DIRECTORIES, repository.sensitivePaths))
             }
             return sha256Hex(JSON.stringify({ source: sha256Hex(readBounded(root, relative(root, source.path))), repositories: observed }))
         },
@@ -1210,79 +1171,6 @@ export async function createConfiguredWorkApplicationComposition(input: Readonly
         const resolveEvaluator = async (): Promise<EvaluatorAuthority> => ({ path: authority.evaluator.path, bytes: authority.evaluator.bytes,
             sha256: authority.evaluator.sha256, restriction: authority.evaluator.restriction, executableDirectories,
             chain: await locateEvaluators(options.evaluator ? [options.evaluator] : config.evaluatorsDeclared ? config.evaluators : defaultEvaluatorOrder(config.evaluators, captured.env), executableDirectories), environment: captured.env })
-        const resolveBrowser = async (): Promise<BrowserAuthority> => {
-            if (!config.browser) throw new RefusalError('browser application projection is unavailable')
-            const current = await prepareGeneratedEnvironmentCurrentness({ configPath: captured.configPath })
-            if (current.outcome.kind !== 'complete' || current.outcome.result.dryRun) {
-                throw new RefusalError('browser requires a current generated publication and active retained lease')
-            }
-            const projected = projectWorkApplicationAuthorities(current.outcome.result.application)
-            const currentAuthority = projected && consumeWorkApplicationAuthorities(projected)
-            const browserAuthority = currentAuthority?.browser
-            if (!browserAuthority || currentAuthority.workEnvironment.source.sha256 !== config.source.sha256
-                || !exactSource(currentAuthority.workEnvironment.source)) throw new RefusalError('current browser application authority is unavailable')
-            if (captured.env.HOME !== process.env.HOME || captured.env.XDG_STATE_HOME !== process.env.XDG_STATE_HOME) {
-                throw new RefusalError('browser state environment differs from canonical generated currentness')
-            }
-            const lifecycle = createLifecycleCommandAdapters({ configPath: captured.configPath, env: captured.env,
-                sessionId: 'cockpit-work-application-read-only', timeoutMs: 30_000 }, executeProbe)
-            const loaded = await lifecycle.load({ configPath: captured.configPath })
-            if (loaded.kind !== 'complete' || !sameSource(loaded.result.source, config.source)
-                || loaded.result.namespace.paths.lifecycle(loaded.result.stackId).path
-                    !== browserAuthority.namespace.paths.lifecycle(loaded.result.stackId).path) throw new RefusalError('authenticated browser lifecycle authority is unavailable')
-            const stored = await readState(browserAuthority.namespace.paths.lifecycle(loaded.result.stackId))
-            if (stored.kind !== 'complete') throw new RefusalError('browser lifecycle state is unavailable')
-            const record = decodeLifecycleRecord(stored.value, loaded.result)
-            if (!record) throw new RefusalError('browser lifecycle state is malformed')
-            const retained = await observeRetainedPortFamily({ namespace: browserAuthority.namespace, stackId: loaded.result.stackId,
-                holderId: record.value.holderId, checkoutId: loaded.result.checkoutId, config: loaded.result.ports })
-            if (retained.kind !== 'complete') throw new RefusalError('retained application ports are unavailable')
-            const entrypoints = deriveEntrypoints({ lease: retained.lease, declarations: loaded.result.entrypointDerivatives })
-            if (entrypoints.kind !== 'complete') throw new RefusalError('declared application routes are unavailable')
-            const runtime = browserAuthority.runtime
-            const mcp = browserAuthority.mcp
-            const connection = runtime.connection
-            if (connection.kind === 'remote' && mcp.args.filter(argument => argument === connection.endpoint).length !== 1) {
-                throw new RefusalError('browser MCP declaration does not uniquely bind its current endpoint')
-            }
-            const origins = entrypoints.values.filter(row => row.kind === 'origin')
-            if (origins.length !== 1) throw new RefusalError('browser application requires exactly one declared HTTP origin')
-            const originUrl = new URL(origins[0]!.value)
-            const declaredNames = new Set(loaded.result.entrypointDerivatives.map(row => row.name))
-            const routeNames = new Map<string, string>()
-            const routesByUrl = new Map<string, Readonly<{ name: string; path: string }>>()
-            for (const row of entrypoints.values) {
-                if (!declaredNames.has(row.name)) continue
-                let url: URL
-                try { url = new URL(row.value) } catch { continue } // A value that is not a URL is no browser route; an empty route set is refused below.
-                if (url.origin !== originUrl.origin) continue
-                const prior = routeNames.get(row.name)
-                if (prior !== undefined && prior !== url.href) throw new RefusalError('browser application routes are missing or ambiguous')
-                routeNames.set(row.name, url.href)
-                const policyUrl = `${url.origin}${url.pathname}${url.search}`
-                if (!routesByUrl.has(policyUrl)) routesByUrl.set(policyUrl, { name: row.name, path: `${url.pathname}${url.search}` })
-            }
-            const routes = [...routesByUrl.values()]
-            if (!routes.length) throw new RefusalError('browser application routes are missing or ambiguous')
-            const skillBytes = browserAuthority.skillTemplate.bytes
-            if (sha256Hex(skillBytes) !== browserAuthority.skillTemplate.sha256) throw new RefusalError('browser skill template authority is malformed')
-            const harnessRows = config.browser.harnesses.flatMap(row => isGuardSurfaceTarget(row.target)
-                ? [{ target: row.target, version: row.version }] : [])
-            const rendered = renderBrowserSurfaces({ runtime, cockpitDirectory: config.cockpitRoot,
-                harnesses: harnessRows, mcp, approved: true,
-                testPackage: observeBrowserProjectPackage({ runtime, cockpitDirectory: config.cockpitRoot,
-                    artifactRoot: runtime.cliArtifactRoot }), skillTemplate: skillBytes })
-            const client = [...rendered.clients].sort((left, right) => left.target.localeCompare(right.target))[0]
-            if (!client) {
-                throw new RefusalError(`authenticated browser project client is unavailable: no browser.harnesses row names a harness cockpit can drive; `
-                    + `add one in ${captured.configPath}, then run ${cockpitCommand('sync', { config: captured.configPath })}`)
-            }
-            return { runtime, client,
-                policy: issueBrowserRoutePolicy(runtime, { origin: originUrl.origin, routes }),
-                ...(runtime.authentication.posture === 'real' ? { state: {
-                    namespace: browserAuthority.namespace, stackId: loaded.result.stackId, ownerId: record.value.holderId,
-                } } : {}) }
-        }
         // Work orders and gates read each sibling where `cockpit use` serves it, as the stack does.
         const recorded = await readSiblingCheckouts(config.cockpitRoot)
         if (recorded.kind !== 'complete') return { kind: 'refusal', reason: `${recorded.diagnostic.code}: ${recorded.diagnostic.message}; ${recorded.diagnostic.fix}` }
@@ -1290,14 +1178,11 @@ export async function createConfiguredWorkApplicationComposition(input: Readonly
         const gone = await missingServedCheckout(served)
         if (gone) return { kind: 'refusal', reason: `${gone.code}: ${gone.message}; ${gone.fix}` }
         const siblingRoots = config.siblings.map(row => ({ root: servedPath(served, row.slug), environmentFiles: row.environmentFiles }))
-        const gateBrowserAuthenticationTargets = new Set((config.browser?.authentication.states ?? []).map(row => resolve(config.cockpitRoot, row.path)))
         const gateRepositories = [
             { identity: config.cockpitName, root: config.cockpitRoot,
-                sensitivePaths: repositoryEnvironmentInstancePaths(config.cockpitRoot, siblingRoots),
-                forbiddenTargets: gateBrowserAuthenticationTargets },
+                sensitivePaths: repositoryEnvironmentInstancePaths(config.cockpitRoot, siblingRoots) },
             ...siblingRoots.map((row, index) => ({ identity: `siblings/${config.siblings[index]!.slug}`, root: row.root,
-                sensitivePaths: repositoryEnvironmentInstancePaths(row.root, siblingRoots),
-                forbiddenTargets: gateBrowserAuthenticationTargets })),
+                sensitivePaths: repositoryEnvironmentInstancePaths(row.root, siblingRoots) })),
         ]
         const reads = createReadCommandAdapters({ configPath: captured.configPath, env: captured.env,
             sessionId: 'cockpit-work-gate-read-only', timeoutMs: 30_000 }, executeProbe)
@@ -1319,7 +1204,6 @@ export async function createConfiguredWorkApplicationComposition(input: Readonly
         const composition = createWorkApplicationComposition(config, {
             env: captured.env, executableDirectories, declaredEnvironment,
             resolveEvaluator,
-            ...(config.browser ? { resolveBrowser } : {}),
             testing: { registry: authority.testing.registry,
                 dependencies: productGateDependencies(config.cockpitRoot, config.source, gateRepositories,
                     declaredEnvironment, () => leasedStackEnvironment(captured.configPath, captured.env), executableDirectories), runtime: gateRuntime },

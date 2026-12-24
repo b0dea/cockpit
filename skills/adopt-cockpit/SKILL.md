@@ -48,7 +48,7 @@ ask when scope is missing or an exact preview still needs review:
    `init` writes, that scope is the `writes` list of the preview the human reviews. Mark every answer you chose as `"agent-default"` in the answers file's
    `[provenance]` table, and end your report with every default you chose, its field and value.
 8. Every trust answer the answers file supplies (`sibling`, `environment.install_policies`,
-   `environment.posture`, `testing`, `guards`, `outside_write`, `work.grading`) is named in a `# Not stated by a
+   `testing`, `guards`, `outside_write`, `work.grading`) is named in a `# Not stated by a
    person: …` comment in `cockpit.toml`. Prepare one review of those values and their consequences;
    the person reads it in the diff before committing. A change that widens what agents may do waits
    for the person's one yes at `npx --no cockpit approve`, which they run in their own terminal.
@@ -75,7 +75,7 @@ Done when the exact project-local executable lists the commands.
 Run every command from the cockpit root through `./node_modules/@b00dea/cockpit/bin/cockpit.mjs`; if that file is
 absent, stop and repair the project-local install. Read flags from
 `./node_modules/@b00dea/cockpit/bin/cockpit.mjs <command> --help`. In Codex's sandbox `check`, `sync --dry-run` and
-`--help` run as it stands, unless `[browser]` is declared; other cockpit commands can need access
+`--help` run as it stands; other cockpit commands can need access
 such as the state directory, Docker socket or macOS `/bin/ps`. Inspect the named failure and request
 only missing access through the native approval mechanism, with the concrete command and reason.
 Follow **Running cockpit** in the installed setup procedure for refusals. Pass `--json` and read `result`,
@@ -92,7 +92,7 @@ Look at the directory before asking. Several cases can apply; bootstrap first.
 | An empty directory, or only documents and decisions | Follow **Bootstrap** below. With no manifest, `init` builds a surfaces-only cockpit whose first sibling is the root itself (`dir = "."`, `mount = "none"`); the purpose comes from the human. Add each repository later with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config cockpit.toml --create --purpose "<purpose>" --json` and hand the human its `result.publish.command` (`gh repo create`). | *The init interview* |
 | One or several repositories with services | From the directory that holds them, follow **Bootstrap** below: `./node_modules/@b00dea/cockpit/bin/cockpit.mjs init "$(pwd)" --target <tool> --json`, then the same command with `--answers <file>`. | *The init interview* |
 | Repositories scattered across the disk | Moving them is the human's call. Otherwise declare each with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config cockpit.toml --from <path> --purpose "<purpose>" --json`, then run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config cockpit.toml --json`. | *Other situations* |
-| An existing Compose file | Answer `environment.compose_files = ["compose.yml"]`. For a Compose file inside a product repository, declare that repository as a sibling and point `compose_files` at the file in its checkout. Ask the human for the `environment.machine` floors and the `environment.posture` (how the product is reached and signed into) that `init` asks next. | *Chapter 2* |
+| An existing Compose file | Answer `environment.compose_files = ["compose.yml"]`. For a Compose file inside a product repository, declare that repository as a sibling and point `compose_files` at the file in its checkout. Ask the human for the `environment.machine` floors that `init` asks next. | *Chapter 2* |
 | A service with no local setup | Follow **Create a local setup** below. | *Other situations* |
 | An existing PreToolUse guard hook with test cases, or Makefile targets that run Compose | Show the human `interview.takesOver` and `interview.staysYours` from the `init` preview. After `sync`, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs adopt --config cockpit.toml --import-guard <hook> --cases <file>` and turn its proposed `[[guards.deny]]` entries into one review. | `docs/migrating-an-existing-setup.md` |
 | Committed `.claude/settings.json`, `.codex/config.toml` or `.codex/hooks.json` | `sync` refuses with `SURFACE_STATE_CONFLICT`. With the human's yes, they move it to `cockpit/adopted/<path>`, then run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml --json`. | *Adopt existing agent settings* |
@@ -232,7 +232,7 @@ it until the `cockpit-installed` gap is cleared.
    `confirmedBy = "agent"` as `"derived"` instead, with no value needed: init answers it with what it
    read, refuses one that differs (`DOCUMENT_CONFIGURATION_ANSWER_NOT_DERIVED`), and records the file it
    came from. An unmarked answer is recorded as the person's, except a trust decision (`sibling`,
-   `environment.install_policies`, `environment.posture`, `testing`, `guards`, `outside_write`,
+   `environment.install_policies`, `testing`, `guards`, `outside_write`,
    `work.grading`): the file cannot show a person made it, so init names it in the same comment. Done
    when the file holds every answer and marks each one you chose.
 5. **Write.** Show the person the answers file and the preview's `writes`: init writes only inside
@@ -341,10 +341,9 @@ guesses. So derive each value from what the repository shows, record it as infer
    ports and restore, and an explicit vendor posture for every third-party endpoint. Cockpit renders
    a subject with no decision as undecided, which keeps the gap visible. Done when each unknown is
    named with who can resolve it, and nothing in the declaration was filled in to make it load.
-   Answer `environment.test_data` with exact booleans for `seeded_data` and `signed_in_users`. A false
+   Answer `environment.test_data` with an exact boolean for `seeded_data`. A false
    answer is retained as a not-declared decision. A true answer is only a requirement: it remains unresolved
-   until product-owned seed operations or browser authentication states are declared, and never proves that
-   data or a login exists.
+   until product-owned seed operations are declared, and never proves that data exists.
 5. Decide where the runnable pieces live. A Dockerfile or Compose file in the product is a product
    change: write it on a branch in that repository's checkout, as step 8 of **Bootstrap** describes.
    A `compose.yml` at the cockpit root that reaches the checkout through its sibling variable leaves

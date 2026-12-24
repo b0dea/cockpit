@@ -296,6 +296,9 @@ describe('inspectGuardConfigChange', () => {
     // The first sync after an upgrade compares cockpit.toml, with the removed setting deleted, with the record the older
     // release wrote. A record that no longer loaded held that edit, and every other, as one nothing could be compared with.
     it.each<[string, (config: Declared) => void]>([
+        ['browser', config => { config.browser = { max_clients: 1, authentication: { policy: 'none', states: [] } } }],
+        ['environment.addressing', config => { config.environment.addressing = 'port' }],
+        ['environment.authentication', config => { config.environment.authentication = 'none' }],
         ['environment.posture_requirements', config => { config.environment.posture_requirements = [{ requirement: 'local-route', addressing: 'port' }] }],
         ['environment.install_policies[].build', config => { config.environment.install_policies[0].build = ['npm', 'run', 'build'] }],
         ['environment.install_policies[].test', config => { config.environment.install_policies[0].test = ['npm', 'test'] }],

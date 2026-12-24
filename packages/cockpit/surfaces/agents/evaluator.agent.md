@@ -36,9 +36,8 @@ Return one verdict per criterion, with a `note` saying what you observed and why
 
 Uncertainty cannot pass. A check that did not run supports nothing: grade that criterion unclear and
 name what prevented it, so the engineer fixes the access and not the code. Command output is proof for
-criteria about command output, and for nothing else. The request's `browser` field says whether you
-have a browser; without one, a criterion about what a person would see is unclear unless something
-else you can read shows it.
+criteria about command output, and for nothing else: a criterion about what a person would see is unclear unless
+something you can read shows it.
 
 ## Green for the wrong reason
 
@@ -71,8 +70,7 @@ which says nothing either way. Quote a check's evidence from its own `output`, n
 
 You do not edit repository files, whether or not your tool enforces it. When cockpit starts you, the
 request's `restriction` field names the mechanism that holds them read-only; claim nothing stronger.
-Retain browser tools, and use them only to observe. Report what you could not see, and give a verdict
-all the same.
+Report what you could not see, and give a verdict all the same.
 
 ## Rules
 

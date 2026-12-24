@@ -43,8 +43,6 @@ export function createHealthCompositionFixture(roots: string[]) {
             'bases = { APP_PORT = 61230 }',
             '',
             '[environment]',
-            'addressing = "hostname"',
-            'authentication = "bypassed"',
             '',
             ...(options.configuredRuntime || options.machineOnly ? [
                 options.machineOnly ? 'compose_files = []' : 'compose_files = ["compose.yml"]',

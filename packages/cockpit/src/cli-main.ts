@@ -455,9 +455,6 @@ function unsatisfiedWorkDiagnostic(operation: WorkApplicationRequest['operation'
     if (operation === 'test-run') return { severity: 'error', message,
         code: 'TEST_GATE_UNSATISFIED' satisfies typeof ENVIRONMENT_CODES.TEST_GATE_UNSATISFIED,
         fix: 'the message gives the verdict and its reasons. FAIL: a check a stage ran failed, so fix the product. DEGRADED: start the stack with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config <your cockpit.toml> for a stage that needs it, make a stage command that could not start runnable from the cockpit root, raise testing.stages[].timeout_seconds for a stage that timed out, or declare testing.stages[].select.<kind> for a --select a stage lacks. VOID: stop changing the checkouts and run the gate again. PARTIAL: only the complete gate can PASS, so run it without --select' }
-    if (operation === 'browser-drive') return { severity: 'error', message,
-        code: 'BROWSER_ROUTE_FINDINGS' satisfies typeof ENVIRONMENT_CODES.BROWSER_ROUTE_FINDINGS,
-        fix: 'this run asked for a clean route (--fail-on-findings). Read result.receipt.surfaces[].diagnostics, including excerpt.messages where present: fix the product for each console error, uncaught page error and failed request that matters, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs browser drive --config <your cockpit.toml> --route <name> --fail-on-findings; third-party traffic never counts' }
     if (operation === 'work-check') return { severity: 'error', message,
         code: 'WORK_CHECK_FAILED' satisfies typeof ENVIRONMENT_CODES.WORK_CHECK_FAILED,
         fix: 'read result.results: fix the product for a check that failed, make one that did not run runnable from the cockpit root, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work check --config <your cockpit.toml> --work-order <id>' }
@@ -956,7 +953,7 @@ async function decodeRequest(
     if (isWorkHandler(handler)) {
         const values = parsed.values
         if (parsed.positionals.length || typeof values.config !== 'string' || !values.config) {
-            return usageOutcome('CLI_USAGE_INVALID', 'work, browser and testing commands require --config and named selectors only')
+            return usageOutcome('CLI_USAGE_INVALID', 'work and testing commands require --config and named selectors only')
         }
         const text = (key: string): string | undefined => typeof values[key] === 'string' ? values[key] as string : undefined
         const workOrderId = text('work-order')
@@ -1011,7 +1008,7 @@ async function decodeRequest(
             if (inside === '' || inside === '..' || inside.startsWith('../') || isAbsolute(inside)) return usageOutcome('CLI_USAGE_INVALID',
                 `--criteria ${JSON.stringify(criteriaFile)} must be a file inside the repository; pass a path under ${dirname(resolve(values.config))}`, '--criteria')
             request = { operation: handler, criteriaFile: inside }
-        } else if (handler === 'test-run') {
+        } else {
             const gate = text('gate')
             if (!gate) return usageOutcome('CLI_USAGE_INVALID', 'provide --gate <gate id>', '--gate')
             let select: Extract<WorkApplicationRequest, { operation: 'test-run' }>['select']
@@ -1022,16 +1019,10 @@ async function decodeRequest(
                 select = { kind, value }
             }
             request = { operation: handler, gate, ...(select ? { select } : {}) }
-        } else {
-            const role = text('role')
-            if (values.role !== undefined && !role) return usageOutcome('CLI_USAGE_INVALID', '--role requires a bounded identifier')
-            const route = text('route')
-            if (values.route !== undefined && !route) return usageOutcome('CLI_USAGE_INVALID', '--route requires a declared route name or path', '--route')
-            request = { operation: handler as 'browser-drive' | 'browser-screenshot', ...(role ? { role } : {}), ...(route ? { route } : {}), ...(values['fail-on-findings'] === true ? { failOnFindings: true } : {}) }
         }
         const { captureWorkApplicationRequest } = await import('./work-orders/application.js')
         const captured = captureWorkApplicationRequest(request)
-        if (!captured) return usageOutcome('CLI_USAGE_INVALID', 'work, browser and testing commands require bounded selectors of the declared kind')
+        if (!captured) return usageOutcome('CLI_USAGE_INVALID', 'work and testing commands require bounded selectors of the declared kind')
         const evaluator = text('evaluator')
         if (evaluator !== undefined && !Object.hasOwn(EVALUATOR_COMMANDS, evaluator)) {
             return usageOutcome('CLI_USAGE_INVALID', `--evaluator is one of ${Object.keys(EVALUATOR_COMMANDS).join(', ')}`, '--evaluator')

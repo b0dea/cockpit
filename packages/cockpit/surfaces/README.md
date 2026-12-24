@@ -26,5 +26,4 @@ procedure and the others point to it.
 
 References under `references/` are pulled on demand. `cockpit-setup` carries the test-data
 reference beside its entry point; it sits outside the skill contract because the
-contract covers only entry points and their procedures. `cockpit-browser` reads the test-data
-reference through its sibling skill instead of carrying a second copy.
+contract covers only entry points and their procedures.

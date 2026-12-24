@@ -139,7 +139,7 @@ it until the `cockpit-installed` gap is cleared.
    `confirmedBy = "agent"` as `"derived"` instead, with no value needed: init answers it with what it
    read, refuses one that differs (`DOCUMENT_CONFIGURATION_ANSWER_NOT_DERIVED`), and records the file it
    came from. An unmarked answer is recorded as the person's, except a trust decision (`sibling`,
-   `environment.install_policies`, `environment.posture`, `testing`, `guards`, `outside_write`,
+   `environment.install_policies`, `testing`, `guards`, `outside_write`,
    `work.grading`): the file cannot show a person made it, so init names it in the same comment. Done
    when the file holds every answer and marks each one you chose.
 5. **Write.** Show the person the answers file and the preview's `writes`: init writes only inside
@@ -248,10 +248,9 @@ guesses. So derive each value from what the repository shows, record it as infer
    ports and restore, and an explicit vendor posture for every third-party endpoint. Cockpit renders
    a subject with no decision as undecided, which keeps the gap visible. Done when each unknown is
    named with who can resolve it, and nothing in the declaration was filled in to make it load.
-   Answer `environment.test_data` with exact booleans for `seeded_data` and `signed_in_users`. A false
+   Answer `environment.test_data` with an exact boolean for `seeded_data`. A false
    answer is retained as a not-declared decision. A true answer is only a requirement: it remains unresolved
-   until product-owned seed operations or browser authentication states are declared, and never proves that
-   data or a login exists.
+   until product-owned seed operations are declared, and never proves that data exists.
 5. Decide where the runnable pieces live. A Dockerfile or Compose file in the product is a product
    change: write it on a branch in that repository's checkout, as step 8 of **Bootstrap** describes.
    A `compose.yml` at the cockpit root that reaches the checkout through its sibling variable leaves

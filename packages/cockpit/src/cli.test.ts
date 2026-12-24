@@ -124,7 +124,7 @@ describe('invocation publication', () => {
 })
 
 describe('agent admission', () => {
-    const authority = { grants: ['browser-preapproval', 'seeded-reset'] as const, operatorProfiles: ['ops'] }
+    const authority = { grants: ['seeded-reset'] as const, operatorProfiles: ['ops'] }
 
     it('keeps the guard-only command out of the public table', () => {
         expect(internalCommands).toMatchObject([{ name: 'guard-evaluate', visibility: 'internal' }])
@@ -143,7 +143,7 @@ describe('agent admission', () => {
             ...['--interactive', '--answers=a.toml', '--scaffold-compose=app', '--command=x', '--port=1', '--with=redis']
                 .map(flag => ['init', '.', '--target', 'codexcli', flag]),
             ['init', '.', '--target', 'codexcli'], ['work', 'signoff', '--work-order', 'WO-1'], ['work'], ['unknown'], ['sync'], ['upgrade', '1.2.3'], ['reset', '--apply'],
-            ['browser', 'drive'], ['setup', '--write-instruction-files']]) {
+            ['setup', '--write-instruction-files']]) {
             expect(agentMayRun(args, authority), args.join(' ')).toBe(true)
         }
         for (const args of [['guard-evaluate', '--harness', 'claudecode'],
@@ -155,13 +155,11 @@ describe('agent admission', () => {
             ['exec', '--service', 'api', 'sh', '--', '-c', 'id'], ['session', 'npm', 'test']]) {
             expect(agentMayRun(args, authority), args.join(' ')).toBe(false)
         }
-        // Browser commands run unprompted only where cockpit.toml preapproves them, and an applied reset only
-        // where a declared seed refills the data it deletes. A writing sync, an upgrade (whose sync child
-        // writes) and setup's writes into sibling repositories need no grant: sync itself refuses a widening.
-        for (const [args, grant] of [[['browser', 'drive'], 'browser-preapproval'], [['reset', '--apply'], 'seeded-reset']] as const) {
-            expect(agentMayRun(args, { ...authority, grants: authority.grants.filter(row => row !== grant) }), args.join(' ')).toBe(false)
-        }
+        // An applied reset runs unprompted only where a declared seed refills the data it deletes. A writing sync,
+        // an upgrade (whose sync child writes) and setup's writes into sibling repositories need no grant: sync
+        // itself refuses a widening.
         const ungranted = { ...authority, grants: [] }
+        expect(agentMayRun(['reset', '--apply'], ungranted)).toBe(false)
         for (const args of [['sync'], ['upgrade', '1.2.3'], ['setup', '--write-instruction-files'], ['setup', '--write-instruction-pointers'], ['sync', '--dry-run'], ['reset']]) {
             expect(agentMayRun(args, ungranted), args.join(' ')).toBe(true)
         }
@@ -379,9 +377,8 @@ describe('CLI help', () => {
             '  test-run   Run a declared product test gate and report which tests it selected\n' +
             '  work       Accept, check, grade and close work orders\n' +
             '  grade      Independently grade uncommitted work against a criteria file, with no work order\n' +
-            '  browser    Drive, inspect and capture the declared application in a browser\n' +
             '  docs       Check living documents and decision records against the repositories\n\n' +
-            "Run 'cockpit <command> --help' for its options, and 'cockpit work --help', 'cockpit browser --help', 'cockpit docs --help', 'cockpit env --help' or 'cockpit guard --help' for its subcommands.\n",
+            "Run 'cockpit <command> --help' for its options, and 'cockpit work --help', 'cockpit docs --help', 'cockpit env --help' or 'cockpit guard --help' for its subcommands.\n",
         )
         expect(humanStderr(result.stderr)).toBe('')
     })
@@ -405,11 +402,6 @@ describe('CLI help', () => {
             "  recover      Inspect or remove a crashed command's work-order lock\n" +
             '  verify       Check every record against its order\n\n' +
             "Run 'cockpit work <subcommand> --help' for its options.\n")
-        const browser = await runInProcess(['browser', '--help'])
-        expect(browser.status).toBe(0)
-        expect(browser.stdout).toContain('Subcommands:\n' +
-            '  drive       Drive the declared application browser surfaces\n' +
-            '  screenshot  Capture the declared application surfaces\n\n')
         expect((await runInProcess(['work', 'grade', '--help'])).stdout).toMatch(/^Usage: cockpit work grade \[options\]\n/)
 
         const envelope = async (args: string[]) => JSON.parse((await runInProcess([...args, '--json'])).stdout)
@@ -421,7 +413,6 @@ describe('CLI help', () => {
         expect(hyphenated.status).toBe(2)
         expect(humanStderr(hyphenated.stderr)).toBe('ERROR CLI_UNKNOWN_COMMAND: unknown command "work-grade"; did you mean "work grade"?\n'
             + "Run './node_modules/@b00dea/cockpit/bin/cockpit.mjs work grade --help' for usage.\n")
-        expect((await envelope(['browser-drive'])).diagnostics).toMatchObject([{ code: 'CLI_UNKNOWN_COMMAND', message: 'unknown command "browser-drive"; did you mean "browser drive"?' }])
     })
 })
 
@@ -1498,7 +1489,7 @@ describe('work command routing', () => {
         expect(recorded).toHaveBeenCalledOnce()
     })
 
-    it('routes closed work browser and testing selectors through one configured application input', async () => {
+    it('routes closed work and testing selectors through one configured application input', async () => {
         const cases: readonly (readonly [string, readonly string[], unknown, string?])[] = [
             ['work-status', [], { operation: 'work-status' }],
             ['work-status', ['--work-order', 'WO-1'], { operation: 'work-status', workOrderId: 'WO-1' }],
@@ -1517,12 +1508,6 @@ describe('work command routing', () => {
             ['work-recover', ['--work-order', 'WO-1', '--apply'], { operation: 'work-recover', workOrderId: 'WO-1', apply: true }],
             ['work-verify', [], { operation: 'work-verify' }],
             ['grade-criteria', ['--criteria', 'criteria.md'], { operation: 'grade-criteria', criteriaFile: 'criteria.md' }],
-            ['browser-drive', ['--role', 'qa_user'], { operation: 'browser-drive', role: 'qa_user' }],
-            ['browser-drive', ['--route', 'settings'], { operation: 'browser-drive', route: 'settings' }],
-            ['browser-drive', ['--route', '/settings?tab=billing'], { operation: 'browser-drive', route: '/settings?tab=billing' }],
-            ['browser-drive', ['--route', 'settings', '--fail-on-findings'], { operation: 'browser-drive', route: 'settings', failOnFindings: true }],
-            ['browser-screenshot', ['--role', '1worker'], { operation: 'browser-screenshot', role: '1worker' }],
-            ['browser-screenshot', [], { operation: 'browser-screenshot' }],
             ['test-run', ['--gate', 'unit', '--select', 'file:src/example.ts'], { operation: 'test-run', gate: 'unit', select: { kind: 'file', value: 'src/example.ts' } }],
             ['test-run', ['--gate', 'unit', '--select', 'test:' + 'é'.repeat(2048)], { operation: 'test-run', gate: 'unit', select: { kind: 'test', value: 'é'.repeat(2048) } }],
         ]
@@ -1540,28 +1525,6 @@ describe('work command routing', () => {
         }
     })
 
-    it('exits 2 with the route-findings diagnostic when a clean browser route is asked for and the application finds problems', async () => {
-        // The application is the boundary: its outcome is faked, the mapping to exit status and diagnostic is the CLI's own.
-        vi.resetModules()
-        vi.doMock('./work-orders/composition.js', () => ({ createConfiguredWorkApplicationComposition: async () => ({ kind: 'complete', composition: {} }) }))
-        vi.doMock('./work-orders/application.js', async importOriginal => ({ ...await importOriginal<typeof import('./work-orders/application.js')>(),
-            runWorkApplication: async () => ({ kind: 'unsatisfied', operation: 'browser-drive',
-                value: { receipt: { verdict: 'findings' } }, reason: 'settings: 1 console error' }) }))
-        try {
-            const { runCli: isolatedRunCli } = await import('./cli.js')
-            let stdout = ''
-            const status = await isolatedRunCli(['browser', 'drive', '--config', 'cockpit.toml', '--route', 'settings', '--fail-on-findings', '--json'],
-                { stdout: { write: text => ((stdout += text), true) }, stderr: { write: () => true } }, {}, { env: {} })
-            expect(status).toBe(2)
-            expect(JSON.parse(stdout)).toMatchObject({ result: { receipt: { verdict: 'findings' } },
-                diagnostics: [{ code: 'BROWSER_ROUTE_FINDINGS', message: 'settings: 1 console error' }] })
-        } finally {
-            vi.doUnmock('./work-orders/composition.js')
-            vi.doUnmock('./work-orders/application.js')
-            vi.resetModules()
-        }
-    })
-
     it('refuses malformed selectors before dispatch', async () => {
         const cases = [
             ['work-check'], ['work-check', '--work-order', '../WO-1'], ['work-note', '--work-order', 'WO-1'], ['work-note', '--work-order', 'WO-1', '--ask', '--decision', '--text', 'x'],
@@ -1574,11 +1537,7 @@ describe('work command routing', () => {
             ['test-run', '--gate', 'unit', '--select', 'unknown:value'],
             ['test-run'], ['test-run', '--gate', 'unit', '--mode', 'canonical'],
             ['test-run', '--gate', 'unit', '--select', 'test:' + 'é'.repeat(2049)],
-            ['browser-drive', '--role', 'bad\nrole'], ['browser-drive', '--route', 'Not A Route'], ['browser-drive', '--route', '//outside.test/'],
-            ...['Bad', 'bad role', '../outside', 'x'.repeat(65)].flatMap(value => [
-                ['browser-drive', '--role', value],
-                ['test-run', '--gate', value],
-            ]),
+            ...['Bad', 'bad role', '../outside', 'x'.repeat(65)].map(value => ['test-run', '--gate', value]),
         ]
         for (const args of cases) {
             let stdout = '', stderr = ''

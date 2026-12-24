@@ -1,10 +1,9 @@
 // Owns the work-order lifecycle: draft → accepted → graded → done, with blocked and stale
 // derived from the record and the current file, and partial and abandoned as closures. A step that
 // would let the agent lower the bar its own work is held to returns a continuation the CLI completes
-// only when a person approves it at `cockpit approve`. It also routes the browser and
-// test-gate operations that share the work composition. Decisions, grading and closure are owned by the
+// only when a person approves it at `cockpit approve`. It also routes the
+// test-gate operation that shares the work composition. Decisions, grading and closure are owned by the
 // application-* modules beside it, on the shared steps application-context.ts binds.
-import { executeBrowserCommand, type BrowserCommandReceipt, type BrowserCommandResult } from '../browser/commands.js'
 import { errorCause, RefusalError } from '../environment/contract.js'
 import { GRADING, isGradeMode } from '../schema.js'
 import { describeWeakening, testWeakeningDigest } from '../testing/weakening.js'
@@ -25,38 +24,16 @@ export async function runWorkApplication(request: WorkApplicationRequest, compos
     if (!isWorkApplicationComposition(composition)) return refusal('invalid', 'An issued work application composition is required')
     const operation = captured.operation
     try {
-        // A [work], [testing] or [browser] edit that widens what agents may do is not in force until a person
-        // applies it at sync; test-run reads the grading too, to judge test weakening, and a browser command
-        // reaches what [browser] declares.
+        // A [work] or [testing] edit that widens what agents may do is not in force until a person
+        // applies it at sync; test-run reads the grading too, to judge test weakening.
         const unsynced = await composition.unsyncedWork()
         if (unsynced.length) {
             return refusal(operation, `cockpit.toml changes ${unsynced.join(', ')} since the guards were generated, which widens what agents may do; `
                 + 'this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, or the change is reverted')
         }
-        if (captured.operation === 'browser-drive' || captured.operation === 'browser-screenshot') {
-            const kind = captured.operation === 'browser-screenshot' ? 'screenshot' : 'drive'
-            return browserOutcome(captured.operation, await executeBrowserCommand(await composition.browser(kind, captured.role, captured.route)), captured.failOnFindings === true)
-        }
         if (captured.operation === 'test-run') return await testRun(captured, composition)
         return await work(captured as WorkRequest, composition)
     } catch (error) { return refusal(operation, errorCause(error)) }
-}
-
-// Findings are evidence for the agent and the grader to weigh, so they fail the command only for a criterion that demands a clean route.
-export function browserOutcome(operation: 'browser-drive' | 'browser-screenshot', result: BrowserCommandResult, failOnFindings: boolean): WorkApplicationOutcome {
-    if (result.kind === 'refusal') return refusal(operation, result.reason)
-    if (failOnFindings && result.receipt.verdict === 'findings') return unsatisfied(operation, result, browserFindingsReason(result.receipt))
-    return complete(operation, result)
-}
-
-function browserFindingsReason(receipt: BrowserCommandReceipt): string {
-    return receipt.surfaces.flatMap(row => {
-        const found = row.diagnostics
-        if (!found || row.verdict !== 'findings') return []
-        const parts = [[found.consoleErrors, 'console error'], [found.pageErrors, 'uncaught page error'], [found.failedRequests, 'failed request']]
-            .flatMap(([count, noun]) => count ? [`${count} ${noun}${count === 1 ? '' : 's'}`] : [])
-        return [`${row.name}: ${parts.join(', ')}`]
-    }).join('; ')
 }
 
 async function work(request: WorkRequest, composition: WorkApplicationComposition): Promise<WorkApplicationOutcome> {

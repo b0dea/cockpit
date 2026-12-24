@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 
 import { describe, expect, it } from 'vitest'
-import { parse as parseToml } from 'smol-toml'
 
 import { RULESYNC_VERSION } from './generator-adapter.js'
 import { renderSurfaceSet, surfaceModelSha256 } from './render.js'
@@ -34,8 +33,6 @@ function input() {
         nativeMcp: { modelSha256: surfaceModelSha256(mcpResult)!, fragments: [] },
         nativeGrants: { modelSha256: surfaceModelSha256(grants)!, fragments: [{ target: 'opencode', path: 'opencode.jsonc',
             baseSha256: digest(openCodeBase), bytes: openCodePermissions, sha256: digest(openCodePermissions) }] },
-        browser: null,
-        browserReference: null,
         skillReferences: [],
         testing: null,
         instructions: null,
@@ -57,21 +54,6 @@ describe('surface rendering', () => {
         expect(result.entries.find(entry => entry.path === 'CLAUDE.md')).toMatchObject({
             kind: 'shared-region', region: { bytes: '@AGENTS.md\n' },
         })
-    })
-
-    it('retains unavailable browser rows without emitting an unissued native transport', () => {
-        const value = input()
-        const browser = {
-            rows: [{ target: 'codexcli', transport: 'mcp', declaration: 'unavailable', callable: 'unavailable' }],
-            files: [], clients: [], graderBrowserAccess: 'retained',
-            mcp: { kind: 'complete', result: { servers: [], wrappers: [], harnesses: [] }, diagnostics: [] },
-        }
-        const rendering = { ...value, browser, browserReference: '# Browser reference\n' }
-        expect(renderSurfaceSet(rendering)).toMatchObject({ kind: 'complete' })
-        const forged = { ...rendering, mcp: { ...value.mcp, result: { ...value.mcp.result,
-            servers: [{ name: 'playwright', enabled: true, sources: [] }],
-        } } }
-        expect(renderSurfaceSet(forged)).toMatchObject({ kind: 'refusal', diagnostic: { code: 'SURFACE_INPUT_INVALID' } })
     })
 
     it('renders each skill reference beside its skill on every configured built-in harness and refuses a malformed one', () => {
@@ -231,82 +213,32 @@ describe('surface rendering', () => {
         expect(result.entries.filter(entry => entry.path.startsWith('custom/')).map(entry => entry.path)).toEqual(['custom/Z.md', 'custom/a.md'])
     })
 
-    it('retains an exact Codex tool allowlist when replacing the browser launch transport', () => {
-        const value = input()
-        const path = '.codex/config.toml'
-        const base = '[mcp_servers.playwright]\ncommand = "original"\nenabled_tools = ["browser_snapshot"]\n'
-        const replacement = '[mcp_servers.playwright]\ncommand = "replacement"\n'
-        value.generated.files.push(file('codexcli', path, base))
-        value.mcp.result.servers.push({ name: 'playwright', enabled: true, sources: [], allowedTools: ['browser_snapshot'] } as never)
-        value.mcp.result.harnesses.push({ target: 'codexcli', servers: [
-            { name: 'playwright', command: 'original', args: [], enabled: true, allowedTools: ['browser_snapshot'] },
-        ] } as never)
-        value.nativeMcp = { modelSha256: surfaceModelSha256(value.mcp.result)!, fragments: [
-            { target: 'codexcli', path, baseSha256: digest(base), bytes: base, sha256: digest(base) } as never,
-        ] }
-        const browser = { files: [file('codexcli', path, replacement)], rows: [], clients: [], graderBrowserAccess: 'retained',
-            mcp: { kind: 'complete', result: { servers: [{ name: 'playwright', enabled: true, sources: [], allowedTools: ['browser_snapshot'] }], wrappers: [], harnesses: [] }, diagnostics: [] } }
-        const result = renderSurfaceSet({ ...value, browser, browserReference: '# Browser reference\n' })
-        expect(result, JSON.stringify(result)).toMatchObject({ kind: 'complete' })
-        if (result.kind !== 'complete') throw new Error(result.diagnostic.message)
-        const entry = result.entries.find(entry => entry.path === path)
-        if (entry?.kind !== 'file') throw new Error('expected a generated Codex configuration file')
-        expect(parseToml(entry.bytes)).toMatchObject({
-            mcp_servers: { playwright: { command: 'replacement', enabled_tools: ['browser_snapshot'] } },
-        })
-    })
-
-    it('merges browser and testing projections through the existing physical owners', () => {
+    it('merges the testing guide and native MCP through the existing physical owners', () => {
         const value = input()
         const nativeBase = '{"mcpServers":{"existing":{"command":"existing","args":[]}}}\n'
-        const nativeFinal = '{"mcpServers":{"existing":{"command":"existing","args":[]}}}\n'
         value.generated.files.push(file('claudecode', '.mcp.json', nativeBase))
         value.mcp.result.servers.push({ name: 'existing', enabled: true, sources: [] } as never)
-        value.mcp.result.servers.push({ name: 'playwright', enabled: true, sources: [] } as never)
         value.mcp.result.harnesses.push({ target: 'claudecode', servers: [
             { name: 'existing', command: 'existing', args: [], cwd: '/workspace', enabled: true },
-            { name: 'playwright', command: 'docker', args: ['run'], cwd: '/workspace', enabled: true },
         ] } as never)
         value.nativeMcp = { modelSha256: surfaceModelSha256(value.mcp.result)!, fragments: [
-            { target: 'claudecode', path: '.mcp.json', baseSha256: digest(nativeBase), bytes: nativeFinal, sha256: digest(nativeFinal) } as never,
+            { target: 'claudecode', path: '.mcp.json', baseSha256: digest(nativeBase), bytes: nativeBase, sha256: digest(nativeBase) } as never,
         ] }
-        const skill = '---\nname: cockpit-browser\n---\nDrive the application.\n'
-        const reference = '# Browser reference\n'
         const tierGuide = '# Testing tiers\n'
-        const browserMcp = '{"mcpServers":{"playwright":{"command":"docker","args":["run"]}}}\n'
-        const browser = {
-            files: [file('claudecode', '.mcp.json', browserMcp), file('claudecode', '.claude/skills/cockpit-browser/SKILL.md', skill)],
-            rows: [], clients: [], graderBrowserAccess: 'retained',
-            mcp: { kind: 'complete', result: { servers: [{ name: 'playwright', enabled: true, sources: [] }], wrappers: [], harnesses: [] }, diagnostics: [] },
-        }
         const costs = (['claudecode', 'codexcli', 'opencode'] as const).map(target => ({ target, status: 'within_cap', metric: 'lines',
             value: 1, conditionalValue: 0, cap: 100, measuredOn: '2026-10-23', provenance: 'paired instruction-loading measurement',
             scopeSemantics: target === 'claudecode' ? 'conditional' : 'full' }))
-        const testing = {
-            tierGuide: { kind: 'complete', bytes: tierGuide, lines: 1, costs },
-        }
-        const rendering = { ...value, browser, browserReference: reference, testing }
-
-        const result = renderSurfaceSet(rendering)
+        const result = renderSurfaceSet({ ...value, testing: { tierGuide: { kind: 'complete', bytes: tierGuide, lines: 1, costs } } })
         expect(result).toMatchObject({ kind: 'complete' })
         if (result.kind !== 'complete') return
         expect(result.entries.find(entry => entry.path === '.mcp.json')).toMatchObject({
             bytes: expect.stringContaining('"existing"'),
         })
-        expect(result.entries.find(entry => entry.path === '.mcp.json')).toMatchObject({
-            bytes: expect.stringContaining('"playwright"'),
-        })
-        expect(result.entries.find(entry => entry.path === '.claude/skills/cockpit-browser/SKILL.md')).toMatchObject({ bytes: skill })
-        expect(result.entries.find(entry => entry.path === '.claude/skills/cockpit-browser/references/browser.md')).toMatchObject({ bytes: reference })
         expect(result.entries.find(entry => entry.path === 'AGENTS.md')).toMatchObject({
             kind: 'shared-region', region: { bytes: expect.stringContaining(tierGuide.trimEnd()) },
         })
         expect(result.entries.find(entry => entry.path === 'CLAUDE.md')).toMatchObject({
             kind: 'shared-region', region: { bytes: '@AGENTS.md\n' },
         })
-
-        const collision = structuredClone(rendering)
-        collision.browser.files[0] = file('claudecode', '.mcp.json', '{"mcpServers":{"playwright":{"command":"docker","args":["run"]},"existing":{"command":"other","args":[]}}}\n')
-        expect(renderSurfaceSet(collision)).toMatchObject({ kind: 'refusal', diagnostic: { code: 'SURFACE_PATH_CONFLICT' } })
     })
 })

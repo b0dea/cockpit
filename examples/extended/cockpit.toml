@@ -21,9 +21,6 @@ cold_start_seconds = 60
 
 [environment]
 compose_files = ["compose.yml"]
-# Reached on leased localhost ports, with no sign-in; preflight refuses until this is declared.
-addressing = "port"
-authentication = "none"
 
 [[guards.allow]]
 argv = ["make", "verify"]

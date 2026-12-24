@@ -342,7 +342,6 @@ describe('reference pages', () => {
         // A date reads as a run of the tool, so cells nobody ran carry none.
         expect(section('Without a measurement')).not.toMatch(/\d{4}-\d{2}-\d{2}/)
         expect(section('Without a measurement')).toContain('- Guard firing in Cursor and Grok Build: no guard adapter is checked in, so cockpit generates no guard hook.\n')
-        expect(section('Without a measurement')).toContain('- Browser native transports (the playwright MCP tools and the pinned Playwright CLI) in Claude Code, Codex and OpenCode: ')
         expect(matrix).not.toMatch(/pending_evidence|human_needed|not_applicable/)
 
         await expect(renderReferences(sources({ guardTemplate: '#!/bin/sh\nexit 0\n' }))).rejects.toThrow(/shipped guards/)

@@ -114,11 +114,10 @@ it.each([false, true])('composes observed greenfield answers and surfaces review
         const value = question.field === 'cockpit.name' ? 'checkout' : question.field === 'sibling' ? sourceConfig.sibling
             : question.field === 'ports.bases' ? sourceConfig.ports.bases
                 : question.field === 'environment.install_policies' ? sourceConfig.environment.install_policies
-                : question.field === 'environment.test_data' ? { seeded_data: false, signed_in_users: false }
+                : question.field === 'environment.test_data' ? { seeded_data: false }
                 : question.field === 'environment.compose_files' ? ['compose.yml']
                 : question.field === 'environment.machine'
                     ? { runtime_memory_mb: 2048, runtime_cpus: 2, free_disk_mb: 10240, cold_start_seconds: 120 }
-                : question.field === 'environment.posture' ? { addressing: 'port', authentication: 'none' }
                 : question.field === 'testing' ? 'none'
                 : question.field === 'guards' ? { hosted_db_hosts: [], vendor_endpoint_hosts: [] }
                 : question.field === 'outside_write' ? false
@@ -195,11 +194,10 @@ it.each([
             ? [{ slug: 'checkout', dir: '.', mount: 'none', acquire: 'none', var: 'CHECKOUT_DIR', purpose: 'Synthetic shop' }]
             : question.field === 'ports.bases' ? { WEB_HOST_PORT: 4100 }
                 : question.field === 'environment.install_policies' ? []
-                    : question.field === 'environment.test_data' ? { seeded_data: false, signed_in_users: false }
+                    : question.field === 'environment.test_data' ? { seeded_data: false }
                         : question.field === 'environment.compose_files' ? ['compose.yml']
                             : question.field === 'environment.machine'
                                 ? { runtime_memory_mb: 256, runtime_cpus: 1, free_disk_mb: 512, cold_start_seconds: 120 }
-                                : question.field === 'environment.posture' ? { addressing: 'port', authentication: 'none' }
                                     : question.field === 'testing' ? 'none'
                                     : question.field === 'guards' ? { hosted_db_hosts: [], vendor_endpoint_hosts: [] }
                                     : question.field === 'outside_write' ? false
@@ -336,12 +334,11 @@ it.each(['scalar', 'artifact'] as const)('refuses an unreviewable defaults draft
         const value = question.field === 'cockpit.name' ? 'checkout' : question.field === 'sibling' ? sourceConfig.sibling
             : question.field === 'ports.bases' ? sourceConfig.ports.bases
                 : question.field === 'environment.install_policies' ? sourceConfig.environment.install_policies
-                    : question.field === 'environment.test_data' ? { seeded_data: false, signed_in_users: false }
+                    : question.field === 'environment.test_data' ? { seeded_data: false }
                         : question.field === 'environment.compose_files' ? ['compose.yml',
                             ...bound === 'artifact' ? Array.from({ length: 7 }, (_, index) => `${'c'.repeat(8_000)}${index}.yml`) : scalarComposeFiles]
                             : question.field === 'environment.machine'
                                 ? { runtime_memory_mb: 2048, runtime_cpus: 2, free_disk_mb: 10240, cold_start_seconds: 120 }
-                                : question.field === 'environment.posture' ? { addressing: 'port', authentication: 'none' }
                                 : question.field === 'testing' ? 'none'
                                 : question.field === 'guards' ? guards
                                 : question.field === 'outside_write' ? false

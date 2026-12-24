@@ -12,11 +12,7 @@ import {
     type SourceProvenance,
     snapshotJson,
 } from '../environment/contract.js'
-import { browserDataQualifies, CockpitConfig, EVALUATOR_COMMANDS, runtimeDeclarationSha256, type EvaluatorTool, type WorkGrading } from '../schema.js'
-
-/** An explicit request_preapproval wins; otherwise preapproval follows the declared data posture. */
-export const browserPreapprovalRequested = (browser: Readonly<{ request_preapproval?: boolean | undefined; data: Parameters<typeof browserDataQualifies>[0] }>): boolean =>
-    browser.request_preapproval ?? browserDataQualifies(browser.data)
+import { CockpitConfig, EVALUATOR_COMMANDS, runtimeDeclarationSha256, type EvaluatorTool, type WorkGrading } from '../schema.js'
 import { formatShellCommand } from '../fix-catalogue.js'
 import { readBoundedFile, type BoundedRead } from '../bounded-read.js'
 
@@ -81,45 +77,10 @@ export interface ConsumedWorkEnvironmentConfig {
     readonly evaluators: readonly EvaluatorTool[]
     /** False when the order is the surfaces.tools default, which the command may reorder for the tool running it. */
     readonly evaluatorsDeclared: boolean
-    readonly generatedHostPaths: readonly string[]
-    readonly browser?: ReturnType<typeof projectBrowserConfig>
     readonly testing?: ReturnType<typeof projectTestingConfig>
     readonly docs?: Readonly<{ decisions?: string; decisionsIndex?: string }>
 }
 const issuedWorkEnvironmentConfigProjections = new WeakMap<object, ConsumedWorkEnvironmentConfig>()
-
-function projectBrowserConfig(declaredBrowser: NonNullable<CockpitConfig['browser']>) {
-    return {
-        engine: declaredBrowser.engine,
-        networkExposure: declaredBrowser.network_exposure,
-        ...(declaredBrowser.network_exposure_reason === undefined ? {} : { networkExposureReason: declaredBrowser.network_exposure_reason }),
-        harnesses: declaredBrowser.harnesses.map((row) => ({ ...row })),
-        images: { mcp: { reference: declaredBrowser.images.mcp.reference, driverVersion: declaredBrowser.images.mcp.driver_version } },
-        project: { lockfile: declaredBrowser.project.lockfile, sha256: declaredBrowser.project.sha256, driverVersion: declaredBrowser.project.driver_version,
-            ...(declaredBrowser.project.manifest === undefined ? {} : { manifest: declaredBrowser.project.manifest, manifestSha256: declaredBrowser.project.manifest_sha256! }) },
-        ...(declaredBrowser.endpoint === undefined ? {} : { endpoint: declaredBrowser.endpoint }),
-        maxClients: declaredBrowser.max_clients,
-        proxy: {
-            ...(declaredBrowser.proxy.host_variable === undefined ? {} : { hostVariable: declaredBrowser.proxy.host_variable }),
-            serverPort: declaredBrowser.proxy.server_port,
-            proxyPort: declaredBrowser.proxy.proxy_port,
-            allowedHosts: [...declaredBrowser.proxy.allowed_hosts],
-            bind: declaredBrowser.proxy.bind,
-        },
-        resolver: declaredBrowser.resolver.map((row) => ({ ...row })),
-        authentication: {
-            policy: declaredBrowser.authentication.policy,
-            states: declaredBrowser.authentication.states.map((row) => ({ ...row })),
-        },
-        data: {
-            mode: declaredBrowser.data.mode,
-            isolated: declaredBrowser.data.isolated,
-            reachesProduction: declaredBrowser.data.reaches_production,
-        },
-        requestPreapproval: browserPreapprovalRequested(declaredBrowser),
-        artifacts: { ...declaredBrowser.artifacts },
-    }
-}
 
 function projectTestingConfig(declaredTesting: NonNullable<CockpitConfig['testing']>) {
     return {
@@ -148,10 +109,6 @@ export function projectWorkEnvironmentConfig(
 ): WorkEnvironmentConfigProjection | undefined {
     const loaded = configuration && typeof configuration === 'object' ? issuedConfigProjections.get(configuration) : undefined
     if (!loaded) return undefined
-    const declaredBrowser = loaded.config.browser
-    const browser = declaredBrowser === undefined ? undefined : projectBrowserConfig(declaredBrowser)
-    if (browser && (new Set(Object.values(browser.artifacts)).size !== loaded.config.environment.generated_host_paths.length
-        || loaded.config.environment.generated_host_paths.some((path) => !Object.values(browser.artifacts).includes(path)))) return undefined
     const testing = loaded.config.testing === undefined ? undefined : projectTestingConfig(loaded.config.testing)
     const result = { kind: 'work-environment-config-projection' as const }
     issuedWorkEnvironmentConfigProjections.set(result, Object.freeze({
@@ -169,8 +126,6 @@ export function projectWorkEnvironmentConfig(
         evaluatorTimeoutSeconds: loaded.config.work.evaluator_timeout_seconds,
         evaluators: Object.freeze([...evaluatorTools(loaded.config)]),
         evaluatorsDeclared: loaded.config.work.evaluators !== undefined,
-        generatedHostPaths: Object.freeze([...loaded.config.environment.generated_host_paths]),
-        ...(browser === undefined ? {} : { browser }),
         ...(testing === undefined ? {} : { testing }),
         ...(loaded.config.docs === undefined ? {} : { docs: Object.freeze({
             ...(loaded.config.docs.decisions === undefined ? {} : { decisions: loaded.config.docs.decisions }),
@@ -298,7 +253,10 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     autonomy: 'an agent may do everything except apply a change that widens what agents may do, which a person approves with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent; declare [environment] seed to let an agent reset',
     'work.gates': 'work-order steps are the agent\'s, except the few fixed ones that would let it lower the bar its own work is held to',
     unconfirmed: 'a person reviews the answers init wrote in the cockpit.toml diff',
-    'environment.posture_requirements': 'addressing and authentication say how the product is reached and signed in to',
+    browser: 'cockpit no longer drives a browser; use the product\'s own browser tests, or a browser MCP server listed in a sibling\'s derives.mcp_sources',
+    'environment.addressing': 'only the removed browser commands read it',
+    'environment.authentication': 'only the removed browser commands read it',
+    'environment.posture_requirements': 'nothing reads how the product is reached or signed in to',
     'environment.install_policies.*.build': 'cockpit never ran it, and the guard allows the command without it',
     'environment.install_policies.*.test': 'cockpit never ran it, and the guard allows the command without it; [testing] stages declare what test-run runs',
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
@@ -363,7 +321,8 @@ export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
 // Settings a release removed that a guard record written before the removal may still name. A person approved the
 // configuration a record holds, and without the setting the record grants the same or less, never more, so dropping it
 // keeps the record readable and comparable. A cockpit.toml that still names one is refused with the line to delete.
-const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements',
+const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'browser',
+    'environment.addressing', 'environment.authentication', 'environment.posture_requirements',
     'environment.install_policies.*.build', 'environment.install_policies.*.test',
     'sibling.*.derives.mcp_sources.*.provenance']
 

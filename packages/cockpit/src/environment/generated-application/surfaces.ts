@@ -2,11 +2,8 @@ import { lstat, readFile, realpath } from 'node:fs/promises'
 import { openCodePatternUnsafe } from '../served-checkout-grants.js'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { renderBrowserSurfaces } from '../../browser/surfaces.js'
-import { resolveBrowserRuntime } from '../../browser/runtime.js'
-import { resolveObservationPostures } from '../posture-observation.js'
-import { ADOPTABLE_SURFACE_PATHS, SURFACE_FEATURES, SURFACE_TARGETS, type RenderedSurfaceFile, type SurfaceSourceFile, type SurfaceTarget } from '../../surfaces/contract.js'
-import { GUARD_SURFACE_TARGETS, harnessFact, isGuardSurfaceTarget, listedSurfaceTargets } from '../../surfaces/harness-registry.js'
+import { ADOPTABLE_SURFACE_PATHS, SURFACE_FEATURES, SURFACE_TARGETS, type SurfaceSourceFile, type SurfaceTarget } from '../../surfaces/contract.js'
+import { GUARD_SURFACE_TARGETS, harnessFact, listedSurfaceTargets } from '../../surfaces/harness-registry.js'
 import { adoptedCopyPath, mergeAdoptedSurface } from '../../surfaces/adoption.js'
 import { generateSurfaceEstate, type SurfaceEstateGenerationOutcome } from '../../surfaces/generator-adapter.js'
 import { keptRenders } from '../../surfaces/kept-renders.js'
@@ -39,20 +36,16 @@ import { mainCheckoutGuardIdentity, unboundWorktreeBindArgv, worktreeBindArgv } 
 import { agentWritablePath, agentWritablePlaces } from '../../guards/agent-writable.js'
 import { formatShellCommand, installedSyncLine, oneCommandLine } from '../../fix-catalogue.js'
 import { fileFingerprint, verifiedDigest } from '../../environment-exec/verified-digest.js'
-import { SHIPPED_SETUP_SKILL, extendInspectedSkillStandingCosts, inspectRenderedSkillSet } from '../../surfaces/skill-contract.js'
+import { SHIPPED_SETUP_SKILL, inspectRenderedSkillSet } from '../../surfaces/skill-contract.js'
 import { readAnchoredFile, readAnchoredEntry, readAnchoredBatches, readAnchoredRows, type AnchoredBatchReadResult,
     type AnchoredRootedReadRequest } from '../../generated-environment/transaction.js'
-import { ENVIRONMENT_CODES, errorCause, hasErrorCode, snapshotGeneratedJson, RefusalError } from '../contract.js'
+import { errorCause, hasErrorCode, snapshotGeneratedJson, RefusalError } from '../contract.js'
 import { mounted, SIBLING_DEFAULT_GUIDES } from '../../schema.js'
-import { checkoutId, cockpitId, stackId } from '../identity.js'
-import { resolveLifecycleStage } from '../lifecycle-stage.js'
-import { observeConfiguration, selectStateRoot } from '../state.js'
 import { TESTING_GUIDE_REGISTRY, createGateRegistry, renderTierGuide } from '../../testing/gates.js'
 import { refusalOutcome as refuse } from '../../refusal.js'
 import {
     type AdoptedSourceIdentity,
     CODEX_PROJECT_DOC_BYTES,
-    type ConsumedWorkApplicationAuthorities,
     type GeneratedEnvironmentCommandAdapters,
     type GeneratedSurfaceHealthEvidence,
     type GeneratedSurfaceManifestProjection,
@@ -67,7 +60,6 @@ import {
     type SourceRootIdentity,
     type SurfaceAssetPath,
     WORK_ASSETS,
-    type WorkApplicationAuthorityRecord,
     activeClaudeImports,
     compareCodeUnits,
     guideBytesExceeded,
@@ -238,7 +230,7 @@ export async function prepareSurfaces(
             sources: rows.map(({ source }) => source.kind === 'sibling' ? `${source.slug}:${source.path}` : source.path) }
     })
     const approved = approveDeclaredMcp ? { ...config.mcp.approved, ...declaredDigests } : config.mcp.approved
-    let mcp = collectMcpDeclarations({ cockpitDirectory: prepared.root, declarations, approved, allowedTools: config.mcp.allowed_tools, targets: tools })
+    const mcp = collectMcpDeclarations({ cockpitDirectory: prepared.root, declarations, approved, allowedTools: config.mcp.allowed_tools, targets: tools })
     if (mcp.kind !== 'complete') return refuse(mcp.diagnostic.code, mcp.diagnostic.message, mcp.diagnostic.server)
     const unapprovedMcpServers = mcp.diagnostics.filter(row => row.code === 'MCP_NOT_APPROVED' && row.server !== undefined)
         .map(row => ({ name: row.server!, sha256: row.sha256!, sources: (row.sources ?? []).map(source =>
@@ -269,108 +261,12 @@ export async function prepareSurfaces(
     if (assetRows.some(row => row === undefined)) return refuse('SURFACE_INPUT_INVALID', 'a shipped surface asset could not be authenticated', 'surfaces')
     const assets = assetRows as readonly NonNullable<typeof assetRows[number]>[]
     const asset = (path: SurfaceAssetPath): NonNullable<typeof assetRows[number]> => assets.find(row => row.path === path)!
-    let browser: ReturnType<typeof renderBrowserSurfaces> | null = null
-    let browserAuthority: ConsumedWorkApplicationAuthorities['browser']
-    if (prepared.workEnvironment.browser) {
-        const checkout = prepared.checkoutIdentity
-        const browserConfiguration = prepared.workEnvironment.browser
-        const playwright = declarations.filter(row => row.name === 'playwright')
-            .flatMap(row => 'command' in row ? [row] : [])
-        if (playwright.length !== 1 || declarations.filter(row => row.name === 'playwright').length !== 1) {
-            return refuse('MCP_DECLARATION_INVALID',
-                `[browser] requires exactly one local-command MCP server named playwright, and the declared MCP sources hold ${declarations.filter(row => row.name === 'playwright').length} servers by that name, ${playwright.length} of them local`, 'playwright',
-                'declare one playwright server with a command (not a url) in a JSON file with an mcpServers object, listed in a sibling\'s derives.mcp_sources, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>')
-        }
-        const playwrightDigest = mcpApprovalDigest(playwright[0]!, prepared.root)
-        if (approved.playwright !== playwrightDigest) {
-            return refuse('MCP_DECLARATION_INVALID', '[browser] requires the playwright MCP server to be approved at its current declaration', 'playwright',
-                'a person runs `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, reviews the playwright declaration it shows and answers yes')
-        }
-        if (process.platform !== 'darwin' && process.platform !== 'linux') {
-            return refuse('SURFACE_INPUT_INVALID', 'browser posture state is unavailable on this platform', process.platform)
-        }
-        const observedAt = new Date().toISOString()
-        const currentStack = stackId({ cockpitId: checkout.cockpitId, checkoutId: checkout.checkoutId, variant: { kind: 'shared' } })
-        const configuration = (await observeConfiguration({ path: prepared.configPath, stackId: currentStack, observedAt }))
-            .find(({ code }) => code === ENVIRONMENT_CODES.CONFIG_STALE)
-        const namespace = await selectStateRoot({
-            platform: process.platform,
-            home: process.env.HOME,
-            xdgStateHome: process.env.XDG_STATE_HOME,
-            checkoutRoots: [checkout.currentCheckoutPath, checkout.mainCheckoutPath],
-            cockpitId: checkout.cockpitId,
-        })
-        if (!configuration) {
-            return refuse('SURFACE_INPUT_INVALID', 'browser posture authority could not be observed', prepared.configPath)
-        }
-        if (namespace.kind !== 'complete') return namespace.kind === 'refusal'
-            ? refuse(namespace.code, namespace.message, namespace.target)
-            : refuse('SURFACE_INPUT_INVALID', `browser posture state is ${namespace.kind}`, prepared.root)
-        try {
-            const authority = await resolveObservationPostures({
-                configuration,
-                cockpitId: checkout.cockpitId,
-                checkoutPath: checkout.currentCheckoutPath,
-                variant: { kind: 'shared' },
-            })
-            const stage = await resolveLifecycleStage({ namespace: namespace.value, stackId: currentStack, observedAt })
-            if (stage.kind !== 'complete') return refuse('SURFACE_INPUT_INVALID', 'browser lifecycle authority could not be observed', prepared.root)
-            const configuredRuntime = resolveBrowserRuntime({
-                ...browserConfiguration,
-                postures: { authorities: [authority], stages: [stage.authority] },
-            }, namespace.value)
-            const runtime = configuredRuntime
-            const browserMcp = playwright[0]!
-            const browserSkill = asset('skills/cockpit-browser.skill.md')
-            browser = renderBrowserSurfaces({
-                runtime,
-                cockpitDirectory: prepared.root,
-                harnesses: browserConfiguration.harnesses.flatMap(row => isGuardSurfaceTarget(row.target)
-                    ? [{ target: row.target, version: row.version }] : []),
-                mcp: browserMcp,
-                approved: true,
-                ...(config.mcp.allowed_tools.playwright === undefined ? {} : { allowedTools: config.mcp.allowed_tools.playwright }),
-                testPackage: null,
-                skillTemplate: browserSkill.bytes,
-            })
-            const browserTargets = new Set(browser.mcp.result.harnesses
-                .filter(row => row.servers.some(server => server.name === 'playwright'))
-                .map(row => row.target))
-            const boundMcp = collectMcpDeclarations({
-                cockpitDirectory: prepared.root,
-                allowedTools: Object.fromEntries(Object.entries(config.mcp.allowed_tools)
-                    .filter(([name]) => name !== 'playwright' || browserTargets.size > 0)),
-                declarations: declarations.flatMap(row => row.name !== 'playwright' ? [row]
-                    : browserTargets.size ? [browserMcp] : []),
-                // The leased endpoint rewrites an approved argument, so the bound server carries its own digest.
-                approved: { ...Object.fromEntries(Object.entries(approved).filter(([name]) => name !== 'playwright')),
-                    ...(browserTargets.size > 0 ? { playwright: mcpApprovalDigest(browserMcp, prepared.root) } : {}) },
-                targets: tools,
-            })
-            if (boundMcp.kind !== 'complete') throw new RefusalError(`bound browser MCP declaration was refused: ${boundMcp.diagnostic.code}`)
-            mcp = { ...boundMcp, result: { ...boundMcp.result,
-                harnesses: boundMcp.result.harnesses.map(row => ({ ...row,
-                    servers: row.servers.filter(server => server.name !== 'playwright' || browserTargets.has(row.target)),
-                })),
-            } }
-            browserAuthority = {
-                runtime,
-                namespace: namespace.value,
-                mcp: browserMcp,
-                skillTemplate: browserSkill,
-            }
-        } catch (error) {
-            return refuse('SURFACE_INPUT_INVALID', `browser surface projection was refused: ${errorCause(error)}`, 'browser')
-        }
-    }
     const testingRegistry = prepared.workEnvironment.testing
         ? createGateRegistry(prepared.workEnvironment.testing.declarations)
         : TESTING_GUIDE_REGISTRY
     const configuredHarnesses = [...tools].sort()
     const coreAssets = new Map(assets.map(row => [row.path, row] as const))
-    // The browser server as Claude Code gets it, so the evaluator's tool list admits exactly its tools.
-    const claudeBrowser = browser ? mcp.result.harnesses.find(row => row.target === 'claudecode')?.servers.find(server => server.name === 'playwright') : undefined
-    const coreDeclarations = coreSurfaceDeclarations(coreAssets, tools, claudeBrowser)
+    const coreDeclarations = coreSurfaceDeclarations(coreAssets, tools)
     if (!coreDeclarations) return refuse('SURFACE_INPUT_INVALID', 'the shipped core surface declarations could not be read', 'skills/collection.json')
     const shippedSkills = coreDeclarations.filter(declaration => declaration.feature === 'skills').map(declaration => declaration.name)
     const merge = mergeSurfaceDeclarations(coreDeclarations, config.surfaces.overlays)
@@ -535,7 +431,6 @@ export async function prepareSurfaces(
         openCodeReadDenials(siblingDirectories, prepared.registry.secretPaths, config.guards.secret_paths))
     const nativeMcp = generatedNativeMcp && nativeGrants ? bindNativeGrantsToMcp(generatedNativeMcp, nativeGrants) : undefined
     if (!nativeMcp || !nativeGrants) return refuse('SURFACE_INPUT_INVALID', 'native surface fragments could not be bound', 'surfaces')
-    const browserSkillRendered = browser?.files.some(file => file.path.endsWith('/skills/cockpit-browser/SKILL.md')) === true
     const instructions = renderConsumerInstructions({
         name: config.cockpit.name,
         configFile: relative(prepared.root, prepared.configPath),
@@ -547,7 +442,6 @@ export async function prepareSurfaces(
             ...merge.surfaces.filter(surface => surface.feature === 'skills').flatMap(surface => surface.sources
                 .filter(source => /^skills\/[^/]+\/SKILL\.md$/.test(source.path))
                 .map(source => ({ name: source.path.split('/')[1]!, description: skillDescription(source.bytes) }))),
-            ...(browserSkillRendered ? [{ name: 'cockpit-browser', description: skillDescription(asset('skills/cockpit-browser.skill.md').bytes) }] : []),
         ],
     })
     const generatedRootInstructions = generated.files.filter(file => file.path === 'AGENTS.md')
@@ -572,7 +466,7 @@ export async function prepareSurfaces(
         return refuse('SURFACE_INPUT_INVALID', 'the shipped testing tier guide differs from its canonical registry projection', 'references/testing-tiers.md')
     }
     const rendered = renderSurfaceSet({ configuredHarnesses, merge, generated, projection, mcp, restrictions: listedRestrictions, instructions,
-        nativeMcp, nativeGrants, browser, browserReference: browser ? asset('references/browser.md').bytes : null,
+        nativeMcp, nativeGrants,
         skillReferences: REFERENCE_ASSETS.map(path => ({ skill: SHIPPED_SETUP_SKILL, path, bytes: asset(path).bytes })),
         testing: { tierGuide }, sourceEvidence: evidence })
     if (rendered.kind !== 'complete') return refuse(rendered.diagnostic.code, rendered.diagnostic.message, rendered.diagnostic.target)
@@ -612,29 +506,6 @@ export async function prepareSurfaces(
     if (bound.kind !== 'complete') return refuse(bound.diagnostic.code, bound.diagnostic.message, bound.diagnostic.target)
     const surfaceEntries = [...bound.entries]
         .sort((left, right) => compareCodeUnits(left.path, right.path))
-    const browserSkillFiles: RenderedSurfaceFile[] = []
-    const renderedBrowserSkills = browser?.files.filter(file => file.path.endsWith('/skills/cockpit-browser/SKILL.md')) ?? []
-    const publishedBrowserSkills = surfaceEntries.filter(entry => entry.path.endsWith('/skills/cockpit-browser/SKILL.md'))
-    for (const entry of publishedBrowserSkills) {
-        if (entry.kind !== 'file') return refuse('SURFACE_INPUT_INVALID', 'the browser skill must be a whole owned file', entry.path)
-        for (const target of entry.harnesses) {
-            const rendered = renderedBrowserSkills.find(file => file.path === entry.path && file.target === target)
-            const bytes = rendered && stripDevelopmentMarkers(rendered.bytes)
-            if (!rendered || bytes !== entry.bytes || sha256(bytes) !== entry.sha256) {
-                return refuse('SURFACE_INPUT_INVALID', 'the published browser skill differs from its authenticated renderer', entry.path)
-            }
-            browserSkillFiles.push({ target: rendered.target, path: entry.path, bytes, sha256: entry.sha256 })
-        }
-    }
-    if (renderedBrowserSkills.length !== browserSkillFiles.length
-        || renderedBrowserSkills.some(file => !browserSkillFiles.some(published => published.path === file.path && published.target === file.target))) {
-        return refuse('SURFACE_INPUT_INVALID', 'the published browser skill inventory is incomplete', 'surfaces')
-    }
-    const installedSkillInspection = extendInspectedSkillStandingCosts(skillInspection, browserSkillFiles)
-    if (installedSkillInspection.kind !== 'complete') {
-        const diagnostic = installedSkillInspection.diagnostics[0]
-        return refuse(diagnostic.code, diagnostic.message, diagnostic.target ?? 'surfaces')
-    }
     const rootGuide = surfaceEntries.find(entry => entry.path === 'AGENTS.md')
     if (!rootGuide || rootGuide.kind !== 'shared-region' || rootGuide.region.format !== 'markdown-delimited') {
         return refuse('SURFACE_INPUT_INVALID', 'the published always-loaded root guide is unavailable', 'AGENTS.md')
@@ -675,7 +546,7 @@ export async function prepareSurfaces(
         return [{ target, path: entry.path, sha256: entry.sha256 }]
     })).sort((left, right) => compareCodeUnits(`${left.target}\0${left.path}`, `${right.target}\0${right.path}`))
     const installedSkillTargets = new Set(skillInventory.map(({ target }) => target))
-    const installedSkillCosts = installedSkillInspection.costs.filter(({ target }) => installedSkillTargets.has(target))
+    const installedSkillCosts = skillInspection.costs.filter(({ target }) => installedSkillTargets.has(target))
     if (installedSkillCosts.length !== installedSkillTargets.size) {
         return refuse('SURFACE_INPUT_INVALID', 'a published skill target has no admitted standing-cost measurement', 'surfaces')
     }
@@ -687,27 +558,10 @@ export async function prepareSurfaces(
         skillCosts: installedSkillCosts,
         skillInventorySha256: sha256(JSON.stringify(skillInventory)),
         skillInventory,
-        skills: installedSkillInspection.skills,
+        skills: skillInspection.skills,
         skillCollectionSha256: skillInspection.collection.source.sha256,
     }
     const compactSurfacePaths = new Set(generated.files.map(file => file.path))
-    const evaluator = asset(EVALUATOR_ASSET)
-    const workApplication: WorkApplicationAuthorityRecord = {
-        workEnvironment: prepared.workEnvironment,
-        evaluator: {
-            path: resolve(SURFACE_ROOT, evaluator.path),
-            bytes: evaluator.bytes,
-            sha256: evaluator.sha256,
-            identity: evaluator.identity,
-            restriction: 'instructed',
-        },
-        installedSkills: surfaceEntries.filter((entry): entry is Extract<SurfaceDesiredEntry, { kind: 'file' }> =>
-            entry.kind === 'file' && /^(?:\.agents|\.claude|\.opencode)\/skills\/[^/]+\/SKILL\.md$/.test(entry.path))
-            .map(({ path, sha256: digest }) => ({ path, sha256: digest }))
-            .sort((left, right) => compareCodeUnits(left.path, right.path)),
-        ...(browserAuthority ? { browser: browserAuthority } : {}),
-        testing: { registry: testingRegistry },
-    }
     const openCodeGrantRoots = projection.grants.filter(grant => grant.target === 'opencode')
         .map(grant => ({ slug: grant.slug, root: siblingRoots.get(grant.slug)! }))
     const unsafeGrant = openCodeGrantRoots.find(row => row.root === undefined || openCodePatternUnsafe(row.root) !== undefined)
@@ -728,7 +582,6 @@ export async function prepareSurfaces(
         sourceEvidence: evidence, sourceRoots,
         adoptedSources: adopted.sources,
         surfaceAssets: assets.map(({ path, sha256: digest, identity }) => ({ path, sha256: digest, identity })),
-        workApplication,
         warnings: [...rendered.warnings] }
 }
 

@@ -59,7 +59,7 @@ export async function runToolChange(input: ToolChangeInput): Promise<SiblingOutc
     if (edit.kind === 'unsupported') {
         return refused(ENVIRONMENT_CODES.CONFIG_SCHEMA_INVALID, `cockpit.toml cannot be edited safely: ${edit.reason}; nothing was written`, 'surfaces.tools', EDIT_BY_HAND_FIX)
     }
-    // The schema decides what a list may hold (a guarded tool, every browser harness), so its refusal is the message.
+    // The schema decides what a list may hold (a guarded tool among them), so its refusal is the message.
     let parsed
     try { parsed = CockpitConfig.safeParse(parse(edit.text)) } catch (error) {
         const where = error instanceof TomlError ? `at line ${error.line}, column ${error.column}` : errorCause(error)

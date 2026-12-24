@@ -14,7 +14,7 @@ import { parseOwnershipManifest } from '../surfaces/ownership.js'
 import { HARNESS_REGISTRY, SURFACE_TARGETS } from '../surfaces/harness-registry.js'
 import {
     generatedApplicationProjection,
-    projectWorkApplicationAuthorities,
+    prepareWorkApplicationAuthorities,
     consumeWorkApplicationAuthorities,
 } from '../environment/generated-application/authorities.js'
 import { observeGeneratedApplicationSurfaces } from '../environment/generated-application/surface-observation.js'
@@ -23,7 +23,6 @@ import { checkGeneratedEnvironment, syncGeneratedEnvironment } from './command.j
 import { syncTeamGeneratedEnvironment } from './command.js'
 import { createGeneratedCommandFixture } from '../../test-support/generated-fixtures.js'
 import { writeSiblingCheckouts } from '../environment/sibling-checkouts.js'
-import { stubComposeTopology } from '../../test-support/compose-topology-docker.js'
 import { claudeProjectKey } from '../guards/agent-homes.js'
 import { parseGuardLocalIdentity } from '../guards/local-identity.js'
 import { runCli, type CliIo } from '../cli.js'
@@ -1126,22 +1125,16 @@ describe('public surface publication transaction', () => {
             expect(openCode.permission.edit).toMatchObject({ '.cockpit/guards/bash-guard.sh': 'deny', '*/.git/hooks/*': 'deny' })
         })
 
-        // Without a declared endpoint the browser is a local launch: no playwright MCP server or
-        // browser skill is published, and the work authorities still carry the project. With a
-        // loopback endpoint that one Compose service publishes, both are published.
         it.each([
-            { name: 'a nested configuration', layout: 'nested', preapproved: true, serialized: false, openCode: true, endpoint: false },
-            { name: 'a linked worktree without preapproval', layout: 'worktree', preapproved: false, serialized: true, openCode: false, endpoint: false },
-            { name: 'a standalone directory', layout: 'standalone', preapproved: true, serialized: false, openCode: true, endpoint: false },
-            { name: 'a standalone directory with a loopback endpoint', layout: 'standalone', preapproved: true, serialized: false, openCode: true, endpoint: true },
-            { name: 'a restricted browser server', layout: 'standalone', preapproved: true, serialized: false, openCode: true, endpoint: true, restricted: true },
-        ])('publishes source-bound browser and testing surfaces through the canonical transaction ($name)', async variant => {
-            let mainCheckout: string | undefined
+            { name: 'a nested configuration', layout: 'nested' },
+            { name: 'a linked worktree', layout: 'worktree' },
+            { name: 'a standalone directory', layout: 'standalone' },
+        ])('publishes source-bound testing surfaces and work authorities through the canonical transaction ($name)', async variant => {
             let currentCheckoutPath: string | undefined
             if (variant.layout !== 'standalone') {
-                const estate = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-browser-checkouts-')))
+                const estate = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-testing-checkouts-')))
                 roots.push(estate)
-                mainCheckout = join(estate, 'main')
+                const mainCheckout = join(estate, 'main')
                 expect(spawnSync('git', ['init', '--quiet', mainCheckout]).status).toBe(0)
                 currentCheckoutPath = mainCheckout
                 if (variant.layout === 'worktree') {
@@ -1151,78 +1144,25 @@ describe('public surface publication transaction', () => {
                     expect(spawnSync('git', ['-C', mainCheckout, 'worktree', 'add', '--quiet', '--detach', currentCheckoutPath]).status).toBe(0)
                 }
             }
-            const fixture = await surfaceConsumer('browser-testing', { parentDirectory: currentCheckoutPath })
-            mainCheckout ??= fixture.root
-            currentCheckoutPath ??= fixture.root
-            const lockBytes = JSON.stringify({ lockfileVersion: 3, packages: {
-                '': { dependencies: { '@playwright/test': '1.2.3' } }, 'node_modules/@playwright/test': { version: '1.2.3' },
-            } }) + '\n'
-            const manifestBytes = JSON.stringify({ dependencies: { '@playwright/test': '1.2.3' } })
-            const projectSha256 = digest(lockBytes)
-            const mcpImage = `synthetic.invalid/browser-mcp@sha256:${'b'.repeat(64)}`
-            const artifactPaths = ['.browser/mcp', '.browser/cli', '.browser/auth']
-            await writeFile(join(fixture.root, 'app/package-lock.json'), lockBytes)
-            await writeFile(join(fixture.root, 'app/package.json'), manifestBytes)
-            await writeFile(join(fixture.root, 'browser.mcp.json'), JSON.stringify({ mcpServers: {
-                playwright: { command: 'docker', args: ['run', '--rm', '-i', mcpImage, '--endpoint', 'ws://localhost:3001/'] },
-                unrelated: { command: '/usr/bin/true' },
-            } }))
-            const declaration = await readFile(fixture.configPath, 'utf8')
-            const environment = `[environment]
-addressing = "hostname"
-authentication = "${variant.serialized ? 'real' : 'bypassed'}"
-generated_host_paths = ${JSON.stringify(artifactPaths)}
-${variant.endpoint ? 'compose_files = ["compose.yml"]\n' : ''}
-`
-            if (variant.endpoint) await writeFile(join(fixture.root, 'compose.yml'), [
-                'services:', '  browser:', `    image: node@sha256:${'8'.repeat(64)}`,
-                '    ports: ["127.0.0.1:${BROWSER_PORT}:3001"]',
-                '    volumes: ["${APP_DIR}:/workspace/app", "./.browser/mcp:/browser/mcp", "./.browser/cli:/browser/cli", "./.browser/auth:/browser/auth"]', ''].join('\n'))
-            // Compose reports that file's variable source as written and its artifact binds under the project directory.
-            if (variant.endpoint) await stubComposeTopology({ browser: { image: `node@sha256:${'8'.repeat(64)}`, ports: ['127.0.0.1:${BROWSER_PORT}:3001'], volumes: [
-                { type: 'volume', source: '${APP_DIR}', target: '/workspace/app' },
-                ...['mcp', 'cli', 'auth'].map(name => ({ type: 'bind', source: join(fixture.root, '.browser', name), target: `/browser/${name}` })),
-            ] } })
-            const additions = `
+            const fixture = await surfaceConsumer('testing', { parentDirectory: currentCheckoutPath })
+            await writeFile(join(fixture.root, 'tools.mcp.json'), JSON.stringify({ mcpServers: { unapproved: { command: '/usr/bin/true' } } }))
+            await writeFile(fixture.configPath, `${await readFile(fixture.configPath, 'utf8')}
 [[sibling]]
-slug = "browser-source"
+slug = "tools"
 dir = "."
 mount = "none"
 acquire = "none"
-var = "BROWSER_SOURCE_DIR"
-purpose = "Synthetic browser declaration"
+var = "TOOLS_DIR"
+purpose = "Synthetic MCP declaration"
 
 [sibling.derives]
-mcp_sources = [{ path = "browser.mcp.json" }]
-
-[mcp.approved]
-playwright = "${mcpApprovalDigest({ command: 'docker', args: ['run', '--rm', '-i', mcpImage, '--endpoint', 'ws://localhost:3001/'], cwd: fixture.root, envNames: [] }, fixture.root)}"
-${variant.restricted ? '\n[mcp.allowed_tools]\nplaywright = ["browser_snapshot"]\n' : ''}
-
-[browser]
-engine = "chromium"
-harnesses = [{ target = "claudecode", version = "2.1.220" }, { target = "codexcli", version = "0.149.0" }${variant.openCode ? ', { target = "opencode", version = "1.18.15" }' : ''}]
-images = { mcp = { reference = ${JSON.stringify(mcpImage)}, driver_version = "1.2.3" } }
-project = { manifest = "app/package.json", manifest_sha256 = ${JSON.stringify(digest(manifestBytes))}, lockfile = "app/package-lock.json", sha256 = ${JSON.stringify(projectSha256)}, driver_version = "1.2.3" }
-max_clients = 4
-${variant.endpoint ? 'endpoint = "ws://localhost:3001/"\n' : ''}proxy = { host_variable = "BROWSER_PORT", server_port = 3000, proxy_port = 3001, allowed_hosts = ["localhost:3001"] }
-resolver = [{ hostname = "app.example.localhost", address = "127.0.0.1" }]
-authentication = ${variant.serialized ? '{ policy = "serialized", states = [{ worker = "shared", path = ".browser/auth/shared.json" }] }' : '{ policy = "none", states = [] }'}
-data = { mode = "empty", isolated = true, reaches_production = false }
-request_preapproval = true
-artifacts = { mcp = ".browser/mcp", cli = ".browser/cli", auth = ".browser/auth" }
+mcp_sources = [{ path = "tools.mcp.json" }]
 
 [testing]
 stages = [{ id = "unit", command = ["npm", "test"], requires_stack = false }]
 gates = [{ id = "focused", tier = "targeted", stages = ["unit"], changes = "Isolated behavior" }]
-`
-            if (variant.serialized) {
-                await mkdir(join(fixture.root, '.browser/auth'), { recursive: true })
-                await writeFile(join(fixture.root, '.browser/auth/shared.json'), '{}', { mode: 0o600 })
-            }
-            const browserDeclaration = additions.replace('request_preapproval = true', `request_preapproval = ${variant.preapproved}`)
-            await writeFile(fixture.configPath, `${declaration.replace('APP_HOST_PORT = 4100', 'APP_HOST_PORT = 4100\nBROWSER_PORT = 3001')}\n${environment}${browserDeclaration}`)
-            const stateHome = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-browser-testing-state-')))
+`)
+            const stateHome = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-testing-state-')))
             roots.push(stateHome)
             const priorHome = process.env.HOME
             const priorXdgStateHome = process.env.XDG_STATE_HOME
@@ -1231,22 +1171,7 @@ gates = [{ id = "focused", tier = "targeted", stages = ["unit"], changes = "Isol
             try {
                 const synchronized = await syncGeneratedEnvironment({ configPath: fixture.configPath })
                 expect(synchronized, JSON.stringify(synchronized.diagnostics)).toMatchObject({ kind: 'complete' })
-                if (synchronized.kind !== 'complete') throw new Error('browser and testing surfaces were not synchronized')
-                // A declared browser makes check read the state root, so a sandbox hiding it must read
-                // as a state problem: that is the code the setup procedure tells an agent to act on.
-                // Every variant declares the same browser, and where the checkout sits does not move the
-                // state root, so one variant proves it.
-                if (variant.layout === 'standalone' && !variant.endpoint) {
-                    const notADirectory = join(stateHome, 'not-a-directory')
-                    await writeFile(notADirectory, '')
-                    process.env.HOME = notADirectory
-                    process.env.XDG_STATE_HOME = notADirectory
-                    const hidden = await checkGeneratedEnvironment({ configPath: fixture.configPath })
-                    expect(hidden.diagnostics, JSON.stringify(hidden.diagnostics)).toEqual(expect.arrayContaining(
-                        [expect.objectContaining({ code: 'STATE_ROOT_UNAVAILABLE', message: expect.stringContaining(`${notADirectory} is not a directory`) })]))
-                    process.env.HOME = stateHome
-                    process.env.XDG_STATE_HOME = join(stateHome, 'state')
-                }
+                if (synchronized.kind !== 'complete') throw new Error('testing surfaces were not synchronized')
                 const application = generatedApplicationProjection(synchronized.result.application)
                 if (!application) throw new Error('generated application projection was not issued')
                 const installedSkills = application.surfaceManifest.entries.filter(entry => entry.kind === 'file'
@@ -1287,52 +1212,33 @@ gates = [{ id = "focused", tier = "targeted", stages = ["unit"], changes = "Isol
                     [...frontmatterByTarget].map(([target, value]) => expect.objectContaining({ target, metric: 'frontmatter_bytes', value })),
                 ) } } })
 
-                expect(projectWorkApplicationAuthorities({ ...application })).toBeUndefined()
-                const projected = projectWorkApplicationAuthorities(application)
-                if (!projected) throw new Error('work application authorities were not projected')
+                const projected = await prepareWorkApplicationAuthorities({ configPath: fixture.configPath })
+                if (projected.kind !== 'work-application-authorities') throw new Error('work application authorities were not issued')
                 expect(consumeWorkApplicationAuthorities({ ...projected })).toBeUndefined()
                 const authorities = consumeWorkApplicationAuthorities(projected)
                 if (!authorities) throw new Error('work application authorities were not consumed')
                 expect(consumeWorkApplicationAuthorities(projected)).toBeUndefined()
-                expect(projectWorkApplicationAuthorities(application)).toBeUndefined()
                 expect(authorities.workEnvironment).toMatchObject({
                     cockpitRoot: fixture.root,
                     siblingsRoot: '.',
                     source: { path: fixture.configPath },
-                    browser: { project: { lockfile: 'app/package-lock.json', sha256: projectSha256 } },
                 })
                 expect(authorities.evaluator).toMatchObject({
                     path: resolve('packages/cockpit/surfaces/agents/evaluator.agent.md'),
                     restriction: 'instructed',
                 })
                 expect(digest(authorities.evaluator.bytes)).toBe(authorities.evaluator.sha256)
-                expect(authorities.installedSkills.map(({ path }) => path)).toEqual(expect.arrayContaining([
-                    '.agents/skills/cockpit-setup/SKILL.md',
-                    '.opencode/skills/cockpit-fix/SKILL.md',
-                ]))
-                expect(authorities.browser).toMatchObject({
-                    mcp: { name: 'playwright', source: { path: 'browser.mcp.json', sha256: digest(await readFile(join(fixture.root, 'browser.mcp.json'))) } },
-                    skillTemplate: { path: 'skills/cockpit-browser.skill.md' },
-                })
                 expect(authorities.testing.registry).toMatchObject({ kind: 'bound', gates: [{ id: 'focused' }] })
                 const mcp = JSON.parse(await readFile(join(fixture.root, '.mcp.json'), 'utf8')) as { mcpServers: Record<string, unknown> }
-                expect(Object.keys(mcp.mcpServers).sort()).toEqual(variant.endpoint ? ['playwright', 'unrelated'] : ['unrelated'])
+                expect(Object.keys(mcp.mcpServers)).toEqual(['unapproved'])
                 const codex = parseToml(await readFile(join(fixture.root, '.codex/config.toml'), 'utf8')) as {
                     mcp_servers: Record<string, unknown>
                 }
-                expect(Object.keys(codex.mcp_servers).sort()).toEqual(variant.endpoint ? ['playwright', 'unrelated'] : ['unrelated'])
-                if (variant.restricted) expect(codex.mcp_servers.playwright).toMatchObject({ enabled_tools: ['browser_snapshot'] })
-                // Claude Code offers the evaluator subagent file reads and exactly the browser tools it may call here; the other tools get no such list.
-                const browserTools = !variant.endpoint ? [] : variant.restricted ? ['mcp__playwright__browser_snapshot'] : ['mcp__playwright']
+                expect(Object.keys(codex.mcp_servers)).toEqual(['unapproved'])
+                // Claude Code offers the evaluator subagent file reads only; the other tools get no such list.
                 expect(await readFile(join(fixture.root, '.claude/agents/evaluator.md'), 'utf8'))
-                    .toContain(`\ntools:\n${['Read', 'Grep', 'Glob', ...browserTools].map(tool => `  - ${tool}\n`).join('')}disallowedTools:`)
+                    .toContain(`\ntools:\n${['Read', 'Grep', 'Glob'].map(tool => `  - ${tool}\n`).join('')}disallowedTools:`)
                 for (const path of ['.codex/agents/evaluator.toml', '.opencode/agents/evaluator.md']) expect(await readFile(join(fixture.root, path), 'utf8')).not.toContain('Glob')
-                expect(/"playwright"\s*:/.test(await readFile(join(fixture.root, 'opencode.jsonc'), 'utf8'))).toBe(variant.endpoint && !variant.restricted)
-                for (const prefix of ['.claude', '.agents', '.opencode']) {
-                    const skill = expect(lstat(join(fixture.root, prefix, 'skills/cockpit-browser/SKILL.md')))
-                    if (variant.endpoint && !(variant.restricted && prefix === '.opencode')) await skill.resolves.toBeDefined()
-                    else await skill.rejects.toMatchObject({ code: 'ENOENT' })
-                }
                 expect(await readFile(join(fixture.root, 'CLAUDE.md'), 'utf8')).toContain('@AGENTS.md')
                 expect(await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')).toContain('`focused` (unit)')
                 await expect(lstat(join(fixture.root, '.githooks/pre-push'))).rejects.toMatchObject({ code: 'ENOENT' })

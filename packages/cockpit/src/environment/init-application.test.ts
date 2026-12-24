@@ -461,7 +461,7 @@ describe('init application', () => {
         // The sibling keeps toolchain "none", for which no install policy can exist, so none is asked.
         const answers = { cockpit: { name: 'app-cockpit' },
             sibling: [{ slug: 'app', dir: 'app', mount: 'always', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic application' }],
-            ports: { bases: {} }, environment: { test_data: { seeded_data: false, signed_in_users: false }, compose_files: [] } }
+            ports: { bases: {} }, environment: { test_data: { seeded_data: false }, compose_files: [] } }
         const pending = await run(answers)
         expect(pending, JSON.stringify(pending.diagnostics)).toMatchObject({ kind: 'pending', result: {
             estate: { classification: 'one-sibling', runnable: [{ slug: 'app', disposition: 'confirmed' }] },
@@ -575,7 +575,7 @@ describe('init application', () => {
         const outstanding = preview.result!.interview!.outstanding
         expect(Object.fromEntries(outstanding.map(row => [row.field, row.confirmedBy]))).toEqual({ 'cockpit.name': 'agent', sibling: 'person',
             'ports.bases': 'agent', 'environment.install_policies': 'person', 'environment.test_data': 'person',
-            'environment.compose_files': 'agent', 'environment.machine': 'person', 'environment.posture': 'person', testing: 'person',
+            'environment.compose_files': 'agent', 'environment.machine': 'person', testing: 'person',
             guards: 'person', outside_write: 'person', 'work.grading': 'person', 'configuration.defaults': 'person' })
         expect(outstanding.find(row => row.field === 'ports.bases')!.proposals).toEqual([{ target: 'ports.bases', value: { APP_PORT: 4100 },
             provenance: { kind: 'derived', source: 'app/compose.yml:4', reason: expect.stringContaining('app/compose.yml publishes APP_PORT') } }])
@@ -586,9 +586,8 @@ describe('init application', () => {
 
         const answers = {
             sibling: [{ slug: 'app', dir: 'app', mount: 'always', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic application' }],
-            environment: { test_data: { seeded_data: false, signed_in_users: false },
-                machine: { runtime_memory_mb: 768, runtime_cpus: 4, free_disk_mb: 2048, cold_start_seconds: 120 },
-                posture: { addressing: 'port', authentication: 'none' } },
+            environment: { test_data: { seeded_data: false },
+                machine: { runtime_memory_mb: 768, runtime_cpus: 4, free_disk_mb: 2048, cold_start_seconds: 120 } },
             testing: 'none', guards: { hosted_db_hosts: [], vendor_endpoint_hosts: [] }, outside_write: false, work: { grading: 'independent' },
             // A derived field needs no value: init answers it with what it read.
             provenance: { cockpit: { name: 'derived' }, 'ports.bases': 'derived', 'environment.compose_files': 'derived' },
@@ -611,7 +610,7 @@ describe('init application', () => {
                 { field: 'environment.compose_files', source: 'app/compose.yml' }],
             // The machine floor holds a free disk and cold start no file records, and an answers file cannot show a
             // person made a trust decision, so cockpit.toml names each as no person's for the review.
-            unconfirmed: ['sibling', 'environment.machine', 'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading']
+            unconfirmed: ['sibling', 'environment.machine', 'testing', 'guards', 'outside_write', 'work.grading']
                 .map(field => ({ field, provenance: 'unattributed' })) } })
         expect(written).toContain('# Derived: ports.bases was read from app/compose.yml:4 and accepted by the setup agent; bring-up proves it.')
         expect(written).toContain('# Not stated by a person: environment.machine came from an answers file')
@@ -924,7 +923,7 @@ describe('init application', () => {
         // The name is asked even when the directory name is a valid one: agents renamed cockpits by hand
         // afterwards, and a rename after sync is a migration, not an edit.
         expect(planned.map(row => row.field)).toEqual(['cockpit.name', 'sibling', 'ports.bases', 'environment.install_policies',
-            'environment.test_data', 'environment.compose_files', 'environment.machine', 'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading', 'configuration.defaults'])
+            'environment.test_data', 'environment.compose_files', 'environment.machine', 'testing', 'guards', 'outside_write', 'work.grading', 'configuration.defaults'])
         expect(planned.find(row => row.field === 'cockpit.name')!.proposals).toEqual([{ target: 'cockpit.name', value: 'checkout',
             provenance: { kind: 'derived', source: f.root, reason: 'the cockpit root directory name' } }])
         expect(planned.find(row => row.field === 'ports.bases')!.proposals).toEqual([{ target: 'app.container_ports', value: [3000],
@@ -942,7 +941,7 @@ describe('init application', () => {
         // No sibling declares a toolchain an install policy could name, so policies are no longer listed.
         expect(second.result!.interview!.outstanding.map(row => row.field)).toEqual(['ports.bases',
             'environment.test_data', 'environment.compose_files', 'environment.machine',
-            'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading', 'configuration.defaults'])
+            'testing', 'guards', 'outside_write', 'work.grading', 'configuration.defaults'])
     })
 
     it('refuses a different target after bootstrap state is bound', async () => {

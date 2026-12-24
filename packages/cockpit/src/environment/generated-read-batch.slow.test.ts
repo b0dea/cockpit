@@ -182,8 +182,6 @@ describe('generated application authenticated read batching', () => {
             'guards/claude.adapter.json',
             'guards/codex.adapter.json',
             'guards/opencode.adapter.json',
-            'skills/cockpit-browser.skill.md',
-            'references/browser.md',
             'references/testing-tiers.md',
         ])
         const individualSurfaceAssets: string[] = []

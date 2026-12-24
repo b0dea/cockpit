@@ -267,15 +267,14 @@ describe('init operator command', () => {
             writeArtifact: async () => undefined }
         const machine = { runtime_memory_mb: 2048, runtime_cpus: 2, free_disk_mb: 10240, cold_start_seconds: 120 }
         const guards = { hosted_db_hosts: ['db.staging.example.invalid'], vendor_endpoint_hosts: [] }
-        const posture = { addressing: 'port', authentication: 'none' }
         const answers = { sibling: [{ slug: 'app' }], ports: { bases: {} },
-            environment: { install_policies: [], test_data: { seeded_data: false, signed_in_users: false },
-                compose_files: ['compose.yml'], machine, posture }, guards, outside_write: false, work: { grading: 'off' } }
+            environment: { install_policies: [], test_data: { seeded_data: false },
+                compose_files: ['compose.yml'], machine }, guards, outside_write: false, work: { grading: 'off' } }
         const walk = (given: string[]) => {
             const sent: string[] = []
             const questions = [asking('sibling'), asking('ports.bases'), asking('environment.install_policies'),
                 asking('environment.test_data'), asking('environment.compose_files'), asking('environment.machine'),
-                asking('environment.posture'), asking('guards'), asking('outside_write'), asking('work.grading'),
+                asking('guards'), asking('outside_write'), asking('work.grading'),
                 asking('configuration.defaults', defaultsDigest)]
             const application = async (input: { accepted: boolean; greenfieldAnswer?: { bytes: string } }) => {
                 if (!input.accepted) return pending()
@@ -293,15 +292,15 @@ describe('init operator command', () => {
                 noTerminal, application)
             expect(outcome.kind).toBe('complete')
             expect(sent).toEqual([
-                '[{"slug":"app"}]', '{}', '[]', '{"seeded_data":false,"signed_in_users":false}',
-                '["compose.yml"]', JSON.stringify(machine), JSON.stringify(posture), JSON.stringify(guards), 'false', '"off"',
+                '[{"slug":"app"}]', '{}', '[]', '{"seeded_data":false}',
+                '["compose.yml"]', JSON.stringify(machine), JSON.stringify(guards), 'false', '"off"',
                 JSON.stringify({ confirmed: true, sha256: defaultsDigest }),
             ])
         })
 
         it('reports runtime answers made irrelevant when an empty Compose answer changes the interview', async () => {
             const offered = asking('environment.compose_files')
-            const fields = ['environment.compose_files', 'environment.machine', 'environment.posture']
+            const fields = ['environment.compose_files', 'environment.machine']
             const preview: InitApplicationOutcome = { ...offered, result: { ...offered.result!, interview: {
                 answered: [], inferenceSkipped: [], outstanding: fields.map(field => ({ field, why: 'runtime declaration',
                     confirmedBy: 'person' as const, proposals: [] })),
@@ -309,7 +308,7 @@ describe('init operator command', () => {
             const sent: string[] = []
             const outcome = await runInitOperatorCommand({ root: '/synthetic', target: 'codexcli' },
                 { interactive: false, json: true, unattended: {
-                    answers: { environment: { compose_files: [], machine, posture } } } }, noTerminal, async input => {
+                    answers: { environment: { compose_files: [], machine } } } }, noTerminal, async input => {
                     if (!input.greenfieldAnswer) return preview
                     sent.push(input.greenfieldAnswer.bytes)
                     return { ...pending(), kind: 'complete', status: 0, result: { ...pending().result!,
@@ -317,7 +316,7 @@ describe('init operator command', () => {
                 })
             expect(sent).toEqual(['[]'])
             expect(outcome).toMatchObject({ kind: 'complete', diagnostics: [{ severity: 'warning', code: 'INIT_ANSWER_UNUSED',
-                message: 'the answers file gave environment.machine, environment.posture, which the interview never asked for' }] })
+                message: 'the answers file gave environment.machine, which the interview never asked for' }] })
         })
 
         it('records who chose each answer: the human, the setup agent as a default, or no one known for the machine floor and for every trust decision', async () => {
@@ -336,9 +335,9 @@ describe('init operator command', () => {
                 environment: { machine: 'human' }, guards: 'agent-default', sibling: 'human', work: { grading: 'human' } } })
             expect(marked.outcome.kind).toBe('complete')
             // An agent can write the file, so its claim that a person chose a trust decision (sibling, install
-            // policies, posture, guards, writes outside, grading) is not taken: cockpit.toml names each as no person's.
+            // policies, guards, writes outside, grading) is not taken: cockpit.toml names each as no person's.
             expect(marked.recorded).toEqual(['unattributed', 'operator-confirmed', 'unattributed', 'operator-confirmed',
-                'agent-default', 'operator-confirmed', 'unattributed', 'agent-default', 'unattributed', 'unattributed', 'operator-confirmed'])
+                'agent-default', 'operator-confirmed', 'agent-default', 'unattributed', 'unattributed', 'operator-confirmed'])
             // cockpit proposes at most part of a machine floor, so an unmarked one is not attributed to the human.
             expect((await provenances(answers)).recorded[5]).toBe('unattributed')
 
@@ -365,9 +364,9 @@ describe('init operator command', () => {
             const listing = (fields: readonly string[]) => (outcome: InitApplicationOutcome): InitApplicationOutcome => ({ ...outcome,
                 result: { ...outcome.result!, interview: { answered: [], inferenceSkipped: [],
                     outstanding: fields.map(field => ({ field, why: 'unknown', confirmedBy: 'person' as const, proposals: [] })) } } })
-            // An empty Compose answer in the file also means the machine floor and posture will not be asked.
+            // An empty Compose answer in the file also means the machine floor will not be asked.
             const fields = ['ports.bases', 'environment.install_policies', 'environment.compose_files', 'environment.machine',
-                'environment.posture', 'guards', 'work.grading', 'configuration.defaults']
+                'guards', 'work.grading', 'configuration.defaults']
             const listed = walk([])
             const stopped = await runInitOperatorCommand({ root: '/synthetic', target: 'codexcli' },
                 { interactive: false, json: true, unattended: {
@@ -440,7 +439,7 @@ describe('init operator command', () => {
             const removed = await runInitOperatorCommand({ root: '/synthetic', target: 'codexcli' },
                 { interactive: false, json: true, unattended: { answers: {
                     sibling: [], ports: { bases: {} }, environment: { install_policies: [],
-                        test_data: { seeded_data: false, signed_in_users: false }, generated: {}, compose_files: ['compose.yml'] } } } },
+                        test_data: { seeded_data: false }, generated: {}, compose_files: ['compose.yml'] } } } },
                 noTerminal, walk([]).application)
             expect(removed).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'INIT_ANSWER_FIELD_UNKNOWN',
                 message: expect.stringContaining('names no interview field: environment.generated') }] })

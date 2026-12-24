@@ -1,14 +1,11 @@
 import { createHash } from 'node:crypto'
-import { isIP } from 'node:net'
 import { z } from 'zod'
 import { parseDocument } from 'yaml'
-import { browserProxyAuthorityMatches } from './browser/proxy.js'
 import { ENTRYPOINT_KINDS } from './entrypoint-kinds.js'
 import { GUARD_HOST_LIMITS, GUARD_HOST_PATTERN, normalizeGuardHost } from './guards/host.js'
 import { GUARD_RULE_ACTIONS, GUARD_RULE_NAMES, guardRuleActions, isGuardRuleName, type GuardRuleOverrides } from './guards/rules.js'
 import { SURFACE_FEATURES, SURFACE_TARGETS, surfaceSourcesMatchFeature } from './surfaces/contract.js'
 import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS } from './surfaces/harness-registry.js'
-import { RefusalError, errorCause } from './environment/contract.js'
 import { REPOSITORY_FILE, REPOSITORY_PATH, splitRepositoryPath } from './repository-path.js'
 
 export const STRUCTURED_INPUT_ENTRY_LIMIT = 4_096
@@ -34,11 +31,6 @@ export const Mount = z
 // is not a repository at all — a path to local data, referenced and never cloned. A row with
 // acquire `none` has no remote, which the refinement below enforces.
 export const Acquire = z.enum(['auto', 'manual', 'none'])
-
-export const AddressingPosture = z.enum(['hostname', 'port'])
-// `real` signs in through the product's provider, `bypassed` turns an existing sign-in off locally,
-// and `none` is a product with no sign-in at all, so nothing can depend on one.
-export const AuthPosture = z.enum(['real', 'bypassed', 'none'])
 
 // Which lockfile rows a sibling's dependencies are watched by. `none` is a real answer: a directory of data
 // has no dependencies, and any other sibling's common lockfile names are watched without one.
@@ -95,37 +87,6 @@ export const ResettableVolumeId = z.string().regex(/^[a-z0-9][a-z0-9_.-]*$/)
 export const ComposeProfileName = z.string().max(64).regex(/^[a-z0-9][a-z0-9_.-]*$/, 'expected a lowercase Compose profile name')
 export const GeneratedHostPath = SafeRelativePath
 
-export function parseBrowserNetworkExposure(
-    value: string | undefined,
-    reason: string | undefined,
-): Readonly<{ value: string; reason?: string }> {
-    const exposure = value ?? '<loopback>'
-    const rules = exposure.split(',')
-    const validRule = (candidate: string) => {
-        if (candidate === '<loopback>' || candidate === '*') return true
-        const ipv6 = /^\[([0-9a-f:]+)\](?::([1-9][0-9]{0,4}))?$/.exec(candidate)
-        if (ipv6) return isIP(ipv6[1]!) === 6 && (!ipv6[2] || Number(ipv6[2]) <= 65_535)
-        const authority = /^([^:]+)(?::([1-9][0-9]{0,4}))?$/.exec(candidate)
-        if (!authority || authority[2] && Number(authority[2]) > 65_535) return false
-        const wildcard = authority[1]!.startsWith('*.')
-        const hostname = wildcard ? authority[1]!.slice(2) : authority[1]!
-        if (hostname.length > 253 || wildcard && isIP(hostname) !== 0) return false
-        return isIP(hostname) === 4
-            || /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(hostname)
-    }
-    if (Buffer.byteLength(exposure) > 512 || rules.length === 0 || rules.length > 32
-        || new Set(rules).size !== rules.length || rules.some((rule) => !rule || rule !== rule.trim() || !validRule(rule))) {
-        throw new RefusalError('browser network exposure must contain bounded Playwright hostname, IP, wildcard or loopback rules')
-    }
-    if (exposure === '<loopback>') {
-        if (reason !== undefined) throw new RefusalError('browser network exposure reason is only valid for a wider decision')
-        return { value: exposure }
-    }
-    if (typeof reason !== 'string' || reason !== reason.trim() || reason.length === 0 || Buffer.byteLength(reason) > 512
-        || /[\x00-\x1f\x7f]/.test(reason)) throw new RefusalError('wider browser network exposure requires a bounded explicit reason')
-    return { value: exposure, reason }
-}
-
 export const EntrypointDerivative = z
     .object({
         name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe('Name that identifies this entrypoint in command output.'),
@@ -155,11 +116,8 @@ function hasDuplicate(values: readonly string[]): boolean {
 }
 
 const DeclarationReason = z.string().min(1).max(4096).regex(/\S/)
-const EnvironmentName = z.string().regex(/^[A-Z][A-Z0-9_]*$/).max(128)
 export const Environment = z
     .object({
-        addressing: AddressingPosture.optional().describe('How the product is reached locally: by host name or by leased port.'),
-        authentication: AuthPosture.optional().describe('How the product signs in locally: real sign-in, bypassed, or none.'),
         machine: MachineFloor.optional().describe('Least the container runtime must offer before the stack starts.'),
         resettable_volumes: z.array(ResettableVolumeId).default([]).describe('Compose volumes that reset may delete and recreate, named by their Compose key.'),
         generated_host_paths: z.array(GeneratedHostPath).default([]).describe('Host paths cockpit generates and owns, relative to the cockpit.'),
@@ -530,134 +488,6 @@ export const Work = z
     })
     .strict()
 
-// An exact semantic version, pre-release included: an MCP image can bundle a Playwright alpha.
-export const BROWSER_DRIVER_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$/
-const BrowserDriverVersion = z.string().max(128).regex(BROWSER_DRIVER_VERSION)
-
-/** Playwright refuses a client and server whose major.minor differ, so only that much must agree. */
-export function browserDriversCompatible(left: string, right: string): boolean {
-    const release = (version: string) => version.split('-', 1)[0]!.split('.').slice(0, 2).join('.')
-    return release(left) === release(right)
-}
-
-const BrowserImage = z.object({
-    reference: z.string().regex(/^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$/).describe('Image reference pinned by sha256 digest.'),
-    driver_version: BrowserDriverVersion.describe('Playwright driver version the image carries.'),
-}).strict()
-
-const BrowserArtifactRoots = z.object({
-    mcp: GeneratedHostPath.describe('Generated host path for the browser MCP server\'s files.'),
-    cli: GeneratedHostPath.describe('Generated host path for command-line browser output.'),
-    auth: GeneratedHostPath.describe('Generated host path for saved sign-in state.'),
-}).strict().superRefine((artifacts, ctx) => {
-    const paths = Object.values(artifacts)
-    for (const [index, path] of paths.entries()) {
-        if (paths.some((other, otherIndex) => index !== otherIndex && (path === other || path.startsWith(`${other}/`)))) {
-            ctx.addIssue({ code: 'custom', message: 'browser artifact roots must be distinct and non-overlapping' })
-            break
-        }
-    }
-})
-
-/** The data posture that lets browser tools run without prompts: isolated, not restored, not reaching production. */
-export const browserDataQualifies = (data: Readonly<{ mode: string; isolated: boolean; reaches_production: boolean }>): boolean =>
-    data.mode !== 'restored' && data.isolated && !data.reaches_production
-
-export const Browser = z.object({
-    engine: z.enum(['chromium', 'firefox', 'webkit']).default('chromium').describe('Browser engine to drive.'),
-    network_exposure: z.string().min(1).max(512).regex(/^[a-z0-9.*:<>\[\],-]+$/).refine((value) => {
-        const rules = value.split(',')
-        return rules.length <= 32 && rules.every((rule) => rule.length > 0) && new Set(rules).size === rules.length
-    }, 'browser network exposure requires bounded unique rules').default('<loopback>').describe('Network rules the browser may reach beyond loopback; the default is loopback only.'),
-    network_exposure_reason: z.string().min(1).max(512).refine((value) => value === value.trim() && !/[\x00-\x1f\x7f]/.test(value), 'browser exposure reason must be bounded plain text').optional().describe('Why the browser needs wider network access; required when network_exposure is wider than loopback.'),
-    harnesses: z.array(z.object({
-        target: z.enum(GUARD_SURFACE_TARGETS).describe('Agent tool the browser is wired to.'),
-        version: z.string().regex(/^\d+\.\d+\.\d+$/).describe('Version of the agent tool the wiring was checked against.'),
-    }).strict()).min(1).max(GUARD_SURFACE_TARGETS.length).refine(
-        (rows) => !hasDuplicate(rows.map((row) => row.target)),
-        'browser harness targets must be unique',
-    ).describe('Agent tools, with versions, that are wired to the browser.'),
-    images: z.object({ mcp: BrowserImage.describe('Image that serves the browser MCP server.') }).strict().describe('Pinned container images for the browser.'),
-    project: z.object({
-        manifest: GeneratedHostPath.optional().describe('package.json for the project; omit to use the one beside the lockfile.'),
-        manifest_sha256: z.string().regex(/^[a-f0-9]{64}$/).optional().describe('SHA-256 of the manifest; required when manifest is set.'),
-        lockfile: GeneratedHostPath.describe('Lockfile that pins the Playwright driver the browser commands load.'),
-        sha256: z.string().regex(/^[a-f0-9]{64}$/).describe('SHA-256 of the lockfile.'),
-        driver_version: BrowserDriverVersion.describe('Playwright driver version the lockfile pins.'),
-    }).strict().describe('Node project the browser commands load their Playwright driver from.'),
-    endpoint: z.string().url().optional().describe('WebSocket address of the browser server, using an allowed loopback host.'),
-    max_clients: z.number().int().min(1).max(64).describe('Most browser clients that may connect at once.'),
-    proxy: z.object({
-        host_variable: EnvironmentName.optional().describe('Port variable in [ports.bases] that leases the proxy port.'),
-        server_port: z.number().int().min(1).max(65535).describe('Port the browser server listens on.'),
-        proxy_port: z.number().int().min(1).max(65535).describe('Port the proxy listens on; differs from server_port.'),
-        allowed_hosts: z.array(z.string().min(1).max(260)).min(1).max(64).describe('Host and port pairs the proxy allows.'),
-        bind: z.enum(['127.0.0.1', '::1']).default('127.0.0.1').describe('Loopback address the proxy binds to.'),
-    }).strict().describe('Proxy the browser reaches the application through.'),
-    resolver: z.array(z.object({
-        hostname: z.string().regex(/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/).describe('Host name to resolve.'),
-        address: z.union([z.ipv4(), z.ipv6()]).describe('Address the host name resolves to.'),
-    }).strict()).max(64).default([]).describe('Fixed host name to address mappings the browser uses.'),
-    authentication: z.object({
-        policy: z.enum(['none', 'serialized', 'per-worker']).describe('Whether sessions share no sign-in, take turns on one, or each keep their own.'),
-        states: z.array(z.object({
-            worker: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/).describe('Name of the worker the state belongs to.'),
-            path: GeneratedHostPath.describe('Saved sign-in state file under the auth artifact root.'),
-        }).strict()).max(64).default([]).describe('Saved sign-in states, one per worker.'),
-    }).strict().describe('How browser sessions sign in to the application.'),
-    // `isolated` and `reaches_production` are the person's statement about the data the browser
-    // touches; cockpit cannot observe either. They are required rather than defaulted so that
-    // request_preapproval, which lets browser tools run without prompts, is never granted on a
-    // posture nobody wrote down.
-    data: z.object({
-        mode: z.enum(['empty', 'seeded', 'restored']).describe('What the data is: empty, seeded by the product, or restored from real data.'),
-        isolated: z.boolean().describe('True when the data is separate from anyone else\'s.'),
-        reaches_production: z.boolean().describe('True when browser actions can affect production.'),
-    }).strict().describe('Statement about the data the browser touches; cockpit cannot observe it.'),
-    request_preapproval: z.boolean().optional().describe('Run browser tools without prompts; allowed only on isolated, non-production, non-restored data. Defaults to true when data qualifies and false otherwise.'),
-    artifacts: BrowserArtifactRoots.describe('Generated host paths for browser output.'),
-}).strict().superRefine((browser, ctx) => {
-    try {
-        parseBrowserNetworkExposure(browser.network_exposure, browser.network_exposure_reason)
-    } catch (error) {
-        ctx.addIssue({ code: 'custom', path: ['network_exposure'], message: errorCause(error) })
-    }
-    if ((browser.project.manifest === undefined) !== (browser.project.manifest_sha256 === undefined)) {
-        ctx.addIssue({ code: 'custom', path: ['project'], message: 'browser project manifest path and digest must be declared together' })
-    }
-    if (!browserDriversCompatible(browser.images.mcp.driver_version, browser.project.driver_version)) {
-        ctx.addIssue({ code: 'custom', path: ['images', 'mcp', 'driver_version'], message: 'browser MCP image driver must share major.minor with the project driver' })
-    }
-    if (browser.proxy.server_port === browser.proxy.proxy_port) {
-        ctx.addIssue({ code: 'custom', path: ['proxy', 'proxy_port'], message: 'browser server and proxy ports must differ' })
-    }
-    if (hasDuplicate(browser.proxy.allowed_hosts)) {
-        ctx.addIssue({ code: 'custom', path: ['proxy', 'allowed_hosts'], message: 'browser proxy hosts must be unique' })
-    }
-    if (browser.proxy.allowed_hosts.some((value) => !browserProxyAuthorityMatches(value, browser.proxy.proxy_port))) {
-        ctx.addIssue({ code: 'custom', path: ['proxy', 'allowed_hosts'], message: 'browser proxy hosts must be exact authorities on the proxy port' })
-    }
-    if (browser.endpoint) {
-        try {
-            const endpoint = new URL(browser.endpoint)
-            const spelling = /^ws:\/\/([^/?#]+)(\/[^?#]*)$/.exec(browser.endpoint)
-            if (!spelling || spelling[2] !== endpoint.pathname || endpoint.protocol !== 'ws:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash
-                || !browser.proxy.allowed_hosts.includes(spelling[1]!) || !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname)) throw new TypeError()
-        } catch { /* The issue names the rule; URL parser text adds nothing. */ ctx.addIssue({ code: 'custom', path: ['endpoint'], message: 'browser endpoint must use an allowed credential-free loopback ws:// authority; TLS termination is unavailable' }) }
-    }
-    const workers = browser.authentication.states.map((state) => state.worker)
-    const paths = browser.authentication.states.map((state) => state.path)
-    if (hasDuplicate(workers) || hasDuplicate(paths)) {
-        ctx.addIssue({ code: 'custom', path: ['authentication', 'states'], message: 'browser authentication workers and state paths must be unique' })
-    }
-    if (paths.some((path) => !path.startsWith(`${browser.artifacts.auth}/`))) {
-        ctx.addIssue({ code: 'custom', path: ['authentication', 'states'], message: 'browser authentication state must stay inside the auth artifact root' })
-    }
-    if (browser.request_preapproval && !browserDataQualifies(browser.data)) {
-        ctx.addIssue({ code: 'custom', path: ['request_preapproval'], message: 'browser preapproval requires isolated empty or seeded data without production reach' })
-    }
-})
-
 export const TestingName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/)
 const TestingCommand = z.array(z.string().min(1).max(4096).refine((value) => !/[\x00-\x1f\x7f]/.test(value))).min(1).max(128)
 // Stock runners reject an unknown option, so a selection reaches a stage only through arguments the
@@ -845,9 +675,8 @@ export const CockpitConfig = z
         guards: Guards.prefault({}).describe('Rules that restrict what agents may run.'),
         mcp: Mcp.prefault({}).describe('Approval of MCP servers and exact per-server tool restrictions.'),
         work: Work.prefault({}).describe('How work orders are accepted, graded and closed.'),
-        browser: Browser.optional().describe('Browser automation for the stack.'),
         testing: Testing.optional().describe('Test stages and gates.'),
-        environment: Environment.prefault({}).describe('How the stack is reached, signed in to, built and kept.'),
+        environment: Environment.prefault({}).describe('How the stack is built, addressed and kept.'),
         surfaces: Surfaces.prefault({}).describe('Instructions, skills and settings generated for agent tools.'),
         docs: Docs.optional().describe('Living documents and decision records: docs check keeps them true, and work orders record their decisions there.'),
     })
@@ -875,36 +704,6 @@ export const CockpitConfig = z
 
         const leasedPorts = new Set(Object.keys(cfg.ports.bases))
 
-        if (cfg.browser) {
-            // A browser wired to a tool sync does not render would be a declaration that does nothing.
-            for (const [index, row] of cfg.browser.harnesses.entries()) if (!cfg.surfaces.tools.includes(row.target)) {
-                ctx.addIssue({ code: 'custom', path: ['browser', 'harnesses', index, 'target'],
-                    message: `browser harness ${row.target} is not in surfaces.tools; add it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add ${row.target} --config <your cockpit.toml> or remove this row` })
-            }
-            const proxyVariable = cfg.browser.proxy.host_variable
-            if (proxyVariable !== undefined && cfg.ports.bases[proxyVariable] !== cfg.browser.proxy.proxy_port) {
-                ctx.addIssue({ code: 'custom', path: ['browser', 'proxy', 'host_variable'], message: 'browser proxy lease must name a configured base matching the proxy port' })
-            }
-            const artifacts = Object.values(cfg.browser.artifacts)
-            const declared = cfg.environment.generated_host_paths
-            if (artifacts.length !== declared.length || artifacts.some((path) => !declared.includes(path))) {
-                ctx.addIssue({ code: 'custom', path: ['browser', 'artifacts'], message: 'browser artifact roots must exactly match generated host path ownership' })
-            }
-            if (!cfg.environment.addressing || !cfg.environment.authentication) {
-                ctx.addIssue({ code: 'custom', path: ['browser'], message: 'browser declarations require explicit environment posture declarations' })
-            } else {
-                if (cfg.environment.addressing === 'hostname' && cfg.browser.resolver.length === 0
-                    || cfg.environment.addressing === 'port' && cfg.browser.resolver.length !== 0) {
-                    ctx.addIssue({ code: 'custom', path: ['browser', 'resolver'], message: 'browser resolver declarations must match the environment addressing posture' })
-                }
-                const { policy, states } = cfg.browser.authentication
-                if (cfg.environment.authentication !== 'real' && (policy !== 'none' || states.length !== 0)
-                    || cfg.environment.authentication === 'real' && (policy === 'none'
-                        || states.length !== (policy === 'serialized' ? 1 : cfg.browser.max_clients))) {
-                    ctx.addIssue({ code: 'custom', path: ['browser', 'authentication'], message: 'browser authentication declarations must match the environment posture and client cap' })
-                }
-            }
-        }
         for (const [index, derivative] of cfg.environment.entrypoint_derivatives.entries()) {
             if (!leasedPorts.has(derivative.port)) {
                 ctx.addIssue({
@@ -967,15 +766,12 @@ export type CockpitConfig = z.infer<typeof CockpitConfig>
 export type Sibling = z.infer<typeof Sibling>
 export type Acquire = z.infer<typeof Acquire>
 type Toolchain = z.infer<typeof Toolchain>
-export type AddressingPosture = z.infer<typeof AddressingPosture>
-export type AuthPosture = z.infer<typeof AuthPosture>
 export type EnvironmentFile = z.infer<typeof EnvironmentFile>
 export type MachineFloor = z.infer<typeof MachineFloor>
 export type ResettableVolumeId = z.infer<typeof ResettableVolumeId>
 export type GeneratedHostPath = z.infer<typeof GeneratedHostPath>
 export type EntrypointDerivative = z.infer<typeof EntrypointDerivative>
 export type InstallPolicy = z.infer<typeof InstallPolicy>
-export type Browser = z.infer<typeof Browser>
 export type Testing = z.infer<typeof Testing>
 export type Docs = z.infer<typeof Docs>
 type SurfaceSource = z.infer<typeof SurfaceSource>
@@ -996,11 +792,11 @@ export function mounted<Row extends Readonly<Pick<Sibling, 'mount'>>>(cfg: Reado
 const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'instruction_pointer', 'remote', 'branch', 'acquire', 'host_reason', 'gate', 'rebuild_inputs'])
 
 // What the host checks or reports around the containers: the machine floor and cold-start budget
-// `up` and preflight hold the host to, the posture the browser commands read, the volumes `reset` may delete,
+// `up` and preflight hold the host to, the volumes `reset` may delete,
 // the host command that seeds them, and the URLs derived from leased ports. Hashing them made raising cold_start_seconds strand a
 // healthy stack behind a demand to run `down`.
 const ENVIRONMENT_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set([
-    'machine', 'addressing', 'authentication', 'resettable_volumes', 'entrypoint_derivatives', 'seed',
+    'machine', 'resettable_volumes', 'entrypoint_derivatives', 'seed',
 ])
 
 // What a declaration says to its reader: why it is so, what a probe proves, how long a start once
@@ -1038,7 +834,6 @@ export function runtimeDeclarationSha256(cfg: CockpitConfig): string {
         cockpit: { name: cfg.cockpit.name, siblings_root: cfg.cockpit.siblings_root },
         sibling,
         ports: cfg.ports,
-        browser: cfg.browser ?? null,
         environment,
     })).digest('hex')
 }
