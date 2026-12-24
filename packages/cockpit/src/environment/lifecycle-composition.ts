@@ -771,7 +771,6 @@ export function createLifecycleCommandAdapters(
                 now,
                 listenerTimeoutMs,
                 listenerEvidence: await listenerEvidence(context, now, listenerTimeoutMs),
-                declarations: context.entrypointDerivatives,
                 // Services were started and never stopped (sleep clears them, down marks the teardown),
                 // so the containers may still run on the recorded family with no session holding them.
                 adoptUnheld: async () => {

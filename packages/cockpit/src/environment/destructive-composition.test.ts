@@ -98,7 +98,6 @@ describe('destructive command composition', () => {
             '',
             '[ports]',
             'step = 10',
-            'count = 1',
             'bases = { WEB_PORT = 61340 }',
             '',
             '[environment]',

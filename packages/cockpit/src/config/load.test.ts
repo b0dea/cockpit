@@ -37,7 +37,6 @@ const validConfig = [
     '',
     '[ports]',
     'step = 100',
-    'count = 4',
     'bases = { APP_PORT = 4100 }',
     '',
 ].join('\n')
@@ -109,7 +108,6 @@ authentication = "real"
 resettable_volumes = ["api-session-data"]
 generated_host_paths = [".cockpit/generated/session"]
 compose_files = ["compose.yml"]
-entrypoint_derivatives = [{ name = "web", kind = "entrypoint", port = "APP_PORT", path = "/" }]
 install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]
 
 [environment.machine]
@@ -405,22 +403,24 @@ install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]
 [guards]\ncases = "guard-cases.json"\nexternal_reads = "grant"\nread_paths = [{ path = "~/Downloads", reason = "Inputs" }]\nrelated_checkouts = ["../upstream"]\nallow = [{ argv = ["make", "verify"], reason = "Safe" }]\napprove = [{ prefix = ["make", "deploy"], reason = "Ask" }]\n
 [guards.rules]\ncockpit-install = "deny"\n
 [environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]
+entrypoint_derivatives = []
 install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], test = ["b"] }, { toolchain = "node", lockfile = "b.lock", test = ["b"] }]\n
 [docs]\ndecisions = "docs/adr"\ndecisions_index = "docs/adr/README.md"\n
 [testing]\nstages = [{ id = "unit", command = ["npm", "test"], requires_stack = false, select = { spec = ["{value}"], route = ["{value}"] } }]
 gates = [{ id = "quick", tier = "targeted", stages = ["unit"], changes = "any change" }]\n`
+            .replace('step = 100', 'step = 100\ncount = 4').replace('mount = "always"', 'mount = "always"\nhost_reason = "Needs a display"')
             .replace('purpose = "Synthetic API"', 'purpose = "Synthetic API"\ninstruction_pointer = true\nderives = { mcp_sources = [{ path = ".mcp.json", provenance = { source = "docs/mcp.md", reason = "Written there" } }] }')
         const outcome = await loadCockpitConfig(fixture(source))
         expect(outcome).toMatchObject({ kind: 'complete', status: 0, diagnostics: [{ severity: 'warning', code: 'CONFIG_KEYS_REMOVED', fix: expect.stringContaining('delete each key') }],
             result: { config: { environment: { install_policies: [{ toolchain: 'node', lockfile: 'a.lock' }, { toolchain: 'node', lockfile: 'b.lock' }] } } } })
         expect(outcome.diagnostics).toHaveLength(1)
         const message = outcome.diagnostics[0]!.message
-        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements', 'guards.rules.cockpit-install',
+        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements', 'environment.entrypoint_derivatives', 'ports.count', 'guards.rules.cockpit-install',
             'guards.allow', 'guards.approve', 'guards.external_reads', 'guards.read_paths', 'guards.related_checkouts', 'guards.cases', 'docs.decisions_index',
             'work.attempt_cap', 'work.wip_cap', 'work.verification_timeout_seconds', 'work.evaluator_timeout_seconds', 'work.evaluators'])
             expect(message, key).toContain(`${key} was removed; delete it: `)
         // Once per key, however many rows hold it.
-        for (const key of ['environment.install_policies[].build', 'environment.install_policies[].test', 'sibling[].instruction_pointer', 'sibling[].derives.mcp_sources[].provenance',
+        for (const key of ['environment.install_policies[].build', 'environment.install_policies[].test', 'sibling[].instruction_pointer', 'sibling[].host_reason', 'sibling[].derives.mcp_sources[].provenance',
             'testing.stages[].select.spec', 'testing.stages[].select.route']) {
             expect(message.split(`${key} was removed; delete it from every row: `), key).toHaveLength(2)
         }
@@ -431,6 +431,7 @@ gates = [{ id = "quick", tier = "targeted", stages = ["unit"], changes = "any ch
         // A key kept with a value a release removed waits for a person to pick another.
         for (const [from, to, message] of [
             ['[work]\n', '[work]\ngrading = "self"\n', 'work.grading: "self" was removed; use one of "independent", "checks", "off"'],
+            ['mount = "always"', 'mount = "host"', 'sibling.0.mount: expected "always", "none" or "profile:<name>"'],
         ] as const) expect(await loadCockpitConfig(fixture(source.replace(from, to))), message).toMatchObject({ kind: 'refusal',
             diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID', message: expect.stringContaining(message) }] })
     })

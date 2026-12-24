@@ -49,10 +49,9 @@ import {
     stateLockReclaimed,
 } from './environment/application/lifecycle-context.js'
 import { takeAllStateLockReclaims } from './environment/state.js'
-import { runLogs as runLogsApplication } from './environment/application/logs.js'
 import { runDocsCheck } from './docs/check.js'
 import { runEnvKeys, runEnvSchema } from './environment/env-sources.js'
-import { runServiceExec, runServicePs, runServiceRestart } from './environment/application/services.js'
+import { runServiceExec, runServiceLogs, runServicePs, runServiceRestart } from './environment/application/services.js'
 import { executeForegroundProcess, executePlan, executeProbe, foregroundTerminal, withExecutionSignal } from './environment-exec/execute.js'
 import { createDestructiveCommandAdapters, selectDestructiveDaemon } from './environment/destructive-composition.js'
 import { createHealthCommandAdapters } from './environment/health-composition.js'
@@ -153,8 +152,6 @@ interface HandlerInputById extends Record<WorkHandlerIdentifier, WorkCommandInpu
         service: string
         since: string
         tail: number
-        follow: boolean
-        json: boolean
     }>
     preflight: PreflightCommandInput
     reset: ResetCommandInput
@@ -722,7 +719,7 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
             : runSiblingRemove({ ...request.input, env }),
         use: (input) => runUse({ ...input, env }, { execute: executeProbe }),
         pull: (input) => runPull({ ...input, env }, { execute: executeProbe }),
-        logs: withSession((input, configPath, sessionId) => runLogsApplication({ ...input, configPath }, readAdapters(configPath, runtime, sessionId).logs)),
+        logs: withSession((input, configPath, sessionId) => runServiceLogs({ ...input, configPath }, readAdapters(configPath, runtime, sessionId).services)),
         ps: withSession((_input, configPath, sessionId) => runServicePs({ configPath }, readAdapters(configPath, runtime, sessionId).services)),
         restart: withSession((input, configPath, sessionId) =>
             runServiceRestart({ configPath, service: input.service, verb: 'restart' }, readAdapters(configPath, runtime, sessionId).services)),
@@ -1139,8 +1136,6 @@ async function decodeRequest(
             service?: string
             tail?: string
             since?: string
-            follow?: boolean
-            json?: boolean
         }
         if (parsed.positionals.length > 0) return usageOutcome('CLI_USAGE_INVALID', 'logs accepts named inputs only')
         if (!values.config) return missingConfig()
@@ -1157,8 +1152,6 @@ async function decodeRequest(
                 service: values.service,
                 tail,
                 since: values.since,
-                follow: values.follow === true,
-                json: values.json === true,
             },
         }
     }
@@ -1673,8 +1666,6 @@ export async function runCli(
                 catch (error) { outcome = usageOutcome('CLI_INTERNAL_ERROR', `the scaffold failed unexpectedly (${errorCause(error)})`, '--scaffold-compose') }
             } else if (!('handler' in decoded)) {
                 outcome = decoded
-            } else if (decoded.handler === 'logs' && decoded.input.follow && !runtime.signal) {
-                outcome = usageOutcome('CLI_USAGE_INVALID', '--follow requires a cancellation signal', '--follow')
             } else {
                 try {
                     const invoke = () => decoded.handler === 'approve'

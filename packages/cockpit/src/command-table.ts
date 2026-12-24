@@ -309,8 +309,7 @@ const sources = [
         summary: 'Show recent logs for one declared service',
         handler: 'logs',
         visibility: 'public',
-        flags: { config: configFlag, service: serviceFlag, tail: str('100'), since: str('15m'),
-            follow: bool(), json: jsonFlag },
+        flags: { config: configFlag, service: serviceFlag, tail: str('100'), since: str('15m'), json: jsonFlag },
     },
     {
         name: 'ps',

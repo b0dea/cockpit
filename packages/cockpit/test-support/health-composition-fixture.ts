@@ -39,7 +39,6 @@ export function createHealthCompositionFixture(roots: string[]) {
             '',
             '[ports]',
             'step = 10',
-            'count = 2',
             'bases = { APP_PORT = 61230 }',
             '',
             '[environment]',

@@ -12,18 +12,9 @@ import { observeMcpStartup } from './mcp-observation.js'
 import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from '../guards/local-identity.js'
 import { GUARD_SCRIPT_PATH, writeGuardRecord } from '../guards/guard-record.js'
 const applicationOwners = vi.hoisted(() => ({
-    logs: {} as Partial<Pick<typeof import('./logs.js'), 'collectLogs' | 'planLogs'>>,
     observations: {} as Partial<Pick<typeof import('./observations.js'), 'aggregateObservations' | 'projectDoctor'>>,
     gitObservation: {} as Partial<Pick<typeof import('./git-observation.js'), 'createComparisonRemoteRefStep' | 'createGitObservationStep' | 'observeComparisonRemoteRef' | 'observeComparisonRemoteRevalidation' | 'observeComparisonRemoteUrl' | 'observeGit'>>,
 }))
-vi.mock('./logs.js', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('./logs.js')>()
-    return {
-        ...actual,
-        collectLogs: (...args: Parameters<typeof actual.collectLogs>) => applicationOwners.logs.collectLogs?.(...args) ?? actual.collectLogs(...args),
-        planLogs: (...args: Parameters<typeof actual.planLogs>) => applicationOwners.logs.planLogs?.(...args) ?? actual.planLogs(...args),
-    }
-})
 vi.mock('./observations.js', async (importOriginal) => {
     const actual = await importOriginal<typeof import('./observations.js')>()
     return {
@@ -48,7 +39,6 @@ import { loadCockpitConfig } from '../config/load.js'
 import { runDoctor, type DoctorSurfaceOverrideInspection } from './application/doctor.js'
 import { runtimeNotDeclared } from './declaration.js'
 import { healthDiagnostics, runPreflight, type HealthObservationSource, type HealthObservationSourceInput } from './application/health.js'
-import { runLogs } from './application/logs.js'
 import {
     observeSetupCheckout,
     withSetupCheckoutProjection,
@@ -74,7 +64,6 @@ const gitExecutable = {
 
 afterEach(() => {
     vi.restoreAllMocks()
-    applicationOwners.logs = {}
     for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true })
 })
 afterAll(() => rmSync(gitDirectory, { recursive: true, force: true }))
@@ -85,8 +74,6 @@ describe('observation application runners', () => {
     afterEach(() => {
         applicationOwners.observations = {}
         applicationOwners.gitObservation = {}
-        applicationOwners.logs.planLogs = undefined
-        applicationOwners.logs.collectLogs = undefined
     })
 
     const passed = Object.freeze({
@@ -626,35 +613,6 @@ describe('observation application runners', () => {
         expect(JSON.stringify(result)).not.toContain('private executor detail')
     })
 
-    it('keeps log planning bounded and requires cancellation for follow mode', async () => {
-        const planned = Object.freeze({ kind: 'planned' as const, step: Object.freeze({ id: 'logs' }) })
-        const records = Object.freeze([{ message: 'ready', stream: 'stdout' }])
-        applicationOwners.logs.planLogs = vi.fn(() => planned) as never
-        applicationOwners.logs.collectLogs = vi.fn(async () => ({ kind: 'complete', records })) as never
-        const execute = vi.fn()
-
-        const observe = vi.fn(async () => ({ request: logRequestBaseFixture() }))
-        const publicInput = {
-            configPath: '/synthetic/cockpit.toml', service: 'api', since: '5m', tail: 25, follow: true, json: true,
-        } as const
-        await expect(runLogs(publicInput, { observe, execute } as never))
-            .resolves.toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'EVIDENCE_UNAVAILABLE' }] })
-        expect(applicationOwners.logs.planLogs).not.toHaveBeenCalled()
-        expect(observe).not.toHaveBeenCalled()
-
-        const signal = new AbortController().signal
-        const complete = await runLogs(
-            publicInput,
-            { observe, execute, signal } as never,
-        )
-        expect(observe).toHaveBeenCalledWith({ configPath: publicInput.configPath, service: publicInput.service })
-        expect(applicationOwners.logs.planLogs).toHaveBeenCalledWith(expect.objectContaining({
-            service: 'api', since: '5m', tail: 25, follow: true,
-        }), undefined)
-        expect(applicationOwners.logs.collectLogs).toHaveBeenCalledWith(planned, execute, signal, undefined)
-        expect(complete).toMatchObject({ kind: 'complete', result: { json: true, records } })
-    })
-
     it('runs the full comparison precursor for every configured sibling and combines nonpass results', async () => {
         applicationOwners.observations.aggregateObservations = vi.fn(() => passed) as never
         applicationOwners.gitObservation.createGitObservationStep = vi.fn((input: { sibling: string }) => ({
@@ -787,69 +745,11 @@ describe('observation application runners', () => {
         expect(result.diagnostics.map(({ message }) => message)).not.toContain('surfaces observation producer failed')
     })
 
-    it.each([
-        ['service', 'API'],
-        ['service', 'a'.repeat(129)],
-        ['since', 'all'],
-        ['since', '1'.repeat(65)],
-        ['tail', -1],
-        ['tail', 1.5],
-        ['tail', 100_001],
-    ] as const)('rejects invalid public log %s before observing runtime identity', async (field, value) => {
-        const observe = vi.fn()
-        const input = {
-            configPath: '/synthetic/cockpit.toml', service: 'api', since: '5m', tail: 25, follow: false, json: true,
-            [field]: value,
-        }
-
-        const result = await runLogs(input as never, { observe, execute: vi.fn() } as never)
-
-        expect(result).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'EVIDENCE_UNAVAILABLE' }] })
-        expect(observe).not.toHaveBeenCalled()
-    })
-
-    it('refuses hostile log observation accessors without evaluating them', async () => {
-        const request = vi.fn(() => logRequestBaseFixture())
-        const restart = vi.fn(() => undefined)
-        const observed = Object.defineProperties({}, {
-            request: { enumerable: true, get: request },
-            restart: { enumerable: true, get: restart },
-        })
-
-        const result = await runLogs({
-            configPath: '/synthetic/cockpit.toml', service: 'api', since: '5m', tail: 25, follow: false, json: true,
-        }, { observe: async () => observed as never, execute: vi.fn() })
-
-        expect(result).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'EVIDENCE_UNAVAILABLE' }] })
-        expect(request).not.toHaveBeenCalled()
-        expect(restart).not.toHaveBeenCalled()
-    })
 })
 
 const healthProducerNames = [
     'claims', 'git', 'host', 'lifecycle', 'ports', 'runtime', 'state', 'templates', 'envSchema', 'siblings', 'surfaces',
 ] as const
-
-function logRequestBaseFixture() {
-    return Object.freeze({
-        runtime: 'docker-compose' as const,
-        executable: Object.freeze({}),
-        cwd: '/synthetic',
-        stackId: `stack:${'1'.repeat(64)}` as never,
-        configSha256: '2'.repeat(64),
-        batchId: '3'.repeat(64),
-        containerId: 'api-1',
-        runtimeVersion: '1.0.0',
-        composeVersion: '2.0.0',
-        projectName: 'synthetic',
-        composeFiles: Object.freeze([]),
-        services: Object.freeze(['api']),
-        service: 'api',
-        timeoutMs: 1_000,
-        outputLimitBytes: 1_024,
-        env: Object.freeze({}),
-    })
-}
 
 async function healthSourceFixture(
     preflight: never,

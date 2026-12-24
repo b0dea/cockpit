@@ -66,9 +66,6 @@ async function context(targetStackId: StackId = stackId, mount = 'always', sourc
     await mkdir(checkoutPath, { recursive: true })
     const configPath = join(checkoutPath, 'cockpit.toml')
     const mountedSource = source.replace('mount = "always"', `mount = "${mount}"`)
-        .replace('purpose = "synthetic service"', mount === 'host'
-            ? 'purpose = "synthetic service"\nhost_reason = "requires host facilities"\ngate = "operator"'
-            : 'purpose = "synthetic service"')
     await writeFile(configPath, mountedSource)
     const configuration = (await observeConfiguration({ stackId: targetStackId, observedAt: evaluatedAt, path: configPath }))
         .find(({ code }) => code === ENVIRONMENT_CODES.CONFIG_STALE)!
@@ -529,7 +526,6 @@ describe('observation contract and applicability', () => {
         const result = aggregateObservations([[]], await context(stackId, 'none'))
         expect(result.checks.find(({ code }) => code === ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE)?.verdict).toBe('not-applicable')
         expect(result.checks.find(({ code }) => code === ENVIRONMENT_CODES.CONFIG_STALE)?.verdict).toBe('unavailable')
-        expect(aggregateObservations([[]], await context(stackId, 'host')).checks.find(({ code }) => code === ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE)?.verdict).toBe('unavailable')
         expect(aggregateObservations([[]], await context(stackId, 'profile:web')).checks.find(({ code }) => code === ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE)?.verdict).toBe('unavailable')
     })
 

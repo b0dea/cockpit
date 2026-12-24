@@ -93,7 +93,6 @@ const mcpPolicyWideningFields: Rule = (before: unknown, after: unknown, at: stri
 // MCP sources start processes outside the guard.
 const SIBLING_RULES: Rules = {
     purpose: safe,
-    host_reason: safe,
     // Only the stale-stack warning reads these.
     rebuild_inputs: safe,
     toolchain: safe,
@@ -145,7 +144,6 @@ const CHANGE_RULES: Rules = {
     // Reset deletes exactly these volumes.
     'environment.resettable_volumes': onlyRemoves,
     // Addresses derived from leased ports, and the floor the host is held to: neither reaches the guard.
-    'environment.entrypoint_derivatives': safe,
     'environment.machine': safe,
     // Removing a tool deletes its guard registration.
     'surfaces.tools': onlyAdds,

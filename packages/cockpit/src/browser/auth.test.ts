@@ -57,7 +57,7 @@ async function fixture(authentication: 'real' | 'bypassed', mutateState: false |
     const stack = stackId({ cockpitId: id, checkoutId: checkout, variant: { kind: 'shared' } })
     const owner = holderId({ stackId: stack, checkoutId: checkout, sessionId: 'browser-command-test' })
     const config = join(root, 'cockpit.toml')
-    await writeFile(config, `[cockpit]\nname = "fixture"\n[[sibling]]\nslug = "web"\ndir = "web"\nmount = "none"\nacquire = "none"\nvar = "WEB_DIR"\npurpose = "Synthetic web"\n[ports]\nstep = 100\ncount = 1\n[ports.bases]\nWEB = ${webPort}\nBROWSER_PROXY = 3001\n[environment]\naddressing = "port"\nauthentication = "${authentication}"\n`)
+    await writeFile(config, `[cockpit]\nname = "fixture"\n[[sibling]]\nslug = "web"\ndir = "web"\nmount = "none"\nacquire = "none"\nvar = "WEB_DIR"\npurpose = "Synthetic web"\n[ports]\nstep = 100\n[ports.bases]\nWEB = ${webPort}\nBROWSER_PROXY = 3001\n[environment]\naddressing = "port"\nauthentication = "${authentication}"\n`)
     const now = new Date().toISOString()
     const observed = (await observeConfiguration({ path: config, stackId: stack, observedAt: now })).find(row => row.code === 'CONFIG_STALE')!
     const authority = await resolveObservationPostures({ configuration: observed, cockpitId: id, checkoutPath: root, variant: { kind: 'shared' } })
@@ -95,7 +95,7 @@ async function fixture(authentication: 'real' | 'bypassed', mutateState: false |
         listenerEvidence: [{ ports: [webPort, 3001], observation: { state: 'available', value: [], observedAt: now, producer: 'browser-auth-fixture' } }],
     })
     if (lease.kind !== 'complete') throw new Error(`browser authentication lease fixture refused: ${JSON.stringify(lease)}`)
-    const entrypoints = deriveEntrypoints({ lease: lease.lease, declarations: [] })
+    const entrypoints = deriveEntrypoints({ lease: lease.lease })
     if (entrypoints.kind !== 'complete') throw new Error('browser authentication entrypoint fixture refused')
     // The lease fixture records the coordination state serialized authentication reads.
     const runtime = unresolved

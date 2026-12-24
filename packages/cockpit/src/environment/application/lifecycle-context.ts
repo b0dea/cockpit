@@ -13,7 +13,7 @@ import {
     type StackId,
 } from '../contract.js'
 import type { ExecutableResolution } from '../executable.js'
-import { CockpitConfig, type EntrypointDerivative } from '../../schema.js'
+import { CockpitConfig, PORT_STACK_COUNT } from '../../schema.js'
 import { authenticateStateNamespace, takeStateLockReclaims, type StateNamespace } from '../state.js'
 import type { RuntimeInputs, LifecycleStageProjection } from '../lifecycle-stage.js'
 import { holderId as deriveHolderId, stackId as deriveStackId } from '../identity.js'
@@ -58,7 +58,6 @@ export interface LifecycleRunContext {
     readonly stackId: StackId
     readonly holderId: HolderId
     readonly ports: PortFamilyConfig
-    readonly entrypointDerivatives: readonly EntrypointDerivative[]
 }
 
 export interface LifecycleRunContextInput {
@@ -332,10 +331,9 @@ export function issueLifecycleRunContext(input: LifecycleRunContextInput): Envir
             holderId: expectedHolderId,
             ports: {
                 step: loaded.config.ports.step,
-                count: loaded.config.ports.count,
+                count: PORT_STACK_COUNT,
                 bases: { ...loaded.config.ports.bases },
             },
-            entrypointDerivatives: loaded.config.environment.entrypoint_derivatives.map((value) => ({ ...value })),
         }
         return { kind: 'complete', status: 0, diagnostics: [], result: context }
     } catch (error) {

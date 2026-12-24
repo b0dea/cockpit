@@ -76,7 +76,7 @@ describe('health CLI boundary', () => {
             kind: 'complete' as const,
             status: 0 as const,
             diagnostics: Object.freeze([]),
-            result: Object.freeze({ json: true, records: Object.freeze([]) }),
+            result: Object.freeze({ service: 'api', lines: Object.freeze([]) }),
         }))
         const capture = captureIo()
 
@@ -90,9 +90,7 @@ describe('health CLI boundary', () => {
             configPath: '/synthetic/cockpit.toml',
             service: 'api',
             tail: 25,
-            follow: false,
             since: '2026-09-25T00:00:00.000Z',
-            json: true,
         })
         expect(capture.output().stderr).toBe('')
     })
@@ -114,40 +112,4 @@ describe('health CLI boundary', () => {
             })
         },
     )
-
-    it('requires a cancellation signal before invoking follow logs', async () => {
-        const logs = vi.fn()
-        const capture = captureIo()
-
-        const status = await runCli([
-            'logs', '--config', '/synthetic/cockpit.toml', '--service', 'api', '--follow', '--json',
-        ], capture.io, { logs })
-
-        expect(status).toBe(2)
-        expect(logs).not.toHaveBeenCalled()
-        expect(JSON.parse(capture.output().stdout)).toMatchObject({
-            diagnostics: [{ code: 'CLI_USAGE_INVALID', target: '--follow' }],
-        })
-    })
-
-    it('keeps the cancellation signal in the CLI composition boundary', async () => {
-        const logs = vi.fn(async () => ({
-            kind: 'complete' as const,
-            status: 0 as const,
-            diagnostics: Object.freeze([]),
-            result: Object.freeze({ json: false, records: Object.freeze([]) }),
-        }))
-        const capture = captureIo()
-        const controller = new AbortController()
-
-        const status = await runCli([
-            'logs', '--config', '/synthetic/cockpit.toml', '--service', 'api', '--follow',
-        ], capture.io, { logs }, { signal: controller.signal, env: {} })
-
-        expect(status).toBe(0)
-        expect(logs).toHaveBeenCalledWith({
-            configPath: '/synthetic/cockpit.toml',
-            service: 'api', tail: 100, since: '15m', follow: true, json: false,
-        })
-    })
 })

@@ -293,6 +293,8 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'work.gates': 'work-order steps are the agent\'s, except the few fixed ones that would let it lower the bar its own work is held to',
     unconfirmed: 'a person reviews the answers init wrote in the cockpit.toml diff',
     'environment.posture_requirements': 'addressing and authentication say how the product is reached and signed in to',
+    'ports.count': '27 stacks can always run side by side',
+    'environment.entrypoint_derivatives': 'every leased [ports.bases] port already has its local URL as COCKPIT_ENTRYPOINT_<NAME>',
     'environment.install_policies.*.build': 'cockpit never ran it, and the guard allows the command without it',
     'environment.install_policies.*.test': 'cockpit never ran it, and the guard allows the command without it; [testing] stages declare what test-run runs',
     'guards.rules.cockpit-install': 'only a person installs a cockpit release, at approve',
@@ -301,6 +303,7 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'testing.stages.*.select.route': 'select by file or test',
     'docs.decisions_index': 'a link checker covers the index, and the agent that records a decision links it there',
     'guards.cases': 'guard prove, the only command that read it, was removed; check still reports a changed guard file',
+    'sibling.*.host_reason': 'nothing read it; a comment beside the row says why the sibling stays out of the stack',
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
     'guards.allow': 'a command runs unless a rule of the guard refuses it, and a person moves a whole rule under [guards.rules], such as git-clean = "allow"',
     'guards.approve': 'have the agent tool ask with its own permission rules, or refuse the command with [[guards.deny]]',
@@ -392,11 +395,13 @@ export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
  * grants no more read this way; cockpit.toml is refused instead, because there a person picks the value that takes its place.
  */
 function replaceRemovedRecordValues(parsed: unknown): void {
-    const { surfaces, work } = parsed as { surfaces?: { tools?: unknown }; work?: { grading?: unknown } }
+    const { sibling, surfaces, work } = parsed as { sibling?: unknown; surfaces?: { tools?: unknown }; work?: { grading?: unknown } }
     // Neither tool ever had a guard, so a record without them guards the same tools.
     if (Array.isArray(surfaces?.tools)) surfaces.tools = surfaces.tools.filter(tool => tool !== 'cursor' && tool !== 'grokcli')
     // Without its removed grading mode the record reads as the default, which is the strictest one.
     if (isRetiredGradeMode(work?.grading)) delete work!.grading
+    // The mount value "host" behaved as "none" does.
+    for (const row of Array.isArray(sibling) ? sibling : []) if (row?.mount === 'host') row.mount = 'none'
 }
 
 /** Parses cockpit.toml text against the schema without the keys a release removed; text that is not TOML throws a `TomlError`. */

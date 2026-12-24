@@ -330,13 +330,12 @@ describe('CLI help', () => {
     })
 
     it('prints the collected log records in human mode', async () => {
-        const record = { timestamp: '2026-01-01T00:00:00Z', stream: 'stdout', message: 'synthetic log line' }
         const result = await runInProcess(['logs', '--config', 'cockpit.toml', '--service', 'app'], {
-            logs: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: { json: false, records: [record] } }),
+            logs: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: { service: 'app', lines: ['2026-01-01T00:00:00Z synthetic log line'] } }),
         })
 
         expect(result.status).toBe(0)
-        expect(result.stdout).toBe('2026-01-01T00:00:00Z stdout synthetic log line\n')
+        expect(result.stdout).toBe('2026-01-01T00:00:00Z synthetic log line\n')
     })
 
     it('renders root help by stage, with each command group as one entry', () => {

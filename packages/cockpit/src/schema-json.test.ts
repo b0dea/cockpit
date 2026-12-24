@@ -210,8 +210,7 @@ describe('the published cockpit schema', () => {
             ...structuredClone(validConfig),
             ports: {
                 step: 100,
-                count: 65,
-                bases: Object.fromEntries(Array.from({ length: 64 }, (_, index) => [`PORT_${index}`, 1_000 + index])),
+                bases: Object.fromEntries(Array.from({ length: 152 }, (_, index) => [`PORT_${index}`, 1_000 + index])),
             },
         }
         expect(CockpitConfig.safeParse(config).success).toBe(false)
@@ -291,24 +290,6 @@ describe('the published cockpit schema', () => {
         ['remote compose shorthand', { compose_files: ['git+ssh:compose.yml'] }],
         ['SCP-style remote compose file', { compose_files: ['git@example.invalid:compose.yml'] }],
         ['control character in compose path', { compose_files: ['compose\n.yml'] }],
-        ['dot segment in entrypoint path', {
-            entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/../admin' }],
-        }],
-        ['encoded dot segment in entrypoint path', {
-            entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/%2e%2e/admin' }],
-        }],
-        ['mixed encoded dot segment in entrypoint path', {
-            entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/.%2E/admin' }],
-        }],
-        ['backslash in entrypoint path', {
-            entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/api\\next' }],
-        }],
-        ['control character in entrypoint path', {
-            entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/api\nnext' }],
-        }],
-        ['query in path-only entrypoint field', {
-            entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/api?next=/' }],
-        }],
         ['a command on a lockfile row, which nothing runs', {
             install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json', test: ['npm', 'test'] }],
         }],
@@ -348,7 +329,6 @@ describe('the published cockpit schema', () => {
             generated_host_paths: [],
             compose_files: [],
             profiles: [],
-            entrypoint_derivatives: [],
             install_policies: [],
         })
         expect(editorAccepts({ ...structuredClone(validConfig), environment: {} })).toBe(true)
@@ -363,17 +343,6 @@ describe('the published cockpit schema', () => {
 
         expect(CockpitConfig.safeParse(config).success).toBe(false)
         expect(editorAccepts(config)).toBe(false)
-    })
-
-    it.each([
-        ['entrypoint derivative name', {
-            entrypoint_derivatives: [
-                { name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/' },
-                { name: 'web', kind: 'callback_url', port: 'WEB_PORT', path: '/callback' },
-            ],
-        }],
-    ])('rejects duplicate %s declarations at runtime', (_label, environment) => {
-        expect(CockpitConfig.safeParse({ ...structuredClone(validConfig), environment }).success).toBe(false)
     })
 
     it('requires a non-none toolchain and rejects duplicate toolchain-lockfile selectors', () => {
@@ -404,18 +373,6 @@ describe('the published cockpit schema', () => {
         expect(CockpitConfig.safeParse(config).success).toBe(false)
     })
 
-    it('rejects entrypoint derivatives that have no leased port source', () => {
-        const config = {
-            ...structuredClone(validConfig),
-            environment: {
-                entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'TYPO_PORT', path: '/' }],
-            },
-        }
-
-        expect(CockpitConfig.safeParse(config).success).toBe(false)
-        expect(editorAccepts(config)).toBe(true)
-    })
-
     it('renders deterministic Draft 4 input-schema bytes with one final newline', () => {
         const first = renderCockpitSchema()
         const second = renderCockpitSchema()
@@ -434,7 +391,7 @@ describe('the published cockpit schema', () => {
         const mount = object(object(sibling.properties).mount)
 
         expect(mount.anyOf).toEqual([
-            { type: 'string', enum: ['always', 'host', 'none'] },
+            { type: 'string', enum: ['always', 'none'] },
             { type: 'string', pattern: '^profile:[a-z0-9-]+$' },
         ])
         expect(Mount.safeParse('prof1le:web').success).toBe(false)
@@ -462,21 +419,6 @@ describe('the published cockpit schema', () => {
             'node', 'python', 'ruby', 'go', 'rust', 'dotnet',
         ])
         expect(policy.required).toEqual(['toolchain', 'lockfile'])
-    })
-
-    it('publishes the host-lane implication instead of an advisory gate field', () => {
-        const schema = object(JSON.parse(renderCockpitSchema()))
-        const sibling = object(object(object(schema.properties).sibling).items)
-
-        expect((sibling.allOf as unknown[])[1]).toEqual({
-            anyOf: [
-                {
-                    properties: { mount: { enum: ['host'] }, gate: { enum: ['operator'] } },
-                    required: ['host_reason', 'gate'],
-                },
-                { properties: { mount: { not: { enum: ['host'] } } } },
-            ],
-        })
     })
 
     it('does not require fields that Zod supplies while parsing author input', () => {
@@ -546,7 +488,6 @@ describe('the published cockpit schema', () => {
             environment,
             object(environmentProperties.machine),
             object(object(siblingProperties.environment_files).items),
-            object(object(environmentProperties.entrypoint_derivatives).items),
             object(object(environmentProperties.install_policies).items),
         ]) {
             expect(closed.additionalProperties).toBe(false)
@@ -594,7 +535,7 @@ describe('the published cockpit schema', () => {
         ['acquire none with a remote', { remote: 'https://example.invalid/service.git', acquire: 'none' }],
         ['auto acquisition without a remote', { remote: undefined, acquire: 'auto' }],
         ['manual acquisition without a remote', { remote: undefined, acquire: 'manual' }],
-        ['host mount without a reason', { mount: 'host', host_reason: undefined }],
+        ['the removed host mount', { mount: 'host' }],
     ])('rejects %s through both runtime and editor schemas', (_name, siblingPatch) => {
         const config = structuredClone(validConfig)
         Object.assign(config.sibling[0], siblingPatch)
@@ -603,28 +544,6 @@ describe('the published cockpit schema', () => {
 
         expect(CockpitConfig.safeParse(config).success).toBe(false)
         expect(validate(config), JSON.stringify(validate.errors)).toBe(false)
-    })
-
-    it('requires the operator gate for a host mount in both runtime and editor schemas', () => {
-        const schema = JSON.parse(renderCockpitSchema())
-        const validate = compileDraft04Schema(schema)
-        const missingGate = structuredClone(validConfig)
-        Object.assign(missingGate.sibling[0], { mount: 'host', host_reason: 'requires a host display' })
-        const invalidGate = structuredClone(missingGate) as typeof missingGate & {
-            sibling: Array<(typeof missingGate.sibling)[number] & { gate?: string }>
-        }
-        invalidGate.sibling[0].gate = 'automatic'
-        const operatorGated = structuredClone(missingGate) as typeof missingGate & {
-            sibling: Array<(typeof missingGate.sibling)[number] & { gate?: string }>
-        }
-        operatorGated.sibling[0].gate = 'operator'
-
-        expect(CockpitConfig.safeParse(missingGate).success).toBe(false)
-        expect(validate(missingGate), JSON.stringify(validate.errors)).toBe(false)
-        expect(CockpitConfig.safeParse(invalidGate).success).toBe(false)
-        expect(validate(invalidGate), JSON.stringify(validate.errors)).toBe(false)
-        expect(CockpitConfig.safeParse(operatorGated).success).toBe(true)
-        expect(validate(operatorGated), JSON.stringify(validate.errors)).toBe(true)
     })
 
     it.each(['Live chat widget', 'Production dashboard', 'Hardware shop storefront', 'Flight simulator game'])(
@@ -660,9 +579,7 @@ describe('the published cockpit schema', () => {
                 { path: 'environment.resettable_volumes[]', rule: 'declared_compose_volume_key' },
                 { path: 'environment.generated_host_paths[]', rule: 'unique' },
                 { path: 'environment.compose_files[]', rule: 'unique' },
-                { path: 'environment.entrypoint_derivatives[].name', rule: 'unique' },
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-                { path: 'environment.entrypoint_derivatives[].port', rule: 'declared_in_ports.bases' },
                 { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
                 { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
                 { path: 'browser.images', rule: 'mcp_driver_shares_major_minor_with_project_driver' },
@@ -680,8 +597,6 @@ describe('the published cockpit schema', () => {
                 { path: 'sibling[].environment_files[].instance', rule: 'unique' },
                 { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },
                 ...derivedRowAndSeedRuntimeChecks,
-                { path: 'environment.entrypoint_derivatives[].name', rule: 'unique' },
-                { path: 'environment.entrypoint_derivatives[].port', rule: 'declared_in_ports.bases' },
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
                 { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
                 { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },

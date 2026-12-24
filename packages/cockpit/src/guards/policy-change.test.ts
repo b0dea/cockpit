@@ -119,7 +119,6 @@ describe('policyChange', () => {
             config.testing.gates[0].changes = 'a change to one module'
             config.testing.stages[0].timeout_seconds = 30
         }],
-        ['a new derived route', config => { config.environment.entrypoint_derivatives = [{ name: 'app', kind: 'origin', port: 'WEB_PORT', path: '/' }] }],
         ['a moved port base and a raised machine floor', config => {
             config.ports.bases.WEB_PORT = 4000
             config.environment.machine = { runtime_memory_mb: 4096, runtime_cpus: 2, free_disk_mb: 10_000, cold_start_seconds: 600 }
@@ -256,8 +255,11 @@ describe('inspectGuardConfigChange', () => {
     // release wrote. A record that no longer loaded held that edit, and every other, as one nothing could be compared with.
     it.each<[string, (config: Declared) => void]>([
         ['environment.posture_requirements', config => { config.environment.posture_requirements = [{ requirement: 'local-route', addressing: 'port' }] }],
+        ['environment.entrypoint_derivatives', config => { config.environment.entrypoint_derivatives = [{ name: 'app', kind: 'origin', port: 'WEB_PORT', path: '/' }] }],
         ['environment.install_policies[].build', config => { config.environment.install_policies[0].build = ['npm', 'run', 'build'] }],
         ['environment.install_policies[].test', config => { config.environment.install_policies[0].test = ['npm', 'test'] }],
+        ['ports.count', config => { config.ports.count = 4 }],
+        ['mount = "host" and host_reason', config => { Object.assign(config.sibling[1], { mount: 'host', host_reason: 'Needs a display' }) }],
         ['sibling[].derives.mcp_sources[].provenance', config => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
         }],

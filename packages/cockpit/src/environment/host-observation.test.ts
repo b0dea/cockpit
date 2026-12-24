@@ -64,7 +64,7 @@ async function evidence(memoryBytes: number, cpus: number, freeBlocks: number, f
         sha256: createHash('sha256').update(body).digest('hex'), executionMode: 'verified-path',
     })!
     const configPath = join(root, 'cockpit.toml')
-    await writeFile(configPath, `[cockpit]\nname = "fixture"\nsiblings_root = "siblings"\n\n[[sibling]]\nslug = "data"\ndir = "data"\nmount = "none"\nacquire = "none"\nvar = "DATA_DIR"\ntoolchain = "none"\npurpose = "Synthetic data"\n\n[ports]\nstep = 10\ncount = 2\nbases = { WEB = 3000 }\n\n[environment.machine]\nruntime_memory_mb = ${floor.memoryBytes / 1_048_576}\nruntime_cpus = ${floor.cpuMillis / 1_000}\nfree_disk_mb = ${floor.freeDiskBytes / 1_048_576}\ncold_start_seconds = 30\n`)
+    await writeFile(configPath, `[cockpit]\nname = "fixture"\nsiblings_root = "siblings"\n\n[[sibling]]\nslug = "data"\ndir = "data"\nmount = "none"\nacquire = "none"\nvar = "DATA_DIR"\ntoolchain = "none"\npurpose = "Synthetic data"\n\n[ports]\nstep = 10\nbases = { WEB = 3000 }\n\n[environment.machine]\nruntime_memory_mb = ${floor.memoryBytes / 1_048_576}\nruntime_cpus = ${floor.cpuMillis / 1_000}\nfree_disk_mb = ${floor.freeDiskBytes / 1_048_576}\ncold_start_seconds = 30\n`)
     await run('git', ['init', '--quiet', root])
     await mkdir(join(root, 'siblings', 'data'), { recursive: true })
     const loaded = await loadCockpitConfig(configPath)

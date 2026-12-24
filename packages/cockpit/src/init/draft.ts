@@ -614,7 +614,6 @@ function buildAttributions(
         ['cockpit.siblings_root', defaults.cockpit.siblings_root, 'the sibling checkout root'],
         ['cockpit.guide_cap', defaults.cockpit.guide_cap, 'the root guide line cap'],
         ['ports.step', defaults.ports.step, 'the stack port step'],
-        ['ports.count', defaults.ports.count, 'the available stack count'],
         // The guard hosts are not here: written, even as [], they record a decision that no
         // non-local host exists, and doctor stops warning GUARD_HOSTS_UNDECLARED.
         ['guards.protected_branches', defaults.guards.protected_branches, 'protected branches'],

@@ -26,7 +26,7 @@ export function createLifecycleCompositionFixtureSupport(
     roots: string[],
     listenerProbeControl: ListenerProbeControl,
 ) {
-async function fixture(portCount = 2) {
+async function fixture() {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-lifecycle-composition-')))
     roots.push(root)
     const checkout = join(root, 'checkout')
@@ -51,12 +51,10 @@ async function fixture(portCount = 2) {
         '',
         '[ports]',
         'step = 10',
-        `count = ${portCount}`,
         'bases = { APP_PORT = 61230 }',
         '',
         '[environment]',
         'compose_files = ["compose.yml"]',
-        'entrypoint_derivatives = [{ name = "web", kind = "entrypoint", port = "APP_PORT", path = "/" }]',
         '',
         '[environment.machine]',
         'runtime_memory_mb = 1024',

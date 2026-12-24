@@ -1283,10 +1283,9 @@ widens, a person approves it.
 
 An edit does not widen only when every difference is one of these:
 
-- descriptive or host-only fields: a sibling's `purpose`, `host_reason`, `toolchain` and
-  `rebuild_inputs`, a gate's `changes` text, `cockpit.guide_cap`, `[ports]`,
-  `environment.install_policies`, `environment.entrypoint_derivatives`, `environment.machine` and
-  `docs.living`;
+- descriptive or host-only fields: a sibling's `purpose`, `toolchain` and `rebuild_inputs`, a gate's
+  `changes` text, `cockpit.guide_cap`, `[ports]`, `environment.install_policies`,
+  `environment.machine` and `docs.living`;
 - a test stage's `timeout_seconds`, since what times out never passes;
 - added agent tools and sibling operator gates;
 - removed Compose files, Compose profiles and resettable volumes;

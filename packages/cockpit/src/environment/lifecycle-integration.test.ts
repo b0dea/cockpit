@@ -70,7 +70,7 @@ async function issuePortProjection(namespace: StateNamespace) {
         }],
     })
     if (lease.kind !== 'complete') throw new Error(`port lease unavailable: ${JSON.stringify(lease)}`)
-    const entrypoints = deriveEntrypoints({ lease: lease.lease, declarations: [] })
+    const entrypoints = deriveEntrypoints({ lease: lease.lease })
     if (entrypoints.kind !== 'complete') throw new Error('entrypoints unavailable')
     const projection = projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })
     if (!projection) throw new Error('port projection unavailable')

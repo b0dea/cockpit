@@ -3,7 +3,6 @@ import { isIP } from 'node:net'
 import { z } from 'zod'
 import { parseDocument } from 'yaml'
 import { browserProxyAuthorityMatches } from './browser/proxy.js'
-import { ENTRYPOINT_KINDS } from './entrypoint-kinds.js'
 import { GUARD_HOST_LIMITS, GUARD_HOST_PATTERN, normalizeGuardHost } from './guards/host.js'
 import { GUARD_RULE_ACTIONS, GUARD_RULE_NAMES, guardRuleActions, isGuardRuleName, type GuardRuleOverrides } from './guards/rules.js'
 import { SURFACE_FEATURES, SURFACE_TARGETS, surfaceSourcesMatchFeature } from './surfaces/contract.js'
@@ -24,11 +23,10 @@ export const STRUCTURED_INPUT_ENTRY_LIMIT = 4_096
 // booking companion can be profile-gated yet cloned by hand. Collapsing them onto one field
 // produces the failure this schema exists to prevent: a preflight that reports healthy
 // while the stack mounts the wrong thing, or nothing.
-export type Mount = 'always' | 'host' | 'none' | `profile:${string}`
+export type Mount = 'always' | 'none' | `profile:${string}`
 // Zod cannot reflect a regex in a string type; successful parses satisfy this narrower output.
-export const Mount = z
-    .enum(['always', 'host', 'none'])
-    .or(z.string().regex(/^profile:[a-z0-9-]+$/, 'expected `profile:<name>`')) as z.ZodType<Mount>
+export const Mount = z.enum(['always', 'none'])
+    .or(z.string().regex(/^profile:[a-z0-9-]+$/, 'expected "always", "none" or "profile:<name>"')) as z.ZodType<Mount>
 
 // `auto` clones on setup, `manual` expects a human (setup wires the extra remotes), `none`
 // is not a repository at all — a path to local data, referenced and never cloned. A row with
@@ -126,17 +124,6 @@ export function parseBrowserNetworkExposure(
     return { value: exposure, reason }
 }
 
-export const EntrypointDerivative = z
-    .object({
-        name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe('Name that identifies this entrypoint in command output.'),
-        kind: z.enum(ENTRYPOINT_KINDS).describe('What the address is used for, such as an application origin or a callback URL.'),
-        port: z.string().regex(/^[A-Z][A-Z0-9_]*$/).describe('Port-base variable from [ports.bases] whose leased port this address uses.'),
-        path: SafeUrlPath.describe('Absolute URL path appended to the origin.'),
-        hostname: z.string().max(253).regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+localhost(?![\s\S])/).optional().describe('Named local URL host, a subdomain of .localhost; omit to use 127.0.0.1.'),
-        scheme: z.enum(['http', 'https']).optional().describe('URL scheme, http or https; omit to use http.'),
-    })
-    .strict()
-
 const CommandArgv = z.array(z.string().min(1)).min(1)
 
 // Unicode mode counts scalar values, excluding lone surrogate code units before UTF-8 encoding.
@@ -165,7 +152,6 @@ export const Environment = z
         generated_host_paths: z.array(GeneratedHostPath).default([]).describe('Host paths cockpit generates and owns, relative to the cockpit.'),
         compose_files: z.array(LocalComposePath).default([]).describe('Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written.'),
         profiles: z.array(ComposeProfileName).max(64).default([]).describe('Compose profiles every up and session activates; up --profile adds more for one run.'),
-        entrypoint_derivatives: z.array(EntrypointDerivative).default([]).describe('Addresses derived from leased ports, such as application origins and callback URLs.'),
         install_policies: z.array(InstallPolicy).default([]).describe('Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale.'),
         // Product data lives in the resettable volumes, so the seed reruns exactly when one of them is
         // new: after `reset`, a `docker volume rm`, or the first start.
@@ -181,7 +167,6 @@ export const Environment = z
             generated_host_paths: environment.generated_host_paths,
             compose_files: environment.compose_files,
             profiles: environment.profiles,
-            entrypoint_derivatives: environment.entrypoint_derivatives.map((row) => row.name),
         }
 
         for (const [field, values] of Object.entries(identities)) {
@@ -254,7 +239,7 @@ export const Sibling = z
         // named for local convenience, a remote for whatever the org called it.
         remote: z.string().min(1).optional().describe('Git remote to clone from; required when acquire is auto or manual and not allowed when none.'),
         branch: z.string().min(1).optional().describe('Branch to check out when cloning.'),
-        mount: Mount.describe('How the stack uses the checkout: always mounted, mounted under a profile, host only, or not mounted.'),
+        mount: Mount.describe('How the stack uses the checkout: always mounted, mounted under a profile, or not mounted.'),
         acquire: Acquire.describe('How the checkout reaches disk: cloned by setup, cloned by a person, or not a repository.'),
         // The exported `*_DIR`. Recorded because it does not follow from the slug — a
         // `renderer` sibling may export ENGINE_DIR, and deriving RENDERER_DIR instead would
@@ -262,12 +247,6 @@ export const Sibling = z
         var: SiblingVariable.describe('Name of the exported *_DIR environment variable that points at the checkout.'),
         toolchain: Toolchain.default('none').describe('Toolchain whose install_policies rows name more lockfiles to watch in the sibling, beside the common lockfile names.'),
         gate: Gate.optional().describe('Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it.'),
-        // Why this repository cannot join the stack. Required on a host lane, because that
-        // is a constraint someone had to discover and it will otherwise be rediscovered as a
-        // bug: a simulator that cannot be containerised, a renderer that lives in a vendor's
-        // cloud, a client that needs a display. Preflight prints this instead of reporting
-        // the sibling broken.
-        host_reason: z.string().min(1).optional().describe('Why the sibling cannot join the stack; required when mount is host.'),
         // Which guide files this repository publishes. Projected into the cockpit as symlinks
         // to the live files — never copies, which are stale the moment the sibling edits its
         // own guide and report nothing. Defaulted rather than required: most repositories use
@@ -290,16 +269,6 @@ export const Sibling = z
         message: 'acquire "auto" or "manual" needs a `remote` to clone from',
         path: ['remote'],
     })
-    .refine((s) => (s.mount === 'host' ? !!s.host_reason : true), {
-        message:
-            'mount "host" needs a `host_reason` — record why it cannot join the stack, ' +
-            'or the next reader treats a hard constraint as a gap to close',
-        path: ['host_reason'],
-    })
-    .refine((s) => (s.mount === 'host' ? s.gate === 'operator' : true), {
-        message: 'mount "host" needs gate = "operator"',
-        path: ['gate'],
-    })
     .refine(
         (s) => !s.environment_files || !hasDuplicate(s.environment_files.map((file) => file.instance)),
         { message: 'environment_files contains a duplicate instance path', path: ['environment_files'] },
@@ -308,20 +277,22 @@ export const Sibling = z
 // Only host-published ports and browser-facing URLs carry the offset. Container-internal
 // DNS and ports never do — that invariant is what lets several stacks run side by side on
 // byte-identical service config with only the published edge differing.
+/** Number of stacks that can run side by side. */
+export const PORT_STACK_COUNT = 27
+
 const Ports = z
     .object({
         step: z.number().int().positive().default(100).describe('Offset between consecutive stacks\' published ports.'),
-        count: z.number().int().positive().default(27).describe('Number of stacks that can run side by side.'),
         bases: z.record(z.string().regex(/^[A-Z][A-Z0-9_]*$/), z.number().int().min(1).max(65535)).describe('Base host port for each port variable; stack n publishes base plus n times step.'),
     })
     .strict()
     .superRefine((ports, context) => {
-        const memberCount = ports.count * Object.keys(ports.bases).length
+        const memberCount = PORT_STACK_COUNT * Object.keys(ports.bases).length
         if (!Number.isSafeInteger(memberCount) || memberCount > STRUCTURED_INPUT_ENTRY_LIMIT) {
             context.addIssue({
                 code: 'custom',
-                message: `ports.count multiplied by the number of bases must not exceed ${STRUCTURED_INPUT_ENTRY_LIMIT}`,
-                path: ['count'],
+                message: `name at most ${Math.floor(STRUCTURED_INPUT_ENTRY_LIMIT / PORT_STACK_COUNT)} ports`,
+                path: ['bases'],
             })
         }
         // Stack n publishes each base plus n * step, so two bases whose distance is a multiple of
@@ -332,7 +303,7 @@ const Ports = z
         for (const [index, [lower, lowerBase]] of entries.entries()) {
             for (const [upper, upperBase] of entries.slice(index + 1)) {
                 const distance = upperBase - lowerBase
-                if (distance % ports.step !== 0 || distance / ports.step >= ports.count) continue
+                if (distance % ports.step !== 0 || distance / ports.step >= PORT_STACK_COUNT) continue
                 const stacks = distance / ports.step
                 context.addIssue({
                     code: 'custom',
@@ -746,7 +717,6 @@ export function configurationDefaults() {
         },
         ports: {
             step: Ports.shape.step.parse(undefined),
-            count: Ports.shape.count.parse(undefined),
         },
         guards: Guards.parse({}),
         mcp: Mcp.parse({}),
@@ -840,15 +810,6 @@ export const CockpitConfig = z
                 }
             }
         }
-        for (const [index, derivative] of cfg.environment.entrypoint_derivatives.entries()) {
-            if (!leasedPorts.has(derivative.port)) {
-                ctx.addIssue({
-                    code: 'custom',
-                    path: ['environment', 'entrypoint_derivatives', index, 'port'],
-                    message: `entrypoint derivative references undeclared port "${derivative.port}"`,
-                })
-            }
-        }
 
         // Reset matches each entry against a Compose volume key, so a name no volume declares
         // would reset nothing while reading as a control. A stack's keys live in its Compose files
@@ -907,7 +868,6 @@ export type EnvironmentFile = z.infer<typeof EnvironmentFile>
 export type MachineFloor = z.infer<typeof MachineFloor>
 export type ResettableVolumeId = z.infer<typeof ResettableVolumeId>
 export type GeneratedHostPath = z.infer<typeof GeneratedHostPath>
-export type EntrypointDerivative = z.infer<typeof EntrypointDerivative>
 export type InstallPolicy = z.infer<typeof InstallPolicy>
 export type Browser = z.infer<typeof Browser>
 export type Testing = z.infer<typeof Testing>
@@ -927,14 +887,14 @@ export function mounted<Row extends Readonly<Pick<Sibling, 'mount'>>>(cfg: Reado
 
 // How a sibling is described, fetched, gated for agents, projected into guides or watched for a stale
 // stack. None of it reaches a container, so editing it must leave a running stack alone.
-const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'remote', 'branch', 'acquire', 'host_reason', 'gate', 'rebuild_inputs'])
+const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'remote', 'branch', 'acquire', 'gate', 'rebuild_inputs'])
 
 // What the host checks or reports around the containers: the machine floor and cold-start budget
 // `up` and preflight hold the host to, the posture the browser commands read, the volumes `reset` may delete,
-// the host command that seeds them, and the URLs derived from leased ports. Hashing them made raising cold_start_seconds strand a
+// and the host command that seeds them. Hashing them made raising cold_start_seconds strand a
 // healthy stack behind a demand to run `down`.
 const ENVIRONMENT_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set([
-    'machine', 'addressing', 'authentication', 'resettable_volumes', 'entrypoint_derivatives', 'seed',
+    'machine', 'addressing', 'authentication', 'resettable_volumes', 'seed',
 ])
 
 // What a declaration says to its reader: why it is so, what a probe proves, how long a start once

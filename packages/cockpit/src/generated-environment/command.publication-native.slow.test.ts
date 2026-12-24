@@ -1089,9 +1089,9 @@ describe('public surface publication transaction', () => {
             declaration.cockpit.siblings_root = estate
             // No sibling is mounted, so no tool gets a directory grant; the native denials do not wait for one.
             Object.assign(declaration.sibling.find(sibling => sibling.slug === 'app')!, { dir: relative(estate, join(fixture.root, 'app')), mount: 'none' })
-            // A host-mounted sibling has no directory grant, and the root sibling is the cockpit checkout itself.
-            declaration.sibling.push(CockpitConfig.shape.sibling.element.parse({ slug: 'hosted', dir: 'hosted', mount: 'host', host_reason: 'Synthetic host-only service', gate: 'operator', acquire: 'none',
-                var: 'HOSTED_DIR', purpose: 'Synthetic host-mounted service', environment_files: [{ template: '.env.example', instance: '.env' }] }))
+            // An unmounted sibling has no directory grant, and the root sibling is the cockpit checkout itself.
+            declaration.sibling.push(CockpitConfig.shape.sibling.element.parse({ slug: 'hosted', dir: 'hosted', mount: 'none', acquire: 'none',
+                var: 'HOSTED_DIR', purpose: 'Synthetic host-only service', environment_files: [{ template: '.env.example', instance: '.env' }] }))
             declaration.sibling.push(CockpitConfig.shape.sibling.element.parse({ slug: 'self', dir: relative(estate, fixture.root), mount: 'none', acquire: 'none',
                 var: 'SELF_DIR', purpose: 'The cockpit checkout itself', environment_files: [{ template: 'local[1].env.example', instance: 'local[1].env' }, { template: 'caf\u00e9.example', instance: 'caf\u00e9.conf' }] }))
             await writeFile(fixture.configPath, stringifyToml(CockpitConfig.parse(declaration)))

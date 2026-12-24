@@ -1,4 +1,4 @@
-// One-service verbs on this checkout's own running stack: `ps`, `restart`, `rebuild` and `exec`. Each
+// Verbs on this checkout's own running stack: `ps`, `logs`, `restart`, `rebuild` and `exec`. Each
 // reaches the stack through the topology its runtime readiness authenticated, so the agent never names
 // the hashed Compose project, its files or its profiles, and every step is one the runtime owner plans.
 import { constants as osConstants } from 'node:os'
@@ -10,12 +10,14 @@ import {
     admitRuntimeServiceHealth,
     observeRuntimeServiceStates,
     planRuntimeServiceExec,
+    planRuntimeServiceLogs,
     restartRuntimeService,
     runtimeServiceHealthShortfall,
     startRuntimeService,
     type RuntimeServiceState,
     type RuntimeTopologyEvidence,
 } from '../runtime.js'
+import { redactSensitiveMessage } from '../sensitive.js'
 import { collectFailureLogs } from './lifecycle.js'
 import { lifecycleRefusal } from './shared.js'
 
@@ -60,6 +62,30 @@ export async function runServicePs(
     if (states.kind !== 'complete') return lifecycleRefusal(ENVIRONMENT_CODES.EVIDENCE_UNAVAILABLE,
         `the stack's service states are unavailable: ${states.reason}`, 'ps')
     return { kind: 'complete', status: 0, diagnostics: [], result: { services: states.services } }
+}
+
+/** `compose logs` for one service, with secrets redacted from each line. */
+export async function runServiceLogs(
+    input: Readonly<{ configPath: string; service: string; since: string; tail: number }>,
+    adapters: ServiceCommandAdapters,
+): Promise<EnvironmentCommandOutcome<Readonly<{ service: string; lines: readonly string[] }>>> {
+    const observed = await observeStack('logs', input.configPath, adapters, input.service)
+    if ('kind' in observed) return observed
+    const unavailable = (reason: string) => lifecycleRefusal(ENVIRONMENT_CODES.EVIDENCE_UNAVAILABLE,
+        `the logs of service ${input.service} are unavailable: ${reason}`, 'logs')
+    const step = planRuntimeServiceLogs({ topology: observed.topology, service: input.service, since: input.since, tail: input.tail })
+    if (!step) return unavailable('the stack topology is no longer current')
+    const outcome = await adapters.execute(step)
+    if (outcome.kind !== 'complete') return unavailable(`docker compose logs failed (${outcome.code}); --since takes a duration such as 15m or a timestamp, and a lower --tail reads less`)
+    const lines: string[] = []
+    for (const line of [outcome.stdout, outcome.stderr].flatMap(output => new TextDecoder().decode(output).split('\n')).filter(Boolean)) {
+        const [, timestamp = '', message = line] = /^(\d{4}-\S+) (.*)$/.exec(line) ?? []
+        const redacted = redactSensitiveMessage(message)
+        if (redacted === undefined) return unavailable('a line could not be redacted, so none are shown')
+        lines.push(timestamp ? `${timestamp} ${redacted}` : redacted)
+    }
+    // Timestamps sort as text, which puts the two streams back in the order they were written.
+    return { kind: 'complete', status: 0, diagnostics: [], result: { service: input.service, lines: lines.sort() } }
 }
 
 /**

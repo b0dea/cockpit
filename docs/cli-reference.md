@@ -242,7 +242,6 @@ Reads `cockpit.toml` from `--config`.
 | `--service` | string | unset |
 | `--tail` | string | `"100"` |
 | `--since` | string | `"15m"` |
-| `--follow` | boolean | `false` |
 | `--json` | boolean | `false` |
 
 | Exit | Meaning |

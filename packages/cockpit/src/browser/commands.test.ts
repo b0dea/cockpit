@@ -178,7 +178,7 @@ async function fixture(options: { mode?: ModuleMode; engine?: 'chromium' | 'fire
             listenerEvidence: [{ ports: [3001], observation: { state: 'available', value: [], observedAt: now, producer: 'browser-command-fixture' } }],
         })
         if (lease.kind !== 'complete') throw new Error('browser command lease fixture refused')
-        const entrypoints = deriveEntrypoints({ lease: lease.lease, declarations: [] })
+        const entrypoints = deriveEntrypoints({ lease: lease.lease })
         if (entrypoints.kind !== 'complete') throw new Error('browser command entrypoint fixture refused')
     }
     const rendered = renderBrowserSurfaces({ runtime, cockpitDirectory: root, harnesses: [{ target: 'claudecode', version: '2.1.220' }],

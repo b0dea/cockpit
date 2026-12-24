@@ -244,14 +244,13 @@ describe('lifecycle application contracts', () => {
         const children: Readonly<Record<string, string>>[] = []
         const outcome = await runSession({
             configPath: '/synthetic/cockpit.toml', argv: ['synthetic-agent'], cwd: '/synthetic',
-            env: { PATH: '/synthetic/bin', SHOP_HOST_PORT: '80', COCKPIT_ENTRYPOINT_APPLICATION: 'http://stale.localhost/' },
+            env: { PATH: '/synthetic/bin', SHOP_HOST_PORT: '80', COCKPIT_ENTRYPOINT_SHOP_HOST_PORT: 'http://stale.localhost/' },
         }, {
             up: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: {
                 stackId: stack, change: 'started', ports: { SHOP_HOST_PORT: 8180, ADMIN_HOST_PORT: 8181 },
                 entrypoints: [
                     { name: 'shop-host-port', kind: 'entrypoint', port: 'SHOP_HOST_PORT', value: 'http://127.0.0.1:8180/' },
                     { name: 'admin-host-port', kind: 'entrypoint', port: 'ADMIN_HOST_PORT', value: 'http://127.0.0.1:8181/' },
-                    { name: 'application', kind: 'origin', port: 'ADMIN_HOST_PORT', value: 'https://app.sample.localhost:8181/' },
                 ],
             } }),
             resolveExecutable: async () => ({ state: 'available', value: {
@@ -272,7 +271,6 @@ describe('lifecycle application contracts', () => {
             ADMIN_HOST_PORT: '8181',
             COCKPIT_ENTRYPOINT_SHOP_HOST_PORT: 'http://127.0.0.1:8180/',
             COCKPIT_ENTRYPOINT_ADMIN_HOST_PORT: 'http://127.0.0.1:8181/',
-            COCKPIT_ENTRYPOINT_APPLICATION: 'https://app.sample.localhost:8181/',
         }])
     })
 

@@ -24,8 +24,7 @@ The values cockpit uses for a key the configuration leaves out.
     ]
   },
   "ports": {
-    "step": 100,
-    "count": 27
+    "step": 100
   },
   "guards": {
     "hosted_db_hosts": [],
@@ -52,7 +51,6 @@ The values cockpit uses for a key the configuration leaves out.
     "generated_host_paths": [],
     "compose_files": [],
     "profiles": [],
-    "entrypoint_derivatives": [],
     "install_policies": []
   },
   "surfaces": {
@@ -102,12 +100,11 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `dir` | Checkout directory under the siblings root, or . for the siblings root itself. | string |  | required; either (exactly `"."`) or (pattern [P1](#patterns)) |
 | `remote` | Git remote to clone from; required when acquire is auto or manual and not allowed when none. | string |  | at least 1 character |
 | `branch` | Branch to check out when cloning. | string |  | at least 1 character |
-| `mount` | How the stack uses the checkout: always mounted, mounted under a profile, host only, or not mounted. | string |  | required; either (one of `"always"`, `"host"`, `"none"`) or (pattern `^profile:[a-z0-9-]+$`) |
+| `mount` | How the stack uses the checkout: always mounted, mounted under a profile, or not mounted. | string |  | required; either (one of `"always"`, `"none"`) or (pattern `^profile:[a-z0-9-]+$`) |
 | `acquire` | How the checkout reaches disk: cloned by setup, cloned by a person, or not a repository. | string |  | required; one of `"auto"`, `"manual"`, `"none"` |
 | `var` | Name of the exported *_DIR environment variable that points at the checkout. | string |  | required; pattern `^(?!(?:DOCKER_\|COMPOSE_\|LD_\|DYLD_\|LIBPATH$\|SHLIB_PATH$\|NODE_OPTIONS$\|NODE_PATH$\|BASH_ENV$\|ENV$\|PATH$\|IFS$))[A-Z][A-Z0-9_]*$` |
 | `toolchain` | Toolchain whose install_policies rows name more lockfiles to watch in the sibling, beside the common lockfile names. | string | `"none"` | one of `"node"`, `"python"`, `"ruby"`, `"go"`, `"rust"`, `"dotnet"`, `"none"` |
 | `gate` | Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it. | string |  | exactly `"operator"` |
-| `host_reason` | Why the sibling cannot join the stack; required when mount is host. | string |  | at least 1 character |
 | `guides` | Guide files the sibling publishes, copied into the cockpit's root AGENTS.md by sync. | array of string | `["CLAUDE.md","AGENTS.md"]` | each item: pattern [P1](#patterns) |
 | `purpose` | What the sibling is for; printed when its checkout is missing. | string |  | required; at least 1 character |
 | `environment_files` | Template and instance environment file pairs the sibling needs. | array of table: [`[[sibling.environment_files]]`](#siblingenvironment_files) |  |  |
@@ -115,7 +112,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `derives` | Facts about the sibling that cockpit derives rows or MCP servers from. | table: [`[sibling.derives]`](#siblingderives) |  |  |
 
 - Must match `{"oneOf":[{"properties":{"acquire":{"enum":["none"]}},"not":{"required":["remote"]}},{"properties":{"acquire":{"enum":["auto","manual"]}},"required":["remote"]}]}`.
-- Must match `{"anyOf":[{"properties":{"mount":{"enum":["host"]},"gate":{"enum":["operator"]}},"required":["host_reason","gate"]},{"properties":{"mount":{"not":{"enum":["host"]}}}}]}`.
 
 ### `[[sibling.environment_files]]`
 
@@ -141,7 +137,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
 | `step` | Offset between consecutive stacks' published ports. | integer | `100` | greater than 0; at most 9007199254740991 |
-| `count` | Number of stacks that can run side by side. | integer | `27` | greater than 0; at most 9007199254740991 |
 | `bases` | Base host port for each port variable; stack n publishes base plus n times step. | table of integer |  | required; each key: pattern `^[A-Z][A-Z0-9_]*$`; each value: 1–65535 |
 
 ### `[guards]`
@@ -336,7 +331,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `generated_host_paths` | Host paths cockpit generates and owns, relative to the cockpit. | array of string | `[]` | unique items; each item: pattern [P1](#patterns) |
 | `compose_files` | Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written. | array of string | `[]` | unique items; each item: pattern [P1](#patterns), pattern `^[^:]+$` |
 | `profiles` | Compose profiles every up and session activates; up --profile adds more for one run. | array of string | `[]` | at most 64 items; each item: pattern `^[a-z0-9][a-z0-9_.-]*$`, at most 64 characters |
-| `entrypoint_derivatives` | Addresses derived from leased ports, such as application origins and callback URLs. | array of table: [`[[environment.entrypoint_derivatives]]`](#environmententrypoint_derivatives) | `[]` |  |
 | `install_policies` | Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale. | array of table: [`[[environment.install_policies]]`](#environmentinstall_policies) | `[]` |  |
 | `seed` | Command up runs once the stack is healthy, whenever a resettable volume was created since the last successful seed. | table: [`[environment.seed]`](#environmentseed) |  |  |
 
@@ -348,17 +342,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `runtime_cpus` | Least number of CPUs the container runtime must offer before the stack starts. | number |  | required; greater than 0 |
 | `free_disk_mb` | Least free disk space in megabytes the stack needs before it starts. | integer |  | required; greater than 0; at most 9007199254740991 |
 | `cold_start_seconds` | Seconds a first start may take; start fails and reports unhealthy beyond it. At most one hour. | integer |  | required; greater than 0; at most 3600 |
-
-### `[[environment.entrypoint_derivatives]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `name` | Name that identifies this entrypoint in command output. | string |  | required; pattern `^[a-z0-9][a-z0-9-]*$` |
-| `kind` | What the address is used for, such as an application origin or a callback URL. | string |  | required; one of `"entrypoint"`, `"origin"`, `"callback_url"`, `"advertised_listener"`, `"cors_origin"`, `"public_base_url"` |
-| `port` | Port-base variable from [ports.bases] whose leased port this address uses. | string |  | required; pattern `^[A-Z][A-Z0-9_]*$` |
-| `path` | Absolute URL path appended to the origin. | string |  | required; pattern `^\/(?!\/)(?!\.{1,2}(?:\/\|$))(?!.*\/\.{1,2}(?:\/\|$))(?!.*[%\\?#\x00-\x20\x7f]).*$` |
-| `hostname` | Named local URL host, a subdomain of .localhost; omit to use 127.0.0.1. | string |  | pattern `^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+localhost(?![\s\S])`; at most 253 characters |
-| `scheme` | URL scheme, http or https; omit to use http. | string |  | one of `"http"`, `"https"` |
 
 ### `[[environment.install_policies]]`
 
@@ -444,9 +427,7 @@ cockpit checks these rules when it loads the configuration (`x-cockpit-runtime-c
 | `environment.resettable_volumes[]` | `declared_compose_volume_key` |  |
 | `environment.generated_host_paths[]` | `unique` |  |
 | `environment.compose_files[]` | `unique` |  |
-| `environment.entrypoint_derivatives[].name` | `unique` | yes |
 | `environment.install_policies[].toolchain+lockfile` | `unique` | yes |
-| `environment.entrypoint_derivatives[].port` | `declared_in_ports.bases` | yes |
 | `browser.artifacts` | `exact_environment.generated_host_paths_coverage` | yes |
 | `browser` | `matches_environment_addressing_authentication_and_client_cap` | yes |
 | `browser.images` | `mcp_driver_shares_major_minor_with_project_driver` | yes |

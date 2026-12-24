@@ -1,7 +1,6 @@
 import { createConnection } from 'node:net'
 import { z } from 'zod'
-import { isEntrypointKind, type EntrypointKind } from '../entrypoint-kinds.js'
-import { EntrypointDerivative, STRUCTURED_INPUT_ENTRY_LIMIT } from '../schema.js'
+import { STRUCTURED_INPUT_ENTRY_LIMIT } from '../schema.js'
 import {
     addCoordinationHolder,
     coordinationStateRecord,
@@ -72,7 +71,7 @@ const availableRetainedPortFamilies = new WeakSet<object>()
 const stackIdentity = /^stack:[a-f0-9]{64}$/
 const holderIdentity = /^holder:[a-f0-9]{64}:session$/
 const portKey = /^[A-Z][A-Z0-9_]*$/
-const DerivativeInputSchema = z.object({
+const DeriveInputSchema = z.object({
     lease: z.object({
         stackId: z.string(),
         offset: z.number(),
@@ -80,17 +79,6 @@ const DerivativeInputSchema = z.object({
             (ports) => Object.keys(ports).length <= STRUCTURED_INPUT_ENTRY_LIMIT,
         ),
     }).strict().nullable(),
-    declarations: z.array(z.object({
-        name: z.string(),
-        kind: z.string(),
-        port: z.string(),
-        path: z.string(),
-        hostname: EntrypointDerivative.shape.hostname,
-        scheme: EntrypointDerivative.shape.scheme,
-    }).strict()).max(STRUCTURED_INPUT_ENTRY_LIMIT),
-    declaredValues: z.record(z.string(), z.string()).refine(
-        (values) => Object.keys(values).length <= STRUCTURED_INPUT_ENTRY_LIMIT,
-    ).optional(),
 }).strict()
 
 export interface PortFamilyConfig {
@@ -174,7 +162,7 @@ export type ReleasePortFamilyResult =
 
 export interface DerivedEntrypoint {
     readonly name: string
-    readonly kind: EntrypointKind
+    readonly kind: 'entrypoint'
     readonly port: string
     readonly value: string
 }
@@ -188,7 +176,7 @@ export type DeriveEntrypointsResult =
     | PortRefusal
 
 // The variables a command run for a leased stack reads its ports and addresses from: each leased
-// [ports.bases] name with its port, and one COCKPIT_ENTRYPOINT_<NAME> per derived entrypoint.
+// [ports.bases] name with its port, and one COCKPIT_ENTRYPOINT_<NAME> per leased port's local URL.
 export function leaseVariables(ports: Readonly<Record<string, number>>, entrypoints: readonly Readonly<{ name: string; value: string }>[]): Readonly<Record<string, string>> {
     return {
         ...Object.fromEntries(Object.entries(ports).map(([name, port]) => [name, String(port)])),
@@ -1317,10 +1305,7 @@ export type AcquirePortProjectionResult =
  * lease together with its projection, so when derivation or projection fails after this call added
  * a holder, nobody downstream could release it: give exactly that holder back here.
  */
-export async function acquirePortProjection(input: Parameters<typeof leasePortFamily>[0] & {
-    readonly declarations: readonly EntrypointDerivative[]
-}): Promise<AcquirePortProjectionResult> {
-    const { declarations, ...lease } = input
+export async function acquirePortProjection(lease: Parameters<typeof leasePortFamily>[0]): Promise<AcquirePortProjectionResult> {
     const leaseResult = await leasePortFamily(lease)
     if (leaseResult.kind !== 'complete') return leaseResult
     const giveBack = async (): Promise<readonly EnvironmentDiagnostic[]> => {
@@ -1328,7 +1313,7 @@ export async function acquirePortProjection(input: Parameters<typeof leasePortFa
         const released = await compensateAcquiredPortHolder({ namespace: lease.namespace, leaseResult, now: new Date().toISOString() })
         return released.kind === 'complete' ? [] : released.diagnostics
     }
-    const entrypoints = deriveEntrypoints({ lease: leaseResult.lease, declarations })
+    const entrypoints = deriveEntrypoints({ lease: leaseResult.lease })
     if (entrypoints.kind !== 'complete') {
         return { kind: 'refusal' as const, diagnostics: [...entrypoints.diagnostics, ...await giveBack()] }
     }
@@ -1380,95 +1365,36 @@ export async function releasePortFamily(input: {
     }
 }
 
-function isLoopback(value: string): boolean {
+export function deriveEntrypoints(input: { readonly lease: PortLease | null }): DeriveEntrypointsResult {
+    const refused = () => refuse(ENVIRONMENT_CODES.PORT_FAMILY_OUT_OF_RANGE, 'an accepted port lease is required before deriving local addresses', '')
+    let lease: PortLease
     try {
-        const hostname = new URL(value).hostname
-        return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
-            || EntrypointDerivative.shape.hostname.safeParse(hostname).success
+        const parsed = DeriveInputSchema.safeParse(input)
+        if (!parsed.success || !parsed.data.lease) return refused()
+        lease = { ...parsed.data.lease, stackId: parsed.data.lease.stackId as StackId }
     } catch {
-        // An unparsable URL is not a loopback address.
-        return false
+        // A throwing accessor or proxy trap makes the input unreadable.
+        return refused()
     }
-}
-
-function snapshotDerivativeInput(value: unknown): {
-    readonly lease: PortLease | null
-    readonly declarations: readonly EntrypointDerivative[]
-    readonly declaredValues?: Readonly<Record<string, string>>
-} | undefined {
-    try {
-        const parsed = DerivativeInputSchema.safeParse(value)
-        if (!parsed.success) return undefined
-        const lease = parsed.data.lease === null ? null : {
-            stackId: parsed.data.lease.stackId as StackId,
-            offset: parsed.data.lease.offset,
-            ports: parsed.data.lease.ports,
-        }
-        const declarations = parsed.data.declarations.map((entry) => ({
-            ...entry,
-            kind: entry.kind as EntrypointKind,
-        }))
-        const declaredValues = parsed.data.declaredValues === undefined
-            ? undefined
-            : parsed.data.declaredValues
-        return { lease, declarations, ...(declaredValues ? { declaredValues } : {}) }
-    } catch {
-        // A throwing accessor or proxy trap makes the input malformed, which the caller refuses.
-        return undefined
-    }
-}
-
-export function deriveEntrypoints(input: {
-    readonly lease: PortLease | null
-    readonly declarations: readonly EntrypointDerivative[]
-    readonly declaredValues?: Readonly<Record<string, string>>
-}): DeriveEntrypointsResult {
-    const snapshot = snapshotDerivativeInput(input)
     if (
-        !snapshot?.lease
-        || !stackIdentity.test(snapshot.lease.stackId)
-        || !Number.isSafeInteger(snapshot.lease.offset)
-        || snapshot.lease.offset < 0
-        || Object.keys(snapshot.lease.ports).length === 0
-        || Object.entries(snapshot.lease.ports).some(([key, value]) => (
+        !stackIdentity.test(lease.stackId)
+        || !Number.isSafeInteger(lease.offset)
+        || lease.offset < 0
+        || Object.keys(lease.ports).length === 0
+        || Object.entries(lease.ports).some(([key, value]) => (
             !portKey.test(key) || !Number.isSafeInteger(value) || value < 1 || value > 65535
         ))
-        || new Set(Object.values(snapshot.lease.ports)).size !== Object.keys(snapshot.lease.ports).length
-    ) {
-        return refuse(ENVIRONMENT_CODES.PORT_FAMILY_OUT_OF_RANGE, 'an accepted port lease is required before deriving local addresses', '')
-    }
-    const values: DerivedEntrypoint[] = Object.entries(snapshot.lease.ports).map(([port, value]) => ({
+        || new Set(Object.values(lease.ports)).size !== Object.keys(lease.ports).length
+    ) return refused()
+    const values: DerivedEntrypoint[] = Object.entries(lease.ports).map(([port, value]) => ({
         name: port.toLowerCase().replaceAll('_', '-'), kind: 'entrypoint', port,
         value: `http://127.0.0.1:${value}/`,
     }))
-    const names = new Set(values.map(({ name }) => name))
-    const diagnostics: EnvironmentDiagnostic[] = []
-    for (const declaration of snapshot.declarations) {
-        if (!isEntrypointKind(declaration.kind) || !EntrypointDerivative.safeParse(declaration).success) {
-            return refuse(ENVIRONMENT_CODES.PORT_FAMILY_OUT_OF_RANGE, 'entrypoint declaration is malformed', declaration.name)
-        }
-        if (names.has(declaration.name)) {
-            return refuse(ENVIRONMENT_CODES.PORT_FAMILY_OUT_OF_RANGE, 'entrypoint declaration duplicates a rendered name', declaration.name)
-        }
-        names.add(declaration.name)
-        const port = snapshot.lease.ports[declaration.port]
-        if (!Number.isSafeInteger(port) || port === undefined || port < 1 || port > 65535) {
-            return refuse(ENVIRONMENT_CODES.PORT_FAMILY_OUT_OF_RANGE, 'entrypoint references a port absent from the accepted lease', declaration.port)
-        }
-        const value = `${declaration.scheme ?? 'http'}://${declaration.hostname ?? '127.0.0.1'}:${port}${declaration.path}`
-        values.push({ name: declaration.name, kind: declaration.kind, port: declaration.port, value })
-        const declared = snapshot.declaredValues?.[declaration.name]
-        if (declared !== undefined && declared !== value) {
-            diagnostics.push(isLoopback(declared)
-                ? diagnostic('warning', ENVIRONMENT_CODES.PORT_LOCAL_VALUE_CORRECTED, 'stale loopback value was replaced from the accepted lease', declaration.name, `use ${value}`)
-                : diagnostic('info', ENVIRONMENT_CODES.PORT_EXTERNAL_REGISTRATION_GAP, 'external registration cannot be updated by cockpit', declaration.name, `update the external registration to ${value}`))
-        }
-    }
     const result = {
         kind: 'complete' as const,
         values: values.map((entrypoint) => ({ ...entrypoint })),
-        diagnostics: diagnostics.map((item) => ({ ...item })),
+        diagnostics: [],
     }
-    issuedEntrypointResults.set(result, { stackId: snapshot.lease.stackId, ports: Object.freeze({ ...snapshot.lease.ports }) })
+    issuedEntrypointResults.set(result, { stackId: lease.stackId, ports: Object.freeze({ ...lease.ports }) })
     return result
 }

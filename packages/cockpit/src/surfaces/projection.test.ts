@@ -134,7 +134,7 @@ async function validInput(options: { override?: string } = {}): Promise<Projecti
                 guides: ['CLAUDE.md', 'AGENTS.md'],
             },
             { slug: 'mobile', mount: 'profile:mobile', directoryAuthority: 'mobile' },
-            { slug: 'docs', mount: 'host', directoryAuthority: 'docs' },
+            { slug: 'docs', mount: 'none', directoryAuthority: 'docs' },
             { slug: 'data', mount: 'none', directoryAuthority: 'data' },
         ],
         mountedPaths: [{ slug: 'api', path: resolvedApi }],

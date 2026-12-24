@@ -72,7 +72,6 @@
                 "type": "string",
                 "enum": [
                   "always",
-                  "host",
                   "none"
                 ]
               },
@@ -81,7 +80,7 @@
                 "pattern": "^profile:[a-z0-9-]+$"
               }
             ],
-            "description": "How the stack uses the checkout: always mounted, mounted under a profile, host only, or not mounted."
+            "description": "How the stack uses the checkout: always mounted, mounted under a profile, or not mounted."
           },
           "acquire": {
             "type": "string",
@@ -117,11 +116,6 @@
             "enum": [
               "operator"
             ]
-          },
-          "host_reason": {
-            "description": "Why the sibling cannot join the stack; required when mount is host.",
-            "type": "string",
-            "minLength": 1
           },
           "guides": {
             "default": [
@@ -245,39 +239,6 @@
                 ]
               }
             ]
-          },
-          {
-            "anyOf": [
-              {
-                "properties": {
-                  "mount": {
-                    "enum": [
-                      "host"
-                    ]
-                  },
-                  "gate": {
-                    "enum": [
-                      "operator"
-                    ]
-                  }
-                },
-                "required": [
-                  "host_reason",
-                  "gate"
-                ]
-              },
-              {
-                "properties": {
-                  "mount": {
-                    "not": {
-                      "enum": [
-                        "host"
-                      ]
-                    }
-                  }
-                }
-              }
-            ]
           }
         ]
       },
@@ -289,14 +250,6 @@
         "step": {
           "default": 100,
           "description": "Offset between consecutive stacks' published ports.",
-          "type": "integer",
-          "minimum": 0,
-          "exclusiveMinimum": true,
-          "maximum": 9007199254740991
-        },
-        "count": {
-          "default": 27,
-          "description": "Number of stacks that can run side by side.",
           "type": "integer",
           "minimum": 0,
           "exclusiveMinimum": true,
@@ -1246,64 +1199,6 @@
             "pattern": "^[a-z0-9][a-z0-9_.-]*$"
           }
         },
-        "entrypoint_derivatives": {
-          "default": [],
-          "description": "Addresses derived from leased ports, such as application origins and callback URLs.",
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9-]*$",
-                "description": "Name that identifies this entrypoint in command output."
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "entrypoint",
-                  "origin",
-                  "callback_url",
-                  "advertised_listener",
-                  "cors_origin",
-                  "public_base_url"
-                ],
-                "description": "What the address is used for, such as an application origin or a callback URL."
-              },
-              "port": {
-                "type": "string",
-                "pattern": "^[A-Z][A-Z0-9_]*$",
-                "description": "Port-base variable from [ports.bases] whose leased port this address uses."
-              },
-              "path": {
-                "type": "string",
-                "pattern": "^\\/(?!\\/)(?!\\.{1,2}(?:\\/|$))(?!.*\\/\\.{1,2}(?:\\/|$))(?!.*[%\\\\?#\\x00-\\x20\\x7f]).*$",
-                "description": "Absolute URL path appended to the origin."
-              },
-              "hostname": {
-                "description": "Named local URL host, a subdomain of .localhost; omit to use 127.0.0.1.",
-                "type": "string",
-                "maxLength": 253,
-                "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+localhost(?![\\s\\S])"
-              },
-              "scheme": {
-                "description": "URL scheme, http or https; omit to use http.",
-                "type": "string",
-                "enum": [
-                  "http",
-                  "https"
-                ]
-              }
-            },
-            "required": [
-              "name",
-              "kind",
-              "port",
-              "path"
-            ],
-            "additionalProperties": false
-          }
-        },
         "install_policies": {
           "default": [],
           "description": "Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale.",
@@ -1563,16 +1458,8 @@
       "rule": "unique"
     },
     {
-      "path": "environment.entrypoint_derivatives[].name",
-      "rule": "unique"
-    },
-    {
       "path": "environment.install_policies[].toolchain+lockfile",
       "rule": "unique"
-    },
-    {
-      "path": "environment.entrypoint_derivatives[].port",
-      "rule": "declared_in_ports.bases"
     },
     {
       "path": "browser.artifacts",
@@ -1648,14 +1535,6 @@
     {
       "path": "environment.seed",
       "rule": "requires_resettable_volumes"
-    },
-    {
-      "path": "environment.entrypoint_derivatives[].name",
-      "rule": "unique"
-    },
-    {
-      "path": "environment.entrypoint_derivatives[].port",
-      "rule": "declared_in_ports.bases"
     },
     {
       "path": "environment.install_policies[].toolchain+lockfile",
