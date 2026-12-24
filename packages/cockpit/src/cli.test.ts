@@ -136,7 +136,7 @@ describe('agent admission', () => {
     // person; every other spelling, malformed ones included, is an ordinary program the CLI judges itself.
     it('holds exactly the commands that change what agents may do or wait for a person', () => {
         for (const args of [['check'], ['up', '--profile', 'jobs'], ['up', '--profile', 'jobs', '--profile', 'mail'], ['session', '--profile=jobs', '--', 'npm', 'test'], ['logs', '--service', 'undeclared'],
-            ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', 'remove', 'codexcli'], ['adopt', '--import-guard', 'old-guard.sh', '--cases', 'cases.json'],
+            ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', 'remove', 'codexcli'],
             // use refuses a directory that is not a checkout of the sibling, so a worktree anywhere is the agent's.
             ['use', 'app', '/workspace/app/.worktrees/feature'], ['use', 'app', 'app/feature'], ['use', 'app', '--clear'], ['use', 'app', '/private/tmp/app-feature'], ['use', 'app', '../app/feature'],
             ['sibling', 'add', 'api'], ['sibling', 'remove', 'api'], ['exec', '--service', 'api', '--', 'psql'],
@@ -349,15 +349,13 @@ describe('CLI help', () => {
             '  init       Preview a first cockpit setup for one or more agent tools, then write it from answers\n' +
             '  setup      Clone or locate the declared sibling repositories and link them\n' +
             '  use        Serve a sibling from another of its checkouts, such as a worktree\n' +
-            '  adopt      Replay guard cases through an existing PreToolUse hook and cockpit\'s guard, and propose deny rules for the gaps\n' +
             '  pull       Fast-forward the cockpit and its siblings to their upstreams\n' +
             '  sibling    Add or remove a repository in cockpit.toml (sibling add, sibling remove)\n' +
             '  upgrade    Move the exact cockpit pin to a newer version and re-run sync\n\n' +
             'Generate and verify:\n' +
             '  sync       Write the Compose ownership override and agent files from cockpit.toml\n' +
             '  approve    Show each step that waits for a person, and apply the ones you approve\n' +
-            '  check      Report generated files that no longer match cockpit.toml\n' +
-            '  guard      Prove the generated guard hooks answer as expected\n\n' +
+            '  check      Report generated files that no longer match cockpit.toml\n\n' +
             'Run the stack:\n' +
             '  up         Start or resume the declared environment\n' +
             '  preflight  Check that the environment is healthy and ready for work\n' +
@@ -380,7 +378,7 @@ describe('CLI help', () => {
             '  grade      Independently grade uncommitted work against a criteria file, with no work order\n' +
             '  browser    Drive, inspect and capture the declared application in a browser\n' +
             '  docs       Check living documents and decision records against the repositories\n\n' +
-            "Run 'cockpit <command> --help' for its options, and 'cockpit work --help', 'cockpit browser --help', 'cockpit docs --help', 'cockpit env --help' or 'cockpit guard --help' for its subcommands.\n",
+            "Run 'cockpit <command> --help' for its options, and 'cockpit work --help', 'cockpit browser --help', 'cockpit docs --help' or 'cockpit env --help' for its subcommands.\n",
         )
         expect(humanStderr(result.stderr)).toBe('')
     })
@@ -1737,7 +1735,7 @@ describe('init command admission', () => {
         expect(answerInitQuestion).toHaveBeenCalledOnce()
         expect(application).toHaveBeenCalledTimes(2)
         expect(application.mock.calls[1]![0]).toMatchObject({ accepted: true,
-            greenfieldAnswer: { questionId: id, bytes: '{}', provenance: 'operator-confirmed' } })
+            greenfieldAnswer: { questionId: id, bytes: '{}', provenance: 'answered' } })
     })
 
     it('reads the answers file and writes from it when no terminal is attached', async () => {
@@ -1827,42 +1825,6 @@ describe('init command admission', () => {
             message: expect.stringContaining('is not valid UTF-8'),
             target: '--answers',
         }] })
-    })
-
-    it.each(['ports.bases', 'environment.install_policies', 'environment.test_data'])('routes a recorded-answer reset preview and only its exact explicit acceptance for %s', async field => {
-        const digest = 'd'.repeat(64)
-        const application = vi.fn(async (input: import('./environment/init-application.js').InitApplicationInput) => ({
-            kind: 'pending' as const, status: 0 as const, artifact: null, destination: null, diagnostics: [],
-            result: { stage: 'surface-published' as const, root: input.root, target: input.target,
-                previewSha256: 'a'.repeat(64), files: [], nextCommand: 'answer configuration', resetAnswer: {
-                    field: input.resetAnswer!.field, revision: 7, invalidatedFields: ['ports.bases', 'guards'],
-                    previewSha256: digest,
-                } },
-        }))
-        let stdout = ''
-        const io: CliIo = { stdout: { write: value => ((stdout += value), true) }, stderr: { write: () => true } }
-        const base = ['init', process.cwd(), '--target', 'codexcli', '--reset-answer', field, '--json']
-
-        expect(await runCli(base, io, { init: application })).toBe(0)
-        expect(application).toHaveBeenLastCalledWith(expect.objectContaining({ accepted: false,
-            resetAnswer: { field } }))
-        expect(JSON.parse(stdout).result.resetAnswer).toMatchObject({ revision: 7, previewSha256: digest })
-        stdout = ''; application.mockClear()
-        expect(await runCli([...base, '--accept-reset', digest], io, { init: application })).toBe(0)
-        expect(application).toHaveBeenLastCalledWith(expect.objectContaining({ accepted: false,
-            resetAnswer: { field, acceptedPreviewSha256: digest } }))
-
-        for (const refused of [
-            ...['environment..test_data', 'environment/_test', '_environment', 'environment.'].map(invalid =>
-                ['init', process.cwd(), '--target', 'codexcli', '--reset-answer', invalid, '--json']),
-            [...base, '--accept-reset', 'not-a-digest'],
-            [...base, '--accept-reset', digest, '--answers', 'answers.toml'],
-            ['init', process.cwd(), '--target', 'codexcli', '--accept-reset', digest, '--json'],
-        ]) {
-            application.mockClear()
-            expect(await runCli(refused, io, { init: application })).toBe(2)
-            expect(application).not.toHaveBeenCalled()
-        }
     })
 
     it('refuses extra or duplicate roots and targets before dispatch', async () => {

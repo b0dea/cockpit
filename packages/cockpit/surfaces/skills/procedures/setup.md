@@ -118,7 +118,7 @@ it until the `cockpit-installed` gap is cleared.
      `checks` with none. The grader is optional: `off` is reasonable when tracking matters but grading
      is not wanted. A tool without subagents, or a sandbox that blocks a nested CLI, changes the
      path and not the rule: list another tool, or let the person choose `checks`, `self` or `off`,
-     and never pick something weaker yourself without marking it.
+     and never pick something weaker yourself without reporting it.
    - **Environment access.** Inspect filenames and declared scripts without opening plaintext
      dotenv or credential files. If a repository has dotenv files or templates, follow **Secret
      handling** even when `.env.schema` is absent. Reuse an existing Varlock setup; otherwise
@@ -126,25 +126,21 @@ it until the `cockpit-installed` gap is cleared.
      log. Existing explicit authorization to adopt Varlock covers its reviewed dependency, schema
      and command changes; ask only for missing scope or provider access.
    Done when every outstanding field has the person's answer, a value they confirmed, or a default
-   you chose and will mark.
+   you chose and will report.
 4. **Write the answers file**, TOML keyed by field, with `outside_write` above the first table. Being
-   told to "use sensible defaults" or "proceed without asking" covers interview answers only. Mark every
-   answer you chose yourself in the file's `[provenance]` table, for example
-   `"environment.machine" = "agent-default"`: init then names the field in a
-   `# Not stated by a person: …; review it in this diff.` comment in `cockpit.toml`. Mark a field with
-   `confirmedBy = "agent"` as `"derived"` instead, with no value needed: init answers it with what it
-   read, refuses one that differs (`DOCUMENT_CONFIGURATION_ANSWER_NOT_DERIVED`), and records the file it
-   came from. An unmarked answer is recorded as the person's, except a trust decision (`sibling`,
-   `environment.install_policies`, `environment.posture`, `testing`, `guards`, `outside_write`,
-   `work.grading`): the file cannot show a person made it, so init names it in the same comment. Done
-   when the file holds every answer and marks each one you chose.
+   told to "use sensible defaults" or "proceed without asking" covers interview answers only. A field with
+   `confirmedBy = "agent"` needs no value when the file's `[provenance]` table marks it, for example
+   `"ports.bases" = "derived"`: init answers it with what it read, refuses a value that differs
+   (`DOCUMENT_CONFIGURATION_ANSWER_NOT_DERIVED`), and records the file it came from. Tell the person
+   which of the other answers you chose yourself. Done when the file holds every answer.
 5. **Write.** Show the person the answers file and the preview's `writes`: init writes only inside
    the cockpit root, and the person reviews the diff before committing. Then rerun the
    step 2 command with `--answers <file>` added. A
    run stops at the first field the file leaves out, with `result.interview.outstanding` listing
    only what the file still lacks; add those and rerun. The configuration defaults are written as
-   drafted. A different value for an answer already recorded refuses with `INIT_ANSWER_CONFLICT`;
-   `--reset-answer <field>` previews clearing it. Done when the run has written `cockpit.toml`.
+   drafted. Until `cockpit.toml` is written, a changed value in the file replaces the recorded one, and
+   init asks every later field again. Afterwards, change the value in `cockpit.toml` itself. Done when
+   the run has written `cockpit.toml`.
 6. **Work through the expected stops**, rerunning the same command after each:
    - Where a runtime is declared, preflight needs a completed first bring-up, so the run stops with
      `STATE_UNSEEDED` (exit 2, stage `draft-observed`); the diagnostics beside it name every other
@@ -394,10 +390,6 @@ An upgrade changes the generated files that guard and instruct every agent, and 
 4. **Commit together.** Unless `--commit` did, commit exactly the files the upgrade's `next:` line
    names, by path, then run the `check` and `doctor` it names.
    Done when `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json` exits 0.
-5. **Prove the guard.** Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs guard prove --config cockpit.toml`.
-   It drives the standard probes and the `[guards] cases` file through every generated hook, and lists
-   each answer that differs from its expectation or was refused before the upgrade. Done when it exits
-   0, or the person has seen every line it lists.
 
 ## Keep checkouts and stacks current
 

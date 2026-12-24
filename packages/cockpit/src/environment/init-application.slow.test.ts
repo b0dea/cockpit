@@ -104,7 +104,7 @@ it.each([false, true])('composes observed greenfield answers and surfaces review
             expect(existsSync(f.destination)).toBe(false)
             expect(await runInitApplication({ ...accepted, greenfieldAnswer: {
                 questionId: question.id, bytes: JSON.stringify({ confirmed: true, sha256: digest('0') }),
-                provenance: 'operator-confirmed',
+                provenance: 'answered',
             } }, adapters)).toMatchObject({ kind: 'refusal', status: 2,
                 diagnostics: expect.arrayContaining([{ severity: 'error', code: 'DOCUMENT_DEFAULT_CONFIRMATION_INVALID',
                     message: expect.any(String), target: 'configuration.defaults' }]) })
@@ -128,7 +128,7 @@ it.each([false, true])('composes observed greenfield answers and surfaces review
                         : undefined
         expect(value, question.field).toBeDefined()
         outcome = await runInitApplication({ ...accepted, greenfieldAnswer: {
-            questionId: question.id, bytes: JSON.stringify(value), provenance: 'operator-confirmed',
+            questionId: question.id, bytes: JSON.stringify(value), provenance: 'answered',
         } }, adapters)
     }
     const artifact = outcome
@@ -208,22 +208,14 @@ it.each([
                                         : question.field === 'configuration.defaults' ? { confirmed: true, sha256: question.expectedSha256 }
                                             : undefined
         expect(value, question.field).toBeDefined()
-        // The setup agent was told to pick sensible defaults, and said which answers it picked.
-        const provenance = question.field === 'environment.machine' || question.field === 'guards' ? 'agent-default' : 'operator-confirmed'
         outcome = await runInitApplication({ ...accepted, greenfieldAnswer: {
-            questionId: question.id, bytes: JSON.stringify(value), provenance,
+            questionId: question.id, bytes: JSON.stringify(value), provenance: 'answered',
         } }, adapters)
     }
     expect(outcome.kind, JSON.stringify(outcome)).toBe('artifact')
     const drafted = parseToml(outcome.artifact!) as { cockpit: { name: string } }
     expect(drafted.cockpit.name).toBe('synthetic-shop')
-    // Values the agent chose are not recorded as the operator's: each says who chose it, for the person reviewing the diff.
-    expect(drafted).not.toHaveProperty('unconfirmed')
-    expect(outcome.artifact).toMatch(/^# Not stated by a person: environment\.machine was chosen by the setup agent as a default/m)
-    expect(outcome.artifact).toContain('# Decision: guards: the setup agent assumed, as a default, that no non-local environment')
-    expect(outcome.artifact).not.toContain('the operator stated that no non-local environment')
-    expect(outcome.result).toMatchObject({ unconfirmed: [{ field: 'environment.machine', provenance: 'agent-default' },
-        { field: 'guards', provenance: 'agent-default' }] })
+    expect(outcome.artifact).toContain('# Decision: guards: the init answers state that no non-local environment')
     await writeFile(f.destination, outcome.artifact!)
     // A stop before init's own sync leaves init's setup skill with no ownership record. A plain sync
     // refused it as foreign and told the agent to delete it; it now adopts init's own publication.
@@ -247,16 +239,14 @@ it.each([
     expect(plainSync, JSON.stringify(plainSync.diagnostics)).toMatchObject({ kind: 'complete', status: 0 })
     // That sync recorded its guard below the home it ran with; the runs below use the test's own, which records it too.
     expect(await writeGuardRecord(f.root)).toEqual({ kind: 'complete' })
-    // A run that stops after the draft still names what no person confirmed, and which prerequisites
-    // are missing: an agent sees only this last outcome. init ran from a copy of cockpit outside the root.
+    // A run that stops after the draft still names which prerequisites are missing: an agent sees only this last outcome. init ran from a copy of cockpit outside the root.
     const stopped = await runInitApplication(accepted, { ...adapters,
         inspectReadiness: input => inspectInitReadiness(input, { env: process.env, timeoutMs: 5_000, execute: executeProbe }) })
     // This fixture root is not a Git working tree either.
     expect(stopped).toMatchObject({ kind: 'refusal',
         diagnostics: [{ code: 'STATE_UNSEEDED' }, { code: 'INIT_VERIFICATION_INCOMPLETE' }, { code: 'COCKPIT_NOT_INSTALLED' },
             { code: 'SETUP_PATH_TYPE_INVALID' }],
-        result: { unconfirmed: [{ field: 'environment.machine' }, { field: 'guards' }],
-            readiness: { state: 'runtime', gaps: [{ id: 'cockpit-git', level: 'required' }, { id: 'cockpit-installed', level: 'recommended' }] } } })
+        result: { readiness: { state: 'runtime', gaps: [{ id: 'cockpit-git', level: 'required' }, { id: 'cockpit-installed', level: 'recommended' }] } } })
     expect(JSON.parse(await readFile(join(f.root, 'package.json'), 'utf8'))).toMatchObject({
         ...productManifest, scripts: { ...productManifest?.scripts, 'cockpit:sync': './node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml' },
         devDependencies: { '@b00dea/cockpit': expect.any(String) } })
@@ -270,8 +260,7 @@ it.each([
 
     preflight = f.adapters.preflight
     const resumed = await runInitApplication(accepted, adapters)
-    expect(resumed, JSON.stringify(resumed.diagnostics)).toMatchObject({ kind: 'complete', result: { stage: 'environment-verified',
-        unconfirmed: [{ field: 'environment.machine' }, { field: 'guards' }] } })
+    expect(resumed, JSON.stringify(resumed.diagnostics)).toMatchObject({ kind: 'complete', result: { stage: 'environment-verified' } })
     // The preview the person accepted names every path init went on to create or change in the product.
     const after = treeDigests(f.root)
     const changed = [...after.keys()].filter(path => after.get(path) !== before.get(path))
@@ -350,7 +339,7 @@ it.each(['scalar', 'artifact'] as const)('refuses an unreviewable defaults draft
         const bytes = JSON.stringify(value)
         expect(Buffer.byteLength(bytes)).toBeLessThanOrEqual(65_536)
         outcome = await runInitApplication({ ...accepted, greenfieldAnswer: {
-            questionId: question.id, bytes, provenance: 'operator-confirmed',
+            questionId: question.id, bytes, provenance: 'answered',
         } }, adapters)
     }
     expect(defaultsDocument, JSON.stringify(outcome)).toBeDefined()
@@ -362,7 +351,7 @@ it.each(['scalar', 'artifact'] as const)('refuses an unreviewable defaults draft
         expect(defaultsDocument!.split('\n').every(line => Buffer.byteLength(line) <= 65_536)).toBe(true)
     }
     expect(outcome).toMatchObject({ kind: 'refusal', status: 2, artifact: null, destination: null, result: null,
-        diagnostics: [{ code: 'INIT_DRAFT_INVALID', message: expect.stringContaining('--reset-answer') }] })
+        diagnostics: [{ code: 'INIT_DRAFT_INVALID', message: expect.stringContaining('--answers') }] })
     expect(existsSync(f.destination)).toBe(false)
     const selected = await selectBootstrapStateRoot({ platform: input.platform, home: input.home,
         xdgStateHome: input.xdgStateHome, checkoutRoot: input.root, target: input.target })

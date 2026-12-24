@@ -311,7 +311,7 @@ describe('printed cockpit commands', () => {
         for (const name of shapes) expect(printed.map(row => row.command)).toContain(name)
 
         // Placeholders become synthetic values of the kind the parser accepts; the rest stay generic.
-        const placeholder: Readonly<Record<string, string>> = { kind: 'spec', target: 'codexcli', tool: 'codexcli', root: '.', command: 'true', 'agent command': 'true', port: '3000', 'cockpit root': '.' }
+        const placeholder: Readonly<Record<string, string>> = { kind: 'file', target: 'codexcli', tool: 'codexcli', root: '.', command: 'true', 'agent command': 'true', port: '3000', 'cockpit root': '.' }
         const substitute = (command: string) => command.replace(/<([^<>]+)>/g, (_, name: string) => placeholder[name]
             ?? (/sha256$/i.test(name) ? 'a'.repeat(64) : `synthetic-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`))
         // The file a reader has written by the time they run the command: the init answers it reads.

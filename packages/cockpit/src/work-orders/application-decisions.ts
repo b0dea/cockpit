@@ -1,6 +1,5 @@
 // The decisions an order records: which are unresolved, whether a cited record still stands for its
 // decision, the records that bear on an order's scope, and `work decide`, which writes or cites one.
-import { posix } from 'node:path'
 
 import { RefusalError } from '../environment/contract.js'
 import { recordNumber, withStatus } from '../docs/decision-record.js'
@@ -12,8 +11,7 @@ import type { WorkApplicationComposition } from './composition.js'
 import { complete, now, refusal, TERMINAL, type WorkApplicationOutcome, type WorkContext, type WorkRequest } from './application-context.js'
 
 // Decisions recorded on an order, each with its latest resolution.
-export const DECISIONS_UNDECLARED = 'decision records need a directory: declare one in cockpit.toml, for example [docs] decisions = "docs/adr", '
-    + 'with decisions_index = "docs/adr/README.md" if the records have an index'
+export const DECISIONS_UNDECLARED = 'decision records need a directory: declare one in cockpit.toml, for example [docs] decisions = "docs/adr"'
 export function decisions(record: WorkRecord) {
     return record.notes.flatMap((row, index) => row.kind !== 'decision' ? [] : [{ decision: index + 1, title: recordTitle(row.text),
         resolution: record.notes.findLast(note => note.kind === 'resolution' && note.resolves === index + 1) }])
@@ -49,7 +47,7 @@ export async function relatedDecisions(context: WorkContext, order: WorkOrder): 
     try { read = await context.decisionRecords() }
     catch (error) { if (!(error instanceof RefusalError)) throw error; return { relatedDecisionsUnavailable: error.message } }
     return { relatedDecisions: [...read.entries()]
-        .filter(([reference, text]) => reference !== composition.docs?.decisionsIndex && namesScope(text, order.scope, prefix)).map(([reference]) => reference) }
+        .filter(([, text]) => namesScope(text, order.scope, prefix)).map(([reference]) => reference) }
 }
 
 export async function decideOrder(request: Extract<WorkRequest, { operation: 'work-decide' }>, context: WorkContext): Promise<WorkApplicationOutcome> {
@@ -97,11 +95,7 @@ export async function decideOrder(request: Extract<WorkRequest, { operation: 'wo
         writes.push({ reference: `${directory}/${old[0]}`, create: false, text: marked })
     }
     writes[0]!.text = scaffoldRecord({ title, workOrder: orderId, ...named.number ? { number: named.number } : {}, ...supersedes ? { supersedes } : {} })
-    const index = composition.docs?.decisionsIndex
-    if (index !== undefined && await composition.readDocsFile(index) === undefined) return refusal(operation, `[docs] decisions_index ${index} does not exist; create it, or remove decisions_index from cockpit.toml`)
-    const link = index === undefined ? undefined : posix.relative(posix.dirname(splitRepositoryPath(index).path), splitRepositoryPath(reference).path)
-    await resolve({ text: `recorded in ${reference}`, record: reference },
-        () => composition.writeDecisionRecords(writes, link === undefined ? undefined : `- [${named.number ? `${named.number}. ` : ''}${title}](${link})`))
+    await resolve({ text: `recorded in ${reference}`, record: reference }, () => composition.writeDecisionRecords(writes))
     return complete(operation, { id: orderId, decision: request.decision, record: reference, written: writes.map(row => row.reference),
         next: `fill in ${reference}: signoff refuses while its "cockpit: replace this" placeholders remain` })
 }

@@ -414,7 +414,7 @@ describe('work-order lifecycle', () => {
     }, 120_000)
 
     it('holds an order with a recorded decision open until its record is written and filled in, and verifies the record still cites it', async () => {
-        const root = await cockpit('[work]\ngrading = "self"\n\n[docs]\ndecisions = "docs/adr"\ndecisions_index = "docs/adr/README.md"')
+        const root = await cockpit('[work]\ngrading = "self"\n\n[docs]\ndecisions = "docs/adr"')
         mkdirSync(join(root, 'docs/adr'), { recursive: true })
         writeFileSync(join(root, 'docs/adr/README.md'), '# Decisions\n\n- [0001. Keep add pure](0001-keep-add-pure.md)\n')
         writeFileSync(join(root, 'docs/adr/0001-keep-add-pure.md'), '# 0001. Keep add pure\n\nStatus: accepted\n\n`src/add.mjs` has no side effects.\n')
@@ -449,7 +449,6 @@ describe('work-order lifecycle', () => {
         const written = join(root, 'docs/adr/0003-sum-with-the-operator.md')
         expect(readFileSync(written, 'utf8')).toMatch(/^# 0003\. Sum with the \+ operator\n\nStatus: accepted\nWork order: WO-6\nSupersedes: 0001\n/)
         expect(readFileSync(join(root, 'docs/adr/0001-keep-add-pure.md'), 'utf8')).toContain('Status: superseded by 0003\n')
-        expect(readFileSync(join(root, 'docs/adr/README.md'), 'utf8')).toMatch(/\n- \[0003\. Sum with the \+ operator\]\(0003-sum-with-the-operator\.md\)\n$/)
         // A record that is still the template does not resolve the decision.
         expect((await signoff()).diagnostics[0]?.message).toMatch(/still holds the template's placeholders/)
         writeFileSync(written, readFileSync(written, 'utf8').replace(/<!-- cockpit: replace this with ([^>]*) -->/g, 'Written: $1'))
@@ -876,12 +875,12 @@ describe('work-order lifecycle', () => {
             writeFileSync(join(root, `workorders/${id}.md`), order(id, gated(check)))
             expect((await work(root, ['work', 'accept', '--work-order', id], env)).status).toBe(0)
         } }
-        await accept({ 'WO-60': '{ gate: stacked }', 'WO-61': '{ gate: absent }', 'WO-62': '{ gate: unit, select: "spec:add" }' })
+        await accept({ 'WO-60': '{ gate: stacked }', 'WO-61': '{ gate: absent }', 'WO-62': '{ gate: unit, select: "file:add" }' })
         const grade = (id: string) => work(root, ['work', 'grade', '--work-order', id], env)
         // No running stack, a command not on cockpit's search path and an undeclared selection are the environment's.
         expect(await grade('WO-60')).toMatchObject(interrupted(/^EVIDENCE_UNAVAILABLE: check AC1 gate stacked: DEGRADED[\s\S]*stack unavailable/))
         expect(await grade('WO-61')).toMatchObject(interrupted(/^EVIDENCE_UNAVAILABLE: check AC1 gate absent: DEGRADED[\s\S]*cockpit-absent-tool/))
-        expect(await grade('WO-62')).toMatchObject(interrupted(/^EVIDENCE_UNAVAILABLE: check AC1 gate unit: DEGRADED[\s\S]*declares no spec selection/))
+        expect(await grade('WO-62')).toMatchObject(interrupted(/^EVIDENCE_UNAVAILABLE: check AC1 gate unit: DEGRADED[\s\S]*declares no file selection/))
         for (const id of ['WO-60', 'WO-61', 'WO-62']) expect(record(root, id)).toMatchObject({ attempts: 0, interrupted: { code: 'EVIDENCE_UNAVAILABLE' } })
         expect(existsSync(join(tools, 'request.json'))).toBe(false)
         for (const id of ['WO-60', 'WO-61', 'WO-62']) expect((await work(root, ['work', 'signoff', '--work-order', id, '--abandon', '--note', 'environment'], env)).status).toBe(0)

@@ -365,7 +365,7 @@ const ENVIRONMENT_IDENTITY_TABLES: readonly (readonly [site: string, why: string
         .map((name) => [`${ENV}runtime.ts#${name}`, ISSUED] as const),
     ...['issuedGeneratedCheckoutIdentities', 'issuedSetupCheckoutObservations', 'issuedSetupCheckoutProjections']
         .map((name) => [`${ENV}setup-observation.ts#${name}`, ISSUED] as const),
-    ...['issuedBootstrapAnswerResets', 'issuedBootstrapNamespaces', 'issuedBootstrapObservationRefreshes', 'issuedBootstrapPublicationRefreshes',
+    ...['issuedBootstrapAnswerDiscards', 'issuedBootstrapNamespaces', 'issuedBootstrapObservationRefreshes', 'issuedBootstrapPublicationRefreshes',
         'issuedBootstrapRestarts', 'issuedNamespacePaths', 'issuedNamespaces', 'issuedStatePublications']
         .map((name) => [`${ENV}state.ts#${name}`, ISSUED] as const),
     [`${ENV}state.ts#issuedScopedLocks`, 'the state lock\'s handles, which go with the state lock'],

@@ -405,10 +405,13 @@ install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]
     // An upgrade meets the file the older release needed, so a key only the newer one removed must stop neither.
     it('loads without the keys a release removed and warns once, naming each and what replaced it', async () => {
         const source = `unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work.gates]\naccept = "person"\n
-[guards]\nexternal_reads = "grant"\nread_paths = [{ path = "~/Downloads", reason = "Inputs" }]\nrelated_checkouts = ["../upstream"]\nallow = [{ argv = ["make", "verify"], reason = "Safe" }]\napprove = [{ prefix = ["make", "deploy"], reason = "Ask" }]\n
+[guards]\ncases = "guard-cases.json"\nexternal_reads = "grant"\nread_paths = [{ path = "~/Downloads", reason = "Inputs" }]\nrelated_checkouts = ["../upstream"]\nallow = [{ argv = ["make", "verify"], reason = "Safe" }]\napprove = [{ prefix = ["make", "deploy"], reason = "Ask" }]\n
 [guards.rules]\ncockpit-install = "deny"\n
 [environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]
-install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], test = ["b"] }, { toolchain = "node", lockfile = "b.lock", test = ["b"] }]\n`
+install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], test = ["b"] }, { toolchain = "node", lockfile = "b.lock", test = ["b"] }]\n
+[docs]\ndecisions = "docs/adr"\ndecisions_index = "docs/adr/README.md"\n
+[testing]\nstages = [{ id = "unit", command = ["npm", "test"], requires_stack = false, select = { spec = ["{value}"], route = ["{value}"] } }]
+gates = [{ id = "quick", tier = "targeted", stages = ["unit"], changes = "any change" }]\n`
             .replace('purpose = "Synthetic API"', 'purpose = "Synthetic API"\ninstruction_pointer = true\nderives = { mcp_sources = [{ path = ".mcp.json", provenance = { source = "docs/mcp.md", reason = "Written there" } }] }')
         const outcome = await loadCockpitConfig(fixture(source))
         expect(outcome).toMatchObject({ kind: 'complete', status: 0, diagnostics: [{ severity: 'warning', code: 'CONFIG_KEYS_REMOVED', fix: expect.stringContaining('delete each key') }],
@@ -416,10 +419,11 @@ install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], te
         expect(outcome.diagnostics).toHaveLength(1)
         const message = outcome.diagnostics[0]!.message
         for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements', 'guards.rules.cockpit-install',
-            'guards.allow', 'guards.approve', 'guards.external_reads', 'guards.read_paths', 'guards.related_checkouts'])
+            'guards.allow', 'guards.approve', 'guards.external_reads', 'guards.read_paths', 'guards.related_checkouts', 'guards.cases', 'docs.decisions_index'])
             expect(message, key).toContain(`${key} was removed; delete it: `)
         // Once per key, however many rows hold it.
-        for (const key of ['environment.install_policies[].build', 'environment.install_policies[].test', 'sibling[].instruction_pointer', 'sibling[].derives.mcp_sources[].provenance']) {
+        for (const key of ['environment.install_policies[].build', 'environment.install_policies[].test', 'sibling[].instruction_pointer', 'sibling[].derives.mcp_sources[].provenance',
+            'testing.stages[].select.spec', 'testing.stages[].select.route']) {
             expect(message.split(`${key} was removed; delete it from every row: `), key).toHaveLength(2)
         }
         expect(message).toContain('declare [environment] seed to let an agent reset')

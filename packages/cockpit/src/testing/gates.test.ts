@@ -15,7 +15,7 @@ import type { ProjectionPlannerInput } from '../surfaces/projection.js'
 const registry = () => createGateRegistry({
     stages: [
         { id: 'unit', command: ['product-tool', 'unit'], requiresStack: false, timeoutSeconds: 60,
-            select: { spec: ['--spec', '{value}'], file: ['{value}'], test: ['-t', '{value}'], route: ['--route={value}'] } },
+            select: { file: ['--file={value}'], test: ['-t', '{value}'] } },
         { id: 'browser', command: ['product-tool', 'drive'], requiresStack: true, timeoutSeconds: 60 },
     ],
     gates: [
@@ -43,8 +43,8 @@ describe('product-owned gates', () => {
     it('delivers a selection as the stage\'s declared arguments, never as shell text, and never runs a stage unselected', async () => {
         expect(GATE_SELECTOR_OPTION).toBe('--select')
         const value = 'name with spaces; $(false)'
-        const expected = { spec: ['--spec', value], file: [value], test: ['-t', value], route: [`--route=${value}`] }
-        for (const kind of ['spec', 'file', 'test', 'route'] as const) {
+        const expected = { file: [`--file=${value}`], test: ['-t', value] }
+        for (const kind of ['file', 'test'] as const) {
             const select: GateSelector = { kind, value }
             const calls: ProductGateInvocation[] = []
             const result = await runGate(registry(), { gate: 'focused', select }, {

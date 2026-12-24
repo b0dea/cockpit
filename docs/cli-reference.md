@@ -18,8 +18,6 @@ Does not read `cockpit.toml`.
 | `--interactive` | boolean | `false` |
 | `--json` | boolean | `false` |
 | `--answers` | string | unset |
-| `--reset-answer` | string | unset |
-| `--accept-reset` | string | unset |
 | `--scaffold-compose` | string | unset |
 | `--command` | string | unset |
 | `--port` | string | unset |
@@ -59,25 +57,6 @@ Reads `cockpit.toml` from `--config`.
 | --- | --- | --- |
 | `--config` | string | unset |
 | `--clear` | boolean | `false` |
-| `--json` | boolean | `false` |
-
-| Exit | Meaning |
-| --- | --- |
-| 0 | success |
-| 2 | failure |
-| 130 | cancelled |
-
-## cockpit adopt
-
-Replay guard cases through an existing PreToolUse hook and cockpit's guard, and propose deny rules for the gaps.
-
-Reads `cockpit.toml` from `--config`.
-
-| Flag | Type | Default |
-| --- | --- | --- |
-| `--config` | string | unset |
-| `--import-guard` | string | unset |
-| `--cases` | string | unset |
 | `--json` | boolean | `false` |
 
 | Exit | Meaning |
@@ -192,25 +171,6 @@ Reads `cockpit.toml` from `--config`.
 | --- | --- | --- |
 | `--config` | string | unset |
 | `--json` | boolean | `false` |
-
-| Exit | Meaning |
-| --- | --- |
-| 0 | success |
-| 2 | failure |
-| 130 | cancelled |
-
-## cockpit guard prove
-
-Drive standard probes and the declared cases through each generated guard hook and report every answer that differs.
-
-Reads `cockpit.toml` from `--config`.
-
-| Flag | Type | Default |
-| --- | --- | --- |
-| `--config` | string | unset |
-| `--json` | boolean | `false` |
-| `--cases` | string | unset |
-| `--real-sessions` | boolean | `false` |
 
 | Exit | Meaning |
 | --- | --- |

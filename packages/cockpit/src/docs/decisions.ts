@@ -1,11 +1,9 @@
-// The integrity of a decision-record set: numbering, the index, statuses and supersedes links.
+// The integrity of a decision-record set: numbering, statuses and supersedes links.
 // Decision records drift in ways nothing else notices: concurrent branches each take the next
-// free number, a record lands without an index line, and a record superseded in full keeps
-// reading "Accepted" because only the newer one was edited.
+// free number, and a record superseded in full keeps reading "Accepted" because only the newer one was edited.
 import { posix } from 'node:path'
 import { ENVIRONMENT_CODES, type Diagnostic } from '../environment/contract.js'
 import { leadingWord, parseDecisionRecord, recordNumber, type ParsedRecord } from './decision-record.js'
-import { resolveLinkTarget, walkMarkdownProse } from './markdown.js'
 
 const DECISION_STATUSES = ['proposed', 'accepted', 'superseded', 'deprecated', 'rejected'] as const
 
@@ -16,7 +14,6 @@ interface DecisionRecordSet {
     readonly directory: string
     /** Each Markdown file directly inside the directory, by file name. */
     readonly files: ReadonlyMap<string, string>
-    readonly index?: Readonly<{ path: string; body: string }>
 }
 
 const numberOf = (name: string) => { const digits = recordNumber(name); return digits === undefined ? undefined : Number(digits) }
@@ -25,9 +22,8 @@ const numberOf = (name: string) => { const digits = recordNumber(name); return d
 export function inspectDecisionRecords(set: DecisionRecordSet): Diagnostic[] {
     const findings: Diagnostic[] = []
     const at = (name: string, line?: number) => `${set.repository}${posix.join(set.directory, name)}${line ? `:${line}` : ''}`
-    const indexName = set.index && posix.dirname(set.index.path) === set.directory ? posix.basename(set.index.path) : undefined
     // A README or index page lists the records, and a template is the shape of one; neither decides anything.
-    const names = [...set.files.keys()].filter(name => name !== indexName && !/^(?:readme|index)\.md$/i.test(name) && !/template/i.test(name)).sort()
+    const names = [...set.files.keys()].filter(name => !/^(?:readme|index)\.md$/i.test(name) && !/template/i.test(name)).sort()
     const records = new Map<string, ParsedRecord>()
     for (const name of names) {
         const parsed = parseDecisionRecord(name, set.files.get(name)!)
@@ -50,7 +46,7 @@ export function inspectDecisionRecords(set: DecisionRecordSet): Diagnostic[] {
         // Not "_DUPLICATE": the CLI reads that suffix as a repeated option and prints a usage hint.
         findings.push({ severity: 'error', code: 'DECISION_NUMBER_REUSED' satisfies typeof ENVIRONMENT_CODES.DECISION_NUMBER_REUSED, target: at(shared[1]!),
             message: `decision records ${shared.map(name => at(name)).join(' and ')} share number ${number}`,
-            fix: 'renumber the later record to the next free number, then update the index and every supersedes line that cites it' })
+            fix: 'renumber the later record to the next free number, then update every link and supersedes line that cites it' })
     }
 
     for (const [name, record] of records) {
@@ -81,32 +77,5 @@ export function inspectDecisionRecords(set: DecisionRecordSet): Diagnostic[] {
         }
     }
 
-    if (set.index) {
-        let links
-        try { links = walkMarkdownProse(set.index.body).links } catch (error) {
-            findings.push({ severity: 'error', code: ENVIRONMENT_CODES.EVIDENCE_UNAVAILABLE,
-                message: `decision index ${set.repository}${set.index.path} could not be read: ${(error as Error).message}`, target: `${set.repository}${set.index.path}`,
-                fix: 'close the HTML comment the message names, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs docs check --config <your cockpit.toml>' })
-            return findings
-        }
-        const linked = new Set<string>()
-        for (const link of links) {
-            const resolved = resolveLinkTarget(posix.dirname(set.index.path), link.target)
-            if (resolved === undefined || !resolved.endsWith('.md') || posix.dirname(resolved) !== set.directory) continue
-            const name = posix.basename(resolved)
-            linked.add(name)
-            if (!set.files.has(name)) {
-                findings.push({ severity: 'error', code: 'DECISION_INDEX_ENTRY_MISSING' satisfies typeof ENVIRONMENT_CODES.DECISION_INDEX_ENTRY_MISSING, target: `${set.repository}${set.index.path}:${link.line}`,
-                    message: `decision index ${set.repository}${set.index.path}:${link.line} links ${link.target}, which does not exist`,
-                    fix: 'correct the link to the record\'s current file name, or remove the entry if the record was deleted on purpose' })
-            }
-        }
-        for (const name of names) {
-            if (linked.has(name)) continue
-            findings.push({ severity: 'error', code: 'DECISION_UNINDEXED' satisfies typeof ENVIRONMENT_CODES.DECISION_UNINDEXED, target: at(name),
-                message: `decision record ${at(name)} is not linked from ${set.repository}${set.index.path}`,
-                fix: 'add a line linking the record to the decision index' })
-        }
-    }
     return findings
 }

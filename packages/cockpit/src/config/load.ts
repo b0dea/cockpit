@@ -84,7 +84,7 @@ export interface ConsumedWorkEnvironmentConfig {
     readonly generatedHostPaths: readonly string[]
     readonly browser?: ReturnType<typeof projectBrowserConfig>
     readonly testing?: ReturnType<typeof projectTestingConfig>
-    readonly docs?: Readonly<{ decisions?: string; decisionsIndex?: string }>
+    readonly docs?: Readonly<{ decisions?: string }>
 }
 const issuedWorkEnvironmentConfigProjections = new WeakMap<object, ConsumedWorkEnvironmentConfig>()
 
@@ -172,9 +172,8 @@ export function projectWorkEnvironmentConfig(
         generatedHostPaths: Object.freeze([...loaded.config.environment.generated_host_paths]),
         ...(browser === undefined ? {} : { browser }),
         ...(testing === undefined ? {} : { testing }),
-        ...(loaded.config.docs === undefined ? {} : { docs: Object.freeze({
-            ...(loaded.config.docs.decisions === undefined ? {} : { decisions: loaded.config.docs.decisions }),
-            ...(loaded.config.docs.decisions_index === undefined ? {} : { decisionsIndex: loaded.config.docs.decisions_index }) }) }),
+        ...(loaded.config.docs === undefined ? {} : { docs: Object.freeze(
+            loaded.config.docs.decisions === undefined ? {} : { decisions: loaded.config.docs.decisions }) }),
     }))
     return result
 }
@@ -304,6 +303,10 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'environment.install_policies.*.test': 'cockpit never ran it, and the guard allows the command without it; [testing] stages declare what test-run runs',
     'guards.rules.cockpit-install': 'only a person installs a cockpit release, at approve',
     'sibling.*.instruction_pointer': 'sync copies a sibling guide into the root AGENTS.md, and setup --write-instruction-files makes the sibling\'s own guide load in every tool',
+    'testing.stages.*.select.spec': 'select by file or test',
+    'testing.stages.*.select.route': 'select by file or test',
+    'docs.decisions_index': 'a link checker covers the index, and the agent that records a decision links it there',
+    'guards.cases': 'guard prove, the only command that read it, was removed; check still reports a changed guard file',
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
     'guards.allow': 'a command runs unless a rule of the guard refuses it, and a person moves a whole rule under [guards.rules], such as git-clean = "allow"',
     'guards.approve': 'have the agent tool ask with its own permission rules, or refuse the command with [[guards.deny]]',
@@ -321,13 +324,21 @@ const matches = (pattern: string, path: readonly string[]) => {
 const removedKeyLine = (pattern: string) =>
     `${pattern.replaceAll('.*', '[]')} was removed; delete it${pattern.includes('*') ? ' from every row' : ''}: ${REMOVED_KEYS[pattern]}`
 
-/** Deletes every removed key from `parsed`, in place, and returns where each sat, once however many rows held it. */
+/**
+ * Deletes every removed key from `parsed`, in place, and returns where each sat, once however many rows held it. A table left
+ * empty goes too, as a person deleting the key would delete it, so the file and its record still read alike.
+ */
 function dropRemovedKeys(parsed: unknown): readonly string[] {
     const drop = (node: unknown, [segment, ...rest]: readonly string[]): boolean => {
         if (node === null || typeof node !== 'object' || segment === undefined) return false
         const record = node as Record<string, unknown>
         if (rest.length === 0) return Object.hasOwn(record, segment) && delete record[segment]
-        return (segment === '*' ? Object.values(record) : [record[segment]]).filter(child => drop(child, rest)).length > 0
+        return (segment === '*' ? Object.keys(record) : [segment]).filter(name => {
+            const child = record[name]
+            if (!drop(child, rest)) return false
+            if (!Array.isArray(record) && Object.keys(child as object).length === 0) delete record[name]
+            return true
+        }).length > 0
     }
     return Object.keys(REMOVED_KEYS).filter(pattern => drop(parsed, pattern.split('.')))
 }

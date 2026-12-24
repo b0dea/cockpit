@@ -138,7 +138,6 @@ describe('policyChange', () => {
             config.environment.profiles = []
         }],
         ['an added tool', config => { config.surfaces.tools.push('opencode') }],
-        ['a new guard prove case file', config => { config.guards.cases = 'guard-cases.json' }],
         // It only sets how long Codex waits for the server to answer.
         ['an MCP server declared to start the stack', config => {
             config.environment.machine = { runtime_memory_mb: 1024, runtime_cpus: 1, free_disk_mb: 1024, cold_start_seconds: 90 }
@@ -281,6 +280,9 @@ describe('inspectGuardConfigChange', () => {
         ['guards.read_paths', config => { config.guards.read_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }],
         ['sibling[].instruction_pointer', config => { config.sibling[0].instruction_pointer = true }],
         ['tools in surfaces.tools', config => { config.surfaces.tools.push('cursor', 'grokcli') }],
+        ['guards.cases', config => { config.guards.cases = 'guard-cases.json' }],
+        ['testing.stages[].select.spec and route', config => { config.testing.stages[0].select = { spec: ['{value}'], route: ['{value}'] } }],
+        ['docs.decisions_index', config => { config.docs.decisions_index = 'docs/adr/README.md' }],
     ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         try {

@@ -401,7 +401,6 @@ export const Guards = z
         rules: GuardRules.default({}).describe(`The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are ${GUARD_RULE_NAMES.join(', ')}; ${GUARD_RULE_NAMES.filter(name => guardRuleActions(name).length === 1).join(' and ')} are fixed at "deny". Moving a rule toward allow waits for a person at approve.`),
         secret_paths: z.array(GuardSecretPath).max(64).default([]).describe('Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code\'s own file tools are denied them too.'),
         write_paths: z.array(GuardWritePath).max(64).default([]).describe('Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool\'s or the shell\'s configuration, or a secret name.'),
-        cases: z.string().min(1).max(4096).regex(/^[^\x00-\x1f\x7f]+$/).optional().describe('A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow or refuse and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do.'),
     })
     .strict()
 
@@ -632,10 +631,8 @@ const TestingCommand = z.array(z.string().min(1).max(4096).refine((value) => !/[
 const TestingSelectArguments = z.array(z.string().min(1).max(4096).refine((value) => !/[\x00-\x1f\x7f]/.test(value))).min(1).max(32)
     .refine((values) => values.some((value) => value.includes('{value}')), 'a selection must place {value} in at least one argument')
 const TestingSelect = z.object({
-    spec: TestingSelectArguments.optional().describe('Arguments that select tests by spec; {value} becomes the selection.'),
     file: TestingSelectArguments.optional().describe('Arguments that select tests by file; {value} becomes the selection.'),
     test: TestingSelectArguments.optional().describe('Arguments that select tests by test name; {value} becomes the selection.'),
-    route: TestingSelectArguments.optional().describe('Arguments that select tests by route; {value} becomes the selection.'),
 }).strict()
 export const Testing = z.object({
     test_files: z.array(z.string().min(1).max(512).regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._@+\-/*?]+$/, 'a relative path or glob, without .. or a leading /')).min(1).max(64).optional()
@@ -789,15 +786,9 @@ export const Docs = z.object({
     living: z.array(DocsGlob).max(64).default([])
         .describe('Globs of the Markdown documents that must stay true; docs check reports the paths and make targets they cite that the repository has since removed.'),
     decisions: DocsFile.optional().describe('Directory of decision records, such as docs/adr. Work orders record their lasting decisions there, and docs check reports duplicate numbers, missing statuses and broken supersedes links.'),
-    decisions_index: DocsFile.optional().describe('Index file that links every decision record; a record cockpit writes is appended to it, and docs check reports records it omits and links to records that do not exist.'),
 }).strict().superRefine((docs, ctx) => {
     // A [docs] table that names nothing would parse and do nothing.
     if (docs.living.length === 0 && docs.decisions === undefined) ctx.addIssue({ code: 'custom', path: [], message: '[docs] declares neither living documents nor decisions' })
-    // An index with no records directory, or of another repository's records, would check nothing.
-    if (docs.decisions_index !== undefined && docs.decisions === undefined) ctx.addIssue({ code: 'custom', path: ['decisions_index'], message: 'decisions_index needs decisions, the directory it indexes' })
-    else if (docs.decisions_index !== undefined && repositoryOf(docs.decisions_index) !== repositoryOf(docs.decisions!)) {
-        ctx.addIssue({ code: 'custom', path: ['decisions_index'], message: 'decisions_index must be in the same repository as decisions, so its links resolve' })
-    }
 })
 
 export const CockpitConfig = z
@@ -897,8 +888,7 @@ export const CockpitConfig = z
         }
         if (cfg.docs) {
             const paths = [...cfg.docs.living.map((path, index) => ({ path, at: ['docs', 'living', index] })),
-                ...cfg.docs.decisions === undefined ? [] : [{ path: cfg.docs.decisions, at: ['docs', 'decisions'] }],
-                ...cfg.docs.decisions_index === undefined ? [] : [{ path: cfg.docs.decisions_index, at: ['docs', 'decisions_index'] }]]
+                ...cfg.docs.decisions === undefined ? [] : [{ path: cfg.docs.decisions, at: ['docs', 'decisions'] }]]
             for (const { path, at } of paths) {
                 const slug = repositoryOf(path)
                 if (slug !== '.' && !cfg.sibling.some(row => row.slug === slug)) {

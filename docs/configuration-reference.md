@@ -159,7 +159,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `rules` | The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are secrets, credential-stores, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, mcp-tools, cockpit-person-commands, guard-integrity; secrets and guard-integrity are fixed at "deny". Moving a rule toward allow waits for a person at approve. | table of string |  | each key: pattern `^(?:secrets\|credential-stores\|env-dump\|prod-hosts\|vendor-hosts\|protected-push\|force-push\|remote-branch-delete\|protected-rewrite\|git-clean\|work-loss\|history-expiry\|hook-bypass\|privilege-escalation\|fetched-code\|gh-publish\|gh-merge-admin\|outside-write\|outside-reach\|git-environment\|unread-shell\|mcp-tools\|cockpit-person-commands\|guard-integrity)$`; each value: one of `"allow"`, `"approve"`, `"deny"` |
 | `secret_paths` | Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code's own file tools are denied them too. | array of string | `[]` | at most 64 items; each item: pattern [P4](#patterns), at most 1024 characters |
 | `write_paths` | Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool's or the shell's configuration, or a secret name. | array of table: [`[[guards.write_paths]]`](#guardswrite_paths) | `[]` | at most 64 items |
-| `cases` | A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow or refuse and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do. | string |  | pattern `^[^\x00-\x1f\x7f]+$`; 1–4096 characters |
 
 ### `[[guards.deny]]` form 1
 
@@ -323,10 +322,8 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `spec` | Arguments that select tests by spec; {value} becomes the selection. | array of string |  | 1–32 items; each item: 1–4096 characters |
 | `file` | Arguments that select tests by file; {value} becomes the selection. | array of string |  | 1–32 items; each item: 1–4096 characters |
 | `test` | Arguments that select tests by test name; {value} becomes the selection. | array of string |  | 1–32 items; each item: 1–4096 characters |
-| `route` | Arguments that select tests by route; {value} becomes the selection. | array of string |  | 1–32 items; each item: 1–4096 characters |
 
 ### `[[testing.gates]]`
 
@@ -423,7 +420,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | --- | --- | --- | --- | --- |
 | `living` | Globs of the Markdown documents that must stay true; docs check reports the paths and make targets they cite that the repository has since removed. | array of string | `[]` | at most 64 items; each item: pattern `^(?!(?:[a-z0-9][a-z0-9-]{0,63}:)?(?:.*\/)?\.\.(?:\/\|$))(?:[a-z0-9][a-z0-9-]{0,63}:)?(?![/])[A-Za-z0-9._@+\-/*?]+$`, at most 1024 characters |
 | `decisions` | Directory of decision records, such as docs/adr. Work orders record their lasting decisions there, and docs check reports duplicate numbers, missing statuses and broken supersedes links. | string |  | pattern [P4](#patterns); at most 1024 characters |
-| `decisions_index` | Index file that links every decision record; a record cockpit writes is appended to it, and docs check reports records it omits and links to records that do not exist. | string |  | pattern [P4](#patterns); at most 1024 characters |
 
 ## Shapes
 
@@ -485,6 +481,6 @@ Agent tools load every skill's frontmatter into each session, so cockpit caps it
 | codexcli | frontmatter_bytes | 8192 | each skill's procedure |
 | opencode | frontmatter_bytes | 8192 | each skill's procedure |
 
-Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `43a33bcfd2f81ad9bb08ed50c8424ed61aee15dec49c93126e36d3c6a95dd62f`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `ea86b658235244e154bcaba976853738e75e7fb23098b2d0587f0c5bdabfab84`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `1d9c41f9313480b1e994e00e953c60684baea293e0881689d3dff20f2e60d364`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `ec0de70d6fc4ce381072a161f93347dc25b6f008a24881c817b69d505af31844`).
+Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `a1d3772cddf501b54e9a150fa02ab2ab2d3550db262db9f78aa33fb7a5175d0d`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `ea86b658235244e154bcaba976853738e75e7fb23098b2d0587f0c5bdabfab84`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `1d9c41f9313480b1e994e00e953c60684baea293e0881689d3dff20f2e60d364`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `ec0de70d6fc4ce381072a161f93347dc25b6f008a24881c817b69d505af31844`).
 
 <!-- cockpit:ref schema=cockpit.guide_cap --> `cockpit.guide_cap` limits always-loaded guidance to 200 lines by default. The measured cost depends on each configuration's sibling guides, so it is not listed here.

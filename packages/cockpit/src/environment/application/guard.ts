@@ -58,7 +58,7 @@ import {
     guardRootHazard,
 } from '../../guards/evaluator.js'
 import { agentMayRun, commandConfiguration, commandSpelling, type OrdinaryGrant } from '../../command-table.js'
-import { GUARD_INPUT_LIMITS, leavesCdpathAlone, parseGuardInput, unreadInner, type ParsedInvocation } from '../../guards/invocation-parser.js'
+import { GUARD_INPUT_LIMITS, leavesCdpathAlone, parseGuardInput, unreadInner } from '../../guards/invocation-parser.js'
 import { nodeAuthority } from '../../generated-environment/transaction.js'
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
@@ -1420,13 +1420,4 @@ export async function prepareGuardEvaluationPolicy(
     } catch (error) {
         return guardPolicyRefusal(`guard policy construction failed: ${errorCause(error)}`)
     }
-}
-
-/**
- * The plain commands a shell command line runs, as the guard reads them for a Bash call in `cwd`;
- * undefined for a line the guard does not read as plain commands.
- */
-export function guardCommandInvocations(command: string, cwd: string): readonly ParsedInvocation[] | undefined {
-    const parsed = parseGuardInput({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command } })
-    return parsed.status === 'parsed' && !parsed.unreadable ? parsed.invocations.filter(row => row.executable !== null) : undefined
 }

@@ -45,12 +45,12 @@ ask when scope is missing or an exact preview still needs review:
 7. "Use sensible defaults" covers `init` answers only, never another change inside a product
    repository: an **AGENTS.md** or a `package.json` change needs explicit product-change
    authorization covering its reviewed scope, which can already have been given. For the files
-   `init` writes, that scope is the `writes` list of the preview the human reviews. Mark every answer you chose as `"agent-default"` in the answers file's
-   `[provenance]` table, and end your report with every default you chose, its field and value.
-8. Every trust answer the answers file supplies (`sibling`, `environment.install_policies`,
-   `environment.posture`, `testing`, `guards`, `outside_write`, `work.grading`) is named in a `# Not stated by a
-   person: …` comment in `cockpit.toml`. Prepare one review of those values and their consequences;
-   the person reads it in the diff before committing. A change that widens what agents may do waits
+   `init` writes, that scope is the `writes` list of the preview the human reviews. End your report
+   with every default you chose, its field and value.
+8. Prepare one review of the answers that bound what agents may do or how their work is graded
+   (`sibling`, `environment.install_policies`, `environment.posture`, `testing`, `guards`,
+   `outside_write`, `work.grading`), with their consequences; the person reads it beside the
+   `cockpit.toml` diff before committing. A change that widens what agents may do waits
    for the person's one yes at `npx --no cockpit approve`, which they run in their own terminal.
 
 ## Install cockpit if it is missing
@@ -94,7 +94,7 @@ Look at the directory before asking. Several cases can apply; bootstrap first.
 | Repositories scattered across the disk | Moving them is the human's call. Otherwise declare each with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config cockpit.toml --from <path> --purpose "<purpose>" --json`, then run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config cockpit.toml --json`. | *Other situations* |
 | An existing Compose file | Answer `environment.compose_files = ["compose.yml"]`. For a Compose file inside a product repository, declare that repository as a sibling and point `compose_files` at the file in its checkout. Ask the human for the `environment.machine` floors and the `environment.posture` (how the product is reached and signed into) that `init` asks next. | *Chapter 2* |
 | A service with no local setup | Follow **Create a local setup** below. | *Other situations* |
-| An existing PreToolUse guard hook with test cases, or Makefile targets that run Compose | Show the human `interview.takesOver` and `interview.staysYours` from the `init` preview. After `sync`, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs adopt --config cockpit.toml --import-guard <hook> --cases <file>` and turn its proposed `[[guards.deny]]` entries into one review. | `docs/migrating-an-existing-setup.md` |
+| An existing PreToolUse guard hook, or Makefile targets that run Compose | Show the human `interview.takesOver` and `interview.staysYours` from the `init` preview. Propose a `[[guards.deny]]` entry for each refusal of the old hook that cockpit's guard does not already make, in one review. | `docs/migrating-an-existing-setup.md` |
 | Committed `.claude/settings.json`, `.codex/config.toml` or `.codex/hooks.json` | `sync` refuses with `SURFACE_STATE_CONFLICT`. With the human's yes, they move it to `cockpit/adopted/<path>`, then run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml --json`. | *Adopt existing agent settings* |
 | A repository joins or leaves an existing cockpit | Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config cockpit.toml` or `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling remove <slug> --config cockpit.toml`, then `sync --dry-run`, `sync` and `check`. | *Add or remove a repository* |
 | A repository has dotenv files, environment templates or a `.env.schema` | Follow **Secret handling** below. | *Other situations* |
@@ -114,8 +114,7 @@ has been cleared or reported to the human. Cockpit is usable once `check` passes
   volumes, from the local Docker daemon fixed at the start of the run.
 - **Upgrade:** `./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml` does the move (`--dry-run`
   previews). Your run records the install, and the person applies it with `npx --no cockpit approve`.
-  Then run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs guard prove --config cockpit.toml` to
-  re-prove the guard's answers. Guide: *Upgrade cockpit*.
+  Guide: *Upgrade cockpit*.
 
 ## Shipped procedure
 
@@ -211,7 +210,7 @@ it until the `cockpit-installed` gap is cleared.
      `checks` with none. The grader is optional: `off` is reasonable when tracking matters but grading
      is not wanted. A tool without subagents, or a sandbox that blocks a nested CLI, changes the
      path and not the rule: list another tool, or let the person choose `checks`, `self` or `off`,
-     and never pick something weaker yourself without marking it.
+     and never pick something weaker yourself without reporting it.
    - **Environment access.** Inspect filenames and declared scripts without opening plaintext
      dotenv or credential files. If a repository has dotenv files or templates, follow **Secret
      handling** even when `.env.schema` is absent. Reuse an existing Varlock setup; otherwise
@@ -219,25 +218,21 @@ it until the `cockpit-installed` gap is cleared.
      log. Existing explicit authorization to adopt Varlock covers its reviewed dependency, schema
      and command changes; ask only for missing scope or provider access.
    Done when every outstanding field has the person's answer, a value they confirmed, or a default
-   you chose and will mark.
+   you chose and will report.
 4. **Write the answers file**, TOML keyed by field, with `outside_write` above the first table. Being
-   told to "use sensible defaults" or "proceed without asking" covers interview answers only. Mark every
-   answer you chose yourself in the file's `[provenance]` table, for example
-   `"environment.machine" = "agent-default"`: init then names the field in a
-   `# Not stated by a person: …; review it in this diff.` comment in `cockpit.toml`. Mark a field with
-   `confirmedBy = "agent"` as `"derived"` instead, with no value needed: init answers it with what it
-   read, refuses one that differs (`DOCUMENT_CONFIGURATION_ANSWER_NOT_DERIVED`), and records the file it
-   came from. An unmarked answer is recorded as the person's, except a trust decision (`sibling`,
-   `environment.install_policies`, `environment.posture`, `testing`, `guards`, `outside_write`,
-   `work.grading`): the file cannot show a person made it, so init names it in the same comment. Done
-   when the file holds every answer and marks each one you chose.
+   told to "use sensible defaults" or "proceed without asking" covers interview answers only. A field with
+   `confirmedBy = "agent"` needs no value when the file's `[provenance]` table marks it, for example
+   `"ports.bases" = "derived"`: init answers it with what it read, refuses a value that differs
+   (`DOCUMENT_CONFIGURATION_ANSWER_NOT_DERIVED`), and records the file it came from. Tell the person
+   which of the other answers you chose yourself. Done when the file holds every answer.
 5. **Write.** Show the person the answers file and the preview's `writes`: init writes only inside
    the cockpit root, and the person reviews the diff before committing. Then rerun the
    step 2 command with `--answers <file>` added. A
    run stops at the first field the file leaves out, with `result.interview.outstanding` listing
    only what the file still lacks; add those and rerun. The configuration defaults are written as
-   drafted. A different value for an answer already recorded refuses with `INIT_ANSWER_CONFLICT`;
-   `--reset-answer <field>` previews clearing it. Done when the run has written `cockpit.toml`.
+   drafted. Until `cockpit.toml` is written, a changed value in the file replaces the recorded one, and
+   init asks every later field again. Afterwards, change the value in `cockpit.toml` itself. Done when
+   the run has written `cockpit.toml`.
 6. **Work through the expected stops**, rerunning the same command after each:
    - Where a runtime is declared, preflight needs a completed first bring-up, so the run stops with
      `STATE_UNSEEDED` (exit 2, stage `draft-observed`); the diagnostics beside it name every other

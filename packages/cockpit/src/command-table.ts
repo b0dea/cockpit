@@ -3,20 +3,14 @@ import { join, resolve } from 'node:path'
 import { isSensitiveGuardName, WRAPPING_COMMANDS } from './guards/evaluator.js'
 import { GUARD_HANDLER_ARGV } from './guards/harness-adapter.js'
 
-export function isRecordedAnswerField(value: string): boolean {
-    return value.length <= 256 && /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(value)
-}
-
 export type WorkHandlerIdentifier =
     | 'work-status' | 'work-accept' | 'work-check' | 'work-note' | 'work-decide' | 'work-answer' | 'work-acknowledge' | 'work-grade' | 'work-signoff' | 'work-retry' | 'work-recover' | 'work-verify' | 'grade-criteria'
     | 'browser-drive' | 'browser-screenshot' | 'test-run'
 
 export type HandlerIdentifier = WorkHandlerIdentifier
-    | 'adopt'
     | 'approve'
     | 'check'
     | 'docs-check'
-    | 'guard-prove'
     | 'env-keys'
     | 'env-schema'
     | 'doctor'
@@ -61,7 +55,6 @@ export const commandGroups: readonly Readonly<{ name: string; summary: string }>
     { name: 'browser', summary: 'Drive, inspect and capture the declared application in a browser' },
     { name: 'docs', summary: 'Check living documents and decision records against the repositories' },
     { name: 'env', summary: 'Read what environment schemas declare with nothing resolved: variable names, or one schema\'s text' },
-    { name: 'guard', summary: 'Prove the generated guard hooks answer as expected' },
 ])
 
 /**
@@ -90,12 +83,10 @@ export interface CommandDefinition {
 }
 
 const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
-    'accept-reset': 'Accept the displayed answer reset with its exact SHA-256 digest',
     abandon: 'Close the order as abandoned; --note says why',
     'bind-worktree': 'Bind an unsynced linked worktree\'s guard to the cockpit and configuration its main checkout synced, writing no tracked file; a guard already bound is left as it is',
     clear: 'Serve the sibling from its declared checkout again',
     answers: 'Path to the init answers file',
-    cases: 'JSON array of guard cases, each {"id", "command", "cwd"?, "expect"?}, cwd relative to the cockpit root; guard prove uses it instead of [guards] cases',
     ask: 'Record the note as an open question, which blocks the order until it is answered',
     apply: 'Apply the displayed reversible operation',
     command: 'With --scaffold-compose: the command that starts the app, as words separated by spaces',
@@ -110,7 +101,6 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     follow: 'Continue collecting logs until cancelled',
     from: 'Path to an existing local repository',
     gate: 'Declared product gate to run',
-    'import-guard': 'The existing PreToolUse hook program to compare with cockpit\'s guard; it is run once per case',
     interactive: 'Ask the init questions in a terminal',
     json: 'Emit one machine-readable JSON response',
     mount: 'How the stack uses the sibling: always, none or profile:<name>',
@@ -122,12 +112,10 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     purpose: 'Short purpose of the sibling repository',
     question: 'Number of the open question to answer, as work status lists it',
     reason: 'With --none: why the decision is not a lasting one',
-    'real-sessions': 'Also name the headless claude and codex sessions that would run each probe, which guard prove never runs itself',
     record: 'Write a new decision record under [docs] decisions for the decision',
     'record-file': 'An existing decision record under [docs] decisions that cites the order',
     supersedes: 'With --record: the number of the decision record the new one supersedes, which is marked superseded',
     none: 'Resolve the decision as not lasting; --reason says why',
-    'reset-answer': 'Preview clearing one recorded init answer field',
     remote: 'Repository remote URL recorded for the sibling',
     'replace-from': 'With env schema: replace that schema with this draft file, or create it, instead of printing it',
     role: 'Declared browser role',
@@ -220,7 +208,6 @@ const sources = [
         flags: { target: str(),
             interactive: bool(), json: jsonFlag,
             answers: str(),
-            'reset-answer': str(), 'accept-reset': str(),
             'scaffold-compose': str(), command: str(), port: str(), with: str() },
     },
     {
@@ -240,15 +227,6 @@ const sources = [
         visibility: 'public',
         // use itself refuses a directory that is not a checkout of the sibling's repository.
         flags: { config: configFlag, clear: bool(), json: jsonFlag },
-    },
-    {
-        name: 'adopt',
-        stage: 'set-up',
-        summary: 'Replay guard cases through an existing PreToolUse hook and cockpit\'s guard, and propose deny rules for the gaps',
-        handler: 'adopt',
-        visibility: 'public',
-        // It runs the hook program it names, as the agent may run any script, and writes nothing.
-        flags: { config: configFlag, 'import-guard': str(), cases: str(), json: jsonFlag },
     },
     {
         name: 'pull',
@@ -305,16 +283,6 @@ const sources = [
         handler: 'check',
         visibility: 'public',
         flags: configured,
-    },
-    // Runs the generated hooks on probe calls in a scratch clone and writes one ignored report; the
-    // probes are judged, never run.
-    {
-        name: 'guard prove',
-        stage: 'generate-and-verify',
-        summary: 'Drive standard probes and the declared cases through each generated guard hook and report every answer that differs',
-        handler: 'guard-prove',
-        visibility: 'public',
-        flags: { ...configured, cases: str(), 'real-sessions': bool() },
     },
     {
         name: 'up',

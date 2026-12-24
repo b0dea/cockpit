@@ -13,7 +13,7 @@ export type PersonIo = Readonly<{ stdin?: NodeJS.ReadStream; stderr: Pick<NodeJS
 // Agent tools mark the commands they run: Claude Code sets CLAUDECODE, Codex CODEX_THREAD_ID and
 // OpenCode OPENCODE. A pseudo-terminal an agent opens passes for a person's, so approval also
 // refuses inside a session marked by one of these.
-export const AGENT_SESSION_VARIABLES = ['CLAUDECODE', 'CODEX_THREAD_ID', 'OPENCODE'] as const
+const AGENT_SESSION_VARIABLES = ['CLAUDECODE', 'CODEX_THREAD_ID', 'OPENCODE'] as const
 
 /** The variable that marks `env` as an agent tool's session, or undefined outside one. */
 export function agentSessionVariable(env: Readonly<Record<string, string | undefined>>): string | undefined {

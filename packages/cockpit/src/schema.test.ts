@@ -128,23 +128,21 @@ describe('consumer surface declarations', () => {
         expect(CockpitConfig.safeParse({ cockpit: { name: 'synthetic' }, sibling: [sibling], ports: { bases: {} } }).success).toBe(true)
     })
 
-    it('accepts [docs] paths in declared repositories only, and an index only beside its records', () => {
+    it('accepts [docs] paths in declared repositories only', () => {
         const sibling = { slug: 'app', dir: 'app', mount: 'none', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic source' }
         const issues = (docs: unknown) => {
             const parsed = CockpitConfig.safeParse({ cockpit: { name: 'synthetic' }, sibling: [sibling], ports: { bases: {} }, docs })
             return parsed.success ? [] : parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`)
         }
-        expect(issues({ living: ['README.md', 'app:docs/**/*.md'], decisions: 'app:docs/adr', decisions_index: 'app:docs/adr/README.md' })).toEqual([])
+        expect(issues({ living: ['README.md', 'app:docs/**/*.md'], decisions: 'app:docs/adr' })).toEqual([])
         expect(issues({ living: ['../outside.md'] })).toEqual([
             'docs.living.0: a relative path, optionally <sibling slug>:path, without .. or a leading /',
         ])
-        expect(issues({ living: ['api:README.md'], decisions: 'docs/adr', decisions_index: 'app:docs/adr/README.md' })).toEqual([
-            'docs.decisions_index: decisions_index must be in the same repository as decisions, so its links resolve',
+        expect(issues({ living: ['api:README.md'], decisions: 'docs/adr' })).toEqual([
             'docs.living.0: "api:README.md" names sibling "api", which no [[sibling]] declares',
         ])
-        expect(issues({ decisions_index: 'docs/adr/README.md' })).toEqual([
+        expect(issues({})).toEqual([
             'docs: [docs] declares neither living documents nor decisions',
-            'docs.decisions_index: decisions_index needs decisions, the directory it indexes',
         ])
     })
 
@@ -525,7 +523,7 @@ it('rejects the superseded stale age control as an unknown key', () => {
 
 describe('[docs]', () => {
     // A path cockpit would refuse at every read is refused when the configuration loads instead.
-    it('admits decision directories in the cockpit or a sibling, never a dot segment, and an index only beside its records', () => {
+    it('admits decision directories in the cockpit or a sibling, never a dot segment', () => {
         const config = (decisions: string) => ({ cockpit: { name: 'synthetic' }, sibling: [{ slug: 'app', dir: '.', mount: 'none', acquire: 'none', var: 'APP_DIR', purpose: 'The product' }],
             ports: { bases: {} }, docs: { decisions } })
         for (const decisions of ['docs/adr', 'app:docs/adr', 'docs/.adr']) {
@@ -536,8 +534,5 @@ describe('[docs]', () => {
             expect(Docs.safeParse({ decisions }).success, decisions).toBe(false)
             expect(publishedCockpitValidator(config(decisions)), decisions).toBe(false)
         }
-        expect(Docs.safeParse({ decisions: 'app:docs/adr', decisions_index: 'app:docs/adr/README.md' }).success).toBe(true)
-        expect(Docs.safeParse({ decisions: 'app:docs/adr', decisions_index: 'docs/adr/README.md' }).success).toBe(false)
-        expect(Docs.safeParse({ decisions_index: 'docs/adr/README.md' }).success).toBe(false)
     })
 })
