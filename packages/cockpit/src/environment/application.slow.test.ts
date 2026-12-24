@@ -164,8 +164,7 @@ describe('guard policy construction', () => {
         source.sibling[0].environment_files.push({ template: 'config/template.example', instance: 'config/runtime.env' })
         mkdirSync(join(root, 'app/config'), { recursive: true })
         writeFileSync(join(root, 'app/package-lock.json'), '{}')
-        // These tests pin exact grants for reads outside the roots, which the native default leaves to the agent tool.
-        writeFileSync(configPath, stringify({ ...source, guards: { hosted_db_hosts: ['db.example.test'], external_reads: 'grant',
+        writeFileSync(configPath, stringify({ ...source, guards: { hosted_db_hosts: ['db.example.test'],
             allow: [{ argv: ['make', 'verify'], reason: 'Repository verification is safe.', cwd: '.' }],
             deny: [{ contains: ['--environment', 'shared'], reason: 'Shared environments are human-operated.', fix: 'Use a local environment.' }],
             ...(declared ? { vendor_endpoint_hosts: ['api.vendor.example.test'] } : {}) } }))
@@ -256,7 +255,8 @@ describe('guard policy construction', () => {
         symlinkSync(input, join(external, 'alias.md'))
         for (const harness of harnesses) {
             const decide = (command: string) => decideUnder(identity, harness, command)
-            expect(await decide(spell(commands[4]!)), harness).toMatchObject({ decision: 'deny' })
+            // A link is judged by where it leads, here to another file outside the roots.
+            expect(verdict(await decide(spell(commands[4]!))), harness).toBe('deferred')
             const secretDecision = await decide(spell(commands[5]!))
             expect(secretDecision, `${harness}: ${secretDecision.reason}`).toMatchObject({ decision: 'deny' })
             expect(await decide('git push origin HEAD:main'), harness).toMatchObject({ decision: 'deny' })
@@ -280,7 +280,7 @@ describe('guard policy construction', () => {
         for (const harness of harnesses) expect(verdict(await decideUnder(narrowed, harness, `cat '${input}'`)), harness).toBe('deferred')
     }, 180_000)
 
-    it('reads a person\'s declared folder, or defers to native permissions, without writes or recursive searches there', async () => {
+    it('reads a person\'s declared folder without writes or recursive searches there', async () => {
         const { root, configPath } = await observedPolicy()
         const inputs = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-read-path-')))
         scratch.push(inputs)
@@ -320,22 +320,9 @@ describe('guard policy construction', () => {
             `cat '${elsewhere}/notes.md'`, `cp README.md '${inputs}/copy.md'`]) {
             seenA.push(verdict(await decide(command)))
         }
-        // ACK: a read or search outside the roots is left to the agent tool, which used to ask; a directory read as a file and a read
-        // through a link the guard cannot inspect are refused, and a write outside every root is refused under outside-write.
-        expect(seenA).toEqual(['deferred', 'deferred', 'deny', 'deferred', 'deferred', 'deny', 'deferred', 'deny'])
-        // Native external reads hand every named read outside the roots to the agent tool's own permission.
-        config.guards.read_paths = []
-        config.guards.external_reads = 'native'
-        writeFileSync(configPath, stringify(config))
-        await sync()
-        expect(verdict(await decide(`cat '${elsewhere}/notes.md'`))).toBe('deferred')
-        // The guard walks no tree outside the roots, so a search there is the agent tool's in either mode.
-        expect(verdict(await decide(`rg -n synthetic '${elsewhere}'`))).toBe('deferred')
-        expect(await decide(`cat '${inputs}/.env'`)).toMatchObject({ decision: 'deny' })
-        config.guards.external_reads = 'grant'
-        writeFileSync(configPath, stringify(config))
-        await sync()
-        expect(verdict(await decide(`cat '${elsewhere}/notes.md'`))).toBe('deferred')
+        // A read or search outside the roots is left to the agent tool, one through a link judged by where it leads; a directory
+        // read as a file and a write outside every root are refused.
+        expect(seenA).toEqual(['deferred', 'deferred', 'deny', 'deferred', 'deferred', 'deferred', 'deferred', 'deny'])
     }, 120_000)
 
     it('keeps a declared secret path from reads, writes and searches through the claudecode and codexcli applications', async () => {
@@ -381,7 +368,6 @@ describe('guard policy construction', () => {
         symlinkSync(join(root, '.cockpit/guards'), join(outside, 'guards-link'))
         const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
         config.guards.related_checkouts = [upstream]
-        config.guards.external_reads = 'native'
         config.guards.write_paths = [{ path: outside, reason: 'Inputs a person drops in.' }]
         const unlisted = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-unlisted-writes-')))
         scratch.push(unlisted)
@@ -413,9 +399,6 @@ describe('guard policy construction', () => {
     // read is the agent tool's to permit, so a link there matters only where it leads: to a secret, or into the roots.
     it('judges a read through a link outside the roots where the link leads', async () => {
         const { root, configPath } = await observedPolicy()
-        const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
-        config.guards.external_reads = 'native'
-        writeFileSync(configPath, stringify(config))
         expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
         const checkout = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-linked-install-')))
         scratch.push(checkout)
@@ -489,10 +472,8 @@ describe('guard policy construction', () => {
         // A link someone else put there grants nothing: the checkout is read only under the spelling declared.
         mkdirSync(join(parent, 'later'))
         symlinkSync(upstream, declared)
-        // Nor does the directory it leads to become one, under either spelling. ACK: a read there, and a working directory
-        // outside every root, is now the agent tool's to permit rather than a question, so none is allowed outright.
-        expect(await decide(`cat '${declared}/README.md'`)).toMatchObject({ decision: 'deny', reason: expect.stringContaining('leads through a link') })
-        for (const command of [`git -C '${declared}' log -1`, `git -C '${upstream}' log -1`, `cat '${upstream}/README.md'`]) {
+        // Nor does the directory it leads to become one, under either spelling: a read there is the agent tool's to permit.
+        for (const command of [`cat '${declared}/README.md'`, `git -C '${declared}' log -1`, `git -C '${upstream}' log -1`, `cat '${upstream}/README.md'`]) {
             expect(verdict(await decide(command)), command).toBe('deferred')
         }
     }, 120_000)
@@ -763,23 +744,22 @@ describe('guard policy construction', () => {
             return (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
                 payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
         }
-        const configure = async (externalReads: 'grant' | 'native', allow: string[][] = []) => {
-            config.guards.external_reads = externalReads
+        const configure = async (allow: string[][] = []) => {
             config.guards.allow = allow.map(argv => ({ argv, cwd: '.', reason: 'Inspect the related checkout.' }))
             writeFileSync(configPath, stringify(config))
             expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
         }
         const inventory = `git -C ${product} worktree list --porcelain`
-        await configure('grant')
+        await configure()
         // ACK: a working directory outside every root is the agent tool's to permit, so an ungranted read there is deferred, not asked.
         expect(verdict(await decide(inventory))).toBe('deferred')
-        // A command there that prints a secret is refused in either mode and in any call, never left to the agent tool.
+        // A command there that prints a secret is refused in any call, never left to the agent tool.
         const leaks = [`git -C ${leaky} show HEAD`, `git -C ${leaky} cat-file -p HEAD:.env`, `git -C ${leaky} diff main`, `git -C ${leaky} log -p`,
             `git -C ${leaky} show HEAD | head -n 5`]
         for (const command of leaks) expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('.env') })
-        await configure('grant', [inventory.split(' ')])
+        await configure([inventory.split(' ')])
         expect(await decide(inventory)).toMatchObject({ decision: 'defer' })
-        await configure('native')
+        await configure()
         for (const command of [inventory, `git -C ${product} status --short`, `git -C ${product} log --oneline -5`, `git -C ${product} show HEAD`,
             `git -C ${product} diff main --stat`, `git -C ${product} branch -l`, `git -C ${product} ls-files -z`, `git -C ${product} cat-file -p HEAD`]) {
             const decision = await decide(command)
@@ -1685,7 +1665,7 @@ describe('guard policy construction', () => {
             declaredAllows: [{ argv: ['make', 'verify'], reason: 'Repository verification is safe.', cwd: root }],
             declaredDenies: [{ match: 'contains', argv: ['--environment', 'shared'], reason: 'Shared environments are human-operated.', fix: 'Use a local environment.' }],
             declaredApprovals: [], rules: {},
-            ripgrepConfigActive: false, externalReads: 'grant', readPaths: [], homeDirectory: realpathSync(homedir()),
+            ripgrepConfigActive: false, readPaths: [], homeDirectory: realpathSync(homedir()),
             secretPaths: [], relatedCheckouts: [], relatedReserved: [],
             // The system temporary directories are write paths with nothing declared, except one holding the home directory.
             writePaths: [...new Set([realpathSync(tmpdir()), realpathSync('/tmp')])]

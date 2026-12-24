@@ -27,7 +27,6 @@ import { guardTemporaryDirectories } from '../../guards/agent-writable.js'
 import {
     evaluateGuard,
     settleGuardDecision,
-    approvedReadOnlyInvocation,
     cockpitLaunch,
     stashedBefore,
     cockpitShaped,
@@ -695,26 +694,14 @@ export async function runGuardEvaluationApplication(
         const watchedPaths = [...instancePaths, ...policy.secretPaths ?? []]
         const present = (path: string) => { try { lstatSync(path); return true } catch (error) { if (hasErrorCode(error, 'ENOENT', 'ENAMETOOLONG')) return false; throw error } }
         const allowed = (path: string) => policy.allowedRoots.some(root => confinedPath(root, path))
-        // These are exact observation requests, never roots for mutation or arbitrary execution.
-        const approvedReads = new Set<string>()
+        // The directories outside the roots a read-only Git command runs in, inspected as its working directory only.
         const approvedDirectories = new Set<string>()
         // A Git command requires its repository directory, which it reads through Git, not as content.
         const approvedRequirements = new Set<string>()
-        for (const invocation of parsed.invocations) {
-            const access = approvedReadOnlyInvocation(invocation, { ...policy, ripgrepConfigActive: data.ripgrepConfigActive === true })
-            if (!access) continue
-            for (const path of [...access.reads, ...access.trees, ...access.listings]) approvedReads.add(resolve(access.cwd, path))
-            for (const path of access.requires ?? []) approvedRequirements.add(resolve(access.cwd, path))
-            if (access.cwd !== invocation.cwd) approvedDirectories.add(access.cwd)
-        }
-        // Native external reads leave a read-only Git command to the agent tool, so its repository outside
-        // the roots is inspected as a granted one's is. The evaluator admits it only alone in the call.
-        // A related checkout admits the same read-only Git there.
-        const related = (path: string) => (policy.relatedCheckouts ?? []).some(root => confinedPath(root, path))
-        const nativeGit = (cwd: string) => policy.externalReads === 'native' || related(cwd)
+        // A read-only Git command outside the roots is the agent tool's to permit, so its repository there is inspected.
         for (const invocation of parsed.invocations) {
             const access = invocation.executable === 'git' ? classifyReadOnlyInvocation(invocation, { ripgrepConfigActive: data.ripgrepConfigActive === true }) : undefined
-            if (!access || allowed(access.cwd) || !nativeGit(access.cwd)) continue
+            if (!access || allowed(access.cwd)) continue
             approvedDirectories.add(access.cwd)
             for (const path of access.requires ?? []) approvedRequirements.add(resolve(access.cwd, path))
         }
@@ -977,11 +964,8 @@ export async function runGuardEvaluationApplication(
             // The agent's own files are read from the area that holds them, through the spelling that leads there,
             // such as /tmp; the evaluator decides which of them may be read.
             const agentRoot = !managedRoot && !relatedRoot && reading ? agentRoots.filter(root => confinedPath(root, path)).sort((a, b) => b.length - a.length)[0] : undefined
-            // A person's read path admits this read, or with native external reads the agent tool's own permission decided it.
-            const declaredRead = !managedRoot && reading
-                && (policy.externalReads === 'native' || (policy.readPaths ?? []).some(root => confinedPath(root, path)))
-            const externalRead = reading && (approvedReads.has(path) || approvedRequirements.has(path)) || declaredRead
-                || request.operation === 'cwd' && approvedDirectories.has(path)
+            // The agent tool's own permission decides a read outside the roots.
+            const externalRead = !managedRoot && reading || request.operation === 'cwd' && approvedDirectories.has(path)
             const root = managedRoot ?? relatedRoot ?? agentRoot ?? (externalRead ? '/' : undefined)
             if (!root) return { status: 'unavailable', path, symlink: false }
             if (leavesLink(request.cwd, request.path)) return { status: 'resolved', path, symlink: true }
@@ -1008,7 +992,7 @@ export async function runGuardEvaluationApplication(
                     // file read, or a listing or search of a file or directory, follows that link to a target
                     // inside the roots and is judged there, a search by the same secret walk as any other. A working
                     // directory does not: its relative paths and program paths resolve where the link leads.
-                    // External grants never follow one.
+                    // A link met outside the roots is not followed here; the evaluator judges where it leads.
                     if (managedRoot && ['read', 'list', 'search', 'unignored-search'].includes(request.operation)) {
                         inspected.set(cursor, status)
                         // The link is resolved, not the whole path: a name below it that does not exist, as a
@@ -1028,7 +1012,7 @@ export async function runGuardEvaluationApplication(
                 chain.push(guardIdentity(status))
             }
             // Outside the managed roots the walk recognises only `.env*` and `.secrets` names, not other
-            // credential files, so an approved external read or search names a regular file, never a tree.
+            // credential files, so a read or search there names a regular file, never a tree.
             if (!managedRoot && !relatedRoot && request.operation !== 'cwd' && !approvedRequirements.has(path) && exists && !inspected.get(path)!.isFile()
                 && !(request.operation === 'list' && inspected.get(path)!.isDirectory())) return { status: 'unavailable', path, symlink: false }
             const search = request.operation === 'search' || request.operation === 'unignored-search'
@@ -1417,7 +1401,7 @@ export async function prepareGuardEvaluationPolicy(
                     argv: [...('prefix' in rule ? rule.prefix : rule.contains)], reason: rule.reason,
                 })),
                 rules: { ...config.guards.rules },
-                ripgrepConfigActive: false, externalReads: config.guards.external_reads,
+                ripgrepConfigActive: false,
                 homeDirectory: realpathSync(homedir()),
                 // A related checkout is granted only where it already exists under exactly the spelling declared: a
                 // missing one, or one reached through a link, could be a link an agent made to anywhere it likes.

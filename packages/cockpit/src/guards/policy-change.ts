@@ -138,8 +138,6 @@ const CHANGE_RULES: Rules = {
     'guards.approve': onlyAdds,
     'guards.rules': guardRules,
     'guards.read_paths': onlyRemoves,
-    // Handing named external reads to the agent tool's own permissions widens; returning to grants narrows.
-    'guards.external_reads': (before: string | undefined, after: string | undefined, at: string) => after === 'native' && before !== 'native' ? [at] : [],
     // A secret path keeps agents out of it; removing one hands its contents back to them.
     'guards.secret_paths': onlyAdds,
     // A related checkout is a location agents may read.

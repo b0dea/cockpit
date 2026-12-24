@@ -302,6 +302,7 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'environment.install_policies.*.build': 'cockpit never ran it, and the guard allows the command without it',
     'environment.install_policies.*.test': 'cockpit never ran it, and the guard allows the command without it; [testing] stages declare what test-run runs',
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
+    'guards.external_reads': 'the agent tool\'s own permissions decide every read outside the cockpit',
 }
 
 /** Whether `path` lies where `pattern` says, `*` standing for any one segment. */
@@ -361,11 +362,12 @@ async function syncedConfigName(directory: string): Promise<string | undefined> 
 export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
 
 // Settings a release removed that a guard record written before the removal may still name. A person approved the
-// configuration a record holds, and without the setting the record grants the same or less, never more, so dropping it
-// keeps the record readable and comparable. A cockpit.toml that still names one is refused with the line to delete.
+// configuration a record holds, and a person installs the release that no longer has the setting, so dropping it leaves the
+// record as that release reads it, comparable with a cockpit.toml that dropped it too. A cockpit.toml that still names one
+// is refused with the line to delete.
 const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements',
     'environment.install_policies.*.build', 'environment.install_policies.*.test',
-    'sibling.*.derives.mcp_sources.*.provenance']
+    'sibling.*.derives.mcp_sources.*.provenance', 'guards.external_reads']
 
 function dropRemovedSettings(parsed: unknown): void {
     const drop = (node: unknown, [segment, ...rest]: readonly string[]): void => {

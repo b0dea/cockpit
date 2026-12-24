@@ -364,7 +364,7 @@
         },
         "allow": {
           "default": [],
-          "description": "Exact commands to admit that the guard otherwise refuses: git clean of untracked files, a git config read that can print a credential and, under external_reads = \"grant\", a read of a named file outside the cockpit. Every other built-in refusal stands whatever an entry says.",
+          "description": "Exact commands to admit that the guard otherwise refuses: git clean of untracked files, a git config read that can print a credential. Every other built-in refusal stands whatever an entry says.",
           "maxItems": 64,
           "type": "array",
           "items": {
@@ -728,15 +728,6 @@
             ],
             "additionalProperties": false
           }
-        },
-        "external_reads": {
-          "default": "native",
-          "description": "Who admits a shell read outside the cockpit, of a named file or by a read-only Git command run alone in another repository: grant needs its complete command under allow; native leaves it to the agent tool's own permissions. Secret names, recursive searches and writes stay guarded either way.",
-          "type": "string",
-          "enum": [
-            "grant",
-            "native"
-          ]
         },
         "cases": {
           "description": "A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow or refuse and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do.",

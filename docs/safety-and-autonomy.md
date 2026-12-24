@@ -217,9 +217,8 @@ Limits, stated plainly:
   deadline and refuses at it ([Native adapter behavior](#native-adapter-behavior)).
 
 `[[guards.deny]]` adds commands to the blocked list. `[[guards.allow]]` is the exception mechanism: it
-admits an exact command the guard otherwise refuses: `git clean` of untracked files, a `git config` read
-that can print a credential and, under `external_reads = "grant"`, a read of a named file outside the
-cockpit. It never overrides any other refusal: a protected branch or forced push, a secret, a guard file
+admits an exact command the guard otherwise refuses: `git clean` of untracked files and a `git config` read
+that can print a credential. It never overrides any other refusal: a protected branch or forced push, a secret, a guard file
 or agent setting, a declared host, a cockpit command its table does not admit, `--no-verify`, Git run
 with `--git-dir` or `--work-tree`, a patch whose targets it cannot read, a `gh` repository edit, or a
 write to the project's `.npmrc`.
@@ -797,28 +796,25 @@ permission rules and additional directories, Codex's sandbox and approval policy
 `external_directory`. Cockpit never overrides them: a call that reaches outside the configured roots,
 like a listed MCP tool, gets no answer from the guard, so the tool's own permissions decide it. A call
 the guard judged inside the roots is answered allow on Claude Code, so Claude Code does not prompt for
-it, and a native deny rule still refuses it. What cockpit adds is its own guard on shell commands, and a person picks
-how that guard treats a named file outside the managed roots:
+it, and a native deny rule still refuses it. A named read outside the roots, and any command whose working directory
+is outside them, `git -C` included, is the agent tool's to permit; a read through a link is judged where the
+link leads. A person can name two kinds of location there:
 
 | Setting | A named read outside the roots | Use it when |
 | --- | --- | --- |
-| `external_reads = "native"`, the default | left to the agent tool's own permission, as is any command whose working directory is outside the roots, `git -C` included; a read through a link there is judged where the link leads | the person already manages outside access in each tool's settings |
-| `external_reads = "grant"` | left to the agent tool's own permission too, granted or not, since the guard never asks; a read through a link outside the roots is refused | links outside the roots should not be followed |
 | `read_paths` | left to the agent tool's own permission, as any named read outside the roots is | a few known folders, such as `~/Downloads` or a memory directory |
 | `related_checkouts` | allowed in each listed checkout, as are recursive searches and read-only Git there | an agent inspects another checkout it must not change, such as the upstream of a tool this cockpit installs |
 
 ```toml
 [guards]
 read_paths = [{ path = "~/Downloads", reason = "Inputs the person drops in." }]
-# or keep every other named external read behind an exact grant:
-# external_reads = "grant"
 related_checkouts = ["../../tools/cockpit"]
 ```
 
 A related checkout is an absolute path, a `~/` path or a path relative to the cockpit. Inside it the
 guard admits what it admits inside the cockpit for reading: named files, listings and recursive searches
 walked for secrets, and a read-only Git command run alone with `git -C <checkout>`, such as `log`,
-`status`, `diff` or `show`, under the same proofs as with native external reads, below. Anything else
+`status`, `diff` or `show`. Anything else
 there counts as a [write outside the roots](#writes-outside-the-roots). Secret names stay refused there
 as anywhere. A checkout is granted only where it exists as a directory under exactly the spelling
 declared: one that is missing, or reached through a link, grants nothing, and the declared spelling and
@@ -829,20 +825,19 @@ or a sibling's: one `cockpit.toml` serves every checkout of a product, so there 
 itself, which the guard drops.
 
 `~/` means the home directory of whoever runs the agent. A listed path that does not exist grants
-nothing, and `/` or the home directory itself is never granted. In every mode the guard still
+nothing, and `/` or the home directory itself is never granted. The guard still
 refuses `.env*` and `.secrets` names, declared instances and credential stores, and writes outside the
 roots. It walks no directory outside the roots but a related checkout's, so a recursive search or
 comparison there is left to the agent tool, except one that covers the home directory or a credential
 store, which is refused. A command whose working directory is outside the roots, as `git -C` or
-`make -C` names, is left to the agent tool too. A link out of the roots stays refused, except that
-with native external reads a read, listing or search through one is judged where the link leads. Copying an input in, as
+`make -C` names, is left to the agent tool too. A read, listing or
+search through a link out of the roots is judged where the link leads; anything else through one stays refused. Copying an input in, as
 `cp ~/Downloads/photo.jpg assets/`, is a write and is admitted as any write is, for example by a
 `[guards] allow` rule for `cp`.
 
-Choosing native external reads hands named reads to each tool's own boundary. That boundary
-differs: Codex's sandbox reads most of the disk unless its own permissions narrow it, while Claude
-Code prompts for an unapproved shell command and OpenCode applies `external_directory`. Adding a read
-path or switching to `native` widens what agents may read, so it waits for a person's sync;
+Each tool's own boundary differs: Codex's sandbox reads most of the disk unless its own permissions
+narrow it, while Claude Code prompts for an unapproved shell command and OpenCode applies
+`external_directory`. Adding a read path widens what agents may read, so it waits for a person's sync;
 removing one takes effect at the next sync.
 
 For a single command, a person reviews the **complete** argv and an explicit managed `cwd` instead:
@@ -872,7 +867,7 @@ A Git command in a repository outside the roots, such as
 `git -C /workspace/related worktree list --porcelain`, is left to the agent tool's own permission, as
 any command whose working directory is outside the roots is: a write, a fetch, an alias, an external
 diff, a pager variable and a pipeline included. A `-c` key that chooses a program, other than a pager or
-editor, stays refused. In either `external_reads` mode, a command that prints file content there, such
+editor, stays refused. A command that prints file content there, such
 as `diff`, `show` or `log -p`, alone or in a pipeline, is refused when it prints a `.env*` or `.secrets`
 file, as inside the cockpit. Running it runs that repository's configured helpers, such as fsmonitor,
 clean filters, textconv, signature verification and the pager, as running it yourself would, so the
@@ -918,8 +913,8 @@ run (`--dangerously-bypass-hook-trust`), as a person's trust would give it. In a
   refused by the guard;
 - with a read path, a file in it was read and the directory listed, while a file in an unlisted
   directory and the read path's `.env` were refused;
-- with `external_reads = "native"`, files in both directories were read, while `.env` and a
-  recursive search of the external directory were refused;
+- with neither, files in both directories were read, while `.env` and a recursive search of the
+  external directory were refused;
 - with a native rule refusing `cat` (Claude Code `--disallowedTools`, a Codex execpolicy `forbidden`
   prefix rule, an OpenCode bash `deny` pattern), each tool refused a read the guard allowed.
 
@@ -988,8 +983,8 @@ anywhere; any cockpit's guard controls and generated hooks, as a `.cockpit`, `.c
 `.opencode` directory anywhere; Git hooks, as a `.git`, `.husky` or `.githooks` directory anywhere;
 command search path directories; launch agents and daemons, cron and the system's own directories
 (`/etc`, `/Library`, `/System`, `/usr`). The list is the `externalWriteHazard` rule in the
-[evaluator](../packages/cockpit/src/guards/evaluator.ts). Naming a path outside the roots still follows
-`external_reads`, since any command may read what it names. The running agent tool's own files are
+[evaluator](../packages/cockpit/src/guards/evaluator.ts). Reading what a command names outside
+the roots stays the agent tool's to permit. The running agent tool's own files are
 admitted apart from write paths, as [Agent workspaces](#agent-workspaces) describes. Adding a write path
 widens what agents may do and waits for a person's sync; removing one narrows.
 
@@ -1389,7 +1384,7 @@ An edit does not widen only when every difference is one of these:
 - removed Compose files, Compose profiles and resettable volumes;
 - removed guard allow rules, read paths, write paths and related checkouts; added guard deny rules,
   approvals, secret paths, protected branches, hosted database hosts and vendor endpoint hosts; guard
-  rules moved toward `deny`; `external_reads` not moved to `native`;
+  rules moved toward `deny`;
 - removed MCP approvals and narrowed MCP tool allowlists.
 
 Every other difference widens. That includes any other change, in either direction, to `[work]` (grading included),
