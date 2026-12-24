@@ -47,7 +47,7 @@ files stay valid, but the guard needs a Git repository it can read and holds
 continue without a `sync` once the repository is readable. The guard reads a repository more
 strictly than `sync` and `check` do, so a repository-local `include.path` in Git's configuration
 raises nothing from them, and the first sign is the guard's refusal or the same reason from
-`doctor`. A declared runtime or browser still needs setup's stricter view of the checkout.
+`doctor`. A declared runtime still needs setup's stricter view of the checkout.
 
 ### Compose-first stacks
 
@@ -188,8 +188,7 @@ per project, because
 
 Inside a container, loopback is that container's own, so a product container calling the
 host-published URL needs its own `extra_hosts` mapping; service-to-service traffic normally uses
-Compose service names. `browser.resolver` supplies mappings only to the browser the `browser`
-commands launch, not to a remote browser, MCP server or other client.
+Compose service names.
 
 `scheme = "https"` only declares a URL; the product's stack must serve TLS on that leased port.
 cockpit does not install trust roots, change host DNS or start a shared HTTPS proxy. To set it up:
@@ -535,8 +534,7 @@ A stack's identity is a digest of the Compose files and of the `cockpit.toml` de
 reach its containers, not of the bytes of `cockpit.toml`. Editing a sibling's `purpose`, the guards,
 MCP, skills, surfaces, comments or formatting leaves a running stack alone. So do the fields the
 host checks rather than the containers receive: `[environment.machine]` (including
-`cold_start_seconds`), `addressing`, `authentication`, `resettable_volumes`,
-`seed` and `entrypoint_derivatives`. Those need only `sync`.
+`cold_start_seconds`), `resettable_volumes`, `seed` and `entrypoint_derivatives`. Those need only `sync`.
 
 A change to a Compose file, ports, mounts or anything else the containers receive gives the stack a
 new identity, and `up` refuses with `LIFECYCLE_PROGRESS_INVALID` rather than replace the running
@@ -894,19 +892,6 @@ that a sign-in succeeded. The shipped `cockpit-setup` skill carries an on-demand
 - Resolve a sibling fixture path by probing the declared sibling root and a documented fallback;
   never embed one checkout layout as a constant.
 - Clean up by ownership, never by time window.
-
-## Declare environment postures
-
-Say how the product is reached locally (`addressing`: `port` for `localhost:<port>`, or `hostname`)
-and how sign-in works locally (`authentication`: `real`, `bypassed` or `none`):
-
-```toml
-[environment]
-addressing = "port"
-authentication = "none"
-```
-
-The [browser commands](work-and-browser.md) need both; nothing else reads them.
 
 ## Health and evidence
 

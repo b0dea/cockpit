@@ -90,9 +90,8 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `guards` | Rules that restrict what agents may run. | table: [`[guards]`](#guards) | `{}` |  |
 | `mcp` | Approval of MCP servers and exact per-server tool restrictions. | table: [`[mcp]`](#mcp) | `{}` |  |
 | `work` | How work orders are accepted, graded and closed. | table: [`[work]`](#work) | `{}` |  |
-| `browser` | Browser automation for the stack. | table: [`[browser]`](#browser) |  |  |
 | `testing` | Test stages and gates. | table: [`[testing]`](#testing) |  |  |
-| `environment` | How the stack is reached, signed in to, built and kept. | table: [`[environment]`](#environment) | `{}` |  |
+| `environment` | How the stack is built, addressed and kept. | table: [`[environment]`](#environment) | `{}` |  |
 | `surfaces` | Instructions, skills and settings generated for agent tools. | table: [`[surfaces]`](#surfaces) | `{}` |  |
 | `docs` | Living documents and decision records: docs check keeps them true, and work orders record their decisions there. | table: [`[docs]`](#docs) |  |  |
 
@@ -244,104 +243,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `verification_timeout_seconds` | Seconds one criterion's check command may run before it is stopped and reported as not run. | integer | `1800` | 1–7200 |
 | `evaluator_timeout_seconds` | Seconds one independent grading run may take before it is stopped. | integer | `900` | 1–7200 |
 
-### `[browser]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `engine` | Browser engine to drive. | string | `"chromium"` | one of `"chromium"`, `"firefox"`, `"webkit"` |
-| `network_exposure` | Network rules the browser may reach beyond loopback; the default is loopback only. | string | `"<loopback>"` | pattern `^[a-z0-9.*:<>\[\],-]+$`; 1–512 characters |
-| `network_exposure_reason` | Why the browser needs wider network access; required when network_exposure is wider than loopback. | string |  | 1–512 characters |
-| `harnesses` | Agent tools, with versions, that are wired to the browser. | array of table: [`[[browser.harnesses]]`](#browserharnesses) |  | required; 1–3 items; unique items |
-| `images` | Pinned container images for the browser. | table: [`[browser.images]`](#browserimages) |  | required |
-| `project` | Node project the browser commands load their Playwright driver from. | table: [`[browser.project]`](#browserproject) |  | required |
-| `endpoint` | WebSocket address of the browser server, using an allowed loopback host. | string |  | format `uri` |
-| `max_clients` | Most browser clients that may connect at once. | integer |  | required; 1–64 |
-| `proxy` | Proxy the browser reaches the application through. | table: [`[browser.proxy]`](#browserproxy) |  | required |
-| `resolver` | Fixed host name to address mappings the browser uses. | array of table: [`[[browser.resolver]]`](#browserresolver) | `[]` | at most 64 items |
-| `authentication` | How browser sessions sign in to the application. | table: [`[browser.authentication]`](#browserauthentication) |  | required |
-| `data` | Statement about the data the browser touches; cockpit cannot observe it. | table: [`[browser.data]`](#browserdata) |  | required |
-| `request_preapproval` | Run browser tools without prompts; allowed only on isolated, non-production, non-restored data. Defaults to true when data qualifies and false otherwise. | boolean |  |  |
-| `artifacts` | Generated host paths for browser output. | table: [`[browser.artifacts]`](#browserartifacts) |  | required |
-
-- Must match at least one of `[{"properties":{"request_preapproval":{"enum":[false]}}},{"properties":{"data":{"required":["mode","isolated","reaches_production"],"properties":{"mode":{"enum":["empty","seeded"]},"isolated":{"enum":[true]},"reaches_production":{"enum":[false]}}}}}]`.
-
-### `[[browser.harnesses]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `target` | Agent tool the browser is wired to. | string |  | required; one of `"claudecode"`, `"codexcli"`, `"opencode"` |
-| `version` | Version of the agent tool the wiring was checked against. | string |  | required; pattern `^\d+\.\d+\.\d+$` |
-
-### `[browser.images]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `mcp` | Image that serves the browser MCP server. | table: [`[browser.images.mcp]`](#browserimagesmcp) |  | required |
-
-### `[browser.images.mcp]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `reference` | Image reference pinned by sha256 digest. | string |  | required; pattern `^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$` |
-| `driver_version` | Playwright driver version the image carries. | string |  | required; pattern [P5](#patterns); at most 128 characters |
-
-### `[browser.project]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `manifest` | package.json for the project; omit to use the one beside the lockfile. | string |  | pattern [P1](#patterns) |
-| `manifest_sha256` | SHA-256 of the manifest; required when manifest is set. | string |  | pattern `^[a-f0-9]{64}$` |
-| `lockfile` | Lockfile that pins the Playwright driver the browser commands load. | string |  | required; pattern [P1](#patterns) |
-| `sha256` | SHA-256 of the lockfile. | string |  | required; pattern `^[a-f0-9]{64}$` |
-| `driver_version` | Playwright driver version the lockfile pins. | string |  | required; pattern [P5](#patterns); at most 128 characters |
-
-### `[browser.proxy]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `host_variable` | Port variable in [ports.bases] that leases the proxy port. | string |  | pattern `^[A-Z][A-Z0-9_]*$`; at most 128 characters |
-| `server_port` | Port the browser server listens on. | integer |  | required; 1–65535 |
-| `proxy_port` | Port the proxy listens on; differs from server_port. | integer |  | required; 1–65535 |
-| `allowed_hosts` | Host and port pairs the proxy allows. | array of string |  | required; 1–64 items; unique items; each item: 1–260 characters |
-| `bind` | Loopback address the proxy binds to. | string | `"127.0.0.1"` | one of `"127.0.0.1"`, `"::1"` |
-
-### `[[browser.resolver]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `hostname` | Host name to resolve. | string |  | required; pattern `^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$` |
-| `address` | Address the host name resolves to. | string |  | required; either (format `ipv4`, pattern `^(?:(?:25[0-5]\|2[0-4][0-9]\|1[0-9][0-9]\|[1-9][0-9]\|[0-9])\.){3}(?:25[0-5]\|2[0-4][0-9]\|1[0-9][0-9]\|[1-9][0-9]\|[0-9])$`) or (format `ipv6`, pattern `^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\|([0-9a-fA-F]{1,4}:){1,7}:\|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}\|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}\|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}\|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}\|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}\|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})\|:((:[0-9a-fA-F]{1,4}){1,7}\|:))$`) |
-
-### `[browser.authentication]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `policy` | Whether sessions share no sign-in, take turns on one, or each keep their own. | string |  | required; one of `"none"`, `"serialized"`, `"per-worker"` |
-| `states` | Saved sign-in states, one per worker. | array of table: [`[[browser.authentication.states]]`](#browserauthenticationstates) | `[]` | at most 64 items |
-
-### `[[browser.authentication.states]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `worker` | Name of the worker the state belongs to. | string |  | required; pattern `^[a-z0-9][a-z0-9_-]{0,63}$` |
-| `path` | Saved sign-in state file under the auth artifact root. | string |  | required; pattern [P1](#patterns) |
-
-### `[browser.data]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `mode` | What the data is: empty, seeded by the product, or restored from real data. | string |  | required; one of `"empty"`, `"seeded"`, `"restored"` |
-| `isolated` | True when the data is separate from anyone else's. | boolean |  | required |
-| `reaches_production` | True when browser actions can affect production. | boolean |  | required |
-
-### `[browser.artifacts]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `mcp` | Generated host path for the browser MCP server's files. | string |  | required; pattern [P1](#patterns) |
-| `cli` | Generated host path for command-line browser output. | string |  | required; pattern [P1](#patterns) |
-| `auth` | Generated host path for saved sign-in state. | string |  | required; pattern [P1](#patterns) |
-
 ### `[testing]`
 
 | Key | Meaning | Type | Default | Constraints |
@@ -382,8 +283,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `addressing` | How the product is reached locally: by host name or by leased port. | string |  | one of `"hostname"`, `"port"` |
-| `authentication` | How the product signs in locally: real sign-in, bypassed, or none. | string |  | one of `"real"`, `"bypassed"`, `"none"` |
 | `machine` | Least the container runtime must offer before the stack starts. | table: [`[environment.machine]`](#environmentmachine) |  |  |
 | `resettable_volumes` | Compose volumes that reset may delete and recreate, named by their Compose key. | array of string | `[]` | unique items; each item: pattern `^[a-z0-9][a-z0-9_.-]*$` |
 | `generated_host_paths` | Host paths cockpit generates and owns, relative to the cockpit. | array of string | `[]` | unique items; each item: pattern [P1](#patterns) |
@@ -441,14 +340,14 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `name` | Name of the declaration; an overlay that reuses a core name replaces it. | string |  | required; pattern `^[a-z0-9][a-z0-9-]*$`; at most 128 characters |
 | `feature` | Kind of surface the overlay provides. | string |  | required; one of `"rules"`, `"subagents"`, `"skills"`, `"hooks"` |
 | `sources` | Files that make up the declaration. | array of table: [`[[surfaces.overlays.sources]]`](#surfacesoverlayssources) |  | required; 1–256 items |
-| `source` | Where the declaration was read from. | string |  | required; pattern [P1](#patterns); pattern [P6](#patterns); at most 4096 characters |
+| `source` | Where the declaration was read from. | string |  | required; pattern [P1](#patterns); pattern [P5](#patterns); at most 4096 characters |
 | `replaces` | Core declaration this overlay replaces; required when the name matches a core one. | table: [`[surfaces.overlays.replaces]`](#surfacesoverlaysreplaces) |  |  |
 
 ### `[[surfaces.overlays.sources]]`
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `path` | Path of the source file. | string |  | required; pattern [P1](#patterns); pattern [P6](#patterns); at most 4096 characters |
+| `path` | Path of the source file. | string |  | required; pattern [P1](#patterns); pattern [P5](#patterns); at most 4096 characters |
 | `bytes` | Full text of the source. | string |  | required; at most 65536 characters |
 
 ### `[surfaces.overlays.replaces]`
@@ -481,8 +380,7 @@ Long patterns that several keys share, cited by name in the tables.
 | P2 | `^(?:\*\.)?(?=[a-z0-9.-]{1,253}(?![\s\S]))[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?![\s\S])` |
 | P3 | `^[^\x00-\x1f\x7f-\x9f\uD800-\uDFFF]{1,128}(?![\s\S])` |
 | P4 | `^(?!(?:[a-z0-9][a-z0-9-]{0,63}:)?(?:.*\/)?\.\.?(?:\/\|$))(?:[a-z0-9][a-z0-9-]{0,63}:)?(?![/])[A-Za-z0-9._@+\-/]*[A-Za-z0-9._@+-]$` |
-| P5 | `^(?:0\|[1-9]\d*)\.(?:0\|[1-9]\d*)\.(?:0\|[1-9]\d*)(?:-(?:0\|[1-9]\d*\|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0\|[1-9]\d*\|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$` |
-| P6 | `^(?!.*(?:^\|\/)(?:\.git\|internal\|node_modules)(?:\/\|$)).+$` |
+| P5 | `^(?!.*(?:^\|\/)(?:\.git\|internal\|node_modules)(?:\/\|$)).+$` |
 
 ## Checks beyond the schema
 
@@ -501,9 +399,6 @@ cockpit checks these rules when it loads the configuration (`x-cockpit-runtime-c
 | `environment.entrypoint_derivatives[].name` | `unique` | yes |
 | `environment.install_policies[].toolchain+lockfile` | `unique` | yes |
 | `environment.entrypoint_derivatives[].port` | `declared_in_ports.bases` | yes |
-| `browser.artifacts` | `exact_environment.generated_host_paths_coverage` | yes |
-| `browser` | `matches_environment_addressing_authentication_and_client_cap` | yes |
-| `browser.images` | `mcp_driver_shares_major_minor_with_project_driver` | yes |
 | `testing.gates[].stages[]` | `references_declared_testing_stage` | yes |
 | `sibling[].environment_files[]` | `template_and_instance_differ` | yes |
 | `sibling[].derives.mcp_sources[].path` | `unique_within_sibling` | yes |
@@ -528,6 +423,6 @@ Agent tools load every skill's frontmatter into each session, so cockpit caps it
 | cursor | frontmatter_bytes | 8192 | each skill's procedure |
 | grokcli | frontmatter_bytes | 8192 | each skill's procedure |
 
-Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `15bb5cfa9b7f3197589bce3d0c8e17303aa1fa3934773abd22a4637b8e9c9391`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `ea86b658235244e154bcaba976853738e75e7fb23098b2d0587f0c5bdabfab84`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `1d9c41f9313480b1e994e00e953c60684baea293e0881689d3dff20f2e60d364`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `ec0de70d6fc4ce381072a161f93347dc25b6f008a24881c817b69d505af31844`).
+Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `b5604fd75498f0b589653d6751218360f14486d1da8a0155fcc448620e014b21`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `ea86b658235244e154bcaba976853738e75e7fb23098b2d0587f0c5bdabfab84`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `1d9c41f9313480b1e994e00e953c60684baea293e0881689d3dff20f2e60d364`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `ec0de70d6fc4ce381072a161f93347dc25b6f008a24881c817b69d505af31844`).
 
 <!-- cockpit:ref schema=cockpit.guide_cap --> `cockpit.guide_cap` limits always-loaded guidance to 200 lines by default. The measured cost depends on each configuration's sibling guides, so it is not listed here.

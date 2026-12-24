@@ -59,6 +59,4 @@ This generated index is for users choosing the command that owns their next oper
 - `cockpit work recover`: Inspect or remove a crashed command's work-order lock.
 - `cockpit work verify`: Check every record against its order.
 - `cockpit grade`: Independently grade uncommitted work against a criteria file, with no work order.
-- `cockpit browser drive`: Drive the declared application browser surfaces.
-- `cockpit browser screenshot`: Capture the declared application surfaces.
 - `cockpit docs check`: Report removed paths and make targets living docs still cite, and broken decision records.

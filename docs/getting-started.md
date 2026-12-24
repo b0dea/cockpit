@@ -56,8 +56,8 @@ outside-write = "allow"
 ```
 
 To adopt the instructions and guards before the runtime, answer `environment.compose_files` with
-`[]`, even if the repository has Compose files. `init` skips the machine floor and runtime posture
-questions and records the choice and who made it. Runtime commands refuse until you
+`[]`, even if the repository has Compose files. `init` skips the machine floor question
+and records the choice and who made it. Runtime commands refuse until you
 [add the Compose stack](#chapter-2-several-repositories-and-a-compose-stack).
 
 ### Generate, check and commit
@@ -163,7 +163,7 @@ Each such field is named in a `# Not stated by a person: …; review it in this 
 file records its free disk or cold start time.
 
 An agent can write an answers file, so the file cannot show that a person made a trust decision. Every
-trust answer it supplies (`sibling`, `environment.install_policies`, `environment.posture`,
+trust answer it supplies (`sibling`, `environment.install_policies`,
 `testing`, `guards`, `outside_write`, `work.grading`) is named in the same comment whatever its `[provenance]` says.
 
 A field whose `interview.outstanding` entry says `confirmedBy = "agent"` can instead be marked
@@ -231,7 +231,7 @@ invalidates earlier answers. What you get depends on what it finds:
 - **Nothing runnable** (an empty directory, or a repository of documents) gets a configuration with
   no `[environment]`; runtime commands refuse with `ENVIRONMENT_NOT_DECLARED`, which is expected.
   `init` proposes the root itself as the first sibling (`dir = "."`, `mount = "none"`).
-- **A declared runtime** adds questions about the machine floor and posture the product needs.
+- **A declared runtime** adds a question about the machine floor the product needs.
 
 Each outstanding field lists its `proposals`, and `confirmedBy` says who settles it: `"agent"` when
 a `derived` proposal answers the whole field (today `surfaces.tools`, `cockpit.name`, `ports.bases` and
@@ -312,10 +312,9 @@ grading = "independent"
 | `estate.runnable` | one table per repository whose run command was unknown, keyed by its slug |
 | `ports.bases` | the host-published base port map; `{}` means none |
 | `environment.install_policies` | asked when a sibling declares a toolchain other than `"none"`; the lockfiles to watch that are not a common name at the sibling root, one row per toolchain and lockfile, `[]` for none |
-| `environment.test_data` | exactly the boolean keys `seeded_data` and `signed_in_users`; `false` states it is not needed |
+| `environment.test_data` | exactly the boolean key `seeded_data`; `false` states it is not needed |
 | `environment.compose_files` | the Compose files that run the product, relative to the cockpit root; `[]` defers runtime adoption as in [chapter 1](#chapter-1-one-repository-one-tool-no-docker) |
 | `environment.machine` | asked when Compose files are declared; the runtime floor: `runtime_memory_mb`, `runtime_cpus`, `free_disk_mb`, `cold_start_seconds` |
-| `environment.posture` | asked when Compose files are declared; `addressing` and `authentication` ([Declare environment postures](environment.md#declare-environment-postures)) |
 | `testing` | the product's `[testing]` stages and gates; `"none"` records that it has no tests yet, so no work can be graded PASS and `doctor` warns (`TESTING_GATE_UNDECLARED`) |
 | `guards` | `hosted_db_hosts` and `vendor_endpoint_hosts` of every non-local environment; `[]` for both records that none exists |
 | `outside_write` | always asked; may agents write outside this cockpit, such as in another repository, `true` or `false`? `true` writes `outside-write = "allow"` under [`[guards.rules]`](safety-and-autonomy.md#writes-outside-the-roots); `false` writes nothing, and those writes stay refused. Reads are not asked about: the agent tool's own permissions already decide them |

@@ -1098,7 +1098,6 @@ runs after `--` is judged as a call of its own.
 | --- | --- | --- |
 | `reset` | allowed with `--apply` where `[environment] seed` is declared, otherwise refused, for a person to run | It deletes stack data, which the seed refills. The command itself also refuses while an edit that widens what agents may do waits for a person. |
 | `up --profile <profile>`, and `session --profile <profile>` | allowed for every profile except one that mounts a sibling with `gate = "operator"`, which is refused, for a person to run | An operator-gated sibling touches live data or local hardware. |
-| `browser drive` and `browser screenshot` | allowed where `browser.request_preapproval` is on, otherwise refused, for a person to run | They sign in and capture the declared application, so they run for an agent only on the isolated, non-production data the configuration declares. Preapproval is on by default exactly when `browser.data` is isolated, not restored and not reaching production, and off otherwise; an explicit `request_preapproval` wins, and `true` on a posture that does not qualify is refused. |
 | `session` and `exec` with words before `--` | refused | The CLI runs those words as the command, which the guard judges only after `--`. |
 | any command on a configuration other than this cockpit's own, named with `--config <file>` or `--config=<file>` or, for `init`, by the root it names; resolved as the CLI resolves it, links included | refused | Another configuration has no guard of this one's to judge an edit against, and `sync` would publish guards and settings from a file the agent wrote. A person works in another cockpit from a terminal. |
 | `approve` | refused, for a person to run | It applies what only a person may approve. |
@@ -1314,7 +1313,6 @@ inside an agent tool's session, in CI, with `--json` and without a terminal.
 | `setup --write-instruction-files` and `--write-instruction-pointers`, and `sync` removing a file it generated before and no longer generates | the agent | They write or remove cockpit's own output and sibling instruction files the agent may already edit. |
 | Accepting, amending, answering, retrying and signing off a work order | the agent | The grade still judges the work, and retries are bounded. |
 | An amendment that removes a criterion or gate, or that no model can judge under `checks` grading, or that follows a grade finding the agent's amendments lowered the bar; a signoff after such a finding or one that would leave another order's changes ungraded; acknowledging test weakening under `checks` grading | a person, at `npx --no cockpit approve` | Each lowers the bar the agent's own work is held to. |
-| `browser drive` and `screenshot` without a person | on exactly where the data is isolated, see `[browser] request_preapproval` | On data that is not isolated, restored or reaches production, preapproval is refused. |
 | Starting a profile that mounts an operator-gated sibling | a person | It touches live data or local hardware (`gate = "operator"` on the sibling). |
 | A command the guard refuses for want of proof | the agent, by respelling it as the refusal says; or a `[[guards.allow]]` rule a person wrote | `[[guards.allow]]` covers [only a few of them](#the-default-allow-except-the-blocked-list). |
 | Reading secrets and declared instances, writing guard controls | nobody | `secrets` and `guard-integrity` are fixed at `deny`. |
@@ -1327,7 +1325,7 @@ inside an agent tool's session, in CI, with `--json` and without a terminal.
 A harness starts an MCP server outside the guard, so a declared server stays disabled
 (`MCP_NOT_APPROVED`) until a person approves it with the `approve` yes. The approval is
 the server's name and the sha256 of its declaration in `[mcp.approved]`; a changed declaration needs a
-new yes. `[browser]`'s playwright server is approved the same way. An agent may remove an approval or
+new yes. An agent may remove an approval or
 narrow `[mcp.allowed_tools]`, since neither widens.
 
 A local person step is best-effort: cockpit cannot tell a person from a program driving a terminal.
@@ -1344,8 +1342,8 @@ protected branch takes effect on the next call, and `check` reports the edit as
 `GUARD_CONFIG_UNSYNCED` until sync records it; an agent's plain `sync` applies it. An edit that
 widens is not applied: the guard keeps judging every call under the configuration last synced, as `.cockpit/local/guard-config` records
 it, so the agent keeps working and the widened rule is not yet in force. While it waits, an agent's
-`cockpit sync`, `cockpit upgrade` or `cockpit init --answers` is refused (`GUARD_CONFIG_WIDENED`), work-order commands, `test-run`
-and the browser commands refuse while a `[work]`, `[testing]` or `[browser]` field is changed that way, and every refusal ends with a sentence naming the widened fields and `npx --no cockpit approve`.
+`cockpit sync`, `cockpit upgrade` or `cockpit init --answers` is refused (`GUARD_CONFIG_WIDENED`), work-order commands and `test-run`
+refuse while a `[work]` or `[testing]` field is changed that way, and every refusal ends with a sentence naming the widened fields and `npx --no cockpit approve`.
 
 Sync itself refuses to publish a widening that nobody confirmed (`GUARD_CONFIG_WIDENED`), whoever
 runs it: a person runs `npx --no cockpit approve`, reads the screen and answers `y`. Sync judges
@@ -1393,7 +1391,7 @@ An edit does not widen only when every difference is one of these:
 - removed MCP approvals and narrowed MCP tool allowlists.
 
 Every other difference widens. That includes any other change, in either direction, to `[work]` (grading included),
-`[testing]` (whose stages `test-run` runs unprompted) and any change to `[browser]`; new or changed MCP
+`[testing]` (whose stages `test-run` runs unprompted); new or changed MCP
 approvals, removed or expanded MCP tool allowlists, new guard allows or removed guard restrictions; a new sibling; a sibling's changed `dir`, `guides`, environment files or
 derived MCP sources; and every command field, such as `environment.seed`. A field the classification
 has no rule for widens too. A missing or mismatched copy of the generated configuration holds every
