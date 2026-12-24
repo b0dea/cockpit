@@ -4,7 +4,6 @@ import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path'
 
 import { errorCause, snapshotJson, type JsonSnapshot, type JsonSnapshotObject, RefusalError, hasErrorCode } from '../environment/contract.js'
 import { SURFACE_TARGETS, type SurfaceTarget } from './contract.js'
-import { GUARD_SURFACE_TARGETS as INSTRUCTION_TARGETS } from './harness-registry.js'
 import { exactKeys } from '../exact-keys.js'
 import { claudeImportPaths, mapClaudeImports } from './claude-imports.js'
 import { foldGuardSpelling } from '../guards/evaluator.js'
@@ -656,8 +655,8 @@ function capturePlannerInput(input: unknown): CapturedInput | undefined {
     }
 
     const loadCharacterizations: Partial<Record<SurfaceTarget, LoadCostCharacterization>> = {}
-    if (Object.keys(value.loadCharacterizations).some(key => !(INSTRUCTION_TARGETS as readonly string[]).includes(key))) return undefined
-    for (const harness of INSTRUCTION_TARGETS) {
+    if (Object.keys(value.loadCharacterizations).some(key => !(SURFACE_TARGETS as readonly string[]).includes(key))) return undefined
+    for (const harness of SURFACE_TARGETS) {
         const row = value.loadCharacterizations[harness]
         if (row === undefined || row === null) continue
         if (!isObject(row) || !exactKeys(row, ['measuredOn', 'provenance', 'metric', 'scopeSemantics'])
@@ -848,7 +847,7 @@ export function planSiblingProjection(input: unknown): ProjectionPlanResult {
     const guideCost = guides.reduce((sum, guide) => sum + lines(guide.bytes), 0)
 
     const costs: StandingCost[] = []
-    for (const harness of INSTRUCTION_TARGETS.filter(item => captured.targets.includes(item))) {
+    for (const harness of SURFACE_TARGETS.filter(item => captured.targets.includes(item))) {
         const characterization = captured.loadCharacterizations[harness]
         if (!characterization) {
             costs.push({ target: harness, status: 'unavailable', reason: 'load cost is not characterized' })

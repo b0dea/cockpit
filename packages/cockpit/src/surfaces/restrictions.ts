@@ -2,7 +2,7 @@ import { sha256Hex } from '../sha256.js'
 import { isAbsolute, posix } from 'node:path'
 
 import { snapshotJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
-import { GUARD_SURFACE_TARGETS, type GuardSurfaceTarget } from './harness-registry.js'
+import { SURFACE_TARGETS, type SurfaceTarget } from './harness-registry.js'
 import { GUARD_HOST_LIMITS, isGuardHost, normalizeGuardHost } from '../guards/host.js'
 import { exactKeys } from '../exact-keys.js'
 import { GUARD_RECOVERY_SHELL } from './guard-recovery.js'
@@ -44,7 +44,7 @@ export const GUARD_ADAPTERS = Object.freeze({
     codexcli: { path: '.codex/hooks.json', matcher: 'Bash|Edit|Write|apply_patch', readonlyAgent: null },
     opencode: { path: '.opencode/plugin/cockpit-guards.js',
         readonlyAgent: { directory: '.opencode/agents', bytes: 'permission:\n  edit: deny\n' } },
-} satisfies Record<GuardSurfaceTarget, GuardAdapter>)
+} satisfies Record<SurfaceTarget, GuardAdapter>)
 
 export interface RestrictionExpansionInput {
     readonly canonicalProjectRoot: string
@@ -70,7 +70,7 @@ export interface RestrictionFile {
 }
 
 export interface RestrictionTargetOutput {
-    readonly target: GuardSurfaceTarget
+    readonly target: SurfaceTarget
     readonly files: readonly RestrictionFile[]
     readonly readonly: Readonly<{ fragment: RestrictionFile | null }>
 }
@@ -252,14 +252,14 @@ function opencodeBytes(guardPath: string, configFile: string): string {
     return `import { spawnSync } from "node:child_process"\nimport { resolve } from "node:path"\nimport { fileURLToPath } from "node:url"\n\nconst tools = { bash: "Bash", edit: "Edit", write: "Write", apply_patch: "apply_patch", read: "Read", grep: "Grep", glob: "Glob" }\n\nconst quote = (value) => \`'\${value.replaceAll("'", "'\\\\''")}'\`\nconst shell = (command) => ({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } })\n\nfunction payload(tool, args, directory) {\n  if (tool === "Bash") {\n    if (typeof args.command !== "string" || args.workdir !== undefined && typeof args.workdir !== "string") return null\n    return args.workdir ? { ...shell(args.command), cwd: resolve(directory, args.workdir) } : shell(args.command)\n  }\n  if (tool === "apply_patch") return typeof args.patchText === "string" ? { hook_event_name: "PreToolUse", tool_name: "apply_patch", tool_input: { command: args.patchText } } : null\n${readTools}  const file_path = args.filePath ?? args.path ?? args.file\n  if (typeof file_path !== "string") return null\n  // The guard checks an edit of the configuration against its pinned policy tables, so that file's new text is sent.\n  const text = file_path.split("/").pop() !== ${JSON.stringify(configFile.split('/').pop())} ? {}\n    : tool === "Edit" ? { old_string: args.oldString, new_string: args.newString, replace_all: args.replaceAll === true } : { content: args.content }\n  return { hook_event_name: "PreToolUse", tool_name: tool, tool_input: { file_path, ...text } }\n}\n\nexport const CockpitRestrictions = async (project) => ({\n  "tool.execute.before": async (input, output) => {\n    const tool = tools[String(input?.tool ?? "").toLowerCase()]\n    if (!tool) return\n    const normalized = payload(tool, output?.args ?? {}, project?.directory ?? process.cwd())\n    if (!normalized) throw new Error("cockpit restriction guard: malformed applicable payload")\n    const result = spawnSync("/bin/bash", ["-c", ${JSON.stringify(launch)}, "cockpit-guard", ${guard}, fileURLToPath(new URL("../../", import.meta.url)).replace(/\\/$/, ""), ${JSON.stringify(configFile)}], {\n      input: JSON.stringify(normalized), encoding: "utf8",\n    })\n    // A guard that refuses before reading the call closes the pipe; its refusal and reason still stand,\n    // but an allow from a guard that did not read the whole call does not.\n    const refusedUnread = result.error?.code === "EPIPE" && typeof result.status === "number" && result.status !== 0\n    if (result.error && !refusedUnread) throw new Error(\`cockpit restriction guard failed: \${result.error.message}\`)\n    // A restated read names the command the guard judged, so the agent can narrow its path.\n    const checked = tool === "Read" || tool === "Grep" || tool === "Glob" ? \` (OpenCode \${tool.toLowerCase()} is checked as: \${normalized.tool_input.command})\` : ""\n    if (result.status !== 0) throw new Error((result.stderr.trim() || "cockpit restriction guard refused without a reason") + checked)\n    let decision\n    try { decision = JSON.parse(result.stdout || "{}")?.hookSpecificOutput }\n    catch { throw new Error("cockpit restriction guard returned malformed output") }\n    if (decision?.permissionDecision === "deny" || decision?.permissionDecision === "ask") {\n      throw new Error(\`cockpit restriction guard: \${decision.permissionDecisionReason}\${checked}\`)\n    }\n  },\n})\n`
 }
 
-function registration(target: GuardSurfaceTarget, input: RestrictionExpansionInput): RestrictionFile {
+function registration(target: SurfaceTarget, input: RestrictionExpansionInput): RestrictionFile {
     if (target === 'opencode') return file(GUARD_ADAPTERS[target].path, opencodeBytes(input.guardPath, input.configFile))
     const { path, matcher } = GUARD_ADAPTERS[target]
     return file(path, hooksBytes(target, target === 'claudecode'
         ? `^(?:${[matcher, ...(input.restrictedMcpServers ?? []).map(name => `mcp__${name}__.*`)].join('|')})$` : matcher, input.configFile))
 }
 
-function readonlyFragment(target: GuardSurfaceTarget, agent: string): RestrictionFile | null {
+function readonlyFragment(target: SurfaceTarget, agent: string): RestrictionFile | null {
     const { readonlyAgent } = GUARD_ADAPTERS[target]
     return readonlyAgent && file(`${readonlyAgent.directory}/${agent}.md`, readonlyAgent.bytes)
 }
@@ -300,7 +300,7 @@ export function expandRestrictions(input: unknown): RestrictionExpansionResult {
         return refusal('RESTRICTION_TEMPLATE_INVALID', 'guard template must contain every transport identity marker exactly once')
     }
 
-    const targets = GUARD_SURFACE_TARGETS.map((target): RestrictionTargetOutput => ({ target,
+    const targets = SURFACE_TARGETS.map((target): RestrictionTargetOutput => ({ target,
         files: [registration(target, captured)], readonly: { fragment: readonlyFragment(target, captured.policy.readonly.name) } }))
     const result: RestrictionExpansionComplete = {
         kind: 'complete', sharedGuard: file(captured.guardPath, guardBytes), targets,

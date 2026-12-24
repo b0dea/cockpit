@@ -15,7 +15,7 @@ import type { SetupResult } from './environment/setup.js'
 import { agentMayRun, commands, describePublicOption, internalCommands } from './command-table.js'
 import type { OperatorPolicy } from './environment/operator-application.js'
 import type { Approval } from './operator-confirmation.js'
-import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS, SURFACE_TARGETS } from './surfaces/harness-registry.js'
+import { DEFAULT_SURFACE_TOOLS, SURFACE_TARGETS } from './surfaces/harness-registry.js'
 import { installedPackageMetadata } from './package-metadata.js'
 import { cockpitPackageVersion } from './test-support/package-version.js'
 
@@ -1664,7 +1664,7 @@ describe('init command admission', () => {
 
     it('binds one explicit root and one or more tools, the first as the target, and keeps JSON preview read-only', async () => {
         for (const [args, target, tools] of [
-            ...GUARD_SURFACE_TARGETS.map(tool => [['--target', tool], tool, [tool]] as const),
+            ...SURFACE_TARGETS.map(tool => [['--target', tool], tool, [tool]] as const),
             [['--target', 'opencode,claudecode'], 'opencode', ['opencode', 'claudecode']],
         ] as const) {
             let stdout = ''

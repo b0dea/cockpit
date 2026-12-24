@@ -18,7 +18,6 @@ import { authenticatedExecutionOutcome, executeProbe } from '../environment-exec
 import { issueBrowserRoutePolicy, type BrowserCommandInput, type BrowserCommandKind, type BrowserRoutePolicy } from '../browser/commands.js'
 import { type BrowserRuntimeProjection } from '../browser/runtime.js'
 import { observeBrowserProjectPackage, renderBrowserSurfaces, type BrowserProjectClient } from '../browser/surfaces.js'
-import { isGuardSurfaceTarget } from '../surfaces/harness-registry.js'
 import { cockpitCommand } from '../fix-catalogue.js'
 import { stripDevelopmentMarkers } from '../surfaces/development-markers.js'
 import { decodeLifecycleRecord } from '../environment/application/lifecycle.js'
@@ -1248,8 +1247,7 @@ export async function createConfiguredWorkApplicationComposition(input: Readonly
             if (!routes.length) throw new RefusalError('browser application routes are missing or ambiguous')
             const skillBytes = browserAuthority.skillTemplate.bytes
             if (sha256Hex(skillBytes) !== browserAuthority.skillTemplate.sha256) throw new RefusalError('browser skill template authority is malformed')
-            const harnessRows = config.browser.harnesses.flatMap(row => isGuardSurfaceTarget(row.target)
-                ? [{ target: row.target, version: row.version }] : [])
+            const harnessRows = config.browser.harnesses.map(({ target, version }) => ({ target, version }))
             const rendered = renderBrowserSurfaces({ runtime, cockpitDirectory: config.cockpitRoot,
                 harnesses: harnessRows, mcp, approved: true,
                 testPackage: observeBrowserProjectPackage({ runtime, cockpitDirectory: config.cockpitRoot,

@@ -6,7 +6,7 @@ import { browserProxyAuthorityMatches } from './browser/proxy.js'
 import { GUARD_HOST_LIMITS, GUARD_HOST_PATTERN, normalizeGuardHost } from './guards/host.js'
 import { GUARD_RULE_ACTIONS, GUARD_RULE_NAMES, guardRuleActions, isGuardRuleName, type GuardRuleOverrides } from './guards/rules.js'
 import { OVERLAY_SOURCE_ROOT, SURFACE_FEATURES, SURFACE_TARGETS, surfaceSourcesMatchFeature, type SurfaceFeature } from './surfaces/contract.js'
-import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS } from './surfaces/harness-registry.js'
+import { DEFAULT_SURFACE_TOOLS } from './surfaces/harness-registry.js'
 import { RefusalError, errorCause } from './environment/contract.js'
 import { REPOSITORY_FILE, REPOSITORY_PATH, splitRepositoryPath } from './repository-path.js'
 
@@ -489,9 +489,9 @@ export const Browser = z.object({
     }, 'browser network exposure requires bounded unique rules').default('<loopback>').describe('Network rules the browser may reach beyond loopback; the default is loopback only.'),
     network_exposure_reason: z.string().min(1).max(512).refine((value) => value === value.trim() && !/[\x00-\x1f\x7f]/.test(value), 'browser exposure reason must be bounded plain text').optional().describe('Why the browser needs wider network access; required when network_exposure is wider than loopback.'),
     harnesses: z.array(z.object({
-        target: z.enum(GUARD_SURFACE_TARGETS).describe('Agent tool the browser is wired to.'),
+        target: z.enum(SURFACE_TARGETS).describe('Agent tool the browser is wired to.'),
         version: z.string().regex(/^\d+\.\d+\.\d+$/).describe('Version of the agent tool the wiring was checked against.'),
-    }).strict()).min(1).max(GUARD_SURFACE_TARGETS.length).refine(
+    }).strict()).min(1).max(SURFACE_TARGETS.length).refine(
         (rows) => !hasDuplicate(rows.map((row) => row.target)),
         'browser harness targets must be unique',
     ).describe('Agent tools, with versions, that are wired to the browser.'),

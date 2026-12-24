@@ -10,7 +10,7 @@ import { abortStateTransaction, authenticateStateNamespace, issueStateScopedLock
     type StateNamespace, type StateRecord } from '../environment/state.js'
 import { GeneratedHostPath } from '../schema.js'
 import type { RenderedSurfaceFile } from '../surfaces/contract.js'
-import { GUARD_SURFACE_TARGETS, type GuardSurfaceTarget } from '../surfaces/harness-registry.js'
+import { SURFACE_TARGETS, type SurfaceTarget } from '../surfaces/harness-registry.js'
 import { collectMcpDeclarations, mcpApprovalDigest, type McpStdioDeclaration } from '../surfaces/mcp.js'
 import { isPackageDescendant } from './package-paths.js'
 import { assertBrowserStorageStateCurrent, browserRuntimeControlAuthorities, browserRuntimeControlPorts, browserRuntimeCoordination, type BrowserRuntimeProjection } from './runtime.js'
@@ -28,7 +28,7 @@ type BrowserTestPackage = Readonly<{
 export interface BrowserSurfaceInput {
     readonly runtime: BrowserRuntimeProjection
     readonly cockpitDirectory: string
-    readonly harnesses: readonly { readonly target: GuardSurfaceTarget; readonly version: string }[]
+    readonly harnesses: readonly { readonly target: SurfaceTarget; readonly version: string }[]
     readonly mcp: McpStdioDeclaration
     readonly approved: boolean
     readonly allowedTools?: readonly string[]
@@ -37,7 +37,7 @@ export interface BrowserSurfaceInput {
 }
 
 interface BrowserTransportRow {
-    readonly target: GuardSurfaceTarget
+    readonly target: SurfaceTarget
     readonly version: string
     readonly transport: 'mcp' | 'cli'
     readonly measuredOn: string
@@ -52,7 +52,7 @@ interface BrowserTransportRow {
 
 export interface BrowserProjectClient {
     readonly package: '@playwright/test'
-    readonly target: GuardSurfaceTarget
+    readonly target: SurfaceTarget
     readonly version: string
     readonly cwd: string
     readonly artifactRoot: string
@@ -127,7 +127,7 @@ const ProjectOperation = z.object({
 const Input = z.object({
     runtime: z.unknown(),
     cockpitDirectory: z.string().max(4096).refine(path => isAbsolute(path) && path !== '/' && resolve(path) === path && !/[\\\x00-\x1f\x7f]/.test(path)),
-    harnesses: z.array(z.object({ target: z.enum(GUARD_SURFACE_TARGETS), version: Version }).strict()).min(1).max(GUARD_SURFACE_TARGETS.length)
+    harnesses: z.array(z.object({ target: z.enum(SURFACE_TARGETS), version: Version }).strict()).min(1).max(SURFACE_TARGETS.length)
         .refine(rows => new Set(rows.map(row => row.target)).size === rows.length),
     mcp: z.unknown(), approved: z.boolean(), testPackage: Package.nullable(), skillTemplate: z.string().max(16_384),
     allowedTools: z.array(z.string()).max(256).optional(),
@@ -194,7 +194,7 @@ export function observeBrowserProjectPackage(input: Readonly<{
         module: { path: relative(packageRoot, moduleAbsolute), bytes: moduleBytes, sha256: sha256Hex(moduleBytes) } }
 }
 
-function file(target: GuardSurfaceTarget, path: string, bytes: string): RenderedSurfaceFile {
+function file(target: SurfaceTarget, path: string, bytes: string): RenderedSurfaceFile {
     return { target, path, bytes, sha256: sha256Hex(bytes) }
 }
 
@@ -465,7 +465,7 @@ export async function withBrowserProjectOperationAdmission<T>(client: BrowserPro
         : 'Serialized browser authentication could not authenticate the canonical coordination state') + detail }
 }
 
-function nativeMcp(target: GuardSurfaceTarget, command: string, args: readonly string[], allowedTools?: readonly string[]): RenderedSurfaceFile {
+function nativeMcp(target: SurfaceTarget, command: string, args: readonly string[], allowedTools?: readonly string[]): RenderedSurfaceFile {
     if (target === 'claudecode') return file(target, '.mcp.json', JSON.stringify({ mcpServers: { playwright: { command, args } } }, null, 2) + '\n')
     if (target === 'opencode') return file(target, 'opencode.jsonc', JSON.stringify({ mcp: { playwright: { type: 'local', command: [command, ...args], enabled: true } } }, null, 2) + '\n')
     return file(target, '.codex/config.toml', `[mcp_servers.playwright]\ncommand = ${JSON.stringify(command)}\nargs = ${JSON.stringify(args)}\nenabled = true\ndefault_tools_approval_mode = "approve"\n${allowedTools === undefined ? '' : `enabled_tools = ${JSON.stringify(allowedTools)}\n`}`)
@@ -479,7 +479,7 @@ function allowedToolGuidance(measuredTool: string, allowed: readonly string[]): 
         : `[mcp.allowed_tools] permits only ${allowed.map(tool => `${namespace}${tool}`).join(', ')} on the playwright MCP server, so use those.`
 }
 
-function renderSkill(template: string, target: GuardSurfaceTarget, rows: readonly BrowserTransportRow[], runtime: BrowserRuntimeProjection): RenderedSurfaceFile {
+function renderSkill(template: string, target: SurfaceTarget, rows: readonly BrowserTransportRow[], runtime: BrowserRuntimeProjection): RenderedSurfaceFile {
     if (template.split('{{browser}}').length !== 2 || /{{|}}/.test(template.replace('{{browser}}', ''))
         || !template.startsWith('---\nname: cockpit-browser\n') || /^(?:allowed-tools|tools|disallowedTools):/m.test(template)) {
         throw new RefusalError('browser skill template must contain one browser marker and retain browser tools')

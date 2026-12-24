@@ -85,7 +85,7 @@ import {
 } from '../../guards/protected-locations.js'
 import { classifyReadOnlyInvocation, gitPrintedFiles } from '../../guards/read-only.js'
 import { fileFingerprint, recordVerifiedDigest } from '../../environment-exec/verified-digest.js'
-import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS, isGuardSurfaceTarget, type GuardSurfaceTarget } from '../../surfaces/harness-registry.js'
+import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS, isSurfaceTarget, type SurfaceTarget } from '../../surfaces/harness-registry.js'
 import { formatShellCommand, NPX_APPROVE, oneCommandLine, type FixContext } from '../../fix-catalogue.js'
 import { guardRecovery, installedSyncCommand } from '../../surfaces/guard-recovery.js'
 import { redactSensitiveMessage } from '../sensitive.js'
@@ -108,7 +108,7 @@ export interface GuardEvaluationApplicationInput {
     /** The checkout the invoked guard script resolved from its own location. */
     readonly guardRoot: string
     readonly payload: unknown
-    readonly harness: GuardSurfaceTarget
+    readonly harness: SurfaceTarget
     readonly cwd: string
     readonly ripgrepConfigActive?: boolean
     /** The harness's command search path, whose directories inside the allowed roots the guard protects. */
@@ -398,7 +398,7 @@ export async function runGuardEvaluationApplication(
             || data.searchPath !== undefined && (typeof data.searchPath !== 'string' || /[\x00-\x1f\x7f]/.test(data.searchPath) || Buffer.byteLength(data.searchPath) > GUARD_INPUT_LIMITS.inputBytes)
             || data.cdpath !== undefined && typeof data.cdpath !== 'string'
             || data.ripgrepConfigActive !== undefined && typeof data.ripgrepConfigActive !== 'boolean'
-            || !isGuardSurfaceTarget(data.harness)) return unavailable('Guard request is malformed.')
+            || !isSurfaceTarget(data.harness)) return unavailable('Guard request is malformed.')
         const agentSession = data.agentSession === undefined ? {} : ownDataValues(data.agentSession, [], ['transcriptPath', 'sessionId', 'scratchpadDir', 'agentType'])
         const agentEnvironment = data.agentEnvironment === undefined ? {} : ownDataValues(data.agentEnvironment, [], GUARD_AGENT_VARIABLES)
         if (!agentSession || !agentEnvironment || ![...Object.values(agentSession), ...Object.values(agentEnvironment)]

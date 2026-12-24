@@ -142,11 +142,9 @@ export const GUARD_UNHELD_CALLS = 'file reads and unrestricted MCP tools'
 
 export type HarnessRegistryRow = typeof HARNESS_REGISTRY[number]
 export type SurfaceTarget = HarnessRegistryRow['target']
-// Every supported tool has a guard; a tool without one is not offered.
-export type GuardSurfaceTarget = SurfaceTarget
 
+// Every supported tool has a guard; a tool without one is not offered.
 export const SURFACE_TARGETS = Object.freeze(HARNESS_REGISTRY.map(row => row.target)) as readonly SurfaceTarget[]
-export const GUARD_SURFACE_TARGETS: readonly GuardSurfaceTarget[] = SURFACE_TARGETS
 // The tools a cockpit renders when cockpit.toml lists none.
 export const DEFAULT_SURFACE_TOOLS = SURFACE_TARGETS
 
@@ -163,8 +161,8 @@ export const SURFACE_PUBLICATION_ANCHORS = Object.freeze([...new Set(HARNESS_REG
     [row.outputs.instruction, row.outputs.skills, row.outputs.mcp, ...row.outputs.permissions]
         .filter(path => path.includes('/')).map(path => path.split('/')[0]!).filter(path => path.startsWith('.'))))].sort())
 
-export function isGuardSurfaceTarget(value: unknown): value is GuardSurfaceTarget {
-    return typeof value === 'string' && GUARD_SURFACE_TARGETS.some(target => target === value)
+export function isSurfaceTarget(value: unknown): value is SurfaceTarget {
+    return typeof value === 'string' && SURFACE_TARGETS.some(target => target === value)
 }
 
 export function harnessFact(target: SurfaceTarget): HarnessRegistryRow {

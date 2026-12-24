@@ -9,7 +9,7 @@ import { commandStages, commands } from '../packages/cockpit/src/command-table.j
 import { EXIT_CODES } from '../packages/cockpit/src/invocation.js'
 import { configurationDefaults } from '../packages/cockpit/src/schema.js'
 import { renderCockpitSchema } from '../packages/cockpit/src/schema-json.js'
-import { GUARD_SURFACE_TARGETS, harnessFact, SURFACE_TARGETS, type SurfaceTarget } from '../packages/cockpit/src/surfaces/harness-registry.js'
+import { harnessFact, SURFACE_TARGETS, type SurfaceTarget } from '../packages/cockpit/src/surfaces/harness-registry.js'
 import { shippedInstructionCapabilities } from '../packages/cockpit/src/surfaces/projection.js'
 import { GUARD_ADAPTERS } from '../packages/cockpit/src/surfaces/restrictions.js'
 import { inspectSkillSet } from '../packages/cockpit/src/surfaces/skill-contract.js'
@@ -240,7 +240,7 @@ function renderCapabilityMatrix(cells: readonly CapabilityCell[], manifestSha256
     const unmeasured = [...pending.values()].map(({ label, provenance, targets }) => `- ${label} in ${listed(targets.map(cell))}: ${cell(provenance)}.\n`)
     // Browser native transports are no matrix column: the browser skill declares them for each
     // harness the guard covers, and no command can run or record the paired call that would measure them.
-    unmeasured.push(`- Browser native transports (the playwright MCP tools and the pinned Playwright CLI) in ${listed(GUARD_SURFACE_TARGETS.map(target => cell(name(target))))}: `
+    unmeasured.push(`- Browser native transports (the playwright MCP tools and the pinned Playwright CLI) in ${listed(SURFACE_TARGETS.map(target => cell(name(target))))}: `
         + 'cockpit declares them and the browser skill says each still needs a person\'s paired call beside a broken control; no cockpit command runs or records that call, so the browser commands drive the browser through cockpit\'s own project client instead.\n')
     // A hosted session is no matrix column either: no local run can reproduce one, and the tool's own
     // reference is the only evidence, which this page never counts as a measurement.

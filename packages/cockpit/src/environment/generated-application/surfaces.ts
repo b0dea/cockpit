@@ -6,7 +6,7 @@ import { renderBrowserSurfaces } from '../../browser/surfaces.js'
 import { resolveBrowserRuntime } from '../../browser/runtime.js'
 import { resolveObservationPostures } from '../posture-observation.js'
 import { ADOPTABLE_SURFACE_PATHS, SURFACE_FEATURES, SURFACE_TARGETS, type RenderedSurfaceFile, type SurfaceSourceFile, type SurfaceTarget } from '../../surfaces/contract.js'
-import { harnessFact, isGuardSurfaceTarget, listedSurfaceTargets } from '../../surfaces/harness-registry.js'
+import { harnessFact, listedSurfaceTargets } from '../../surfaces/harness-registry.js'
 import { adoptedCopyPath, mergeAdoptedSurface } from '../../surfaces/adoption.js'
 import { generateSurfaceEstate, type SurfaceEstateGenerationOutcome } from '../../surfaces/generator-adapter.js'
 import { keptRenders } from '../../surfaces/kept-renders.js'
@@ -345,8 +345,7 @@ export async function prepareSurfaces(
             browser = renderBrowserSurfaces({
                 runtime,
                 cockpitDirectory: prepared.root,
-                harnesses: browserConfiguration.harnesses.flatMap(row => isGuardSurfaceTarget(row.target)
-                    ? [{ target: row.target, version: row.version }] : []),
+                harnesses: browserConfiguration.harnesses.map(({ target, version }) => ({ target, version })),
                 mcp: browserMcp,
                 approved: true,
                 ...(config.mcp.allowed_tools.playwright === undefined ? {} : { allowedTools: config.mcp.allowed_tools.playwright }),

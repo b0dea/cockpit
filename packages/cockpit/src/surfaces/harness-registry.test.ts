@@ -1,12 +1,10 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 
 import {
-    GUARD_SURFACE_TARGETS,
     HARNESS_REGISTRY,
     SURFACE_EXECUTION_CONTROL_PATHS,
     SURFACE_PUBLICATION_ANCHORS,
     SURFACE_TARGETS,
-    type GuardSurfaceTarget,
     type SurfaceTarget,
 } from './harness-registry.js'
 
@@ -40,7 +38,6 @@ describe('shipped harness registry', () => {
             ['codexcli', 'Codex', 'codexcli', 'AGENTS.md', '.agents/skills', '.codex/config.toml', ['.codex/config.toml'], ['rules', 'mcp', 'subagents', 'skills', 'hooks', 'permissions'], 'instructed', '2026-11-08'],
             ['opencode', 'OpenCode', 'opencodev1', 'AGENTS.md', '.opencode/skills', 'opencode.jsonc', ['opencode.jsonc'], ['rules', 'mcp', 'subagents', 'skills', 'hooks'], 'instructed', '2026-11-06'],
         ])
-        expect(GUARD_SURFACE_TARGETS).toEqual(['claudecode', 'codexcli', 'opencode'])
         expect(SURFACE_PUBLICATION_ANCHORS).toEqual(['.agents', '.claude', '.codex', '.opencode'])
         expect(SURFACE_EXECUTION_CONTROL_PATHS).toEqual([
             '.claude/settings.json', '.codex/config.toml', '.cursor/cli.json', '.cursor/mcp.json',
@@ -70,8 +67,7 @@ describe('shipped harness registry', () => {
         expect(recorded.every(date => isMeasurementDate(date))).toBe(true)
     })
 
-    it('keeps all shipped and guard-capable target types compiler-derived from the owner', () => {
+    it('keeps all shipped target types compiler-derived from the owner', () => {
         expectTypeOf<SurfaceTarget>().toEqualTypeOf<'claudecode' | 'codexcli' | 'opencode'>()
-        expectTypeOf<GuardSurfaceTarget>().toEqualTypeOf<'claudecode' | 'codexcli' | 'opencode'>()
     })
 })
