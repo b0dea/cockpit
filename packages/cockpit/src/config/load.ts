@@ -302,6 +302,7 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'environment.entrypoint_derivatives': 'every leased [ports.bases] port already has its local URL as COCKPIT_ENTRYPOINT_<NAME>',
     'environment.install_policies.*.build': 'cockpit never ran it, and the guard allows the command without it',
     'environment.install_policies.*.test': 'cockpit never ran it, and the guard allows the command without it; [testing] stages declare what test-run runs',
+    'sibling.*.host_reason': 'nothing read it; a comment beside the row says why the sibling stays out of the stack',
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
 }
 
@@ -367,7 +368,7 @@ export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
 const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements',
     'environment.entrypoint_derivatives',
     'environment.install_policies.*.build', 'environment.install_policies.*.test',
-    'sibling.*.derives.mcp_sources.*.provenance']
+    'sibling.*.host_reason', 'sibling.*.derives.mcp_sources.*.provenance']
 
 function dropRemovedSettings(parsed: unknown): void {
     const drop = (node: unknown, [segment, ...rest]: readonly string[]): void => {
@@ -377,6 +378,9 @@ function dropRemovedSettings(parsed: unknown): void {
         else for (const child of segment === '*' ? Object.values(record) : [record[segment]]) drop(child, rest)
     }
     for (const path of REMOVED_FROM_RECORDS) drop(parsed, path.split('.'))
+    // The removed mount value "host" behaved as "none" does.
+    const siblings = (parsed as { sibling?: unknown }).sibling
+    for (const row of Array.isArray(siblings) ? siblings : []) if (row?.mount === 'host') row.mount = 'none'
 }
 
 function parseConfigBytes(bytes: Uint8Array, recorded = false): Readonly<{ parsed: unknown; config: CockpitConfig }> | undefined {

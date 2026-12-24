@@ -63,17 +63,6 @@ export function renderCockpitSchema(): string {
                 },
             ],
         },
-        {
-            anyOf: [
-                {
-                    properties: { mount: { enum: ['host'] }, gate: { enum: ['operator'] } },
-                    required: ['host_reason', 'gate'],
-                },
-                {
-                    properties: { mount: { not: { enum: ['host'] } } },
-                },
-            ],
-        },
     ]
     schema['x-cockpit-runtime-checks'] = [
         { path: 'sibling[].slug', rule: 'unique' },

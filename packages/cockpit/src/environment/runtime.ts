@@ -49,8 +49,8 @@ import { exactOwnKeys } from '../exact-keys.js'
 const OWNER = 'runtime-planning'
 
 export const observationDeclarations = Object.freeze([
-    { id: 'runtime-availability', owner: OWNER, postures: ['mounted', 'host'], stages: [{ stage: 'bootstrap', disposition: 'required' }, { stage: 'steady', disposition: 'required' }], code: ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE },
-    { id: 'mount-posture', owner: OWNER, postures: ['mounted', 'host'], stages: [{ stage: 'bootstrap', disposition: 'required' }, { stage: 'steady', disposition: 'required' }], code: ENVIRONMENT_CODES.MOUNT_POSTURE_UNAVAILABLE },
+    { id: 'runtime-availability', owner: OWNER, postures: ['mounted'], stages: [{ stage: 'bootstrap', disposition: 'required' }, { stage: 'steady', disposition: 'required' }], code: ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE },
+    { id: 'mount-posture', owner: OWNER, postures: ['mounted'], stages: [{ stage: 'bootstrap', disposition: 'required' }, { stage: 'steady', disposition: 'required' }], code: ENVIRONMENT_CODES.MOUNT_POSTURE_UNAVAILABLE },
 ] as const)
 
 export const runtimeHealthObservationDeclarations = Object.freeze([

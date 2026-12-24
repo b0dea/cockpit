@@ -72,7 +72,6 @@
                 "type": "string",
                 "enum": [
                   "always",
-                  "host",
                   "none"
                 ]
               },
@@ -81,7 +80,7 @@
                 "pattern": "^profile:[a-z0-9-]+$"
               }
             ],
-            "description": "How the stack uses the checkout: always mounted, mounted under a profile, host only, or not mounted."
+            "description": "How the stack uses the checkout: always mounted, mounted under a profile, or not mounted."
           },
           "acquire": {
             "type": "string",
@@ -117,11 +116,6 @@
             "enum": [
               "operator"
             ]
-          },
-          "host_reason": {
-            "description": "Why the sibling cannot join the stack; required when mount is host.",
-            "type": "string",
-            "minLength": 1
           },
           "guides": {
             "default": [
@@ -248,39 +242,6 @@
                 "required": [
                   "remote"
                 ]
-              }
-            ]
-          },
-          {
-            "anyOf": [
-              {
-                "properties": {
-                  "mount": {
-                    "enum": [
-                      "host"
-                    ]
-                  },
-                  "gate": {
-                    "enum": [
-                      "operator"
-                    ]
-                  }
-                },
-                "required": [
-                  "host_reason",
-                  "gate"
-                ]
-              },
-              {
-                "properties": {
-                  "mount": {
-                    "not": {
-                      "enum": [
-                        "host"
-                      ]
-                    }
-                  }
-                }
               }
             ]
           }

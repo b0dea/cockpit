@@ -136,11 +136,7 @@ async function issueObservationPostures(
     if (loaded.result.config.environment.machine) postures.add('machine-floor')
     if (loaded.result.config.environment.compose_files.length > 0) postures.add('running-stack')
     if (loaded.result.config.sibling.some(({ mount }) => mount === 'always')) postures.add('directory-grants')
-    for (const sibling of loaded.result.config.sibling) {
-        if (sibling.mount === 'none') continue
-        if (sibling.mount === 'host') postures.add('host')
-        else postures.add('mounted')
-    }
+    if (loaded.result.config.sibling.some(({ mount }) => mount !== 'none')) postures.add('mounted')
     return {
         cockpitId: identity.cockpitId as CockpitId,
         stackId: configuration.stackId,

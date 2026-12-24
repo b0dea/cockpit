@@ -23,11 +23,10 @@ export const STRUCTURED_INPUT_ENTRY_LIMIT = 4_096
 // booking companion can be profile-gated yet cloned by hand. Collapsing them onto one field
 // produces the failure this schema exists to prevent: a preflight that reports healthy
 // while the stack mounts the wrong thing, or nothing.
-export type Mount = 'always' | 'host' | 'none' | `profile:${string}`
+export type Mount = 'always' | 'none' | `profile:${string}`
 // Zod cannot reflect a regex in a string type; successful parses satisfy this narrower output.
-export const Mount = z
-    .enum(['always', 'host', 'none'])
-    .or(z.string().regex(/^profile:[a-z0-9-]+$/, 'expected `profile:<name>`')) as z.ZodType<Mount>
+export const Mount = z.enum(['always', 'none'])
+    .or(z.string().regex(/^profile:[a-z0-9-]+$/, 'expected "always", "none" or "profile:<name>"')) as z.ZodType<Mount>
 
 // `auto` clones on setup, `manual` expects a human (setup wires the extra remotes), `none`
 // is not a repository at all — a path to local data, referenced and never cloned. A row with
@@ -240,7 +239,7 @@ export const Sibling = z
         // named for local convenience, a remote for whatever the org called it.
         remote: z.string().min(1).optional().describe('Git remote to clone from; required when acquire is auto or manual and not allowed when none.'),
         branch: z.string().min(1).optional().describe('Branch to check out when cloning.'),
-        mount: Mount.describe('How the stack uses the checkout: always mounted, mounted under a profile, host only, or not mounted.'),
+        mount: Mount.describe('How the stack uses the checkout: always mounted, mounted under a profile, or not mounted.'),
         acquire: Acquire.describe('How the checkout reaches disk: cloned by setup, cloned by a person, or not a repository.'),
         // The exported `*_DIR`. Recorded because it does not follow from the slug — a
         // `renderer` sibling may export ENGINE_DIR, and deriving RENDERER_DIR instead would
@@ -248,12 +247,6 @@ export const Sibling = z
         var: SiblingVariable.describe('Name of the exported *_DIR environment variable that points at the checkout.'),
         toolchain: Toolchain.default('none').describe('Toolchain whose install_policies rows name more lockfiles to watch in the sibling, beside the common lockfile names.'),
         gate: Gate.optional().describe('Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it.'),
-        // Why this repository cannot join the stack. Required on a host lane, because that
-        // is a constraint someone had to discover and it will otherwise be rediscovered as a
-        // bug: a simulator that cannot be containerised, a renderer that lives in a vendor's
-        // cloud, a client that needs a display. Preflight prints this instead of reporting
-        // the sibling broken.
-        host_reason: z.string().min(1).optional().describe('Why the sibling cannot join the stack; required when mount is host.'),
         // Which guide files this repository publishes. Projected into the cockpit as symlinks
         // to the live files — never copies, which are stale the moment the sibling edits its
         // own guide and report nothing. Defaulted rather than required: most repositories use
@@ -277,16 +270,6 @@ export const Sibling = z
     .refine((s) => (s.acquire !== 'none' ? !!s.remote : true), {
         message: 'acquire "auto" or "manual" needs a `remote` to clone from',
         path: ['remote'],
-    })
-    .refine((s) => (s.mount === 'host' ? !!s.host_reason : true), {
-        message:
-            'mount "host" needs a `host_reason` — record why it cannot join the stack, ' +
-            'or the next reader treats a hard constraint as a gap to close',
-        path: ['host_reason'],
-    })
-    .refine((s) => (s.mount === 'host' ? s.gate === 'operator' : true), {
-        message: 'mount "host" needs gate = "operator"',
-        path: ['gate'],
     })
     .refine((s) => !s.instruction_pointer || s.dir !== '.', {
         message: 'the cockpit root already loads AGENTS.md and cannot point that file at itself',
@@ -969,7 +952,7 @@ export function mounted<Row extends Readonly<Pick<Sibling, 'mount'>>>(cfg: Reado
 
 // How a sibling is described, fetched, gated for agents, projected into guides or watched for a stale
 // stack. None of it reaches a container, so editing it must leave a running stack alone.
-const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'instruction_pointer', 'remote', 'branch', 'acquire', 'host_reason', 'gate', 'rebuild_inputs'])
+const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'instruction_pointer', 'remote', 'branch', 'acquire', 'gate', 'rebuild_inputs'])
 
 // What the host checks or reports around the containers: the machine floor and cold-start budget
 // `up` and preflight hold the host to, the posture the browser commands read, the volumes `reset` may delete,

@@ -1378,7 +1378,7 @@ widens, a person approves it.
 
 An edit does not widen only when every difference is one of these:
 
-- descriptive or host-only fields: a sibling's `purpose`, `host_reason`, `toolchain`, `rebuild_inputs`
+- descriptive or host-only fields: a sibling's `purpose`, `toolchain`, `rebuild_inputs`
   and `instruction_pointer`, a gate's `changes` text, `cockpit.guide_cap`, `[ports]`,
   `environment.install_policies`, `environment.machine` and
   `docs.living`;

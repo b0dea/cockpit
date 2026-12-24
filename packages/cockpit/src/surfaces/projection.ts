@@ -18,7 +18,7 @@ const SHA256 = /^[a-f0-9]{64}$/
 const SLUG = /^[a-z0-9][a-z0-9-]*$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 
-type Mount = 'always' | 'host' | 'none' | `profile:${string}`
+type Mount = 'always' | 'none' | `profile:${string}`
 
 export interface GuideObservationRequest {
     readonly slug: string
@@ -592,7 +592,7 @@ function capturePlannerInput(input: unknown): CapturedInput | undefined {
     for (const row of value.siblings) {
         if (!isObject(row) || !exactKeys(row, ['slug', 'mount', 'directoryAuthority'], ['declaredOverride', 'guides'])
             || typeof row.slug !== 'string' || !SLUG.test(row.slug) || siblingSlugs.has(row.slug)
-            || typeof row.mount !== 'string' || !/^(?:always|host|none|profile:[a-z0-9][a-z0-9-]*)$/.test(row.mount)
+            || typeof row.mount !== 'string' || !/^(?:always|none|profile:[a-z0-9][a-z0-9-]*)$/.test(row.mount)
             || typeof row.directoryAuthority !== 'string' || row.directoryAuthority.length === 0
             || row.declaredOverride !== undefined && (typeof row.declaredOverride !== 'string' || !isAbsolute(row.declaredOverride))) return undefined
         const guides = row.guides === undefined ? ['CLAUDE.md', 'AGENTS.md'] : stringArray(row.guides)

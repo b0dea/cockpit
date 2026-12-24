@@ -246,7 +246,7 @@ describe('sibling add', () => {
         expect(explicit).toMatchObject({ status: 0, result: { sibling: { mount: 'profile:jobs' }, sources: { mount: '--mount' } } })
 
         const before = await readFile(configPath, 'utf8')
-        for (const [mount, message] of [['sometimes', 'always, none or profile:<name>'], ['host', 'host_reason']] as const) {
+        for (const [mount, message] of [['sometimes', 'always, none or profile:<name>'], ['host', 'always, none or profile:<name>']] as const) {
             expect(await add({ configPath, slug: 'cache', create: true, purpose: 'Synthetic cache', mount })).toMatchObject({
                 status: 2, diagnostics: [{ code: 'CLI_USAGE_INVALID', target: '--mount', message: expect.stringContaining(message) }] })
         }

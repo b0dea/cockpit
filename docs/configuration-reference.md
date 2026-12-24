@@ -111,12 +111,11 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `dir` | Checkout directory under the siblings root, or . for the siblings root itself. | string |  | required; either (exactly `"."`) or (pattern [P1](#patterns)) |
 | `remote` | Git remote to clone from; required when acquire is auto or manual and not allowed when none. | string |  | at least 1 character |
 | `branch` | Branch to check out when cloning. | string |  | at least 1 character |
-| `mount` | How the stack uses the checkout: always mounted, mounted under a profile, host only, or not mounted. | string |  | required; either (one of `"always"`, `"host"`, `"none"`) or (pattern `^profile:[a-z0-9-]+$`) |
+| `mount` | How the stack uses the checkout: always mounted, mounted under a profile, or not mounted. | string |  | required; either (one of `"always"`, `"none"`) or (pattern `^profile:[a-z0-9-]+$`) |
 | `acquire` | How the checkout reaches disk: cloned by setup, cloned by a person, or not a repository. | string |  | required; one of `"auto"`, `"manual"`, `"none"` |
 | `var` | Name of the exported *_DIR environment variable that points at the checkout. | string |  | required; pattern `^(?!(?:DOCKER_\|COMPOSE_\|LD_\|DYLD_\|LIBPATH$\|SHLIB_PATH$\|NODE_OPTIONS$\|NODE_PATH$\|BASH_ENV$\|ENV$\|PATH$\|IFS$))[A-Z][A-Z0-9_]*$` |
 | `toolchain` | Toolchain whose install_policies rows name more lockfiles to watch in the sibling, beside the common lockfile names. | string | `"none"` | one of `"node"`, `"python"`, `"ruby"`, `"go"`, `"rust"`, `"dotnet"`, `"none"` |
 | `gate` | Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it. | string |  | exactly `"operator"` |
-| `host_reason` | Why the sibling cannot join the stack; required when mount is host. | string |  | at least 1 character |
 | `guides` | Guide files the sibling publishes, copied into the cockpit's root AGENTS.md by sync. | array of string | `["CLAUDE.md","AGENTS.md"]` | each item: pattern [P1](#patterns) |
 | `instruction_pointer` | Let setup add a pointer to the cockpit guide in this sibling, when the command line also approves it. | boolean | `false` |  |
 | `purpose` | What the sibling is for; printed when its checkout is missing. | string |  | required; at least 1 character |
@@ -125,7 +124,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `derives` | Facts about the sibling that cockpit derives rows or MCP servers from. | table: [`[sibling.derives]`](#siblingderives) |  |  |
 
 - Must match `{"oneOf":[{"properties":{"acquire":{"enum":["none"]}},"not":{"required":["remote"]}},{"properties":{"acquire":{"enum":["auto","manual"]}},"required":["remote"]}]}`.
-- Must match `{"anyOf":[{"properties":{"mount":{"enum":["host"]},"gate":{"enum":["operator"]}},"required":["host_reason","gate"]},{"properties":{"mount":{"not":{"enum":["host"]}}}}]}`.
 
 ### `[[sibling.environment_files]]`
 

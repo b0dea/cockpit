@@ -392,7 +392,7 @@ describe('the published cockpit schema', () => {
         const mount = object(object(sibling.properties).mount)
 
         expect(mount.anyOf).toEqual([
-            { type: 'string', enum: ['always', 'host', 'none'] },
+            { type: 'string', enum: ['always', 'none'] },
             { type: 'string', pattern: '^profile:[a-z0-9-]+$' },
         ])
         expect(Mount.safeParse('prof1le:web').success).toBe(false)
@@ -420,21 +420,6 @@ describe('the published cockpit schema', () => {
             'node', 'python', 'ruby', 'go', 'rust', 'dotnet',
         ])
         expect(policy.required).toEqual(['toolchain', 'lockfile'])
-    })
-
-    it('publishes the host-lane implication instead of an advisory gate field', () => {
-        const schema = object(JSON.parse(renderCockpitSchema()))
-        const sibling = object(object(object(schema.properties).sibling).items)
-
-        expect((sibling.allOf as unknown[])[1]).toEqual({
-            anyOf: [
-                {
-                    properties: { mount: { enum: ['host'] }, gate: { enum: ['operator'] } },
-                    required: ['host_reason', 'gate'],
-                },
-                { properties: { mount: { not: { enum: ['host'] } } } },
-            ],
-        })
     })
 
     it('does not require fields that Zod supplies while parsing author input', () => {
@@ -553,7 +538,7 @@ describe('the published cockpit schema', () => {
         ['acquire none with a remote', { remote: 'https://example.invalid/service.git', acquire: 'none' }],
         ['auto acquisition without a remote', { remote: undefined, acquire: 'auto' }],
         ['manual acquisition without a remote', { remote: undefined, acquire: 'manual' }],
-        ['host mount without a reason', { mount: 'host', host_reason: undefined }],
+        ['the removed host mount', { mount: 'host' }],
     ])('rejects %s through both runtime and editor schemas', (_name, siblingPatch) => {
         const config = structuredClone(validConfig)
         Object.assign(config.sibling[0], siblingPatch)
@@ -562,28 +547,6 @@ describe('the published cockpit schema', () => {
 
         expect(CockpitConfig.safeParse(config).success).toBe(false)
         expect(validate(config), JSON.stringify(validate.errors)).toBe(false)
-    })
-
-    it('requires the operator gate for a host mount in both runtime and editor schemas', () => {
-        const schema = JSON.parse(renderCockpitSchema())
-        const validate = compileDraft04Schema(schema)
-        const missingGate = structuredClone(validConfig)
-        Object.assign(missingGate.sibling[0], { mount: 'host', host_reason: 'requires a host display' })
-        const invalidGate = structuredClone(missingGate) as typeof missingGate & {
-            sibling: Array<(typeof missingGate.sibling)[number] & { gate?: string }>
-        }
-        invalidGate.sibling[0].gate = 'automatic'
-        const operatorGated = structuredClone(missingGate) as typeof missingGate & {
-            sibling: Array<(typeof missingGate.sibling)[number] & { gate?: string }>
-        }
-        operatorGated.sibling[0].gate = 'operator'
-
-        expect(CockpitConfig.safeParse(missingGate).success).toBe(false)
-        expect(validate(missingGate), JSON.stringify(validate.errors)).toBe(false)
-        expect(CockpitConfig.safeParse(invalidGate).success).toBe(false)
-        expect(validate(invalidGate), JSON.stringify(validate.errors)).toBe(false)
-        expect(CockpitConfig.safeParse(operatorGated).success).toBe(true)
-        expect(validate(operatorGated), JSON.stringify(validate.errors)).toBe(true)
     })
 
     it.each(['Live chat widget', 'Production dashboard', 'Hardware shop storefront', 'Flight simulator game'])(

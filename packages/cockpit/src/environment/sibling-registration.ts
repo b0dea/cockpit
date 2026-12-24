@@ -465,9 +465,6 @@ function siblingMount(requested: string | undefined, config: CockpitConfig): Mou
             ? { value: 'none', source: 'this is a compose-first cockpit, and its own Compose files must bind-mount a mount = "always" sibling' }
             : { value: 'always', source: 'defaulted to always' }
     }
-    if (requested === 'host') {
-        return usage('--mount host needs a host_reason, which sibling add does not record; add the sibling with --mount none, then set mount = "host" and host_reason in cockpit.toml by hand', '--mount')
-    }
     const parsed = Mount.safeParse(requested)
     if (!parsed.success) return usage(`--mount ${JSON.stringify(requested)} must be always, none or profile:<name> (lowercase letters, digits and hyphens)`, '--mount')
     return { value: parsed.data, source: '--mount' }

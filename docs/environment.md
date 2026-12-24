@@ -377,7 +377,7 @@ port and why, and the check still passes, since the stack runs without that port
 from another terminal or after a plain `up`, one another session or checkout started, one another
 user runs, and one that outlived its session. While a session holds the stack, a session or listener
 whose process cannot be read, because `lsof`, `ss` (from iproute2) or `ps` is missing or a sandbox
-refuses it, leaves the check unavailable; it never passes. A declared address, sibling placement or `mount = "host"` grants
+refuses it, leaves the check unavailable; it never passes. A declared address or sibling placement grants
 nothing here, and a leased port nothing listens on passes.
 
 Each is read once, so a listener that exits and whose process ID is reused between those reads is

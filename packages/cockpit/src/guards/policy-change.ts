@@ -98,7 +98,6 @@ const mcpPolicyWideningFields: Rule = (before: unknown, after: unknown, at: stri
 // MCP sources start processes outside the guard.
 const SIBLING_RULES: Rules = {
     purpose: safe,
-    host_reason: safe,
     // Only the stale-stack warning reads these.
     rebuild_inputs: safe,
     toolchain: safe,
