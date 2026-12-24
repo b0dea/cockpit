@@ -4455,6 +4455,16 @@ describe('work that runs and work that is lost', () => {
             expect(run(command, policy(), worktree()), command).toMatchObject({ decision: 'deny', rule: 'work-loss', reason: expect.stringContaining('git worktree list') })
         }
         expect(run('git worktree remove --force worktrees/other', policy(), worktree([]))).toMatchObject({ decision: 'deny' })
+        // One kept beside the repository lies outside the roots; Git lists its changes from the repository it belongs to.
+        const beside = (changes: readonly string[]): PathInspection => request => request.operation === 'pathspec' && request.tracked === 'status' && request.cwd === '/workspace/other-topic'
+            ? { status: 'resolved', path: posix.resolve(request.cwd, request.path), matches: changes } : withGit(request)
+        const plain = run('git -C ../other worktree remove ../other-topic', policy(), beside([])).decision
+        for (const command of ['git -C ../other worktree remove --force ../other-topic', 'git -C ../other worktree remove -f /workspace/other-topic']) {
+            expect(run(command, policy(), beside([])).decision, command).toBe(plain)
+            expect(run(command, policy(), beside(['/workspace/other-topic/a.ts'])), command).toMatchObject({ decision: 'deny', rule: 'work-loss', reason: expect.stringContaining('"a.ts"') })
+            expect(run(command, policy(), beside(['/workspace/elsewhere/a.ts'])), command).toMatchObject({ decision: 'deny', rule: 'work-loss' })
+        }
+        expect(plain).not.toBe('deny')
         // The listing is made before the call, so what a command beside the removal writes there would go unseen.
         for (const command of ['printf x > worktrees/wt/draft.md; git worktree remove --force worktrees/wt', 'git -C worktrees/wt stash pop && git worktree remove --force worktrees/wt',
             'git worktree remove --force worktrees/wt & cp notes.md worktrees/wt/', 'cd worktrees && git worktree remove --force wt']) {

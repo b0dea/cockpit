@@ -795,9 +795,9 @@ export async function runGuardEvaluationApplication(
                 queries.push(async () => { staged.set(key, await guardStagedPaths(command.cwd, discards!.path, false, git.value, adapters.execute ?? executeProbe, tracked)) })
             }
             // Git takes the operand as the end of a worktree's path before it reads it as a path, so only an operand that is
-            // the top of a linked worktree of this repository says which one goes.
+            // the top of a linked worktree of this repository says which one goes. A sibling's may lie beside it, outside the roots.
             const worktree = gitForcedWorktreeRemoval(command)
-            const linked = worktree !== undefined && allowed(worktree) && lstatIfPresentSync(worktree)?.isDirectory() && realpathSync(worktree) === worktree ? checkoutOf(worktree) : undefined
+            const linked = worktree !== undefined && (allowed(worktree) || allowed(command.cwd)) && lstatIfPresentSync(worktree)?.isDirectory() && realpathSync(worktree) === worktree ? checkoutOf(worktree) : undefined
             if (linked && linked.top === worktree && linked.main !== worktree && linked.main === checkoutOf(command.cwd)?.main) {
                 const key = stagedKey(worktree, ':/', false, 'status')
                 if (!staged.has(key)) {

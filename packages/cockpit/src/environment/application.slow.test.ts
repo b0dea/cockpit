@@ -507,6 +507,18 @@ describe('guard policy construction', () => {
         for (const command of ['git worktree remove --force spare', 'git worktree remove --force worktrees/none', 'git worktree remove --force .']) {
             expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('could not list') })
         }
+        // A sibling's worktree kept beside the sibling, as `git worktree add ../<name>` makes it.
+        const product = (...args: string[]) => execFileSync('git', ['-C', join(root, 'app'), '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args])
+        product('init', '-q')
+        product('commit', '-q', '--allow-empty', '-m', 'Synthetic history')
+        const beside = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-sibling-worktree-')))
+        scratch.push(beside)
+        product('worktree', 'add', '-q', '-b', 'topic', join(beside, 'topic'))
+        const remove = `git -C app worktree remove --force '${join(beside, 'topic')}'`
+        expect((await decide(remove)).decision).not.toBe('deny')
+        expect(await decide(`git worktree remove --force '${join(beside, 'topic')}'`)).toMatchObject({ decision: 'deny', reason: expect.stringContaining('could not list') })
+        writeFileSync(join(beside, 'topic/draft.md'), 'draft\n')
+        expect(await decide(remove)).toMatchObject({ decision: 'deny', reason: expect.stringContaining('"draft.md"') })
         writeFileSync(join(spare, 'draft.md'), 'draft\n')
         expect(await decide('git worktree remove --force worktrees/spare')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('"draft.md"') })
     }, 120_000)

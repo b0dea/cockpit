@@ -3482,7 +3482,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         try { evidence = snapshotJson(inspect({ path, cwd, operation: 'pathspec', ...literal ? { literal: true } : {}, ...tracked ? { tracked } : {} })) }
         catch (error) { inspectionFailure = errorCause(error) }
         return record(evidence) && evidence.status === 'resolved' && evidence.path === posix.resolve(cwd, path) && strings(evidence.matches)
-            && evidence.matches.every(match => canonical(match) && inRoots(match)) ? evidence.matches : undefined
+            && evidence.matches.every(match => canonical(match) && (inRoots(match) || tracked === 'status' && within(match, cwd))) ? evidence.matches : undefined
     }
     const stageListed = (cwd: string, path: string, literal: boolean, tracked: GitStagedListing): boolean => {
         const matches = pathspecMatches(cwd, path, literal, tracked)
