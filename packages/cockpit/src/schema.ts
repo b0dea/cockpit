@@ -404,11 +404,8 @@ const GuardApprove = z.union([
 // Unknown names are refused with the list of known ones, and a rule set to an action it does not take is refused.
 // A rule that protects the guard itself or keeps secrets from agents takes only deny: allow would let an agent
 // remove its own guard or read a secret, and approve defers, which a tool set never to ask runs unprompted.
-// A removed rule names what replaced it, so a configuration written for an older cockpit says which line to delete.
-// For a refused key zod hands the key itself as the issue's input, which its types call the record.
 const GuardRules = z.record(z.string().regex(new RegExp(`^(?:${GUARD_RULE_NAMES.join('|')})$`)), z.enum(GUARD_RULE_ACTIONS),
     { error: issue => issue.code !== 'invalid_key' ? undefined
-        : (issue.input as unknown) === 'cockpit-install' ? 'cockpit-install was removed: agents no longer install cockpit releases, and a person installs one with `npx --no cockpit approve`. Delete the line'
         : `not a guard rule; the rules are ${GUARD_RULE_NAMES.join(', ')}` })
     .superRefine((rules, ctx) => {
         for (const [name, action] of Object.entries(rules)) {

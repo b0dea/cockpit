@@ -402,20 +402,28 @@ install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]
         expect(JSON.stringify(outcome)).not.toContain('ssh://example.invalid/api.git')
     })
 
-    it('names every key a release removed, says to delete it and what replaced it', async () => {
-        const outcome = await loadCockpitConfig(fixture(`unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work.gates]\naccept = "person"\n
+    // An upgrade meets the file the older release needed, so a key only the newer one removed must stop neither.
+    it('loads without the keys a release removed and warns once, naming each and what replaced it', async () => {
+        const source = `unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work.gates]\naccept = "person"\n
+[guards.rules]\ncockpit-install = "deny"\n
 [environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]
 install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], test = ["b"] }, { toolchain = "node", lockfile = "b.lock", test = ["b"] }]\n`
-            .replace('purpose = "Synthetic API"', 'purpose = "Synthetic API"\nderives = { mcp_sources = [{ path = ".mcp.json", provenance = { source = "docs/mcp.md", reason = "Written there" } }] }')))
-        expect(outcome).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID' }] })
+            .replace('purpose = "Synthetic API"', 'purpose = "Synthetic API"\nderives = { mcp_sources = [{ path = ".mcp.json", provenance = { source = "docs/mcp.md", reason = "Written there" } }] }')
+        const outcome = await loadCockpitConfig(fixture(source))
+        expect(outcome).toMatchObject({ kind: 'complete', status: 0, diagnostics: [{ severity: 'warning', code: 'CONFIG_KEYS_REMOVED', fix: expect.stringContaining('delete each key') }],
+            result: { config: { environment: { install_policies: [{ toolchain: 'node', lockfile: 'a.lock' }, { toolchain: 'node', lockfile: 'b.lock' }] } } } })
+        expect(outcome.diagnostics).toHaveLength(1)
         const message = outcome.diagnostics[0]!.message
-        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements'])
+        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements', 'guards.rules.cockpit-install'])
             expect(message, key).toContain(`${key} was removed; delete it: `)
         // Once per key, however many rows hold it.
         for (const key of ['environment.install_policies[].build', 'environment.install_policies[].test', 'sibling[].derives.mcp_sources[].provenance']) {
             expect(message.split(`${key} was removed; delete it from every row: `), key).toHaveLength(2)
         }
         expect(message).toContain('declare [environment] seed to let an agent reset')
+        // A key no release had is still a mistake, not a leftover.
+        expect(await loadCockpitConfig(fixture(`unknown = true\n${source}`))).toMatchObject({ kind: 'refusal',
+            diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID', message: expect.stringContaining('"unknown"') }] })
     })
 
     it('names port families whose bases overlap across stacks and the step that separates them', async () => {

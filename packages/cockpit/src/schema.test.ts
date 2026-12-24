@@ -66,10 +66,6 @@ describe('declared guard hosts', () => {
                     message: expect.stringContaining(`${rule} may only be "deny"`) })])
             }
         }
-        for (const action of ['allow', 'deny']) {
-            expect(Guards.safeParse({ rules: { 'cockpit-install': action } }).error?.issues).toEqual([expect.objectContaining({ path: ['rules', 'cockpit-install'],
-                message: expect.stringMatching(/^cockpit-install was removed: .*npx --no cockpit approve.*Delete the line$/) })])
-        }
         expect(Guards.safeParse({ rules: { 'force-pushes': 'allow' } }).error?.issues[0]?.message).toContain('the rules are secrets, credential-stores,')
         expect(Guards.safeParse({ rules: { 'force-push': 'ask' } }).success).toBe(false)
         expect(Guards.safeParse({ approve: [{ prefix: ['make'], reason: 'ok', fix: 'no fix for an approval' }] }).success).toBe(false)

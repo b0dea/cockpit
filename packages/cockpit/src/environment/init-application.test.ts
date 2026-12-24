@@ -957,6 +957,15 @@ describe('init application', () => {
             fix: expect.stringMatching(/^to resume the init started for codexcli, run \.\/node_modules\/@b00dea\/cockpit\/bin\/cockpit\.mjs init .+ --target codexcli .*ask the person who owns this machine before you delete .+codexcli\.json.* --target claudecode$/) })])
     })
 
+    // Run without --target, init takes the agent tools on PATH, so one installed between two runs changes the command.
+    it('says which command to run again when the agent tools changed since the recorded run', async () => {
+        const f = fixture()
+        await runInitApplication({ ...f.input, accepted: true, acceptedPreviewSha256: digest('3') }, f.adapters)
+        const changed = await runInitApplication({ ...f.input, tools: [...f.input.tools, 'claudecode'] }, f.adapters)
+        expect(changed).toMatchObject({ kind: 'refusal', status: 2, diagnostics: [{ code: 'INIT_STATE_STALE',
+            fix: expect.stringMatching(/^run \.\/node_modules\/@b00dea\/cockpit\/bin\/cockpit\.mjs init .+ --target <target> with the agent tools of the first run .*before you delete .+codexcli\.json.* --target codexcli,claudecode$/) }] })
+    })
+
     it('refuses when the accepted preview changes before publication', async () => {
         const f = fixture()
         const preview = await runInitApplication(f.input, f.adapters)

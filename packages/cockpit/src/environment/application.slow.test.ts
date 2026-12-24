@@ -1615,8 +1615,8 @@ describe('guard policy construction', () => {
     }, 120_000)
 
     // A release that removes a setting meets a cockpit.toml, and a record of it, that an older release's sync accepted. Read
-    // as cockpit.toml is, the record did not load either, so every call was held as if sync had recorded nothing.
-    it('judges calls under a record that still holds removed settings while cockpit.toml is refused for them', async () => {
+    // strictly, neither loaded, so every call was held as if sync had recorded nothing.
+    it('judges calls normally while cockpit.toml and its record still hold removed settings', async () => {
         const { root, configPath, request, adapters } = await installedGuardRequest()
         const older = parse(readFileSync(configPath, 'utf8')) as { environment?: Record<string, unknown> }
         older.environment = { ...older.environment, posture_requirements: [{ requirement: 'local-route', addressing: 'port' }] }
@@ -1635,8 +1635,7 @@ describe('guard policy construction', () => {
         expect(await decide('app/.env.example')).toMatchObject({ decision: 'allow' })
         const denied = await decide('app/config/runtime.env')
         expect(denied.decision).toBe('deny')
-        for (const key of ['environment.posture_requirements']) expect(denied.reason, key).toContain(`${key} was removed; delete it`)
-        expect(denied.reason).toContain('calls are judged under the configuration last synced until the file loads again')
+        expect(denied.reason).not.toContain('calls are judged under the configuration last synced')
     }, 120_000)
 
     it.each([

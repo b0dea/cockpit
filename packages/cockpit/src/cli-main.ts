@@ -18,7 +18,7 @@ import { createInvocationRecord, EXIT_CODES } from './invocation.js'
 import { commandGroups, commandSpelling, commandStages, commands, describePublicOption, internalCommands, isWorkHandler, isRecordedAnswerField, schemaFileReference, type CommandDefinition, type HandlerIdentifier, type WorkHandlerIdentifier } from './command-table.js'
 import { SURFACE_TARGETS, type SurfaceTarget } from './surfaces/contract.js'
 import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS, isGuardSurfaceTarget } from './surfaces/harness-registry.js'
-import { bindConfigPath, cockpitCommand, formatShellCommand, initCommand, oneCommandLine, type FixContext } from './fix-catalogue.js'
+import { cockpitCommand, formatShellCommand, initCommand, NPX_APPROVE, oneCommandLine, type FixContext } from './fix-catalogue.js'
 import { boundApproveArgv, linkedWorktreeBinding } from './guards/linked-worktree.js'
 import { type Diagnostic, renderHumanDiagnostics, renderHumanValue, renderJsonResponse, reportListsDiagnostics } from './diagnostics.js'
 import { classifyEstateObservation, draftFromEstate, observeCockpitRoot, observePublicEstate } from './init/draft.js'
@@ -196,9 +196,10 @@ interface OperatorResetBinding {
 
 /**
  * Where `cockpit approve` stands, as "1 of 3", whether the person stopped it on this step, whether they said
- * yes in it, and whether it got far enough that running it again would not redo it.
+ * yes in it, and whether it got far enough that running it again would not redo it. `withConfigChange` marks the
+ * upgrade whose yes also covers a waiting cockpit.toml change.
  */
-type Approving = { readonly progress: string; stopped: boolean; approved?: boolean; applied?: boolean }
+type Approving = { readonly progress: string; readonly withConfigChange?: boolean; stopped: boolean; approved?: boolean; applied?: boolean }
 
 interface OperatorWorkBinding { readonly approval: Approval; approve(): Promise<CommandOutcome> }
 
@@ -664,8 +665,10 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
             const [outcome, hookTrust] = await Promise.all([checkGeneratedEnvironment(input),
                 loaded.result.config.surfaces.tools.includes('codexcli')
                     ? inspectCodexHookTrust({ root: dirname(resolve(input.configPath)), env, timeoutMs: RUNTIME_STEP_TIMEOUT_MS }, executeProbe) : Promise.resolve([])])
-            if (guardChange.some(row => row.severity === 'error')) return { kind: 'refusal', status: 2, result: null,
-                diagnostics: [...guardChange, ...outcome.diagnostics, ...hookTrust] }
+            // Every other command only warns about keys a release removed; check fails, so CI and an upgrade's last step catch them.
+            const leftover = loaded.diagnostics.map(row => ({ ...row, severity: 'error' as const }))
+            if (leftover.length || guardChange.some(row => row.severity === 'error')) return { kind: 'refusal', status: 2, result: null,
+                diagnostics: [...leftover, ...guardChange, ...outcome.diagnostics, ...hookTrust] }
             return { ...outcome, diagnostics: [...guardChange, ...outcome.diagnostics, ...hookTrust], result: outcome.report
                 ? outcome.kind === 'complete' ? { ...outcome.result, currentness: outcome.report } : outcome.report
                 : outcome.result }
@@ -1374,7 +1377,20 @@ async function dispatchHandler(
     if (request.handler === 'env-schema') return handlers['env-schema']?.(request.input) ?? unavailable()
     // A person at approve answers the install; every other run, a person's or an agent's, leaves it for them.
     if (request.handler === 'upgrade') {
-        const outcome = await handlers.upgrade?.({ ...request.input, ...confirm ? { confirm } : {} })
+        let failed: CommandOutcome | undefined
+        // A --commit asks a second time, after the install; the cockpit.toml change belongs to the first yes.
+        let changeWaits = approving?.withConfigChange === true
+        const ask = confirm && (async (approval: Approval) => {
+            if (!changeWaits) return confirm(approval)
+            changeWaits = false
+            const answer = await confirmUpgradeWithConfigChange(request.input.configPath, approval, confirm,
+                handlers.sync ?? (async () => unavailable()), operators.loadPolicy ?? loadOperatorPolicy)
+            if (typeof answer === 'boolean') return answer
+            failed = answer
+            return false
+        })
+        const outcome = await handlers.upgrade?.({ ...request.input, ...ask ? { confirm: ask } : {} })
+        if (failed) return failed
         // Past the install, a rerun finds the release current and reruns nothing, so only a failed install is worth retrying.
         if (approving && outcome && !outcome.diagnostics.some(row => row.code === ENVIRONMENT_CODES.UPGRADE_INSTALL_FAILED)) approving.applied = true
         return outcome ?? unavailable()
@@ -1413,6 +1429,24 @@ async function dispatchHandler(
     return unavailable()
 }
 
+/**
+ * A person's one yes to an upgrade and to the cockpit.toml change waiting beside it, or why this version could not apply
+ * that change after the yes. The sync an upgrade ends with runs in the new version's process, which asks nobody and
+ * refuses a change that widens what agents may do, so this version's sync applies what the person read before the install.
+ * A change that needs no yes, or that this version cannot show, is left to the upgrade's sync.
+ */
+async function confirmUpgradeWithConfigChange(configPath: string, upgrade: Approval, confirm: (approval: Approval) => Promise<boolean>,
+    sync: Parameters<typeof runSyncOperatorCommand>[2], policy: typeof loadOperatorPolicy): Promise<boolean | CommandOutcome> {
+    let answer: boolean | undefined
+    const outcome = await runSyncOperatorCommand({ configPath, dryRun: false },
+        async change => answer = await confirm({ ...upgrade, details: [...upgrade.details, `first applies the cockpit.toml change: ${change.why}`, ...change.details] }),
+        async input => input.dryRun !== true && answer === undefined ? { status: 0, diagnostics: [], result: null } : sync(input), policy)
+    if (answer !== undefined) return answer && outcome.status !== 0 ? { artifact: null, destination: null, ...outcome } : answer
+    const reason = outcome.status === 0 ? undefined : outcome.diagnostics.find(row => row.severity === 'error')?.message ?? 'its sync gave no reason'
+    return confirm(reason === undefined ? upgrade : { ...upgrade, details: [...upgrade.details,
+        `the installed version cannot show the waiting cockpit.toml change (${reason}); the new version's sync applies it, or leaves it for the next approve if it widens what agents may do`] })
+}
+
 function operatorRefusal(message: string): CommandOutcome {
     return usageOutcome(ENVIRONMENT_CODES.RESET_CONFIRMATION_MISMATCH, message, 'reset')
 }
@@ -1442,18 +1476,33 @@ async function canonicalConfig(configPath: string): Promise<string> {
     const resolved = resolve(configPath)
     try { return join(await realpath(dirname(resolved)), basename(resolved)) }
     catch (error) {
-        // A missing directory is reported by the command that reads the configuration.
-        if (hasErrorCode(error, 'ENOENT', 'ENOTDIR')) return resolved
+        // A directory that cannot be reached is reported by the command that reads the configuration.
+        if (hasErrorCode(error, 'ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'ENAMETOOLONG')) return resolved
         throw error
     }
 }
 
 // What an agent hands the person for a step left waiting: one line to copy, and where it runs. Claude Code's `!` runs a
 // command inside the agent's session, where approve finds no person to answer it.
-const approveHandOff = (command = 'npx --no cockpit approve') => `run \`cd <the cockpit root> && ${command}\` in a terminal outside the agent, not with \`!\` in this session, which can't take your answer`
+const APPROVE_HAND_OFF = `run \`cd <the cockpit root> && ${NPX_APPROVE}\` in a terminal outside the agent, not with \`!\` in this session, which can't take your answer`
 // A person who ran the step at their own terminal is already outside any agent, so the guidance does not tell them to leave one.
 const forPresentPerson = (text: string) => text.replace(/ in a terminal outside the agent(?:, not with `!` in this session, which can't take your answer)?/g, '')
     .replace(/in a terminal outside the agent, /g, '')
+
+/** The approve a person runs at the canonical `root`, a waiting upgrade's included, as cockpit prints it. */
+async function approveCommandAt(root: string, env: Readonly<Record<string, string | undefined>>, upgradeWaits: boolean): Promise<string> {
+    if (upgradeWaits) return personApproveCommand(env, root)
+    const bound = boundApproveArgv(root)
+    return bound ? formatShellCommand(bound) : NPX_APPROVE
+}
+
+/** `outcome` with the approve that works at its root, for every line that names one. */
+async function withApproveCommand(outcome: CommandOutcome, env: Readonly<Record<string, string | undefined>>): Promise<CommandOutcome> {
+    const context = outcome.fixContext
+    if (!context?.resolvedConfigPath || context.approveCommand !== undefined) return outcome
+    const upgradeWaits = outcome.diagnostics.some(row => row.code === ENVIRONMENT_CODES.UPGRADE_PERSON_REQUIRED)
+    return { ...outcome, fixContext: { ...context, approveCommand: await approveCommandAt(dirname(await canonicalConfig(context.resolvedConfigPath)), env, upgradeWaits) } }
+}
 
 /**
  * Records a step that waits for a person, as the command to run again, with its configuration made canonical. `present`
@@ -1469,18 +1518,13 @@ async function recordForPerson(handler: HandlerIdentifier, configured: string, a
     const argv = handler === 'upgrade' && typeof resolved === 'string' && words.slice(1).every(word => word.startsWith('-'))
         ? [words[0]!, resolved, ...words.slice(1)] : words
     const failed = await recordPendingApproval(dirname(config), { argv: [...argv, '--config', config], config, title, at: new Date().toISOString() })
-    // An upgrade names the command the person runs, which may carry Safe Chain's age exemption; a linked worktree's runs
-    // the cockpit its guard is bound to.
-    const command = handler === 'upgrade' ? (outcome.result as { approve?: unknown } | null)?.approve : undefined
-    const bound = boundApproveArgv(dirname(config))
-    const handOff = bindConfigPath(approveHandOff(typeof command === 'string' ? command : bound && formatShellCommand(bound)), { resolvedConfigPath: config, generatedTargets: [] })
     if (failed === undefined && present) {
         const next = (outcome.result as { next?: unknown } | null)?.next
         return { ...outcome, ...typeof next === 'string' ? { result: { ...outcome.result as object, next: forPresentPerson(next) } } : {},
-            diagnostics: outcome.diagnostics.map(row => waitsForPerson(row) ? { ...row, message: `${forPresentPerson(row.message)}. Next: ${forPresentPerson(handOff)}`,
+            diagnostics: outcome.diagnostics.map(row => waitsForPerson(row) ? { ...row, message: `${forPresentPerson(row.message)}. Next: ${forPresentPerson(APPROVE_HAND_OFF)}`,
                 ...row.fix === undefined ? {} : { fix: forPresentPerson(row.fix) } } : row) }
     }
-    return failed === undefined ? { ...outcome, diagnostics: outcome.diagnostics.map(row => waitsForPerson(row) ? { ...row, message: `${row.message}. For the person: ${handOff}` } : row) }
+    return failed === undefined ? { ...outcome, diagnostics: outcome.diagnostics.map(row => waitsForPerson(row) ? { ...row, message: `${row.message}. For the person: ${APPROVE_HAND_OFF}` } : row) }
         : { ...outcome, diagnostics: [...outcome.diagnostics, { severity: 'error', target: 'approve',
         code: 'APPROVAL_NOT_RECORDED', message: `this step could not be left for a person to approve: ${failed}`,
         fix: 'make .cockpit/local in the cockpit root a plain directory you can write and the command\'s words shorter, then run it again' }] }
@@ -1495,27 +1539,24 @@ async function runApprove(configPath: string, io: CliIo, overrides: CliHandlerOv
     const config = await canonicalConfig(configPath)
     const root = dirname(config)
     const refused = (code: string, message: string, fix: string, result: unknown = null): CommandOutcome => ({ artifact: null, destination: null, result, status: 2,
-        diagnostics: [{ severity: 'error', target: 'approve', code, message, fix }], fixContext: { resolvedConfigPath: config, generatedTargets: [] } })
+        diagnostics: [{ severity: 'error', target: 'approve', code, message, fix }], fixContext: { resolvedConfigPath: config, generatedTargets: [], approveCommand } })
+    const read = readPendingApprovals(root)
+    const upgradeWaits = read.kind === 'complete' && read.items.some(item => item.config === config && item.argv[0] === 'upgrade')
+    const approveCommand = await approveCommandAt(root, runtime.env ?? process.env, upgradeWaits)
+    const approveLine = oneCommandLine([approveCommand], root)
     // A test answers through io.confirm in place of a terminal; it still must not be an agent, CI or JSON run.
     const absent = personAbsence(io.confirm ? undefined : io, runtime.env ?? process.env, json)
-    const read = readPendingApprovals(root)
-    if (absent) {
-        // An agent relays this to the person, so a waiting upgrade gets the line that installs it.
-        const upgrade = read.kind === 'complete' && read.items.some(item => item.config === config && item.argv[0] === 'upgrade')
-            ? `; for the waiting upgrade, the person runs \`cd ${formatShellCommand([root])} && ${await personApproveCommand(runtime.env ?? process.env, root)}\`` : ''
-        return refused('APPROVE_TERMINAL_REQUIRED', `approve asks a person, and this run has none: ${absent}${upgrade}`,
-            'run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, not with `!` in this session, which can\'t take your answer')
-    }
+    if (absent) return refused('APPROVE_TERMINAL_REQUIRED', `approve asks a person, and this run has none: ${absent}`,
+        'run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, not with `!` in this session, which can\'t take your answer')
     // In a linked worktree, npx runs the cockpit installed there, which an agent can write before anything binds the
     // worktree's guard; a person's approve then ran what the agent put there. So approve runs only from the cockpit the
     // worktree's guard is bound to. A copy the agent changed decides for itself whether to look; this stops the rest.
     const binding = linkedWorktreeBinding(root)
     const running = binding && realpathSync(fileURLToPath(new URL('../dist/cli.js', import.meta.url)))
     if (binding !== undefined && running !== binding.module) {
-        const bound = [binding.node, join(dirname(dirname(binding.module)), 'bin/cockpit.mjs'), 'approve', '--config', config]
         return refused('APPROVE_COCKPIT_UNBOUND', `this approve runs the cockpit at ${dirname(dirname(running!))}, not ${dirname(dirname(binding.module))}, the one the guard of this linked worktree is bound to; `
             + 'an agent can write a worktree\'s own install before its guard is bound, so nothing was approved',
-            `run \`${oneCommandLine([formatShellCommand(bound)], root)}\`, which runs the cockpit the guard is bound to`)
+            `run \`${approveLine}\`, which runs the cockpit the guard is bound to`)
     }
     if (read.kind === 'refusal') return refused('PENDING_APPROVALS_INVALID', read.message,
         'delete that file; each step an agent runs again that needs a person is recorded again')
@@ -1526,21 +1567,26 @@ async function runApprove(configPath: string, io: CliIo, overrides: CliHandlerOv
     const policy = await loadPolicy(config)
     if (!('configSha256' in policy)) return { artifact: null, destination: null, ...policy }
     // A step recorded under another configuration in this root is that configuration's to approve.
-    const items: PendingApproval[] = read.items.filter(item => item.config === config)
+    const waiting = read.items.filter(item => item.config === config)
+    const syncs = waiting.filter(item => item.argv[0] === 'sync')
     // The guard refuses an agent's sync while a widening waits, so an edit nobody synced may have no record.
-    if ((policy.widened.length || policy.unrecorded) && !items.some(item => item.argv[0] === 'sync')) {
-        items.unshift({ argv: ['sync', '--config', config], config, title: PERSON_TITLES.sync!, at: new Date().toISOString() })
-    }
+    const configChanged = policy.widened.length > 0 || policy.unrecorded || syncs.length > 0
+    // An upgrade syncs cockpit.toml itself, so its step covers the change. Its install moves the version package.json
+    // pins, and a sync step this process ran after that was refused for the pin, which read as a failed approval.
+    const items: PendingApproval[] = upgradeWaits ? waiting.filter(item => !syncs.includes(item))
+        : configChanged && !syncs.length ? [{ argv: ['sync', '--config', config], config, title: PERSON_TITLES.sync!, at: new Date().toISOString() }, ...waiting] : waiting
+    let covered = upgradeWaits ? syncs : []
     if (!items.length) return { artifact: 'Nothing waits for a person.\n', destination: null, status: 0, diagnostics: [], result: { steps: [] } }
     const steps: { title: string; outcome: 'approved' | 'declined' | 'failed'; kept?: true }[] = []
     const dropped: string[] = []
     for (const [index, item] of items.entries()) {
-        const approving: Approving = { progress: `${index + 1} of ${items.length}`, stopped: false }
+        const approving: Approving = { progress: `${index + 1} of ${items.length}`, stopped: false,
+            withConfigChange: configChanged && item === items.find(row => row.argv[0] === 'upgrade') }
         const status = await runCli(item.argv, io, overrides, { ...runtime, approving })
         // Ctrl-C or the end of input keeps this step and the rest for the next approve.
         if (approving.stopped) {
             const left = items.length - index
-            return { artifact: `\nStopped; ${left} ${left === 1 ? 'step still waits' : 'steps still wait'} for npx --no cockpit approve.\n`, destination: null,
+            return { artifact: `\nStopped; ${left} ${left === 1 ? 'step still waits' : 'steps still wait'} for \`${approveLine}\`.\n`, destination: null,
                 diagnostics: [], result: { steps, stopped: true }, status: EXIT_CODES.cancelled }
         }
         const outcome = status === EXIT_CODES.success ? 'approved' : status === EXIT_CODES.cancelled ? 'declined' : 'failed'
@@ -1549,14 +1595,18 @@ async function runApprove(configPath: string, io: CliIo, overrides: CliHandlerOv
         const kept = outcome === 'failed' && approving.approved === true && approving.applied !== true
         if (outcome === 'failed' && approving.approved !== true) dropped.push(`Dropped ${JSON.stringify(item.title)}: it failed before asking you; to queue it again, an agent runs ${formatShellCommand([`./node_modules/${installedPackageMetadata.name}/bin/cockpit.mjs`, ...item.argv])}`)
         // Answered: a declined step is not asked again until an agent's run records it anew.
-        const removed = read.items.includes(item) && !kept ? await removePendingApproval(root, item.argv) : undefined
+        let removed = read.items.includes(item) && !kept ? await removePendingApproval(root, item.argv) : undefined
+        if (item.argv[0] === 'upgrade' && outcome === 'approved') {
+            for (const sync of covered) removed ??= await removePendingApproval(root, sync.argv)
+            covered = []
+        }
         if (removed) return refused('PENDING_APPROVALS_INVALID', `the answered step could not be removed: ${removed}`,
             'make .cockpit/local in the cockpit root a plain directory you can write, then run `cd <the cockpit root> && npx --no cockpit approve` again in a terminal outside the agent', { steps })
         steps.push({ title: item.title, outcome, ...kept ? { kept: true as const } : {} })
     }
     const count = (outcome: string) => steps.filter(step => step.outcome === outcome).length
     const kept = steps.filter(step => step.kept).length
-    const after = [...kept ? [`${kept} failed ${kept === 1 ? 'step still waits' : 'steps still wait'}: fix what ${kept === 1 ? 'it' : 'they'} reported, then run npx --no cockpit approve again, or answer n there to drop ${kept === 1 ? 'it' : 'them'}.`] : [], ...dropped]
+    const after = [...kept ? [`${kept} failed ${kept === 1 ? 'step still waits' : 'steps still wait'}: fix what ${kept === 1 ? 'it' : 'they'} reported, then run \`${approveLine}\` again, or answer n there to drop ${kept === 1 ? 'it' : 'them'}.`] : [], ...dropped]
     return { artifact: `\nApproved ${count('approved')}, declined ${count('declined')}, failed ${count('failed')}.\n${after.map(line => `${line}\n`).join('')}`, destination: null, diagnostics: [],
         result: { steps }, status: count('failed') ? 2 : 0 }
 }
@@ -1745,6 +1795,7 @@ export async function runCli(
     const reclaimed = takeAllStateLockReclaims().map(stateLockReclaimed)
     if (reclaimed.length > 0) outcome = { ...outcome!, diagnostics: [...outcome!.diagnostics, ...reclaimed] }
 
+    outcome = await withApproveCommand(outcome!, runtime.env ?? process.env)
     if (jsonRequested) {
         return finish(outcome!.status, outcome!)
     }

@@ -392,13 +392,14 @@ An upgrade changes the generated files that guard and instruct every agent, and 
 
 1. **Start the upgrade.**
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml --dry-run` resolves the
-   target and prints the commands; show them to the person. Then run
+   target and prints the commands. Then run
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml` (or
    `upgrade <version>`; `--commit` also commits exactly the files it changes). Your run installs
-   nothing: it records the install for the person (`UPGRADE_PERSON_REQUIRED`), so start the branch its
-   output names, then hand them `npx --no cockpit approve`, which installs the release and runs its
-   `sync`. When that sync fails (`UPGRADE_SYNC_FAILED`), the new version is installed and the guard
-   holds every guarded call until the person acts on what sync reported and runs `approve` again. Done
+   nothing: it queues the install for the person (`UPGRADE_PERSON_REQUIRED`) and prints one line.
+   Hand them that line exactly as printed; they run it once, and their yes installs the release and runs
+   its `sync`. Leave `cockpit.toml` as it is until then. When that sync fails
+   (`UPGRADE_SYNC_FAILED`), the new version is installed and the guard
+   holds every guarded call until the person acts on what sync reported and runs the sync it names. Done
    when `approve` has installed the release and its sync wrote the new files.
 2. **Review the diff.** A hand edit to a skill, agent settings file or cockpit-owned region stops
    sync with `SURFACE_STATE_CONFLICT`: move that change into a `[surfaces].overlays` entry instead of
@@ -407,7 +408,8 @@ An upgrade changes the generated files that guard and instruct every agent, and 
    recorded hash. Done when every changed file is accounted for.
 3. **Do what sync does not.** Read the newly installed `./node_modules/@b00dea/cockpit/CHANGELOG.md`
    between the old and new version for lines starting `Upgrade:`; each names a step that sync alone
-   does not do. Done when every `Upgrade:` line has been done or reported to the person.
+   does not do. Delete from `cockpit.toml` each key a `CONFIG_KEYS_REMOVED` finding names, then run `sync`.
+   Done when every `Upgrade:` line has been done or reported to the person.
 4. **Commit together.** Unless `--commit` did, commit exactly the files the upgrade's `next:` line
    names, by path, then run the `check` and `doctor` it names.
    Done when `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json` exits 0.

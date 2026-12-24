@@ -152,6 +152,8 @@ export interface PreparedEnvironment {
     readonly stackId: ReturnType<typeof stackId>
     readonly checkoutIdentity: GeneratedCheckoutIdentity
     readonly configPath: string
+    // What reading cockpit.toml warned about, such as keys a release removed.
+    readonly configDiagnostics: readonly Diagnostic[]
     readonly sourceSha256: string
     readonly runtimeSha256: string
     readonly configSource: Readonly<{ path: string; sha256: string }>
@@ -611,6 +613,8 @@ export function complete(
     return {
         kind: 'complete', artifact: null, destination: null,
         diagnostics: [
+            // check reports these itself, as errors, whether or not the generated files are current.
+            ...action === 'sync' ? prepared.configDiagnostics : [],
             ...prepared.checkoutIdentity.standaloneReason ? [{
                 severity: 'warning' as const, code: 'GENERATED_CHECKOUT_STANDALONE' as const, target: prepared.configPath,
                 message: `this directory was treated as standalone, not as a Git checkout, because ${prepared.checkoutIdentity.standaloneReason}; generated files stay valid, but the guard needs a Git repository it can read and holds ${GUARD_HELD_CALLS} until it has one`,

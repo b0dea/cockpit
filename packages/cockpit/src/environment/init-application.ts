@@ -707,7 +707,7 @@ async function initStagesFrom(
             && current.value.target === projection.target && current.value.commandSha256 === expectedCommand
         : evidenceMatches(current, projection, expectedCommand)
     if (!stateMatches) {
-        return refused('INIT_STATE_STALE', 'bootstrap state does not match the current root, target, command, sources, or preview', address.path)
+        return refused('INIT_STATE_STALE', 'bootstrap state does not match the current root, target, command, sources, or preview', address.path, staleStateFix(input, address))
     }
     if (resumed?.kind === 'refresh' && !input.accepted) return { kind: 'pending', status: 0, artifact: null, destination: null,
         diagnostics: [...resumed.diagnostics], result: result('surface-published', projection) }
@@ -1005,7 +1005,7 @@ async function initStagesFrom(
             projection = resumed.result
             if (!evidenceMatches(current, projection, expectedCommand)
                 || projection.previewSha256 !== input.acceptedPreviewSha256) {
-                return refused('INIT_STATE_STALE', 'canonical bootstrap ownership does not match the accepted durable state', address.path)
+                return refused('INIT_STATE_STALE', 'canonical bootstrap ownership does not match the accepted durable state', address.path, staleStateFix(input, address))
             }
         }
     }
@@ -1055,6 +1055,11 @@ async function initStagesFrom(
 }
 
 // A reset rewrites the interview, which only exists until cockpit.toml is written from it.
+/** How to go on when the recorded progress is not this command's: with the tools it was recorded for, or from the start. */
+function staleStateFix(input: InitApplicationInput, address: BootstrapStateAddress): string {
+    return `run ${initCommand({ root: input.root })} with the agent tools of the first run as <target>, in the same order: without --target, init takes the tools it finds on PATH, which may have changed since. To use ${input.tools.join(',')} instead, or if it still refuses, ask the person who owns this machine before you delete ${formatShellCommand([address.path])}, which holds only this init's progress, then run ${initCommand({ root: input.root, target: input.tools.join(',') })}`
+}
+
 function resetUnavailableFix(input: InitApplicationInput, current: BootstrapStateRecord | null): string {
     const resume = (args: string) => initCommand({ root: input.root, target: input.tools.join(','), args })
     switch (current?.value.stage) {

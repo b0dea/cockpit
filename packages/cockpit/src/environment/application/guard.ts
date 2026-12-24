@@ -65,7 +65,7 @@ import { nodeAuthority } from '../../generated-environment/transaction.js'
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
 import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, handlerVersion, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { checkoutOf, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, recordedWorktreeHolds, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { boundApproveArgv, checkoutOf, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, recordedWorktreeHolds, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
 import { inspectGuardRecord } from '../../guards/guard-record.js'
 import {
     guardInstalledDirectories,
@@ -88,7 +88,7 @@ import {
 import { classifyReadOnlyInvocation, gitPrintedFiles } from '../../guards/read-only.js'
 import { fileFingerprint, recordVerifiedDigest } from '../../environment-exec/verified-digest.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS, isGuardSurfaceTarget, type GuardSurfaceTarget } from '../../surfaces/harness-registry.js'
-import { formatShellCommand, oneCommandLine, type FixContext } from '../../fix-catalogue.js'
+import { formatShellCommand, NPX_APPROVE, oneCommandLine, type FixContext } from '../../fix-catalogue.js'
 import { guardRecovery, installedSyncCommand } from '../../surfaces/guard-recovery.js'
 import { redactSensitiveMessage } from '../sensitive.js'
 import { publicationCockpitId } from '../identity.js'
@@ -558,11 +558,14 @@ export async function runGuardEvaluationApplication(
             return recorded.kind === 'complete' && recorded.result.source.path === recordPath && recorded.result.source.sha256 === identity.configSha256
                 ? recorded.result : undefined
         }
-        const personSyncs = `a person runs \`${oneCommandLine(['npx --no cockpit approve'], identity.root)}\` in a terminal outside the agent, and confirms it`
+        const personSyncs = () => {
+            const bound = boundApproveArgv(identity.root)
+            return `a person runs \`${oneCommandLine([bound ? formatShellCommand(bound) : NPX_APPROVE], identity.root)}\` in a terminal outside the agent, and confirms it`
+        }
         // Plain sync refuses a configuration it cannot compare with the last one, so the fix names the sync
         // that asks a person; one with no cockpit.toml to read keeps the recovery for a missing file.
         const unrecorded = (why: string) => unavailable(guardHeld(identity, `${why}, and the configuration last synced is missing from ${GUARD_LOCAL_PATHS.generatedConfig} or does not load there`,
-            'guard policy comes from that record', recoveryState(identity).config ? `Fix: ${personSyncs}.` : undefined))
+            'guard policy comes from that record', recoveryState(identity).config ? `Fix: ${personSyncs()}.` : undefined))
         const underRecord = (why: string, until: string) => ` ${why}; calls are judged under the configuration last synced until ${until}.`
         const loaded = unwrap(await configPending)
         let declared: LoadedConfigProjection
@@ -580,7 +583,7 @@ export async function runGuardEvaluationApplication(
             if (!recorded) return unrecorded(`${identity.configPath} changed since the guards were generated`)
             const change = policyChange(recorded.config, loaded.result.config, { root: realpathSync(identity.root), home: homedir() })
             declared = change.kind === 'widening' ? recorded : loaded.result
-            if (change.kind === 'widening') notice = underRecord(`${identity.configPath} has an unapproved edit that widens what agents may do (${change.fields.join(', ')})`, personSyncs)
+            if (change.kind === 'widening') notice = underRecord(`${identity.configPath} has an unapproved edit that widens what agents may do (${change.fields.join(', ')})`, personSyncs())
         }
         const authenticated = await authenticatePublication(publicationPending, declared.config.cockpit.name)
         if (authenticated.held) return authenticated.held

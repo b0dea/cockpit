@@ -21,7 +21,7 @@ import { Guards } from '../schema.js'
 import type { ExecuteProbeOutcome, ForegroundProcessInput, ForegroundProcessOutcome } from '../environment-exec/execute.js'
 import { authenticatedExecutionOutcome } from '../environment-exec/execute.js'
 import { readLatestRelease, type ReleaseMetadataTransport } from '../freshness.js'
-import { cockpitCommand, formatShellCommand, oneCommandLine } from '../fix-catalogue.js'
+import { cockpitCommand, formatShellCommand, NPX_APPROVE, oneCommandLine } from '../fix-catalogue.js'
 import { EXACT_DEV_INSTALL } from '../init/derive.js'
 import type { Diagnostic } from '../diagnostics.js'
 import { EXIT_CODES } from '../invocation.js'
@@ -245,7 +245,7 @@ async function branchesNotToCommitOn(configPath: string): Promise<readonly strin
 export async function personApproveCommand(env: Readonly<Record<string, string | undefined>>, root: string): Promise<string> {
     const safeChain = await locateExecutable('safe-chain', env, root)
     const bound = boundApproveArgv(root)
-    return `${safeChain.state === 'present' ? `${AGE_EXEMPTION}=${installedPackageMetadata.name} ` : ''}${bound ? formatShellCommand(bound) : 'npx --no cockpit approve'}`
+    return `${safeChain.state === 'present' ? `${AGE_EXEMPTION}=${installedPackageMetadata.name} ` : ''}${bound ? formatShellCommand(bound) : NPX_APPROVE}`
 }
 
 export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDependencies): Promise<UpgradeOutcome> {
@@ -371,8 +371,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
         const safeChain = (await locateExecutable('safe-chain', input.env, root)).state === 'present'
         const ageRefused = AGE_FILTER_NOTICE.test(installOutput) || safeChain && NO_MATCHING_VERSION.test(installOutput)
         // Approve keeps the step after a failed install, so its rerun carries the exemption to the wrapper's filter.
-        const rerun = `cd ${formatShellCommand([root])} && ${AGE_EXEMPTION}=${name} `
-            + 'npx --no cockpit approve'
+        const rerun = oneCommandLine([approveCommand], root)
         const restoreCommand = `cd ${formatShellCommand([root])} && ${formatShellCommand([lockfile.manager, ...FROZEN_INSTALL[lockfile.manager]!])}`
         let restored: string
         try {

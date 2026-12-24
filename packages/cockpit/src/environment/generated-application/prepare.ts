@@ -298,6 +298,7 @@ export async function prepare(input: unknown, adapters: GeneratedEnvironmentComm
         stackId: currentStack,
         checkoutIdentity,
         configPath: loaded.result.source.path,
+        configDiagnostics: loaded.diagnostics,
         sourceSha256: loaded.result.source.sha256,
         runtimeSha256: loaded.result.runtimeSha256,
         configSource: { path: sourcePath, sha256: source.sha256 },

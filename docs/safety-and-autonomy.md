@@ -1302,7 +1302,8 @@ the step, and the agent raises it again if it is still needed; Ctrl-C or the end
 (its message says what to run instead); `n` drops it. One that fails before asking is dropped, and
 the summary names the command that records it again. Detail lines that say what runs or changes are shown
 whole; explanatory notes are cut to one line until the person answers `d`. `approve` also picks up an
-unsynced widening edit that no sync has recorded. It is refused (`APPROVE_TERMINAL_REQUIRED`)
+unsynced widening edit that no sync has recorded, and shows it as part of the upgrade's step when an
+upgrade waits, so one yes covers both. It is refused (`APPROVE_TERMINAL_REQUIRED`)
 inside an agent tool's session, in CI, with `--json` and without a terminal.
 
 | Decision | Who | Why |

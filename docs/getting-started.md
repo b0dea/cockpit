@@ -589,15 +589,8 @@ fixed once per run ([Choose the Docker daemon](environment.md#choose-the-docker-
 
 ## Upgrade cockpit
 
-```sh
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config ./cockpit.toml --dry-run
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config ./cockpit.toml
-```
-
-`upgrade` installs nothing itself: it records the install, and `npx --no cockpit approve` in your terminal
-installs it on your yes. Then follow the `next:` lines it prints, or add `--commit` to commit exactly the
-files it changed. A first sync that widens what agents may do waits for that yes too. [Upgrade cockpit](harness-surfaces.md#upgrade-cockpit) has
-the details.
+Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config ./cockpit.toml`, then the approve line
+it prints. [Upgrade cockpit](harness-surfaces.md#upgrade-cockpit) has the steps.
 
 ## Install from source
 

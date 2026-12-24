@@ -71,6 +71,9 @@ it('upgrades through one approve a checkout whose guard identity an older releas
     // An agent's upgrade waits for the person; the npm on the person's PATH installs the new release in place.
     const queued = shop.cockpit(['upgrade', '9.9.9'], { env: { CLAUDECODE: '1' } })
     expect(queued.errors).toEqual(['UPGRADE_PERSON_REQUIRED'])
+    // A cockpit.toml edit that widens, which an agent's sync leaves for the person too, is part of the upgrade's one yes.
+    shop.write('cockpit.toml', `${shop.read('cockpit.toml')}\n[[guards.allow]]\nargv = ["make", "deploy-preview"]\nreason = "Deploys a throwaway preview"\n`)
+    expect(shop.cockpit(['sync'], { env: { CLAUDECODE: '1' } }).errors).toEqual(['GUARD_CONFIG_WIDENED'])
     const bin = join(machine.home, '..', 'registry-bin')
     mkdirSync(bin)
     writeFileSync(join(bin, 'install.cjs'), `const fs = require('node:fs')
@@ -83,6 +86,7 @@ edit('node_modules/@b00dea/cockpit/package.json', manifest => ({ ...manifest, ve
     expect(approved.status, `${approved.stdout}${approved.stderr}`).toBe(0)
     expect(approved.stdout).toContain('Approved 1, declined 0, failed 0.')
     expect(approved.stdout).not.toContain('GUARD_CONFIG_WIDENED')
+    expect(approved.stdout).toContain('Widens guards.allow')
     // The upgrade's sync rewrote the identity in the current format, and nothing waits for a second approve.
     expect(JSON.parse(shop.read('.cockpit/local/guard-identity').split('\n')[3]!)).toHaveProperty('nodeStat')
     expect(shop.cockpit(['approve'], { json: false, answer: 'y' }).stdout).toContain('Nothing waits for a person.')
@@ -105,12 +109,13 @@ it('compares a new worktree with a main checkout\'s record that an older release
     const check = feature.cockpit(['check'])
     expect(check.errors, explain(check)).not.toContain('GUARD_CONFIG_WIDENED')
     expect(check.json?.diagnostics?.map(row => row.code), explain(check)).toContain('GUARD_CONFIG_UNSYNCED')
-    // cockpit.toml itself is refused once while it holds them, naming each key and the rule to delete.
-    feature.write('cockpit.toml', older(feature.read('cockpit.toml')))
-    const refused = feature.cockpit(['check'])
-    expect(refused.errors, explain(refused)).toEqual(['CONFIG_SCHEMA_INVALID'])
-    expect(refused.stdout).toMatch(/cockpit-install was removed: .*Delete the line/)
-    for (const key of ['environment.posture_requirements', 'environment.install_policies[].test']) expect(refused.stdout, key).toContain(`${key} was removed; delete it`)
+    // cockpit.toml itself may still hold them: sync applies the rest and says so, while check fails and names each one.
+    shop.write('cockpit.toml', older(shop.read('cockpit.toml')))
+    const synced = ok(shop, ['sync'])
+    expect(synced.json?.diagnostics?.map(row => row.code), explain(synced)).toEqual(['CONFIG_KEYS_REMOVED'])
+    const leftover = shop.cockpit(['check'])
+    expect(leftover.errors, explain(leftover)).toEqual(['CONFIG_KEYS_REMOVED'])
+    for (const key of ['guards.rules.cockpit-install', 'environment.posture_requirements', 'environment.install_policies[].test']) expect(leftover.stdout, key).toContain(`${key} was removed; delete it`)
 }, JOURNEY_TIMEOUT)
 
 // An upgrade approved in a linked worktree installs the new cockpit there and runs its sync, which binds the worktree's

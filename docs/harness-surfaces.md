@@ -450,33 +450,40 @@ each tool beside a deliberately broken control; nothing on your machine needs to
 
 ## Upgrade cockpit
 
-An upgrade replaces the generated files that guard and instruct every agent, so a person reads what
-`sync` would change before it writes:
+1. Queue the release, as an agent or a person. This resolves the version, installs nothing and prints one
+   line for the person (`UPGRADE_PERSON_REQUIRED`):
 
-```sh
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml            # latest published release
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade 1.4.0 --config cockpit.toml      # a named, newer version
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml --dry-run  # resolve the target, print the commands, run nothing
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml --commit   # also commit exactly the files it changed
-```
+   ```sh
+   ./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml            # latest published release
+   ./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade 1.4.0 --config cockpit.toml      # a named, newer version
+   ./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml --dry-run  # resolve the target, print the commands, queue nothing
+   ./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config cockpit.toml --commit   # also commit exactly the files it changed
+   ```
 
-`upgrade` resolves the target, refuses one that is older than the installed version, and records the
-install for `npx --no cockpit approve`, which a person runs in a terminal. On their yes, approve detects the
+2. A person runs the printed line, once, in a terminal outside the agent, and answers `y`. It is
+   `npx --no cockpit approve` in the cockpit root, after the branch to start when one is needed; in a
+   linked worktree it names the cockpit the worktree's guard is bound to. That yes installs the release
+   and syncs.
+3. Follow the `next:` lines it ends with.
+
+`cockpit.toml` needs no edit before the upgrade. Keys the new release removed are ignored: `sync` warns
+once, naming each (`CONFIG_KEYS_REMOVED`), and `check` fails until you delete them. An edit already
+waiting in `cockpit.toml` is part of the same yes: the screen shows what it widens, and approve applies
+it before the install.
+
+`upgrade` refuses a version older than the installed one. On the person's yes, approve detects the
 package manager from the one lockfile at the cockpit root, installs the exact version as a dev
 dependency, then runs the new package's `sync` in a new process so the new version renders. That sync
 binds the guard to the cockpit just installed, in a linked worktree too, so no further sync or
-`--bind-worktree` follows the upgrade. Sync's
-output and exit code pass through: it removes stale generated files, and an upgrade that widens what
-agents may do waits for a person's `npx --no cockpit approve` yes. It ends by printing the `Upgrade:`
+`--bind-worktree` follows the upgrade. Sync's output and exit code pass through, and it removes stale
+generated files. The run ends by printing the `Upgrade:`
 lines from the installed `CHANGELOG.md` between the two versions (each names a step `sync` does not
 do), or the npm page when there is no changelog, and the next steps, one `next:` line each, in order:
 start a branch first when the tree was dirty, HEAD is detached, or it is the default branch or one
 in `[guards] protected_branches` (`git switch -c cockpit-<version> origin/<default>`, best before the upgrade; a new branch with no
 upstream yet is fine); commit exactly the
 files the upgrade changed, named by path; then run `check` and `doctor`, as one line joined with `&&`.
-An agent's upgrade, which a person approves, names one line for that person instead: `cd` to the cockpit
-root, the branch to start when one is needed, and `npx --no cockpit approve`, joined with `&&`. Every
-recovery that hands a person several commands prints them as one line like this, since a pasted block
+Every recovery that hands a person several commands prints them as one line like this, since a pasted block
 of lines trips terminal paste guards and keeps running after a line fails.
 
 `--commit` stages exactly those files by path and commits them as `chore: upgrade cockpit to
@@ -489,10 +496,7 @@ latest lookup with an older version. `upgrade` then refuses with `UPGRADE_LATEST
 instead of calling the install current, names the registry's real latest when it can read it, and
 asks you to name that version.
 
-Installing a new release is a person's step. `upgrade` resolves the version, installs nothing, and
-records the step for approve (`UPGRADE_PERSON_REQUIRED`), whoever runs it; its output says to run `npx
---no cockpit approve` in the cockpit root, in a terminal outside the agent, after any branch to start
-first. Only approve installs. The person's screen names both versions and the install command. On `y`, approve installs with
+The person's screen names both versions and the install command. On `y`, approve installs with
 `SAFE_CHAIN_MINIMUM_PACKAGE_AGE_EXCLUSIONS=@b00dea/cockpit` set for that install alone, so
 Safe Chain's minimum package age check skips cockpit and
 nothing else; the sync after it, the agent and every later command run without it. Safe Chain's

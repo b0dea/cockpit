@@ -9,6 +9,8 @@ import type { Diagnostic } from './environment/contract.js'
 const CONFIG_PLACEHOLDER = '<your cockpit.toml>'
 // Where a person runs `cockpit approve`: the directory that holds the configuration.
 const ROOT_PLACEHOLDER = '<the cockpit root>'
+/** Approve as every remedy spells it; bindConfigPath prints the one the context names instead where this one does not work. */
+export const NPX_APPROVE = 'npx --no cockpit approve'
 
 export type ConfiguredCommand = 'setup' | 'sync' | 'check' | 'upgrade' | 'up' | 'sleep' | 'session' | 'down'
     | 'reset' | 'preflight' | 'doctor' | 'logs' | 'sibling add' | 'sibling remove' | 'stacks' | 'stacks prune' | 'docs check' | 'env keys' | 'env schema' | 'use' | 'pull'
@@ -18,6 +20,8 @@ export interface FixContext {
     // never extracted from diagnostic prose or arbitrary result data.
     readonly resolvedConfigPath: string | null
     readonly generatedTargets: readonly string[]
+    /** The approve a person runs at this cockpit root, where `npx --no cockpit approve` there is refused or cannot install. */
+    readonly approveCommand?: string
 }
 
 export interface ExecutableFix {
@@ -78,11 +82,17 @@ function bindablePath(path: string | null | undefined): path is string {
         && !unsafeControl.test(path)
 }
 
-/** Replaces the configuration and cockpit root placeholders in printed text with the resolved paths, shell-quoted. */
+/**
+ * Replaces the configuration and cockpit root placeholders in printed text with the resolved paths, shell-quoted, and the
+ * approve every remedy spells one way with the one that works at this root.
+ */
 export function bindConfigPath(text: string, context?: FixContext): string {
     const path = context?.resolvedConfigPath
-    return bindablePath(path) ? text.replaceAll(`--config ${CONFIG_PLACEHOLDER}`, `--config ${formatShellCommand([path])}`)
-        .replaceAll(ROOT_PLACEHOLDER, formatShellCommand([dirname(path)])) : text
+    if (!bindablePath(path)) return text
+    const root = formatShellCommand([dirname(path)])
+    const bound = text.replaceAll(`--config ${CONFIG_PLACEHOLDER}`, `--config ${formatShellCommand([path])}`).replaceAll(ROOT_PLACEHOLDER, root)
+    const approve = context?.approveCommand
+    return approve === undefined ? bound : bound.replaceAll(`cd ${root} && ${NPX_APPROVE}`, () => `cd ${root} && ${approve}`)
 }
 
 function safeTarget(target: string): boolean {

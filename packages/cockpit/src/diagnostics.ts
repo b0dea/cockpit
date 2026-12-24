@@ -1,6 +1,6 @@
 import { snapshotJson, type Diagnostic, type SetupRefusalEvidence } from './environment/contract.js'
 import type { InvocationRecord } from './invocation.js'
-import { admitDiagnosticFix, bindConfigPath, cockpitCommand, initCommand, type FixContext } from './fix-catalogue.js'
+import { admitDiagnosticFix, bindConfigPath, cockpitCommand, initCommand, NPX_APPROVE, type FixContext } from './fix-catalogue.js'
 
 export type { Diagnostic } from './environment/contract.js'
 
@@ -199,7 +199,7 @@ function lifecycleSummary(command: string, result: Readonly<Record<string, unkno
         const targets = result.targets as readonly { kind?: unknown; identity?: unknown; declaration?: unknown }[]
         if (targets.length === 0) return `${escapeForTerminal(`Nothing to reset (${result.stackId}).`)}\n`
         return `${escapeForTerminal(`Reset would remove ${targets.length} ${targets.length === 1 ? 'target' : 'targets'} (${result.stackId}); plan ${result.planDigest}:`)}\n`
-            + `${resetTargetLines(targets)}Nothing was changed. To apply it, run the same command with --apply; without a declared seed it waits for a person, who runs npx --no cockpit approve in the cockpit root.\n`
+            + `${resetTargetLines(targets)}Nothing was changed. To apply it, run the same command with --apply; without a declared seed it waits for a person, who runs \`cd <the cockpit root> && ${NPX_APPROVE}\`.\n`
     }
     // An applied reset printed nothing, so a person could not tell that their data was gone.
     if (command === 'reset' && result.change === 'reset' && Array.isArray(result.targets)) {
@@ -409,7 +409,7 @@ export function renderHumanDiagnostics(
         if (command === 'upgrade' || command === 'init' || command === 'stacks') {
             return renderHumanValue(outcome.result)
         }
-        return command === undefined ? '' : lifecycleSummary(command, outcome.result as Readonly<Record<string, unknown>>)
+        return command === undefined ? '' : bindConfigPath(lifecycleSummary(command, outcome.result as Readonly<Record<string, unknown>>), fixContext)
     }
     if (diagnostics.length === 0) return ''
     const hint = usageHint !== undefined && diagnostics.some(({ code }) => USAGE_ERROR_CODE.test(code)) ? usageHint : ''

@@ -6,13 +6,12 @@
  */
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { parse, TomlError } from 'smol-toml'
-import { loadCockpitConfig } from '../config/load.js'
+import { TomlError } from 'smol-toml'
+import { loadCockpitConfig, parseCockpitConfigText } from '../config/load.js'
 import { canonicalJson } from '../canonical-json.js'
 import { setSurfaceTools } from '../config/surface-tools-toml.js'
 import { writeVerifiedConfig } from '../config/verified-write.js'
 import { cockpitCommand } from '../fix-catalogue.js'
-import { CockpitConfig } from '../schema.js'
 import { harnessFact, SURFACE_TARGETS, type SurfaceTarget } from '../surfaces/harness-registry.js'
 import { ENVIRONMENT_CODES, errorCause } from './contract.js'
 import type { SiblingOutcome } from './sibling-registration.js'
@@ -61,7 +60,7 @@ export async function runToolChange(input: ToolChangeInput): Promise<SiblingOutc
     }
     // The schema decides what a list may hold (a guarded tool, every browser harness), so its refusal is the message.
     let parsed
-    try { parsed = CockpitConfig.safeParse(parse(edit.text)) } catch (error) {
+    try { parsed = parseCockpitConfigText(edit.text) } catch (error) {
         const where = error instanceof TomlError ? `at line ${error.line}, column ${error.column}` : errorCause(error)
         return refused(ENVIRONMENT_CODES.CONFIG_PARSE_INVALID, `the edit would leave cockpit.toml unparseable (${where}); nothing was written`, 'surfaces.tools', EDIT_BY_HAND_FIX)
     }
