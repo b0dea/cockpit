@@ -9,12 +9,12 @@ import { errorCause, RefusalError } from '../environment/contract.js'
 import { GRADING, isGradeMode } from '../schema.js'
 import { describeWeakening, testWeakeningDigest } from '../testing/weakening.js'
 import { checksBindsField, contractAmendment, sameCheck, workOrderDigest, type Decider } from './contract.js'
-import { MAX_RETRIES, MAX_RETRY_FAILURE_TEXT, MAX_RETRY_FAILURES, type WorkRecord } from './store.js'
+import type { WorkRecord } from './store.js'
 import { isWorkApplicationComposition, type WorkApplicationComposition } from './composition.js'
-import { captureWorkApplicationRequest, complete, displayState, now, openQuestions, recordCheckHistory, refusal, TERMINAL, unsatisfied, workContext,
+import { captureWorkApplicationRequest, complete, displayState, now, recordCheckHistory, refusal, TERMINAL, unsatisfied, WIP_CAP, workContext,
     type WorkApplicationOutcome, type WorkApplicationRequest, type WorkRequest } from './application-context.js'
 import { signoff, verify } from './application-closure.js'
-import { decideOrder, DECISIONS_UNDECLARED, relatedDecisions, unresolvedDecisions } from './application-decisions.js'
+import { decideOrder, openDecisions, relatedDecisions } from './application-decisions.js'
 import { acknowledgeRule, gradeCriteriaFile, gradeOrder, orderAttribution, testRun } from './application-grading.js'
 
 export { captureWorkApplicationRequest, type WorkApplicationOutcome, type WorkApplicationRequest } from './application-context.js'
@@ -67,17 +67,17 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
         const rows = await Promise.all(ids.map(observe))
         const closed = new Set(rows.filter(row => row.record?.state === 'done').map(row => row.id))
         return complete(operation, {
-            grading: policy.grading, wip: { open: await wip(), cap: composition.caps.wip },
+            grading: policy.grading, wip: { open: await wip(), cap: WIP_CAP },
             orders: await Promise.all(rows.map(async row => ({
                 id: row.id, state: displayState(row, attemptCap),
                 ...row.record?.closure ? { closedAs: row.record.closure.how, closedBy: row.record.closure.by } : {},
-                ...row.record ? { attempts: row.record.attempts, ...row.record.interrupted ? { interrupted: row.record.interrupted } : {}, acceptedBy: row.record.accepted.by, openQuestions: openQuestions(row.record),
+                ...row.record ? { attempts: row.record.attempts, ...row.record.interrupted ? { interrupted: row.record.interrupted } : {}, acceptedBy: row.record.accepted.by,
                     acknowledgements: row.record.acknowledgements.map(({ by, note, findings }) => ({ by, note, findings })),
                     ...row.record.grade ? { grade: { mode: row.record.grade.mode, passed: row.record.grade.passed,
                         criteria: row.record.grade.criteria, outOfScope: row.record.grade.outOfScope,
                         ...row.record.grade.outOfScopeTotal ? { outOfScopeTotal: row.record.grade.outOfScopeTotal } : {}, ...row.record.grade.evaluator ? { evaluator: row.record.grade.evaluator } : {} } } : {} } : {},
                 ...row.order ? { waitingOn: row.order.depends_on.filter(dependency => !closed.has(dependency)) } : {},
-                ...row.record && !TERMINAL.has(row.record.state) ? { openDecisions: await unresolvedDecisions(row.record, composition) } : {},
+                ...row.record && !TERMINAL.has(row.record.state) ? { openDecisions: await openDecisions(row.record, composition) } : {},
                 ...row.order && !TERMINAL.has(row.record?.state ?? 'accepted') ? await relatedDecisions(context, row.order) : {},
                 ...row.problems.length ? { problems: row.problems } : {},
             }))),
@@ -91,7 +91,7 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
             `${criterion.id}: ${criterion.text}${criterion.check ? ` [check: ${JSON.stringify(criterion.check)}]` : ''}`),
             ...order.gates.length ? [`Gates: ${order.gates.join(', ')}`] : [], ...order.non_goals.map(goal => `Non-goal: ${goal}`)]
         if (!row.record) {
-            if (await wip() >= composition.caps.wip) return refusal(operation, `the work-in-progress cap is reached (${composition.caps.wip} accepted orders unfinished); close one with work signoff first`)
+            if (await wip() >= WIP_CAP) return refusal(operation, `the work-in-progress cap is reached (${WIP_CAP} accepted orders unfinished); close one with work signoff first`)
             const sources = await composition.sourceDigests(order)
             const base = await composition.heads()
             const digest = workOrderDigest(order, sources, base)
@@ -107,7 +107,7 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
         const record = row.record
         if (TERMINAL.has(record.state)) return refusal(operation, `${order.id} is closed (${record.state}); write a new order for further work`)
         if (row.digest === record.accepted.digest) return refusal(operation, `${order.id} is already accepted and workorders/${order.id}.md has not changed since, so there is nothing to amend`
-            + (record.attempts >= attemptCap ? `; it is at its attempt cap (${composition.caps.attempts}): ${capRemedy(order.id)}` : ''))
+            + (record.attempts >= attemptCap ? `; it is at its attempt cap (${attemptCap}): ${capRemedy(order.id)}` : ''))
         const { removed: weakened, review } = contractAmendment(record.accepted.order, order)
         // Removing a criterion or gate lowers the bar in every reading, so an agent never certifies it. A rewrite may
         // only clarify: where a model grades, the next grade judges it; under checks nothing could, so a person does.
@@ -126,7 +126,7 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
             const next: WorkRecord = { ...existing, state: 'accepted', attempts: by === 'agent' ? existing.attempts : 0, checks: undefined, grade: undefined,
                 failedBeforePass: existing.failedBeforePass?.filter(row => sameCheck(existing.accepted.order, order, row.criterion)),
                 seenPassing: existing.seenPassing?.filter(criterion => sameCheck(existing.accepted.order, order, criterion)),
-                ...by === 'agent' ? {} : { amendmentsFailedReview: undefined, evaluatorFailed: undefined },
+                ...by === 'agent' ? {} : { amendmentsFailedReview: undefined },
                 accepted: { at: now(), by, digest, order, sources, base: existing.accepted.base },
                 amendments: [...existing.amendments, { at: now(), by, from: existing.accepted.digest, to: digest, weakened: [...weakened], review: [...review] }] }
             return { record: next, value: complete(operation, { id: order.id, state: 'accepted', by, digest, amended: true, weakened,
@@ -136,7 +136,7 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
     if (request.operation === 'work-check') {
         const { order, record } = await current(request.workOrderId)
         const results = await runChecks(order)
-        if (!results.length) return refusal(operation, `${order.id} declares no check on any criterion and no gates; add a check, or close it under [work] grading = "self" or "off"`)
+        if (!results.length) return refusal(operation, `${order.id} declares no check on any criterion and no gates; add a check, or close it under [work] grading = "off"`)
         // A check is feedback for the agent: it spends no attempt, since a failure may be cockpit's own, and records only
         // how each criterion's check failed before it first passed.
         const { record: kept, unrecorded } = await recordCheckHistory(store, record, results)
@@ -147,7 +147,6 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
         return passed ? complete(operation, value) : unsatisfied(operation, value, `${results.filter(row => !row.passed).map(row => `${row.criterion}: ${row.outcome}`).join('; ')}`)
     }
     if (request.operation === 'work-note') {
-        if (request.kind === 'decision' && !composition.docs?.decisions) return refusal(operation, DECISIONS_UNDECLARED)
         await current(request.workOrderId).catch(async (error: unknown) => {
             // A note on a stale or blocked order is how its cause gets recorded, so only a closed or unaccepted one refuses.
             const record = await store.read(request.workOrderId)
@@ -155,25 +154,12 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
         })
         const index = await store.update(request.workOrderId, async existing => {
             if (!existing) throw new RefusalError(`${request.workOrderId} is not accepted`)
-            return { record: { ...existing, notes: [...existing.notes, { at: now(), by: 'agent', kind: request.kind, text: request.text }] }, value: existing.notes.length + 1 }
+            return { record: { ...existing, notes: [...existing.notes, { at: now(), by: 'agent', kind: 'note', text: request.text }] }, value: existing.notes.length + 1 }
         })
-        return complete(operation, { id: request.workOrderId, note: index, ...request.kind === 'question' ? { question: index, state: 'blocked' } : {},
-            ...request.kind === 'decision' ? { decision: index, resolveWith: `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work decide --config <your cockpit.toml> --work-order ${request.workOrderId} --decision ${index} --record` } : {} })
+        return complete(operation, { id: request.workOrderId, note: index })
     }
     if (request.operation === 'work-decide') return decideOrder(request, context)
-    if (request.operation === 'work-answer') {
-        const record = await store.read(request.workOrderId)
-        if (!record || TERMINAL.has(record.state)) return refusal(operation, `${request.workOrderId} has no open record to answer on`)
-        const question = record.notes[request.question - 1]
-        if (!question || question.kind !== 'question' || !openQuestions(record).includes(request.question)) return refusal(operation, `note ${request.question} on ${request.workOrderId} is not an open question`)
-        const by = 'agent' as const
-        return store.update(request.workOrderId, async existing => {
-            if (!existing || !openQuestions(existing).includes(request.question)) throw new RefusalError(`question ${request.question} was answered while this command ran`)
-            return { record: { ...existing, notes: [...existing.notes, { at: now(), by, kind: 'answer', text: request.text, answers: request.question }] },
-                value: complete(operation, { id: request.workOrderId, answered: request.question, by }) }
-        })
-    }
-    if (request.operation === 'work-grade') return gradeOrder(request, context)
+    if (request.operation === 'work-grade') return gradeOrder(request.workOrderId, context)
     if (request.operation === 'work-acknowledge') {
         const { order, record } = await current(request.workOrderId)
         const weak = await composition.testWeakening(record.accepted.base, await orderAttribution(composition, record))
@@ -194,39 +180,6 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
         }))
     }
     if (request.operation === 'work-signoff') return signoff(request, context)
-    if (request.operation === 'work-retry') {
-        const id = request.workOrderId
-        const row = await observe(id)
-        const record = row.record
-        if (!record || TERMINAL.has(record.state)) return refusal(operation, `${id} has no open record to retry`)
-        if (displayState(row, attemptCap) === 'stale') return refusal(operation, `${id} changed since it was accepted; `
-            + `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work accept --config <your cockpit.toml> --work-order ${id} accepts the change, which resets its attempts`)
-        if (attemptCap === Infinity) return refusal(operation, `[work] grading = "${policy.grading}" sets no attempt cap, so ${id} has nothing to retry`)
-        if (record.attempts < attemptCap) return refusal(operation, `${id} has ${attemptCap - record.attempts} of its ${attemptCap} attempts left; work retry is for an order at its attempt cap`)
-        // What failed last, from the grade and from checks run on this contract: the record keeps each in brief, since the next
-        // grade or check replaces them.
-        const failed = [...record.grade && !record.grade.passed ? record.grade.criteria.filter(row => row.verdict !== 'met').map(row => ({ id: row.id, text: `${row.verdict}: ${row.note}` })) : [],
-            ...record.checks?.digest === record.accepted.digest ? record.checks.results.filter(row => !row.passed).map(row => ({ id: `check ${row.criterion}`, text: row.outcome })) : []]
-        const retried = record.retries?.length ?? 0
-        if (retried >= MAX_RETRIES) return refusal(operation, `${id} was already given fresh attempts ${MAX_RETRIES} times; `
-            + `close it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config <your cockpit.toml> --work-order ${id} --partial|--abandon --note <why> and report what keeps failing`)
-        return store.update(id, async existing => {
-            if (!existing || existing.accepted.digest !== record.accepted.digest || existing.attempts !== record.attempts || (existing.retries?.length ?? 0) !== retried) {
-                throw new RefusalError(`${id} changed while this command ran; rerun work retry`)
-            }
-            return { record: { ...existing, attempts: 0, retries: [...existing.retries ?? [], { at: now(), by: 'agent' as const, attempts: existing.attempts, note: request.note,
-                failed: failed.slice(0, MAX_RETRY_FAILURES).map(row => ({ id: row.id.slice(0, 128), text: row.text.slice(0, MAX_RETRY_FAILURE_TEXT) })) }] },
-                value: complete(operation, { id, attempts: 0, cap: attemptCap, failedBefore: existing.attempts, by: 'agent', retriesLeft: MAX_RETRIES - retried - 1 }) }
-        })
-    }
-    if (request.operation === 'work-recover') {
-        // A pid probe sees only this machine's processes, so the command looks where it cannot first: the
-        // lock's host and the containers cockpit labels. Applied, it removes nothing it has not shown gone.
-        const recovered = await store.recover(request.workOrderId, request.apply, composition.containers)
-        if (!request.apply || recovered.lock === 'none' || recovered.lock === 'removed') return complete(operation, recovered)
-        return refusal(operation, `the lock on ${request.workOrderId} was left in place: its holder ${recovered.lock === 'live' ? 'is still running' : 'cannot be shown gone'} `
-            + `(${recovered.checked?.join('; ')}); wait for it to finish, or stop it on the host that holds it, then rerun work recover --apply`)
-    }
     if (request.operation === 'work-verify') return verify(context)
     return gradeCriteriaFile(request, context)
 }

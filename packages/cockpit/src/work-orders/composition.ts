@@ -23,9 +23,7 @@ import { cockpitCommand } from '../fix-catalogue.js'
 import { stripDevelopmentMarkers } from '../surfaces/development-markers.js'
 import { decodeLifecycleRecord } from '../environment/application/lifecycle.js'
 import type { EnvironmentSnapshot, RuntimeEvidence } from '../environment/evidence.js'
-import { selectLocalDockerDaemon } from '../environment/docker-daemon.js'
-import { GIT_CHILD_CONFIG, resolveDockerExecutable, resolveExecutablePath } from '../environment/executable.js'
-import { discoverMachineStacks } from '../environment/reclaim.js'
+import { GIT_CHILD_CONFIG, resolveExecutablePath } from '../environment/executable.js'
 import {
     consumeWorkApplicationAuthorities,
     prepareWorkApplicationAuthorities,
@@ -44,7 +42,7 @@ import { runGate, type GateDependencies, type GateRegistry, type GateRequest, ty
 import { readSiblingCheckouts, missingServedCheckout, servedPath, servedSiblings, type ServedSibling } from '../environment/sibling-checkouts.js'
 import { splitRepositoryPath } from '../repository-path.js'
 import { parseCriteriaFile, parseWorkOrder, scopeMatcher, WORK_ORDER_ID, type ParsedFile, type WorkOrder, type WorkOrderCheck } from './contract.js'
-import { createWorkStore, outputTail, WORK_RECORD_DIRECTORY, type CheckResult, type ContainerEvidence, type WorkStore } from './store.js'
+import { createWorkStore, outputTail, WORK_RECORD_DIRECTORY, type CheckResult, type WorkStore } from './store.js'
 
 type WorkEnvironmentApplicationConfig = ConsumedWorkEnvironmentConfig
 
@@ -90,7 +88,6 @@ type GradingResult = Readonly<{ criteria: readonly Verdict[]; evaluator: Readonl
 
 export interface WorkApplicationComposition {
     readonly policy: Readonly<{ grading: WorkGrading }>
-    readonly caps: Readonly<{ wip: number; attempts: number }>
     readonly env: Readonly<Record<string, string | undefined>>
     readonly store: WorkStore
     /** The [work] fields cockpit.toml widens since the guards were generated, which wait for a person's sync. */
@@ -123,8 +120,6 @@ export interface WorkApplicationComposition {
     /** Writes each record, a new one exclusively and an existing one replaced. */
     readonly writeDecisionRecords: (writes: readonly Readonly<{ reference: string; text: string; create: boolean }>[]) => Promise<void>
     readonly gate: (request: WorkApplicationGateRequest) => Promise<Readonly<{ registry: GateRegistry; request: GateRequest; dependencies: GateDependencies }>>
-    /** The containers cockpit labels on this machine's local Docker daemon, where a lock's holder may run unseen by a pid probe. */
-    readonly containers: () => Promise<ContainerEvidence>
 }
 type TestWeakeningObservation = Readonly<{ patterns: TestFilePatterns; findings: readonly RepositoryWeakening[] }>
 /**
@@ -164,7 +159,9 @@ const PROBE_OUTPUT_BYTES = 65_536
 const GIT_CHANGE_OUTPUT_BYTES = 16_777_216
 // executeBounded takes at most this many arguments.
 const MAX_ARGUMENTS = 128
-const VERIFICATION_TIMEOUT_FIELD = 'work.verification_timeout_seconds'
+// A whole product suite runs for minutes, and so does an evaluator reading a large change; both bounds only stop a hung run.
+const CHECK_TIMEOUT_MS = 1_800_000
+const EVALUATOR_TIMEOUT_MS = 900_000
 const DEFAULT_EXECUTABLE_DIRECTORIES = Object.freeze(['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'])
 // Work-order coordination files change as the work is tracked, not as the product changes: the orders,
 // and cockpit's records of them never make a gate's proof stale.
@@ -374,7 +371,7 @@ async function executable(directories: readonly string[], name: string): Promise
 // a work-order verification row) is judged by its exit status: it runs for its declared timeout, keeps
 // the tail of long output and receives the non-secret variables build tools resolve caches from.
 type BoundedExecutionMode = (Readonly<{ kind: 'probe' }>
-    | Readonly<{ kind: 'declared'; env: Readonly<Record<string, string>>; timeoutField: string }>) & Readonly<{ stdoutLimitBytes?: number; lenientText?: true }>
+    | Readonly<{ kind: 'declared'; env: Readonly<Record<string, string>>; timeoutField?: string }>) & Readonly<{ stdoutLimitBytes?: number; lenientText?: true }>
 
 // A check or gate stage the product stops from running fails: by running too long or printing too much, or by a command
 // file in the tree, which the work can remove or break. Anything else that keeps it from running (a command not on
@@ -417,7 +414,7 @@ async function executeBounded(root: string, argv: readonly string[], directories
     const result = authenticatedExecutionOutcome(await executeProbe(step), step)
     if (!result) return { kind: 'error', reason: `the outcome of ${argv[0]} could not be authenticated as the issued step` }
     if (result.kind === 'refusal' && result.code === ENVIRONMENT_CODES.EXECUTION_TIMEOUT) {
-        return { kind: 'error', code: result.code, reason: `timed out after ${timeoutMs / 1_000} seconds${mode.kind === 'declared' ? `; raise ${mode.timeoutField}` : ''}` }
+        return { kind: 'error', code: result.code, reason: `timed out after ${timeoutMs / 1_000} seconds${mode.kind === 'declared' && mode.timeoutField ? `; raise ${mode.timeoutField}` : ''}` }
     }
     if (result.kind === 'refusal' && result.code === ENVIRONMENT_CODES.EXECUTION_SPAWN_FAILED) return { kind: 'unavailable', code: result.code, reason: `${argv[0]} could not be started` }
     if (result.kind === 'refusal' && result.code === ENVIRONMENT_CODES.EXECUTION_STDOUT_LIMIT) return { kind: 'error', code: result.code, reason: `${argv[0]} printed more than ${stdoutLimit} bytes, so its answer is refused rather than read in part` }
@@ -804,8 +801,8 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
     const runCheck = async (criterion: string, check: WorkOrderCheck): Promise<CheckResult> => {
         if (Array.isArray(check)) {
             // A check is the product's own test command, so it runs like a product test stage.
-            const observed = await executeBounded(root, check, directories, config.verificationTimeoutSeconds * 1_000,
-                { kind: 'declared', env: authorities.declaredEnvironment ?? {}, timeoutField: VERIFICATION_TIMEOUT_FIELD })
+            const observed = await executeBounded(root, check, directories, CHECK_TIMEOUT_MS,
+                { kind: 'declared', env: authorities.declaredEnvironment ?? {} })
             return observed.kind === 'executed'
                 ? { criterion, kind: 'argv', passed: observed.exitCode === 0, outcome: `exit ${observed.exitCode}${observed.truncated ? ' (output truncated to its end)' : ''}`,
                     output: outputTail(`${observed.stdout}${observed.stderr}`) }
@@ -859,7 +856,7 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
                 if (held !== undefined && held !== DEFAULT_BRANCH_WORK) (otherOrders[held] ??= new Set()).add(qualified(repository.key, path))
                 return held === undefined
             })
-            const declared = { kind: 'declared', env: {}, timeoutField: VERIFICATION_TIMEOUT_FIELD } as const
+            const declared = { kind: 'declared', env: {} } as const
             const read = async (path: string, untracked: boolean): Promise<string> => {
                 try {
                     admitRepositoryPath(repository.root, repository.identity, path, repository.sensitivePaths, browserAuthenticationTargets)
@@ -1014,27 +1011,15 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
         // The shipped instructions carry notes to cockpit's maintainers that are not addressed to the grader.
         const result = await evaluate({ chain: evaluator.chain, role: 'grader',
             document: gradingDocument(stripDevelopmentMarkers(evaluator.bytes), root, subject), schema: gradingSchema(subject.criteria),
-            repository: root, timeoutMs: config.evaluatorTimeoutSeconds * 1_000, timeoutField: 'work.evaluator_timeout_seconds',
+            repository: root, timeoutMs: EVALUATOR_TIMEOUT_MS,
             executableDirectories: evaluator.executableDirectories ?? directories, environment: evaluator.environment ?? authorities.env })
         if (result.kind === 'refusal') return { refusal: { code: result.code, message: result.message, fix: result.fix } }
         const read = readGradingAnswer(result.value, subject)
-        if ('problem' in read) return { refusal: { code: ENVIRONMENT_CODES.EVALUATOR_ANSWER_INVALID, message: read.problem, fix: 'rerun the command; if the answer is refused again, list another evaluator first in work.evaluators' } }
+        if ('problem' in read) return { refusal: { code: ENVIRONMENT_CODES.EVALUATOR_ANSWER_INVALID, message: read.problem, fix: 'rerun the command; if the answer is refused again, grade with another tool through --evaluator <tool>' } }
         return { criteria: read.criteria, evaluator: { tool: result.tool, fallbacks: result.fallbacks } }
     }
-    const containers = async (): Promise<ContainerEvidence> => {
-        const env = authorities.env
-        const docker = await resolveDockerExecutable(env)
-        if (docker.state !== 'available') return { state: 'no-docker', reason: docker.reason }
-        const daemon = await selectLocalDockerDaemon(env, 30_000, executeProbe, { command: 'work recover',
-            localOnly: 'a lock holder can be looked for only among the containers on this machine' })
-        if (daemon.kind === 'refusal') return { state: 'unavailable', reason: daemon.diagnostic.message }
-        const listed = await discoverMachineStacks({ executable: docker.value, context: daemon.dockerContext, ...env.DOCKER_HOST === undefined ? {} : { host: env.DOCKER_HOST },
-            cwd: root, env: { PATH: env.PATH ?? '' }, timeoutMs: 30_000 }, executeProbe)
-        if (!listed) return { state: 'unavailable', reason: `the containers cockpit labels could not be listed on Docker context ${daemon.dockerContext}; start Docker, or select the local context that runs cockpit stacks` }
-        return { state: 'listed', context: daemon.dockerContext, containers: listed.resources.filter(row => row.kind === 'container').map(({ id, name, running }) => ({ id, name, running })) }
-    }
     const composition: WorkApplicationComposition = {
-        policy: { grading: config.grading }, caps: { wip: config.wipCap, attempts: config.attemptCap }, env: authorities.env,
+        policy: { grading: config.grading }, env: authorities.env,
         store: createWorkStore(root), unsyncedWork: async () => {
             const loaded = await loadCockpitConfig(config.source.path)
             if (loaded.kind !== 'complete') throw new RefusalError(loaded.diagnostics[0]?.message ?? 'cockpit.toml could not be loaded')
@@ -1048,7 +1033,7 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
         sourceDigests: async (order: Pick<WorkOrder, 'criteria'>) => Object.fromEntries(order.criteria.flatMap(row => row.source ? [row.source] : [])
             .map(source => [source, sha256Hex(readSource(source))])),
         heads, runCheck, evaluate: gradeIndependently, evaluatorUnavailable, testWeakening, review, browser, gate,
-        ...config.docs ? { docs: config.docs } : {}, decisionRecords, readDocsFile, writeDecisionRecords, containers,
+        ...config.docs ? { docs: config.docs } : {}, decisionRecords, readDocsFile, writeDecisionRecords,
     }
     issuedCompositions.add(composition)
     return composition
@@ -1204,7 +1189,7 @@ export async function createConfiguredWorkApplicationComposition(input: Readonly
         const declaredEnvironment = declaredCommandEnvironment(captured.env)
         const resolveEvaluator = async (): Promise<EvaluatorAuthority> => ({ path: authority.evaluator.path, bytes: authority.evaluator.bytes,
             sha256: authority.evaluator.sha256, restriction: authority.evaluator.restriction, executableDirectories,
-            chain: await locateEvaluators(options.evaluator ? [options.evaluator] : config.evaluatorsDeclared ? config.evaluators : defaultEvaluatorOrder(config.evaluators, captured.env), executableDirectories), environment: captured.env })
+            chain: await locateEvaluators(options.evaluator ? [options.evaluator] : defaultEvaluatorOrder(config.evaluators, captured.env), executableDirectories), environment: captured.env })
         const resolveBrowser = async (): Promise<BrowserAuthority> => {
             if (!config.browser) throw new RefusalError('browser application projection is unavailable')
             const current = await prepareGeneratedEnvironmentCurrentness({ configPath: captured.configPath })

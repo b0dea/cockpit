@@ -53,11 +53,10 @@ const mcpToolRestriction = (fact: { mechanism: 'hook' | 'enabled-tools' | 'unava
 })
 const noMcpToolRestriction = mcpToolRestriction({ mechanism: 'unavailable', state: 'unavailable', evidence: 'not_applicable', measuredVersion: null,
     provenance: 'no MCP tool restriction transport is implemented; restricted servers are omitted' })
-// Whether the tool offers the generated evaluator definition to the working agent, which is what
-// [work] grading = "subagent" spawns. Each run sent a request to a loopback model from an isolated
+// Whether the tool offers the generated evaluator definition to the working agent. Each run sent a request to a loopback model from an isolated
 // home with synthetic credentials, beside a broken control definition in the same directory. Where no
 // subagent ran, read-only stays instructed; enforced means the spawned evaluator was refused the file
-// writes and shell its generated tool list leaves out. The verdict the working agent relays is its word either way.
+// writes and shell its generated tool list leaves out.
 const subagentOffered = (measuredOn: string, measuredVersion: string, provenance: string) => Object.freeze({ state: 'instructed' as const, evidence: 'not_applicable' as const,
     measuredOn, measuredVersion, provenance })
 const claudeSubagentGrader = Object.freeze({ state: 'enforced' as const, evidence: 'not_applicable' as const, measuredOn: '2026-11-05', measuredVersion: '2.1.318',

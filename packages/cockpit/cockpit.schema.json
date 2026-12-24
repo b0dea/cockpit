@@ -595,57 +595,13 @@
       "properties": {
         "grading": {
           "default": "independent",
-          "description": "How an order earns done: independent (a separate agent tool process grades it and cockpit reads that process directly), subagent (the working agent relays the verdict of a read-only subagent it spawned, which cockpit cannot verify), checks (cockpit ran every criterion's check and all passed), self (the agent reports met or unmet with a note) or off (the grader is optional: nothing judges and nothing blocks on grading, and the order closes as ungraded).",
+          "description": "How an order earns done: independent (a separate agent tool process grades it and cockpit reads that process directly), checks (cockpit ran every criterion's check and all passed) or off (the grader is optional: nothing judges and nothing blocks on grading, and the order closes as ungraded).",
           "type": "string",
           "enum": [
             "independent",
-            "subagent",
             "checks",
-            "self",
             "off"
           ]
-        },
-        "evaluators": {
-          "description": "Agent tools that run the independent grader for work grade and cockpit grade, tried in order: codexcli, claudecode, opencode. Defaults to the tools surfaces.tools lists that can evaluate, in that order, with the tool running the command moved last when it is detected (Claude Code or Codex), so another tool grades first. A list given here is used exactly as written.",
-          "minItems": 1,
-          "maxItems": 3,
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "codexcli",
-              "claudecode",
-              "opencode"
-            ]
-          }
-        },
-        "attempt_cap": {
-          "default": 2,
-          "description": "Grades with an unmet verdict before an order is blocked; failed checks do not count, and grading modes that judge nothing have no cap. May be lowered but not raised.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 2
-        },
-        "wip_cap": {
-          "default": 3,
-          "description": "Accepted orders that may be unfinished at once; may be lowered but not raised.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 3
-        },
-        "verification_timeout_seconds": {
-          "default": 1800,
-          "description": "Seconds one criterion's check command may run before it is stopped and reported as not run.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 7200
-        },
-        "evaluator_timeout_seconds": {
-          "default": 900,
-          "description": "Seconds one independent grading run may take before it is stopped.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 7200
         }
       },
       "additionalProperties": false

@@ -4,10 +4,10 @@ import { posix } from 'node:path'
 
 import { ENVIRONMENT_CODES, errorCause, RefusalError } from '../environment/contract.js'
 import type { GradingSubject, Verdict } from '../grading/grade.js'
-import { GRADING, isGradeMode, type GradeMode, type WorkGrading } from '../schema.js'
+import { GRADING, isGradeMode, type WorkGrading } from '../schema.js'
 import type { Decider } from './contract.js'
 import { runGate } from '../testing/gates.js'
-import { describeWeakening, testWeakeningDigest, type RepositoryWeakening } from '../testing/weakening.js'
+import { describeWeakening, testWeakeningDigest } from '../testing/weakening.js'
 import { scopeMatcher, type AmendmentReview, type WorkOrderCriterion } from './contract.js'
 import { keepCheckHistory, MAX_RECORDED_HELD_PATHS, MAX_RECORDED_OUT_OF_SCOPE, WorkOrderLockedError, type CheckResult, type WorkRecord } from './store.js'
 import type { Attribution, WorkApplicationComposition } from './composition.js'
@@ -20,17 +20,11 @@ const listed = (rows: readonly string[], separator: string, limit = 3_000) => {
     return text.length <= limit ? text : `${text.slice(0, limit)} (cut; ${rows.length} in all)`
 }
 const held = (otherOrders: Readonly<Record<string, readonly string[]>>) => Object.keys(otherOrders).length > 0
-const weakeningPath = (row: RepositoryWeakening) => row.repository === '.' ? row.path : `${row.repository}:${row.path}`
 // The agent's contract amendments since a person or CI last accepted it, each still to be judged by the next grade.
 function amendmentsToReview(record: WorkRecord): readonly AmendmentReview[] {
     const reviewed = record.amendments.findLastIndex(row => row.by !== 'agent')
     return record.amendments.slice(reviewed + 1).flatMap(row => row.review)
 }
-// The paths a self-reported note does not name, alone or by a directory above them.
-const unaddressed = (note: string, paths: readonly string[]) => paths.filter(path => {
-    const parts = path.split('/')
-    return !parts.some((_, index) => note.includes(index === parts.length - 1 ? path : `${parts.slice(0, index + 1).join('/')}/`))
-})
 
 type Weakening = Awaited<ReturnType<WorkApplicationComposition['testWeakening']>>
 // The decision records an order is required to write are part of its work wherever scope points.
@@ -74,11 +68,9 @@ function protection(weak: Weakening, record: WorkRecord | undefined, rule: Ackno
 
 type StandingInput = Readonly<{ docs?: WorkApplicationComposition['docs']; record?: WorkRecord; outOfScope: readonly string[]; weak: Weakening
     amendments: readonly AmendmentReview[]; acknowledge: AcknowledgeRule }>
-// A criterion cockpit adds to every grade. Where a model grades, it judges `text` (the evaluator in
-// independent grading, the agent's verdict in self grading, a verdict the agent relays in subagent
-// grading). Under checks no model reads the change:
-// a criterion with `underChecks` binds there by rule, under that id; the rest stay instructions in the
-// work skill, and scope binds as its own rule, failing on any change outside it.
+// A criterion cockpit adds to every grade. Under independent grading the evaluator judges `text`. Under
+// checks no model reads the change: a criterion with `underChecks` binds there by rule, under that id;
+// the rest stay instructions in the work skill, and scope binds as its own rule, failing on any change outside it.
 interface StandingCriterion {
     readonly id: string
     /** What a model judges, or undefined where the criterion does not apply to this change. */
@@ -94,7 +86,7 @@ const AMENDMENTS_HOLD = 'amendments-hold-bar'
 const STANDING: readonly StandingCriterion[] = [
     { id: 'decisions-recorded', text: ({ docs, record }) => {
         if (!docs?.decisions || !record) return undefined
-        const recorded = decisions(record).map(row => `${row.decision} (${row.title})${row.resolution?.record ? ` in ${row.resolution.record}` : ''}`).join('; ')
+        const recorded = decisions(record).map(row => `${row.title}${row.reference ? ` in ${row.reference}` : ''}`).join('; ')
         return ('Every lasting decision this change makes (a choice a later change must know about, such as a format, a boundary, '
             + `a dependency or a rejected option) is recorded on the work order or in a decision record under ${docs.decisions}. Recorded on this order: ${recorded || 'none'}.`).slice(0, 2_000)
     } },
@@ -156,19 +148,6 @@ export async function testRun(captured: Extract<WorkApplicationRequest, { operat
     return !failure && !weakening ? complete(operation, { ...run, testProtection }) : unsatisfied(operation, { ...run, testProtection }, failure, weakening || undefined)
 }
 
-// Under subagent an order's grade either relays a subagent's verdict or, with nothing submitted, runs the
-// separate evaluator, which is stronger, because not every agent can spawn a subagent.
-const SUBAGENT_SUBMISSION = '[work] grading = "subagent": submit the evaluator subagent\'s verdict with --from-subagent, --verdict met|unmet and --note <what it checked>, '
-    + 'or pass none of the three and cockpit runs a separate evaluator process instead'
-function submissionProblem(grading: WorkGrading, request: Extract<WorkRequest, { operation: 'work-grade' }>): string | undefined {
-    const parts = [request.verdict, request.note, request.fromSubagent].filter(row => row !== undefined).length
-    const { submission } = GRADING[grading]
-    if (submission === 'relayed-or-none') return parts === 0 || parts === 3 ? undefined : SUBAGENT_SUBMISSION
-    if (request.fromSubagent) return `--from-subagent applies only under [work] grading = "subagent"; this cockpit grades with ${grading}`
-    if (submission === 'verdict') return request.verdict && request.note ? undefined : `[work] grading = "${grading}": pass --verdict met|unmet and --note <what you checked>`
-    return parts === 0 ? undefined : `--verdict and --note apply only under [work] grading = "self" or "subagent"; this cockpit grades with ${grading}`
-}
-
 type Interruption = Readonly<{ code: string; message: string; fix: string }>
 const RERUN = 'then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work grade --config <your cockpit.toml> --work-order <id>'
 const interrupted = (operation: Operation, cause: Interruption, unrecorded?: string): WorkApplicationOutcome =>
@@ -197,18 +176,11 @@ async function interrupt(operation: Operation, context: WorkContext, record: Wor
     return interrupted(operation, cause, unrecorded)
 }
 
-export async function gradeOrder(request: Extract<WorkRequest, { operation: 'work-grade' }>, context: WorkContext): Promise<WorkApplicationOutcome> {
+export async function gradeOrder(orderId: string, context: WorkContext): Promise<WorkApplicationOutcome> {
     const { composition, operation, policy, store, current, runChecks } = context
-    if (!isGradeMode(policy.grading)) return refusal(operation, `[work] grading = "off": nothing grades an order; close it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config <your cockpit.toml> --work-order ${request.workOrderId}`)
-    const { order, record } = await current(request.workOrderId)
-    const problem = submissionProblem(policy.grading, request)
-    if (problem) return refusal(operation, problem)
-    if (request.fromSubagent && record.evaluatorFailed) return refusal(operation,
-        `a separate evaluator already found ${order.id}'s accepted contract unmet, and a relayed verdict cannot replace that, nor after an amendment the agent accepted; `
-        + `fix the work and run work grade with none of --from-subagent, --verdict and --note, or have a person or CI accept an amendment of workorders/${order.id}.md`)
-    // What actually answers, which the record keeps: `subagent` with nothing submitted is the evaluator's grade.
-    const mode: GradeMode = policy.grading === 'subagent' && !request.fromSubagent ? 'independent' : policy.grading
-    const reported = GRADING[mode].submission !== 'none'
+    const mode = policy.grading
+    if (!isGradeMode(mode)) return refusal(operation, `[work] grading = "off": nothing grades an order; close it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config <your cockpit.toml> --work-order ${orderId}`)
+    const { order, record } = await current(orderId)
     let verdicts: readonly Verdict[]
     let evaluator: NonNullable<WorkRecord['grade']>['evaluator']
     const unchecked = order.criteria.filter(criterion => !criterion.check).map(criterion => criterion.id)
@@ -220,7 +192,7 @@ export async function gradeOrder(request: Extract<WorkRequest, { operation: 'wor
     // after the checks, so files a check writes count too.
     const checks = await runChecks(order)
     // A history another command's lock kept out here is still written with the grade or its interruption.
-    const { unrecorded } = await recordCheckHistory(store, record, checks)
+    await recordCheckHistory(store, record, checks)
     const unrun = unrunChecks(checks, RERUN.replace('<id>', order.id))
     // An evaluator that cannot run here blocks every grade, so it is named before a check that did not run.
     const blocked = unrun && mode === 'independent' ? await composition.evaluatorUnavailable() : undefined
@@ -239,13 +211,7 @@ export async function gradeOrder(request: Extract<WorkRequest, { operation: 'wor
     const amendments = judged ? amendmentsToReview(record) : []
     const standingInput: StandingInput = { docs: composition.docs, record, outOfScope, weak, amendments, acknowledge: acknowledgeRule(policy) }
     const standing = judged ? standingCriteria(standingInput) : []
-    if (reported) {
-        // The reported verdict covers the standing criteria too, so its note must at least name what they list.
-        const missing = unaddressed(request.note!, [...outOfScope, ...weak.findings.map(weakeningPath)])
-        if (missing.length) return refusal(operation, `[work] grading = "${mode}": --note must name each path changed outside scope and each flagged test file, or a directory above it, `
-            + `and say why its change is needed; it does not name ${listed(missing, ', ', 1_000)}${unrecorded ? `; ${unrecorded}` : ''}`)
-        verdicts = [...order.criteria, ...standing].map(criterion => ({ id: criterion.id, verdict: request.verdict!, note: request.note! }))
-    } else if (mode === 'checks') {
+    if (mode === 'checks') {
         verdicts = order.criteria.map(criterion => { const result = checks.find(row => row.criterion === criterion.id)!
             return { id: criterion.id, verdict: result.passed ? 'met' : 'unmet', note: `cockpit ran the check: ${result.outcome}` } })
         // No model reads the change under checks, so weakened tests fail the grade until acknowledged.
@@ -268,25 +234,23 @@ export async function gradeOrder(request: Extract<WorkRequest, { operation: 'wor
     const passed = verdicts.every(row => row.verdict === 'met') && checks.every(row => row.passed) && (judged || outOfScope.length === 0)
     const grade: NonNullable<WorkRecord['grade']> = { at: now(), digest: record.accepted.digest, mode, passed,
         criteria: [...verdicts], outOfScope: outOfScope.slice(0, MAX_RECORDED_OUT_OF_SCOPE),
-        ...outOfScope.length > MAX_RECORDED_OUT_OF_SCOPE ? { outOfScopeTotal: outOfScope.length } : {}, ...evaluator ? { evaluator } : {}, ...request.note ? { note: request.note } : {},
+        ...outOfScope.length > MAX_RECORDED_OUT_OF_SCOPE ? { outOfScopeTotal: outOfScope.length } : {}, ...evaluator ? { evaluator } : {},
         ...held(otherOrders) ? { otherOrders: Object.fromEntries(Object.entries(otherOrders).map(([id, paths]) => [id, paths.slice(0, MAX_RECORDED_HELD_PATHS)])) } : {} }
     const loweredBar = verdicts.find(row => row.id === AMENDMENTS_HOLD && row.verdict !== 'met')
     const locked = await store.update(order.id, async existing => {
         if (!existing || existing.accepted.digest !== record.accepted.digest) throw new RefusalError(`${order.id} changed while it was graded; rerun work grade`)
         // Only a verdict the grader reached spends an attempt; a failed check or a refusal may be cockpit's own bug, and an
         // independent grader's met read as unclear for its quote says nothing about the work.
-        const spends = verdicts.some(row => row.verdict !== 'met' && !(mode === 'independent' && row.unquoted))
+        const spends = verdicts.some(row => row.verdict !== 'met' && !row.unquoted)
         return { record: { ...keepCheckHistory(existing, checks, grade.at), state: passed ? 'graded' : 'accepted', attempts: existing.attempts + (spends ? 1 : 0), grade, interrupted: undefined,
             ...loweredBar ? { amendmentsFailedReview: { at: grade.at, note: loweredBar.note } } : {},
-            ...mode === 'independent' && !passed ? { evaluatorFailed: { at: grade.at } } : {},
             ...checks.length ? { checks: { at: now(), digest: record.accepted.digest, results: [...checks] } } : {} }, value: undefined }
     }).then(() => undefined, (error: unknown) => {
         if (error instanceof WorkOrderLockedError) return error
         throw error
     })
     if (locked) return interrupt(operation, context, record, { code: ENVIRONMENT_CODES.STATE_LOCKED, message: locked.message, fix: RERUN.replace('<id>', order.id) }, checks)
-    const answeredBy = GRADING[policy.grading].answeredBy?.(evaluator?.tool)
-    const value = { id: order.id, state: passed ? 'graded' : 'accepted', mode, ...answeredBy ? { answeredBy } : {}, criteria: verdicts, checks, outOfScope,
+    const value = { id: order.id, state: passed ? 'graded' : 'accepted', mode, criteria: verdicts, checks, outOfScope,
         ...held(otherOrders) ? { otherOrders } : {}, testProtection: guarded.value, ...evaluator ? { evaluator } : {} }
     if (passed) return complete(operation, value)
     return unsatisfied(operation, value, [...split(verdicts).others.map(row => `${row.id} ${row.verdict}: ${row.note}${remedyOf(row.id, order.id)}`),

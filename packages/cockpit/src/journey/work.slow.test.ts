@@ -52,7 +52,7 @@ it('passes only the complete gate, fails it when a stage fails, and is not stopp
 }, JOURNEY_TIMEOUT)
 
 // grading = "checks" is the mode that needs no model: cockpit runs every criterion's check and
-// grades by rule. A model-graded order (independent, subagent) is not covered: the evaluator is an
+// grades by rule. A model-graded order (independent) is not covered: the evaluator is an
 // agent tool's CLI, and no stand-in for one ships with cockpit.
 it('accepts, checks, grades and closes a work order, and refuses a grade with changes outside its scope', () => {
     const shop = adopted('grade')

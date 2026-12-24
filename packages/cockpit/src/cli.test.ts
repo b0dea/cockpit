@@ -392,14 +392,11 @@ describe('CLI help', () => {
             '  status       Report each work order, its state and how it closed\n' +
             '  accept       Accept a work order, or a change to an accepted one\n' +
             "  check        Run every criterion's check and the order's gates\n" +
-            '  note         Record a note on an order, an open question with --ask, or a decision with --decision\n' +
-            '  decide       Resolve a recorded decision: write or cite its decision record, or say it is not lasting\n' +
-            '  answer       Answer an open question on an order\n' +
+            '  note         Record a note on an order\n' +
+            '  decide       Record a lasting decision an order made, writing its decision record or citing one\n' +
             '  acknowledge  Acknowledge that an order weakened tests\n' +
             '  grade        Grade an accepted order the way [work] grading says\n' +
             '  signoff      Close a graded order as done, or any open one as partial or abandoned\n' +
-            '  retry        Give an order at its attempt cap fresh attempts, recording the root cause of the failed ones\n' +
-            "  recover      Inspect or remove a crashed command's work-order lock\n" +
             '  verify       Check every record against its order\n\n' +
             "Run 'cockpit work <subcommand> --help' for its options.\n")
         const browser = await runInProcess(['browser', '--help'])
@@ -411,7 +408,7 @@ describe('CLI help', () => {
 
         const envelope = async (args: string[]) => JSON.parse((await runInProcess([...args, '--json'])).stdout)
         expect(await envelope(['work'])).toMatchObject({ invocation: { verb: 'work', exitCode: 2 }, diagnostics: [{ code: 'CLI_COMMAND_REQUIRED',
-            message: 'work requires a subcommand: status, accept, check, note, decide, answer, acknowledge, grade, signoff, retry, recover, verify' }] })
+            message: 'work requires a subcommand: status, accept, check, note, decide, acknowledge, grade, signoff, verify' }] })
         expect(await envelope(['work', 'bogus'])).toMatchObject({ invocation: { verb: 'unknown' }, diagnostics: [{ code: 'CLI_UNKNOWN_COMMAND', message: 'unknown command "work bogus"' }] })
         // There are no hyphenated aliases; the refusal names the spelling that runs.
         const hyphenated = await runInProcess(['work-grade', '--config', 'cockpit.toml'])
@@ -1491,18 +1488,12 @@ describe('work command routing', () => {
             ['work-status', [], { operation: 'work-status' }],
             ['work-status', ['--work-order', 'WO-1'], { operation: 'work-status', workOrderId: 'WO-1' }],
             ['work-check', ['--work-order', 'WO-1'], { operation: 'work-check', workOrderId: 'WO-1' }],
-            ['work-note', ['--work-order', 'WO-1', '--text', 'tried the cache first'], { operation: 'work-note', workOrderId: 'WO-1', text: 'tried the cache first', kind: 'note' }],
-            ['work-note', ['--work-order', 'WO-1', '--ask', '--text', 'Which origin?'], { operation: 'work-note', workOrderId: 'WO-1', text: 'Which origin?', kind: 'question' }],
-            ['work-note', ['--work-order', 'WO-1', '--decision', '--text', 'Cache by tenant'], { operation: 'work-note', workOrderId: 'WO-1', text: 'Cache by tenant', kind: 'decision' }],
-            ['work-decide', ['--work-order', 'WO-1', '--decision', '2', '--record', '--supersedes', '0007'], { operation: 'work-decide', workOrderId: 'WO-1', decision: 2, resolution: { kind: 'record', supersedes: '0007' } }],
-            ['work-decide', ['--work-order', 'WO-1', '--decision', '2', '--record-file', 'app:docs/adr/0008-cache.md'], { operation: 'work-decide', workOrderId: 'WO-1', decision: 2, resolution: { kind: 'record', path: 'app:docs/adr/0008-cache.md' } }],
-            ['work-decide', ['--work-order', 'WO-1', '--decision', '2', '--none', '--reason', 'reverted later'], { operation: 'work-decide', workOrderId: 'WO-1', decision: 2, resolution: { kind: 'none', reason: 'reverted later' } }],
+            ['work-note', ['--work-order', 'WO-1', '--text', 'tried the cache first'], { operation: 'work-note', workOrderId: 'WO-1', text: 'tried the cache first' }],
+            ['work-decide', ['--work-order', 'WO-1', '--text', 'Cache by tenant', '--record', '--supersedes', '0007'], { operation: 'work-decide', workOrderId: 'WO-1', text: 'Cache by tenant', supersedes: '0007' }],
+            ['work-decide', ['--work-order', 'WO-1', '--text', 'Cache by tenant', '--record-file', 'app:docs/adr/0008-cache.md'], { operation: 'work-decide', workOrderId: 'WO-1', text: 'Cache by tenant', recordFile: 'app:docs/adr/0008-cache.md' }],
             ['work-grade', ['--work-order', 'WO-1'], { operation: 'work-grade', workOrderId: 'WO-1' }],
             ['work-grade', ['--work-order', 'WO-1', '--evaluator', 'codexcli'], { operation: 'work-grade', workOrderId: 'WO-1' }, 'codexcli'],
             ['grade-criteria', ['--criteria', 'criteria.md', '--evaluator', 'opencode'], { operation: 'grade-criteria', criteriaFile: 'criteria.md' }, 'opencode'],
-            ['work-grade', ['--work-order', 'WO-1', '--verdict', 'unmet', '--note', 'AC2 fails'], { operation: 'work-grade', workOrderId: 'WO-1', verdict: 'unmet', note: 'AC2 fails' }],
-            ['work-recover', ['--work-order', 'WO-1'], { operation: 'work-recover', workOrderId: 'WO-1', apply: false }],
-            ['work-recover', ['--work-order', 'WO-1', '--apply'], { operation: 'work-recover', workOrderId: 'WO-1', apply: true }],
             ['work-verify', [], { operation: 'work-verify' }],
             ['grade-criteria', ['--criteria', 'criteria.md'], { operation: 'grade-criteria', criteriaFile: 'criteria.md' }],
             ['browser-drive', ['--role', 'qa_user'], { operation: 'browser-drive', role: 'qa_user' }],
@@ -1552,12 +1543,12 @@ describe('work command routing', () => {
 
     it('refuses malformed selectors before dispatch', async () => {
         const cases = [
-            ['work-check'], ['work-check', '--work-order', '../WO-1'], ['work-note', '--work-order', 'WO-1'], ['work-note', '--work-order', 'WO-1', '--ask', '--decision', '--text', 'x'],
-            ['work-decide', '--work-order', 'WO-1', '--decision', '1'], ['work-decide', '--work-order', 'WO-1', '--decision', '1', '--record', '--none', '--reason', 'x'],
-            ['work-decide', '--work-order', 'WO-1', '--decision', '1', '--none'], ['work-decide', '--work-order', 'WO-1', '--decision', '1', '--record', '--record-file', 'docs/adr/0001-x.md'],
-            ['work-answer', '--work-order', 'WO-1', '--text', 'yes'], ['work-answer', '--work-order', 'WO-1', '--question', 'first', '--text', 'yes'],
-            ['work-grade', '--work-order', 'WO-1', '--verdict', 'maybe'], ['work-grade', '--work-order', 'WO-1', '--evaluator', 'gemini'], ['work-grade', '--work-order', 'WO-1', '--work-order', 'WO-2'],
-            ['work-signoff', '--work-order', 'WO-1', '--partial', '--abandon'], ['work-recover'],
+            ['work-check'], ['work-check', '--work-order', '../WO-1'], ['work-note', '--work-order', 'WO-1'],
+            ['work-decide', '--work-order', 'WO-1', '--record'], ['work-decide', '--work-order', 'WO-1', '--text', 'x'],
+            ['work-decide', '--work-order', 'WO-1', '--text', 'x', '--record', '--record-file', 'docs/adr/0001-x.md'],
+            ['work-decide', '--work-order', 'WO-1', '--text', 'x', '--record-file', 'docs/adr/0002-x.md', '--supersedes', '1'],
+            ['work-grade', '--work-order', 'WO-1', '--evaluator', 'gemini'], ['work-grade', '--work-order', 'WO-1', '--work-order', 'WO-2'],
+            ['work-signoff', '--work-order', 'WO-1', '--partial', '--abandon'],
             ['grade-criteria'], ['grade-criteria', '--criteria', '../outside.md'], ['grade-criteria', '--criteria', '/absolute.md'],
             ['test-run', '--gate', 'unit', '--select', 'unknown:value'],
             ['test-run'], ['test-run', '--gate', 'unit', '--mode', 'canonical'],

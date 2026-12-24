@@ -379,18 +379,13 @@ describe('work and browser declarations', () => {
         expect(CockpitConfig.safeParse({ ...stackConfig, environment, browser: { ...signedOut, authentication: browser.authentication } }).success).toBe(false)
     })
 
-    it('keeps WIP and attempt controls lower-only', () => {
-        expect(Work.parse({})).toEqual({ grading: 'independent', attempt_cap: 2, wip_cap: 3,
-            verification_timeout_seconds: 1_800, evaluator_timeout_seconds: 900 })
-        expect(Work.parse({ evaluators: ['opencode', 'claudecode'] })).toMatchObject({ evaluators: ['opencode', 'claudecode'] })
-        for (const evaluators of [[], ['cursor'], ['claudecode', 'claudecode']]) expect(Work.safeParse({ evaluators }).success, JSON.stringify(evaluators)).toBe(false)
-        for (const field of ['verification_timeout_seconds', 'evaluator_timeout_seconds']) {
-            for (const value of [0, 7_201, 1.5]) expect(Work.safeParse({ [field]: value }).success, `${field}=${value}`).toBe(false)
-        }
-        expect(Work.parse({ wip_cap: 1 })).toMatchObject({ wip_cap: 1 })
-        for (const value of [0, 4, 1.5]) expect(Work.safeParse({ wip_cap: value }).success).toBe(false)
-        for (const value of [0, 3]) expect(Work.safeParse({ attempt_cap: value }).success).toBe(false)
+    it('takes one work setting, how an order is graded, and names what replaced a removed grading mode', () => {
+        expect(Work.parse({})).toEqual({ grading: 'independent' })
         expect(Work.safeParse({ grading: 'vibes' }).success).toBe(false)
+        for (const grading of ['subagent', 'self']) {
+            expect(Work.safeParse({ grading }).error?.issues).toEqual([expect.objectContaining({ path: ['grading'],
+                message: `"${grading}" was removed; use one of "independent", "checks", "off"` })])
+        }
     })
 
     it('lets an MCP pre-release share the project driver\'s major.minor', () => {

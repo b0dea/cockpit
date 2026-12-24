@@ -4,7 +4,7 @@ import { isSensitiveGuardName, WRAPPING_COMMANDS } from './guards/evaluator.js'
 import { GUARD_HANDLER_ARGV } from './guards/harness-adapter.js'
 
 export type WorkHandlerIdentifier =
-    | 'work-status' | 'work-accept' | 'work-check' | 'work-note' | 'work-decide' | 'work-answer' | 'work-acknowledge' | 'work-grade' | 'work-signoff' | 'work-retry' | 'work-recover' | 'work-verify' | 'grade-criteria'
+    | 'work-status' | 'work-accept' | 'work-check' | 'work-note' | 'work-decide' | 'work-acknowledge' | 'work-grade' | 'work-signoff' | 'work-verify' | 'grade-criteria'
     | 'browser-drive' | 'browser-screenshot' | 'test-run'
 
 export type HandlerIdentifier = WorkHandlerIdentifier
@@ -87,13 +87,11 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     'bind-worktree': 'Bind an unsynced linked worktree\'s guard to the cockpit and configuration its main checkout synced, writing no tracked file; a guard already bound is left as it is',
     clear: 'Serve the sibling from its declared checkout again',
     answers: 'Path to the init answers file',
-    ask: 'Record the note as an open question, which blocks the order until it is answered',
     apply: 'Apply the displayed reversible operation',
     command: 'With --scaffold-compose: the command that starts the app, as words separated by spaces',
     commit: 'Stage exactly the files the upgrade changed, by path, and commit them; refused while anything else is staged',
     config: 'Path to cockpit.toml',
     create: 'Create a new local sibling repository',
-    decision: 'With work note: record the text as a decision the order made, resolved with work decide before signoff. With work decide: number of the decision to resolve, as work status lists it',
     criteria: 'Path to a file whose YAML front-matter lists the criteria to grade',
     dir: 'Directory for the sibling checkout',
     evaluator: 'Grade with only this agent tool (codexcli, claudecode or opencode), with no fallback to another',
@@ -104,22 +102,18 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     interactive: 'Ask the init questions in a terminal',
     json: 'Emit one machine-readable JSON response',
     mount: 'How the stack uses the sibling: always, none or profile:<name>',
-    note: 'What was checked, or what was and was not done',
+    note: 'What was and was not done, or why a change to the tests is not a weakening',
     path: 'The schema to print: <slug>:<relative directory>/.env.schema in a sibling, or .env.schema in the cockpit root, as env keys prints it',
     partial: 'Close the order as partly done; --note says what is left',
     port: 'With --scaffold-compose: the port the app listens on inside its container',
     profile: 'Compose profile to activate beside environment.profiles; repeat it for several',
     purpose: 'Short purpose of the sibling repository',
-    question: 'Number of the open question to answer, as work status lists it',
-    reason: 'With --none: why the decision is not a lasting one',
     record: 'Write a new decision record under [docs] decisions for the decision',
     'record-file': 'An existing decision record under [docs] decisions that cites the order',
     supersedes: 'With --record: the number of the decision record the new one supersedes, which is marked superseded',
-    none: 'Resolve the decision as not lasting; --reason says why',
     remote: 'Repository remote URL recorded for the sibling',
     'replace-from': 'With env schema: replace that schema with this draft file, or create it, instead of printing it',
     role: 'Declared browser role',
-    'from-subagent': 'Under [work] grading = "subagent": states that --verdict and --note came from the evaluator subagent you spawned; cockpit cannot verify it',
     'fail-on-findings': 'Exit 2 when a route has console errors, uncaught errors or failed requests, for a criterion that wants a clean route',
     route: 'Declared browser route to visit, by name or path; every declared route when omitted',
     'scaffold-compose': 'Write a starting compose.yml for the app in this directory, relative to the root, once; it refuses when a Compose file exists',
@@ -128,9 +122,8 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     since: 'Collect logs no older than this duration',
     tail: 'Maximum number of log records to collect',
     target: 'Agent tool to set up; comma-separate several (claudecode,opencode)',
-    text: 'Text of the note or answer',
+    text: 'Text of the note, or the title of the decision',
     var: 'Environment variable mapping for the sibling',
-    verdict: 'Under [work] grading = "self" or "subagent": met or unmet',
     with: 'With --scaffold-compose: backing services to add, from postgres and redis, separated by commas',
     'work-order': 'Work-order identifier',
     'write-instruction-files': 'Write the reviewed AGENTS.md and CLAUDE.md changes that let every agent tool load a sibling\'s instructions',
@@ -423,29 +416,17 @@ const sources = [
         flags: { ...configured, 'work-order': workOrderFlag } },
     { name: 'work check', handler: 'work-check', stage: 'test-and-grade', summary: "Run every criterion's check and the order's gates", visibility: 'public',
         flags: { ...configured, 'work-order': workOrderFlag } },
-    { name: 'work note', handler: 'work-note', stage: 'test-and-grade', summary: 'Record a note on an order, an open question with --ask, or a decision with --decision', visibility: 'public',
-        flags: { ...configured, 'work-order': workOrderFlag, text: str(), ask: bool(), decision: bool() } },
-    // Resolving a decision passes no gate of its own: a --none resolution is shown in the signoff prompt, which the signoff gate covers.
-    { name: 'work decide', handler: 'work-decide', stage: 'test-and-grade', summary: 'Resolve a recorded decision: write or cite its decision record, or say it is not lasting', visibility: 'public',
-        flags: { ...configured, 'work-order': workOrderFlag, decision: str(), record: bool(), 'record-file': str(),
-            supersedes: str(), none: bool(), reason: str() } },
-    { name: 'work answer', handler: 'work-answer', stage: 'test-and-grade', summary: 'Answer an open question on an order', visibility: 'public',
-        flags: { ...configured, 'work-order': workOrderFlag, question: str(), text: str() } },
+    { name: 'work note', handler: 'work-note', stage: 'test-and-grade', summary: 'Record a note on an order', visibility: 'public',
+        flags: { ...configured, 'work-order': workOrderFlag, text: str() } },
+    { name: 'work decide', handler: 'work-decide', stage: 'test-and-grade', summary: 'Record a lasting decision an order made, writing its decision record or citing one', visibility: 'public',
+        flags: { ...configured, 'work-order': workOrderFlag, text: str(), record: bool(), 'record-file': str(), supersedes: str() } },
     { name: 'work acknowledge', handler: 'work-acknowledge', stage: 'test-and-grade', summary: 'Acknowledge that an order weakened tests', visibility: 'public',
         flags: { ...configured, 'work-order': workOrderFlag, note: str() } },
-    // Grading hands the order to an evaluator running apart from the agent that did the work, unless
-    // [work] grading names checks or self, or the agent submits its subagent's verdict under subagent.
+    // Grading hands the order to an evaluator running apart from the agent that did the work, unless [work] grading names checks.
     { name: 'work grade', handler: 'work-grade', stage: 'test-and-grade', summary: 'Grade an accepted order the way [work] grading says', visibility: 'public',
-        flags: { ...configured, 'work-order': workOrderFlag, verdict: str(), note: str(), 'from-subagent': bool(), evaluator: str() } },
+        flags: { ...configured, 'work-order': workOrderFlag, evaluator: str() } },
     { name: 'work signoff', handler: 'work-signoff', stage: 'test-and-grade', summary: 'Close a graded order as done, or any open one as partial or abandoned', visibility: 'public',
         flags: { ...configured, 'work-order': workOrderFlag, partial: bool(), abandon: bool(), note: str() } },
-    // Its own bound keeps an agent's retries finite, and the record names each one and its cause.
-    { name: 'work retry', handler: 'work-retry', stage: 'test-and-grade', summary: 'Give an order at its attempt cap fresh attempts, recording the root cause of the failed ones', visibility: 'public',
-        flags: { ...configured, 'work-order': workOrderFlag, note: str() } },
-    // Inspection only reports the holder. --apply removes the lock only once the command has shown its
-    // holder gone where a pid probe cannot see: the lock's host and the containers cockpit labels.
-    { name: 'work recover', handler: 'work-recover', stage: 'test-and-grade', summary: "Inspect or remove a crashed command's work-order lock", visibility: 'public',
-        flags: { ...configured, 'work-order': workOrderFlag, apply: bool() } },
     { name: 'work verify', handler: 'work-verify', stage: 'test-and-grade', summary: 'Check every record against its order', visibility: 'public',
         flags: configured },
     { name: 'grade', handler: 'grade-criteria', stage: 'test-and-grade', summary: 'Independently grade uncommitted work against a criteria file, with no work order', visibility: 'public',

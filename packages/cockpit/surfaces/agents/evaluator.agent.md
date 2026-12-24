@@ -1,6 +1,6 @@
 ---
 name: evaluator
-description: Independent skeptical grader for a work order. Grades each criterion against the checks cockpit ran and the change. Never edits code. Spawned at the end of the work-order loop, as a separate process by cockpit, or when grading is subagent by the agent that did the work, which relays the verdict and never answers for it.
+description: Independent skeptical grader for a work order. Grades each criterion against the checks cockpit ran and the change. Never edits code. cockpit runs it as a separate process at work grade; spawned as a subagent it gives a second opinion that no grade counts.
 ---
 
 <!-- cockpit:verified version=0.0.0 -->

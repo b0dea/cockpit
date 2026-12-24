@@ -1481,7 +1481,7 @@ async function currentPidNamespace(): Promise<string | undefined> {
 // What the holder writes about itself, read once per process. A pid alone cannot show a holder
 // gone once the pid is reused, so the start identity is recorded beside it (see observeProcessStart).
 let ownLockIdentity: Promise<Pick<StateLockOwner, 'host' | 'pidNamespace' | 'start' | 'command'>> | undefined
-function lockIdentity(): Promise<Pick<StateLockOwner, 'host' | 'pidNamespace' | 'start' | 'command'>> {
+export function lockIdentity(): Promise<Pick<StateLockOwner, 'host' | 'pidNamespace' | 'start' | 'command'>> {
     ownLockIdentity ??= (async () => {
         const [started, pidNamespace] = await Promise.all([
             observeProcessStart(process.pid, processHost(executeProbe)),
@@ -1508,7 +1508,10 @@ const REJUDGE_AFTER_MS = 1_000
 
 // Gone only when this host and pid namespace wrote the lock and the pid is gone or names another
 // process; anything that cannot be shown is unknown, and unknown keeps the lock held.
-async function judgeLockHolder(owner: StateLockOwner, observe: (pid: number) => Promise<ProcessStartObservation>): Promise<HolderJudgement> {
+export async function judgeLockHolder(
+    owner: Pick<StateLockOwner, 'pid' | 'host' | 'pidNamespace' | 'start'>,
+    observe: (pid: number) => Promise<ProcessStartObservation> = productionObserveProcess,
+): Promise<HolderJudgement> {
     const here = hostname()
     if (owner.host === undefined) return { state: 'unknown', reason: 'the lock does not name the host that wrote it' }
     if (owner.host !== here) return { state: 'unknown', reason: `the lock was written on host ${owner.host}, whose processes this host (${here}) cannot see` }

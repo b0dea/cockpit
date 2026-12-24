@@ -1217,7 +1217,7 @@ inside an agent tool's session, in CI, with `--json` and without a terminal.
 | `upgrade`, which installs a new cockpit release | a person, at `npx --no cockpit approve`; any other run records it (`UPGRADE_PERSON_REQUIRED`), whatever marks it as an agent's or a person's | It installs a new package version, with Safe Chain's minimum package age check waived for `@b00dea/cockpit` for that install only. |
 | `reset --apply`, and a `stacks prune --apply` that deletes volumes | the agent where `[environment] seed` is declared and no widening is unsynced; otherwise a person, at `npx --no cockpit approve` | A seed brings the data back. Without one the refusal is `RESET_CONFIRMATION_REQUIRED`. |
 | `setup --write-instruction-files`, and `sync` removing a file it generated before and no longer generates | the agent | They write or remove cockpit's own output and sibling instruction files the agent may already edit. |
-| Accepting, amending, answering, retrying and signing off a work order | the agent | The grade still judges the work, and retries are bounded. |
+| Accepting, amending and signing off a work order | the agent | The grade still judges the work, and attempts are bounded. |
 | An amendment that removes a criterion or gate, or that no model can judge under `checks` grading, or that follows a grade finding the agent's amendments lowered the bar; a signoff after such a finding or one that would leave another order's changes ungraded; acknowledging test weakening under `checks` grading | a person, at `npx --no cockpit approve` | Each lowers the bar the agent's own work is held to. |
 | `browser drive` and `screenshot` without a person | on exactly where the data is isolated, see `[browser] request_preapproval` | On data that is not isolated, restored or reaches production, preapproval is refused. |
 | Starting a profile that mounts an operator-gated sibling | a person | It touches live data or local hardware (`gate = "operator"` on the sibling). |
@@ -1287,9 +1287,7 @@ An edit does not widen only when every difference is one of these:
   `rebuild_inputs`, a gate's `changes` text, `cockpit.guide_cap`, `[ports]`,
   `environment.install_policies`, `environment.entrypoint_derivatives`, `environment.machine` and
   `docs.living`;
-- timeouts that decide no verdict: a test stage's `timeout_seconds`, `work.verification_timeout_seconds`
-  and `work.evaluator_timeout_seconds`. What times out never passes;
-- a lowered `work.attempt_cap` or `work.wip_cap`;
+- a test stage's `timeout_seconds`, since what times out never passes;
 - added agent tools and sibling operator gates;
 - removed Compose files, Compose profiles and resettable volumes;
 - removed guard write paths; added guard deny rules,
@@ -1297,7 +1295,7 @@ An edit does not widen only when every difference is one of these:
   rules moved toward `deny`;
 - removed MCP approvals and narrowed MCP tool allowlists.
 
-Every other difference widens. That includes any other change, in either direction, to `[work]` (grading included),
+Every other difference widens. That includes any other change, in either direction, to `[work] grading`,
 `[testing]` (whose stages `test-run` runs unprompted) and any change to `[browser]`; new or changed MCP
 approvals, removed or expanded MCP tool allowlists, new write paths or removed guard restrictions; a new sibling; a sibling's changed `dir`, `guides`, environment files or
 derived MCP sources; and every command field, such as `environment.seed`. A field the classification

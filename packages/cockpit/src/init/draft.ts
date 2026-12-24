@@ -620,8 +620,6 @@ function buildAttributions(
         ['guards.protected_branches', defaults.guards.protected_branches, 'protected branches'],
         ['guards.deny', defaults.guards.deny, 'denied commands'],
         ['mcp.approved', defaults.mcp.approved, 'approved MCP servers'],
-        ['work.attempt_cap', defaults.work.attempt_cap, 'the work-order attempt cap'],
-        ['work.wip_cap', defaults.work.wip_cap, 'the work-order WIP cap'],
     ] as const) {
         attributions.push({ target, value, from: 'default', because: defaultReason(field) })
     }
@@ -705,7 +703,7 @@ const QUESTION_WHY = {
     testing: 'declare the product\'s test commands as [testing] stages and gates: a targeted gate agents run while iterating and a full gate they run before handing back shared changes; init proposes them from test entry points it finds on disk. Answer "none" when the product has no tests yet: no work can then be graded PASS, and doctor warns until gates are declared',
     guards: 'name the database hosts and live vendor API hosts of every non-local environment the product has (production, staging, shared dev or QA): cockpit runs only locally, so the guard denies agent commands that reach them; answer { "hosted_db_hosts": [], "vendor_endpoint_hosts": [] } to record that none exists',
     outsideWrite: 'may agents write outside this cockpit, such as in another repository? Answer true or false. true writes outside-write = "allow" under [guards.rules], so the agent tool\'s own settings decide; false keeps those writes refused. Temporary directories are open either way',
-    grading: 'choose how an order earns done: independent (a separate agent tool process cockpit reads directly), subagent (the working agent relays a spawned subagent\'s verdict, unverifiable), checks (every criterion needs a check; nothing judges), self (the agent\'s own verdict) or off (the grader is optional; reasonable when tracking matters but grading is not wanted). Init proposes one from the listed tools on PATH',
+    grading: 'choose how an order earns done: independent (a separate agent tool process cockpit reads directly), checks (every criterion needs a check; nothing judges) or off (the grader is optional; reasonable when tracking matters but grading is not wanted). Init proposes one from the listed tools on PATH',
     defaults: 'a person confirms the values the draft lists under its person heading (protected branches, guard allow and deny lists, approved MCP servers, resettable volumes, generated host paths, and anything a registry left to a guess); expectedSha256 covers only those, and the setup agent accepts the schema defaults and the cockpit\'s own layout, which bring-up proves',
 } as const
 

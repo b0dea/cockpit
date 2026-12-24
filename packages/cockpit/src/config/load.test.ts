@@ -48,8 +48,6 @@ const workEnvironmentConfig = `${validConfig.replace(
     'purpose = "Synthetic API"\nenvironment_files = [{ template = ".env.example", instance = ".env" }]',
 )}
 [work]
-attempt_cap = 1
-wip_cap = 2
 grading = "checks"
 
 [environment]
@@ -290,7 +288,6 @@ cold_start_seconds = 30
             siblingsRoot: 'siblings',
             source: loaded.result.source,
             siblings: [{ slug: 'api', dir: 'api-service', environmentFiles: [{ template: '.env.example', instance: '.env' }] }],
-            wipCap: 2, attemptCap: 1,
             grading: 'checks',
             generatedHostPaths: browserArtifactPaths,
             browser: {
@@ -404,7 +401,7 @@ install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]
 
     // An upgrade meets the file the older release needed, so a key only the newer one removed must stop neither.
     it('loads without the keys a release removed and warns once, naming each and what replaced it', async () => {
-        const source = `unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work.gates]\naccept = "person"\n
+        const source = `unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work]\nattempt_cap = 1\nwip_cap = 2\nverification_timeout_seconds = 900\nevaluator_timeout_seconds = 900\nevaluators = ["codexcli"]\n[work.gates]\naccept = "person"\n
 [guards]\ncases = "guard-cases.json"\nexternal_reads = "grant"\nread_paths = [{ path = "~/Downloads", reason = "Inputs" }]\nrelated_checkouts = ["../upstream"]\nallow = [{ argv = ["make", "verify"], reason = "Safe" }]\napprove = [{ prefix = ["make", "deploy"], reason = "Ask" }]\n
 [guards.rules]\ncockpit-install = "deny"\n
 [environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]
@@ -419,7 +416,8 @@ gates = [{ id = "quick", tier = "targeted", stages = ["unit"], changes = "any ch
         expect(outcome.diagnostics).toHaveLength(1)
         const message = outcome.diagnostics[0]!.message
         for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements', 'guards.rules.cockpit-install',
-            'guards.allow', 'guards.approve', 'guards.external_reads', 'guards.read_paths', 'guards.related_checkouts', 'guards.cases', 'docs.decisions_index'])
+            'guards.allow', 'guards.approve', 'guards.external_reads', 'guards.read_paths', 'guards.related_checkouts', 'guards.cases', 'docs.decisions_index',
+            'work.attempt_cap', 'work.wip_cap', 'work.verification_timeout_seconds', 'work.evaluator_timeout_seconds', 'work.evaluators'])
             expect(message, key).toContain(`${key} was removed; delete it: `)
         // Once per key, however many rows hold it.
         for (const key of ['environment.install_policies[].build', 'environment.install_policies[].test', 'sibling[].instruction_pointer', 'sibling[].derives.mcp_sources[].provenance',
@@ -430,6 +428,11 @@ gates = [{ id = "quick", tier = "targeted", stages = ["unit"], changes = "any ch
         // A key no release had is still a mistake, not a leftover.
         expect(await loadCockpitConfig(fixture(`unknown = true\n${source}`))).toMatchObject({ kind: 'refusal',
             diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID', message: expect.stringContaining('"unknown"') }] })
+        // A key kept with a value a release removed waits for a person to pick another.
+        for (const [from, to, message] of [
+            ['[work]\n', '[work]\ngrading = "self"\n', 'work.grading: "self" was removed; use one of "independent", "checks", "off"'],
+        ] as const) expect(await loadCockpitConfig(fixture(source.replace(from, to))), message).toMatchObject({ kind: 'refusal',
+            diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID', message: expect.stringContaining(message) }] })
     })
 
     it('names port families whose bases overlap across stacks and the step that separates them', async () => {

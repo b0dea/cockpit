@@ -45,9 +45,6 @@ const onlyRemoves: Rule = (before: readonly unknown[] = [], after: readonly unkn
 /** A list that may gain rows but not lose one. */
 const onlyAdds: Rule = (before: readonly unknown[] = [], after: readonly unknown[] = [], at: string) => gains(after, before) ? [at] : []
 
-/** A number that may fall but not rise. */
-const onlyLowers: Rule = (before: unknown, after: unknown, at: string) => typeof before === 'number' && typeof after === 'number' && after <= before ? [] : [at]
-
 function plainObject(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -152,13 +149,9 @@ const CHANGE_RULES: Rules = {
     'environment.machine': safe,
     // Removing a tool deletes its guard registration.
     'surfaces.tools': onlyAdds,
-    // A stage, check or evaluator that times out never passes, so no timeout lets work through.
+    // A stage that times out never passes, so no timeout lets work through.
     'testing.stages': sameRows(STAGE_RULES),
     'testing.gates': sameRows(GATE_RULES),
-    'work.verification_timeout_seconds': safe,
-    'work.evaluator_timeout_seconds': safe,
-    'work.attempt_cap': onlyLowers,
-    'work.wip_cap': onlyLowers,
     // Only docs check reads living documents. The decision paths stay a person's: work orders
     // never count changes under them as out of scope.
     'docs.living': safe,

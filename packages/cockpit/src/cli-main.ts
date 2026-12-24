@@ -467,7 +467,7 @@ function weakenedTestsDiagnostic(operation: WorkApplicationRequest['operation'],
     return { severity: 'error', message,
         code: 'WORK_TEST_WEAKENED' satisfies typeof ENVIRONMENT_CODES.WORK_TEST_WEAKENED,
         fix: operation === 'work-grade'
-            ? 'read result.testProtection.findings and the verdict on them: restore each test weakened to make the change pass. Under [work] grading = "independent" the evaluator judged the test changes unjustified in the diff; under "self" or "subagent" your --note names each flagged file and why; under "checks" run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work acknowledge --config <your cockpit.toml> --work-order <id> --note <why it is not a weakening> for a legitimate change, and a person approves it with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent; never answer it for them'
+            ? 'read result.testProtection.findings and the verdict on them: restore each test weakened to make the change pass. Under [work] grading = "independent" the evaluator judged the test changes unjustified in the diff; under "checks" run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work acknowledge --config <your cockpit.toml> --work-order <id> --note <why it is not a weakening> for a legitimate change, and a person approves it with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent; never answer it for them'
             : 'read result.testProtection: restore each deleted, skipped, suppressed or loosened test. A grade without an order has the evaluator judge the test changes; an order records the base they are compared with, and under [work] grading = "checks" a legitimate change is acknowledged with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work acknowledge --config <your cockpit.toml> --work-order <id> --note <why>, which a person approves with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent' }
 }
 
@@ -489,7 +489,7 @@ function sameToolGradeWarnings(value: unknown, env: Readonly<Record<string, stri
     if (!evaluator || evaluator.tool !== runningEvaluatorTool(env)) return []
     if (!evaluator.fallbacks?.length) return [{ severity: 'warning', code: 'EVALUATOR_IS_RUNNING_TOOL' satisfies typeof ENVIRONMENT_CODES.EVALUATOR_IS_RUNNING_TOOL,
         message: `graded by ${EVALUATOR_COMMANDS[evaluator.tool as EvaluatorTool]}, the tool running this command, as a separate process: cockpit read its answer directly, but one tool is judging its own kind of work`,
-        fix: 'list a second tool in work.evaluators so another tool grades the work, or accept this as the grade you chose' }]
+        fix: 'grade with another agent tool through --evaluator <tool>, or accept this as the grade you chose' }]
     return [{ severity: 'warning', code: 'EVALUATOR_FELL_BACK_TO_RUNNING_TOOL' satisfies typeof ENVIRONMENT_CODES.EVALUATOR_FELL_BACK_TO_RUNNING_TOOL,
         message: `graded by ${EVALUATOR_COMMANDS[evaluator.tool as EvaluatorTool]}, the tool running this command, because the others were passed over: ${evaluator.fallbacks.map(row => `${row.tool}: ${row.message}`).join('; ')}`,
         fix: 'install and sign in to the passed-over tool so another tool grades the work, or name the grader you accept with --evaluator <tool>' }]
@@ -959,36 +959,25 @@ async function decodeRequest(
             request = { operation: handler, ...(workOrderId ? { workOrderId } : {}) }
         } else if (handler === 'work-accept' || handler === 'work-check') request = { operation: handler, workOrderId: workOrderId! }
         else if (handler === 'work-verify') request = { operation: handler }
-        else if (handler === 'work-recover') request = { operation: handler, workOrderId: workOrderId!, apply: values.apply === true }
         else if (handler === 'work-note') {
             const note = text('text')
             if (!note) return usageOutcome('CLI_USAGE_INVALID', 'provide --text <note>', '--text')
-            if (values.ask === true && values.decision === true) return usageOutcome('CLI_USAGE_INVALID', 'pass at most one of --ask and --decision')
-            request = { operation: handler, workOrderId: workOrderId!, text: note, kind: values.ask === true ? 'question' : values.decision === true ? 'decision' : 'note' }
+            request = { operation: handler, workOrderId: workOrderId!, text: note }
         } else if (handler === 'work-decide') {
-            const decision = Number(text('decision')), file = text('record-file'), supersedes = text('supersedes'), reason = text('reason')
-            const record = values.record === true || file !== undefined
-            if (!Number.isSafeInteger(decision) || decision < 1 || record === (values.none === true)) {
-                return usageOutcome('CLI_USAGE_INVALID', 'provide --decision <number> and one of --record, --record-file <path> or --none --reason <why>')
+            const title = text('text'), recordFile = text('record-file'), supersedes = text('supersedes')
+            if (!title || (values.record === true) === (recordFile !== undefined)) {
+                return usageOutcome('CLI_USAGE_INVALID', 'provide --text <title of the decision> and either --record to write a new record or --record-file <path> to cite one')
             }
-            if (values.record === true && file !== undefined) return usageOutcome('CLI_USAGE_INVALID', 'pass --record to write a new record or --record-file <path> to cite one, not both')
-            if (values.none === true && (!reason || supersedes !== undefined)) return usageOutcome('CLI_USAGE_INVALID', '--none needs --reason <why the decision is not lasting> and takes no --supersedes', '--reason')
-            if (record && reason !== undefined) return usageOutcome('CLI_USAGE_INVALID', '--reason goes with --none', '--reason')
-            request = { operation: handler, workOrderId: workOrderId!, decision, resolution: values.none === true ? { kind: 'none', reason: reason! }
-                : { kind: 'record', ...file !== undefined ? { path: file } : {}, ...supersedes !== undefined ? { supersedes } : {} } }
-        } else if (handler === 'work-answer') {
-            const answer = text('text'), question = Number(text('question'))
-            if (!answer || !Number.isSafeInteger(question) || question < 1) return usageOutcome('CLI_USAGE_INVALID', 'provide --question <number> and --text <answer>')
-            request = { operation: handler, workOrderId: workOrderId!, question, text: answer }
-        } else if (handler === 'work-acknowledge' || handler === 'work-retry') {
+            if (recordFile !== undefined && supersedes !== undefined) {
+                return usageOutcome('CLI_USAGE_INVALID', '--supersedes applies when cockpit writes the record; with --record-file, write the Supersedes line and the old record\'s status yourself', '--supersedes')
+            }
+            request = { operation: handler, workOrderId: workOrderId!, text: title, ...recordFile !== undefined ? { recordFile } : {}, ...supersedes !== undefined ? { supersedes } : {} }
+        } else if (handler === 'work-acknowledge') {
             const note = text('note')
-            if (!note) return usageOutcome('CLI_USAGE_INVALID', handler === 'work-retry' ? 'provide --note <the root cause of the failed attempts>' : 'provide --note <why this change to the tests is not a weakening>', '--note')
+            if (!note) return usageOutcome('CLI_USAGE_INVALID', 'provide --note <why this change to the tests is not a weakening>', '--note')
             request = { operation: handler, workOrderId: workOrderId!, note }
         } else if (handler === 'work-grade') {
-            const verdict = text('verdict'), note = text('note')
-            if (verdict !== undefined && verdict !== 'met' && verdict !== 'unmet') return usageOutcome('CLI_USAGE_INVALID', '--verdict is met or unmet', '--verdict')
-            if (verdict !== undefined && text('evaluator') !== undefined) return usageOutcome('CLI_USAGE_INVALID', '--evaluator picks the process cockpit starts to grade, so it cannot accompany a submitted --verdict', '--evaluator')
-            request = { operation: handler, workOrderId: workOrderId!, ...(verdict ? { verdict } : {}), ...(note ? { note } : {}), ...(values['from-subagent'] === true ? { fromSubagent: true } : {}) }
+            request = { operation: handler, workOrderId: workOrderId! }
         } else if (handler === 'work-signoff') {
             if (values.partial === true && values.abandon === true) return usageOutcome('CLI_USAGE_INVALID', 'pass at most one of --partial and --abandon')
             const note = text('note')
@@ -1501,7 +1490,7 @@ async function runApprove(configPath: string, io: CliIo, overrides: CliHandlerOv
         'delete that file; each step an agent runs again that needs a person is recorded again')
     if (read.retired) {
         const kept = await dropRetiredApprovals(root)
-        io.stderr.write(`Dropped the waiting \`cockpit work retry\`: an agent runs it without a person now.${kept === undefined ? '' : ` It stays listed: ${kept}`}\n`)
+        io.stderr.write(`Dropped the waiting \`cockpit work retry\`: this release has no such command.${kept === undefined ? '' : ` It stays listed: ${kept}`}\n`)
     }
     const policy = await loadPolicy(config)
     if (!('configSha256' in policy)) return { artifact: null, destination: null, ...policy }

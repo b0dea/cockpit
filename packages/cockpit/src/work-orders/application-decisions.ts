@@ -1,5 +1,5 @@
-// The decisions an order records: which are unresolved, whether a cited record still stands for its
-// decision, the records that bear on an order's scope, and `work decide`, which writes or cites one.
+// The decisions an order records: whether each one's record still stands for it, the records that bear
+// on an order's scope, and `work decide`, which records a decision with the record it writes or cites.
 
 import { RefusalError } from '../environment/contract.js'
 import { recordNumber, withStatus } from '../docs/decision-record.js'
@@ -10,11 +10,15 @@ import type { WorkRecord } from './store.js'
 import type { WorkApplicationComposition } from './composition.js'
 import { complete, now, refusal, TERMINAL, type WorkApplicationOutcome, type WorkContext, type WorkRequest } from './application-context.js'
 
-// Decisions recorded on an order, each with its latest resolution.
-export const DECISIONS_UNDECLARED = 'decision records need a directory: declare one in cockpit.toml, for example [docs] decisions = "docs/adr"'
-export function decisions(record: WorkRecord) {
-    return record.notes.flatMap((row, index) => row.kind !== 'decision' ? [] : [{ decision: index + 1, title: recordTitle(row.text),
-        resolution: record.notes.findLast(note => note.kind === 'resolution' && note.resolves === index + 1) }])
+const DECISIONS_UNDECLARED = 'decision records need a directory: declare one in cockpit.toml, for example [docs] decisions = "docs/adr"'
+// Decisions recorded on an order, each with the record it is written in. One an earlier release recorded and never
+// resolved, or resolved as not lasting, has none.
+export function decisions(record: WorkRecord): readonly Readonly<{ title: string; reference?: string }>[] {
+    return record.notes.flatMap((row, index) => {
+        if (row.kind !== 'decision') return []
+        const reference = row.record ?? record.notes.findLast(note => note.kind === 'resolution' && note.resolves === index + 1)?.record
+        return [{ title: recordTitle(row.text), ...reference === undefined ? {} : { reference } }]
+    })
 }
 // Why a cited record no longer stands for its decision; `filled` also requires that the template's placeholders are gone.
 export function recordProblem(text: string | undefined, reference: string, orderId: string, filled: boolean): string | undefined {
@@ -22,17 +26,13 @@ export function recordProblem(text: string | undefined, reference: string, order
     if (!citedOrders(text).includes(orderId)) return `its record ${reference} does not cite ${orderId}; add the line "Work order: ${orderId}"`
     return filled && holdsPlaceholders(text) ? `its record ${reference} still holds the template's placeholders; replace each "<!-- cockpit: replace this ... -->" comment` : undefined
 }
-export async function unresolvedDecisions(record: WorkRecord, composition: WorkApplicationComposition): Promise<readonly string[]> {
-    const rows: string[] = []
-    for (const row of decisions(record)) {
-        const name = `decision ${row.decision} (${row.title})`
-        if (!row.resolution) rows.push(`${name} is unresolved; run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work decide --config <your cockpit.toml> --work-order ${record.id} --decision ${row.decision} --record, or with --none --reason "<why>"`)
-        else if (row.resolution.record) {
-            const problem = recordProblem(await composition.readDocsFile(row.resolution.record), row.resolution.record, record.id, true)
-            if (problem) rows.push(`${name}: ${problem}`)
-        }
-    }
-    return rows
+/** What still keeps each recorded decision open: its record is missing, no longer cites the order or is not filled in. */
+export async function openDecisions(record: WorkRecord, composition: WorkApplicationComposition): Promise<readonly string[]> {
+    const rows = await Promise.all(decisions(record).map(async ({ title, reference }) => {
+        const problem = reference && recordProblem(await composition.readDocsFile(reference), reference, record.id, true)
+        return problem ? [`decision "${title}": ${problem}`] : []
+    }))
+    return rows.flat()
 }
 
 // Decision records whose text names a path the order may change, so earlier decisions about that code are in front of the agent.
@@ -56,46 +56,39 @@ export async function decideOrder(request: Extract<WorkRequest, { operation: 'wo
     if (!directory) return refusal(operation, DECISIONS_UNDECLARED)
     const orderId = request.workOrderId
     const record = await store.read(orderId)
-    if (!record || TERMINAL.has(record.state)) return refusal(operation, `${orderId} has no open record to resolve a decision on`)
-    const decision = record.notes[request.decision - 1]
-    if (decision?.kind !== 'decision') return refusal(operation, `note ${request.decision} on ${orderId} is not a decision; work status lists each order's open decisions`)
-    const resolve = (fields: Readonly<{ text: string; record?: string }>, writes?: () => Promise<void>) => store.update(orderId, async existing => {
-        if (!existing || TERMINAL.has(existing.state)) throw new RefusalError(`${orderId} closed while its decision was being resolved`)
+    if (!record || TERMINAL.has(record.state)) return refusal(operation, `${orderId} has no open record to record a decision on`)
+    const title = recordTitle(request.text)
+    const keep = (reference: string, writes?: () => Promise<void>) => store.update(orderId, async existing => {
+        if (!existing || TERMINAL.has(existing.state)) throw new RefusalError(`${orderId} closed while its decision was being recorded`)
         await writes?.()
-        return { record: { ...existing, notes: [...existing.notes, { at: now(), by: 'agent', kind: 'resolution', resolves: request.decision, ...fields }] }, value: undefined }
+        return { record: { ...existing, notes: [...existing.notes, { at: now(), by: 'agent', kind: 'decision', text: request.text, record: reference }] }, value: undefined }
     })
-    const resolution = request.resolution
-    if (resolution.kind === 'none') {
-        await resolve({ text: resolution.reason })
-        return complete(operation, { id: orderId, decision: request.decision, resolution: 'none', reason: resolution.reason })
-    }
-    if (resolution.path !== undefined) {
-        if (!resolution.path.startsWith(`${directory}/`)) return refusal(operation, `${resolution.path} is not inside [docs] decisions ${directory}; write the record there`)
-        if (resolution.supersedes) return refusal(operation, '--supersedes applies when cockpit writes the record; with a path, write the Supersedes line and the old record\'s status yourself')
-        const problem = recordProblem(await composition.readDocsFile(resolution.path), resolution.path, orderId, false)
-        if (problem) return refusal(operation, `${resolution.path} cannot resolve decision ${request.decision}: ${problem}`)
-        await resolve({ text: `recorded in ${resolution.path}`, record: resolution.path })
-        return complete(operation, { id: orderId, decision: request.decision, record: resolution.path })
+    const cited = request.recordFile
+    if (cited !== undefined) {
+        if (!cited.startsWith(`${directory}/`)) return refusal(operation, `${cited} is not inside [docs] decisions ${directory}; write the record there`)
+        const problem = recordProblem(await composition.readDocsFile(cited), cited, orderId, false)
+        if (problem) return refusal(operation, `${cited} cannot stand for this decision: ${problem}`)
+        await keep(cited)
+        return complete(operation, { id: orderId, decision: title, record: cited })
     }
     // Scaffold the record; the agent fills in its body, and signoff refuses while the template's placeholders remain.
     const existing = await context.decisionRecords()
     const names = [...existing.keys()].map(reference => reference.slice(directory.length + 1))
-    const title = recordTitle(decision.text)
     const named = nextRecordName(names, title, now().slice(0, 10))
     const reference = `${directory}/${named.name}`
     const writes = [{ reference, create: true, text: '' }]
     let supersedes: string | undefined
-    if (resolution.supersedes) {
+    if (request.supersedes) {
         if (!named.number) return refusal(operation, `the records in ${directory} are named by date, so none has a number to supersede`)
-        const old = names.filter(name => Number(recordNumber(name)) === Number(resolution.supersedes))
-        if (old.length !== 1) return refusal(operation, `${directory} has ${old.length ? `${old.length} records` : 'no record'} numbered ${resolution.supersedes}; pass the number of exactly one`)
+        const old = names.filter(name => Number(recordNumber(name)) === Number(request.supersedes))
+        if (old.length !== 1) return refusal(operation, `${directory} has ${old.length ? `${old.length} records` : 'no record'} numbered ${request.supersedes}; pass the number of exactly one`)
         supersedes = recordNumber(old[0]!)!
         const marked = withStatus(existing.get(`${directory}/${old[0]}`)!, `superseded by ${named.number}`)
         if (marked === undefined) return refusal(operation, `${directory}/${old[0]} has no Status line to mark superseded; add "Status: accepted" to it`)
         writes.push({ reference: `${directory}/${old[0]}`, create: false, text: marked })
     }
     writes[0]!.text = scaffoldRecord({ title, workOrder: orderId, ...named.number ? { number: named.number } : {}, ...supersedes ? { supersedes } : {} })
-    await resolve({ text: `recorded in ${reference}`, record: reference }, () => composition.writeDecisionRecords(writes))
-    return complete(operation, { id: orderId, decision: request.decision, record: reference, written: writes.map(row => row.reference),
+    await keep(reference, () => composition.writeDecisionRecords(writes))
+    return complete(operation, { id: orderId, decision: title, record: reference, written: writes.map(row => row.reference),
         next: `fill in ${reference}: signoff refuses while its "cockpit: replace this" placeholders remain` })
 }
