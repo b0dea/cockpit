@@ -367,19 +367,17 @@ function unboundWorktreeBind(entry: Readonly<{ executable: string; cwd: string; 
 }
 
 /**
- * The refusal of a command that syncs the cockpit.toml of another checkout of this repository, one of `configurations`,
- * while that file holds an edit a person must confirm; undefined for any other call. The guard's own hold over a widening
- * reads only its own checkout's file, so an agent's sync there met no guard at all, only the person test sync makes itself.
+ * The refusal of a command that syncs one of `configurations`, this checkout's cockpit.toml or the same file in another
+ * checkout of its repository, while that file or an overlay source it names holds an edit a person must confirm; undefined
+ * for any other call. The hold over a widening reads only this checkout's cockpit.toml, so an agent's sync of another
+ * checkout, or of new overlay text alone, met no guard at all, only the person test sync makes itself.
  * The bind is left out: it refuses a configuration that differs from the one the main checkout synced.
  */
-async function widenedElsewhere(entry: Readonly<{ cwd: string; args: readonly string[] }>, configurations: readonly string[], identity: GuardHandlerIdentity,
+async function unconfirmedEdit(entry: Readonly<{ cwd: string; args: readonly string[] }>, configurations: readonly string[],
     loadConfig: typeof loadCockpitConfig): Promise<string | undefined> {
     const command = syncingCommand(entry.args)
     if (command === undefined || command === 'sync' && entry.args.includes('--bind-worktree')) return undefined
-    const target = commandConfiguration(entry.args, entry.cwd)
-    // Words that name no file, as a package script's do, act on the checkout they run in.
-    const top = target === undefined ? checkoutOf(canonicalAsFarAsExists(entry.cwd))?.top : undefined
-    const spelled = target ?? (top === undefined ? undefined : join(top, relative(identity.root, identity.configPath)))
+    const spelled = commandConfiguration(entry.args, entry.cwd)
     if (spelled === undefined || spelled === 'unclear') return undefined
     const configPath = join(canonicalAsFarAsExists(dirname(spelled)), basename(spelled))
     const judged = [configPath, canonicalAsFarAsExists(spelled)].find(path => configurations.includes(path))
@@ -394,7 +392,7 @@ async function widenedElsewhere(entry: Readonly<{ cwd: string; args: readonly st
         if (change === undefined || change.kind === 'unchanged' || change.kind === 'non-widening') return undefined
         held = guardConfigHeldReason(change)
     }
-    return `Refusing to run cockpit ${command} on ${judged}: that file changed since the guards were generated, and ${held}. `
+    return `Refusing to run cockpit ${command} on ${judged}: that file or an overlay source it names changed since the guards were generated, and ${held}. `
         + `A person reviews it and runs \`${oneCommandLine([personSyncCommand(judged)], dirname(judged))}\` in a terminal outside the agent, or the change is reverted.`
 }
 
@@ -1083,8 +1081,8 @@ export async function runGuardEvaluationApplication(
                 const at = argv.findIndex(word => /(?:^|:)(?:sync|upgrade)$/.test(word))
                 return at < 0 ? [] : [{ cwd, args: [argv[at]!.slice(argv[at]!.lastIndexOf(':') + 1), ...argv.slice(at + 1)] }]
             })]) {
-            const elsewhere = await widenedElsewhere(entry, ownConfigurations, identity, adapters.loadConfig)
-            if (elsewhere) return refused({ decision: 'deny', rule: 'guard-integrity', reason: elsewhere })
+            const unconfirmed = await unconfirmedEdit(entry, [identity.configPath, ...ownConfigurations], adapters.loadConfig)
+            if (unconfirmed) return refused({ decision: 'deny', rule: 'guard-integrity', reason: unconfirmed })
         }
         const authority = { grants: ordinaryGrants(config), operatorProfiles: operatorProfiles(config) }
         // A cockpit command acts on the configuration it loads, so an agent's runs only on this guard's own,
