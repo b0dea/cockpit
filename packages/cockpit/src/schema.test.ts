@@ -26,11 +26,8 @@ describe('bounded exact project command declarations', () => {
         }
     })
 
-    it('requires sibling instruction pointers to be explicitly opted in', () => {
+    it('refuses a sibling variable that steers Docker, Compose or the host process', () => {
         const sibling = { slug: 'app', dir: 'app', mount: 'always', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic source' }
-        expect(Sibling.parse(sibling).instruction_pointer).toBe(false)
-        expect(Sibling.parse({ ...sibling, instruction_pointer: true }).instruction_pointer).toBe(true)
-        expect(Sibling.safeParse({ ...sibling, dir: '.', instruction_pointer: true }).success).toBe(false)
         for (const variable of [
             'DOCKER_HOST', 'COMPOSE_PRODUCT_DIR', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'LIBPATH',
             'SHLIB_PATH', 'NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV', 'PATH', 'IFS',

@@ -192,15 +192,15 @@ describe('live sibling projection planner', () => {
     })
 
     // A guide set up the way setup leaves it (AGENTS.md shared, CLAUDE.md importing it) must reach
-    // every tool once, without the pointer back to this cockpit or an import that would name the
+    // every tool once, without an import that would name the
     // cockpit's own AGENTS.md from the root.
-    it('copies a guide without the cockpit pointer block or an import of the sibling\'s own AGENTS.md, and refuses cockpit region markers', async () => {
+    it('copies a guide without an import of the sibling\'s own AGENTS.md, and refuses cockpit region markers', async () => {
         const root = await mkdtemp(join(tmpdir(), 'cockpit-projection-text-'))
         roots.push(root)
         const main = join(root, 'cockpit')
         const api = join(root, 'api')
         await Promise.all([main, api].map(path => mkdir(path)))
-        await writeFile(join(api, 'AGENTS.md'), '# API\n\nRun the tests.\n<!-- cockpit:instruction-pointer:start -->\nRead [the cockpit instructions](<../cockpit/AGENTS.md>) before editing this repository.\n<!-- cockpit:instruction-pointer:end -->\n')
+        await writeFile(join(api, 'AGENTS.md'), '# API\n\nRun the tests.\n')
         await writeFile(join(api, 'CLAUDE.md'), '@AGENTS.md\n\nUse the Bash tool for git.\n')
         const plan = async () => {
             const observed = await observeSiblingGuides({ allowedRoots: [api], requests: ['CLAUDE.md', 'AGENTS.md'].map(guide => ({ slug: 'api', root: api, sourcePath: join(api, guide) })) })

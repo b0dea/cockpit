@@ -203,16 +203,10 @@ it until the `cockpit-installed` gap is cleared.
    only when `git -C <sibling> status --short` prints nothing, write the files there, and put their
    diff against the starting branch in your report. Nothing is pushed, so the person reviews it
    before it reaches anyone else. Creating a hosted repository or a remote waits for their yes. Every
-   other product change (an **AGENTS.md** pointer, a `package.json`, a new test framework) needs
+   other product change (an **AGENTS.md** edit, a `package.json`, a new test framework) needs
    explicit product-change authorization covering its reviewed scope. Reuse that authorization
    when already given; ask for uncovered changes. Choosing interview defaults alone does not
    authorize product changes.
-   - For a dedicated cockpit, offer an instruction pointer for each product repository. If the
-     product has no **AGENTS.md**, show the exact proposed file as a draft; if it has one, show the
-     marked block that would be appended without changing the team's text. After approval, set
-     `instruction_pointer = true` on that sibling's table in `cockpit.toml` and run `sync`. Then
-     continue from step 4 of **Add or remove a repository** at its `setup` command. An in-repository
-     cockpit already uses the root guide and must not point it at itself.
    - After accepted initialization, and only with explicit permission to change the product's
      fixtures or auth setup, read `references/test-data-and-personas.md` beside the cockpit-setup
      skill and treat it as a separate product change. Bootstrap does not discover provider
@@ -348,17 +342,7 @@ reached by path. You may run `sibling` commands.
    are judged under the configuration last synced. Then run
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json`. Done when the
    check exits 0.
-4. **Instruction pointer, only on request.** When the person wants the repository's **AGENTS.md**
-   to link to the cockpit instructions, add `--instruction-pointer` to the step 2 command; it opts
-   the sibling in and writes nothing there. A sibling already declared is opted in by setting
-   `instruction_pointer = true` on its table instead, followed by your `sync`. Then run
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config cockpit.toml --json`; it reports the proposed
-   **AGENTS.md** path (`SETUP_INSTRUCTION_POINTER_OFFERED`) without writing it. If the guide is missing, show the exact new-file draft;
-   otherwise show the appended block and the preserved team text. After approval, run
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config cockpit.toml --write-instruction-pointers`, which
-   writes only the marked block and refuses an edited, partial or duplicated existing one
-   (`SETUP_INSTRUCTION_POINTER_INVALID`). Done when the block is written or the person declined it.
-5. Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config cockpit.toml --json` and clear any
+4. Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config cockpit.toml --json` and clear any
    `sibling-instructions` gap for the new repository as **Make a repository's instructions reach
    every tool** describes. Done when `doctor` reports no gap for it.
 

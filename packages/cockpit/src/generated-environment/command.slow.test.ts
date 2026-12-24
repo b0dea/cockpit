@@ -610,7 +610,7 @@ gates = [{ id = "quick", tier = "targeted", stages = ["quick"], changes = "Synth
     // An agent's sync, and setup's writes into sibling repositories, run unprompted: sync itself refuses a widening.
     // The reset preview deletes nothing, so it runs unprompted too.
     for (const command of ['npx --no cockpit sync --config cockpit.toml', 'npx --no cockpit setup --config cockpit.toml --write-instruction-files',
-        'npx --no cockpit setup --config cockpit.toml --write-instruction-pointers', 'npx --no cockpit reset --config cockpit.toml']) expect(decision(command), command).toBe('allow')
+        'npx --no cockpit setup --config cockpit.toml --write-instruction-files', 'npx --no cockpit reset --config cockpit.toml']) expect(decision(command), command).toBe('allow')
     // A spelling whose launcher takes options of its own, or names another package, is refused with the spelling to use.
     const unnamed = ['npx cockpit doctor --config cockpit.toml', 'npx --no -p other cockpit doctor --config cockpit.toml',
         'npx --no cockpit --script-shell=/bin/sh doctor --config cockpit.toml'].map(command => `${command}: ${decision(command)}`)

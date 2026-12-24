@@ -5,7 +5,6 @@ import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path'
 import { errorCause, snapshotJson, type JsonSnapshot, type JsonSnapshotObject, RefusalError, hasErrorCode } from '../environment/contract.js'
 import { SURFACE_TARGETS, type SurfaceTarget } from './contract.js'
 import { GUARD_SURFACE_TARGETS as INSTRUCTION_TARGETS, HARNESS_REGISTRY, type HarnessRegistryRow } from './harness-registry.js'
-import { INSTRUCTION_POINTER_MARKERS } from '../environment/instruction-pointer.js'
 import { exactKeys } from '../exact-keys.js'
 import { claudeImportPaths, mapClaudeImports } from './claude-imports.js'
 import { foldGuardSpelling } from '../guards/evaluator.js'
@@ -696,12 +695,10 @@ function siblingDirectory(input: CapturedInput, row: ProjectionSiblingInput): st
 
 // The region and owner markers ownership parses in the root AGENTS.md.
 const REGION_MARKER_PREFIXES = ['<!-- cockpit:instructions:', '<!-- cockpit:owner:'] as const
-const POINTER_BLOCK = new RegExp(`${INSTRUCTION_POINTER_MARKERS.begin}[\\s\\S]*?${INSTRUCTION_POINTER_MARKERS.end}\\n?`, 'g')
 const AGENTS_IMPORT_LINE = /^[ \t]*@(?:\.\/)?AGENTS\.md[ \t]*$/gm
 
 /**
- * The text of a guide as the root AGENTS.md carries it. The pointer setup appends to a sibling guide
- * points back at this cockpit, so the copy drops it; a CLAUDE.md line importing the sibling's own
+ * The text of a guide as the root AGENTS.md carries it. A CLAUDE.md line importing the sibling's own
  * AGENTS.md is dropped when that AGENTS.md is copied too, since in the cockpit root the import would
  * name the cockpit's AGENTS.md instead. Any other import would also resolve against the cockpit root,
  * loading nothing or the wrong file, so the copy names the sibling's file by a plain path from the
@@ -710,7 +707,7 @@ const AGENTS_IMPORT_LINE = /^[ \t]*@(?:\.\/)?AGENTS\.md[ \t]*$/gm
  */
 function guideText(content: string, dropAgentsImport: boolean, siblingPath: string, importTargets: readonly string[]): string | undefined {
     if (REGION_MARKER_PREFIXES.some(marker => content.includes(marker))) return undefined
-    let text = content.replace(POINTER_BLOCK, '')
+    let text = content
     if (dropAgentsImport) text = text.replace(AGENTS_IMPORT_LINE, '')
     text = mapClaudeImports(text, path => importTargets.includes(path) ? `\`${posix.join(siblingPath, path)}\`` : undefined)
     return text.replace(/^\s*\n/, '').trimEnd()

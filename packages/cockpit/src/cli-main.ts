@@ -86,7 +86,6 @@ import { refusalOutcome } from './refusal.js'
 import { loadCockpitConfig, observeConfigSource, readBoundedInput } from './config/load.js'
 import { inspectGuardConfigChange } from './guards/policy-change.js'
 import { gitEnvironment, planSetup } from './environment/setup.js'
-import { synchronizeInstructionPointer } from './environment/instruction-pointer.js'
 import { synchronizeSiblingInstructionFiles } from './environment/sibling-instructions.js'
 import { resolvedGitExecutable, resolveExecutable, resolveGitExecutable } from './environment/executable.js'
 import { checkoutId, holderId, stackId } from './environment/identity.js'
@@ -360,7 +359,6 @@ async function loadSetupContext(input: SetupCommandInput): Promise<EnvironmentCo
             stackId: currentStackId,
             holderId: holderId({ stackId: currentStackId, checkoutId: checkout.checkoutId, sessionId }),
             sessionId,
-            writeInstructionPointers: input.writeInstructionPointers === true,
             writeInstructionFiles: input.writeInstructionFiles === true,
         }),
     )
@@ -389,7 +387,6 @@ const defaultSetupAdapters: SetupCommandAdapters = {
         env: context.env,
         gitExecutable: context.gitExecutable,
     }),
-    syncInstructionPointer: synchronizeInstructionPointer,
     syncInstructionFiles: synchronizeSiblingInstructionFiles,
     execute: executePlan,
     observeSource: observeConfigSource,
@@ -1088,13 +1085,12 @@ async function decodeRequest(
             ...(unattended.value ? { unattended: unattended.value } : {}) } }
     }
     if (handler === 'setup') {
-        const values = parsed.values as { config?: string; json?: boolean; 'write-instruction-pointers'?: boolean; 'write-instruction-files'?: boolean }
+        const values = parsed.values as { config?: string; json?: boolean; 'write-instruction-files'?: boolean }
         if (parsed.positionals.length > 0) {
             return usageOutcome(ENVIRONMENT_CODES.SETUP_POSITIONAL_UNSUPPORTED, 'setup accepts named inputs only')
         }
         if (!values.config) return usageOutcome(ENVIRONMENT_CODES.SETUP_CONFIG_REQUIRED, 'provide --config <file>', '--config')
         return { handler, input: { configPath: values.config,
-            ...(values['write-instruction-pointers'] === true ? { writeInstructionPointers: true } : {}),
             ...(values['write-instruction-files'] === true ? { writeInstructionFiles: true } : {}) } }
     }
 
@@ -1232,15 +1228,15 @@ async function decodeRequest(
     }
 
     if (handler === 'sibling') {
-        const values = parsed.values as { config?: string; create?: boolean; from?: string; remote?: string; dir?: string; var?: string; purpose?: string; mount?: string; 'instruction-pointer'?: boolean }
+        const values = parsed.values as { config?: string; create?: boolean; from?: string; remote?: string; dir?: string; var?: string; purpose?: string; mount?: string }
         const [operation, slug, ...extra] = parsed.positionals
-        const shape = './node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config <your cockpit.toml> [--create | --from <path> | --remote <url>] [--dir <relative dir>] [--var <NAME>] [--purpose "<text>"] [--mount <always|none|profile:NAME>] [--instruction-pointer], or ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling remove <slug> --config <your cockpit.toml>'
+        const shape = './node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config <your cockpit.toml> [--create | --from <path> | --remote <url>] [--dir <relative dir>] [--var <NAME>] [--purpose "<text>"] [--mount <always|none|profile:NAME>], or ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling remove <slug> --config <your cockpit.toml>'
         if ((operation !== 'add' && operation !== 'remove') || !slug || extra.length > 0) {
             return usageOutcome('CLI_USAGE_INVALID', `sibling requires an operation and one slug: ${shape}`)
         }
         if (!values.config) return missingConfig()
         if (operation === 'remove') {
-            const stray = ['create', 'from', 'remote', 'dir', 'var', 'purpose', 'mount', 'instruction-pointer'].find((name) => (values as Record<string, unknown>)[name] !== undefined && (values as Record<string, unknown>)[name] !== false)
+            const stray = ['create', 'from', 'remote', 'dir', 'var', 'purpose', 'mount'].find((name) => (values as Record<string, unknown>)[name] !== undefined && (values as Record<string, unknown>)[name] !== false)
             if (stray) return usageOutcome('CLI_USAGE_INVALID', `sibling remove takes only --config and --json; --${stray} belongs to sibling add`, `--${stray}`)
             return { handler, input: { operation, input: { configPath: values.config, slug } } }
         }
@@ -1250,7 +1246,6 @@ async function decodeRequest(
             ...(values.dir === undefined ? {} : { dir: values.dir }), ...(values.var === undefined ? {} : { varName: values.var }),
             ...(values.purpose === undefined ? {} : { purpose: values.purpose }),
             ...(values.mount === undefined ? {} : { mount: values.mount }),
-            ...(values['instruction-pointer'] === true ? { instructionPointer: true } : {}),
         } } }
     }
 

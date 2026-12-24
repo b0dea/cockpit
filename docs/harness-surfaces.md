@@ -371,9 +371,8 @@ and copies them into its region of the root **AGENTS.md**, after its own instruc
 reads that file, Claude Code through the `@AGENTS.md` import. Copying is the one route that loaded
 in Claude Code, Codex and OpenCode alike ([capability matrix](capability-matrix.md)). Each copy
 starts with a heading naming the sibling and a comment recording the guide and the SHA-256 of the
-text. A copy leaves out the marked block `setup --write-instruction-pointers` appended, and a
-**CLAUDE.md** line importing the sibling's own **AGENTS.md** when that file is copied as well. Sync
-refuses a guide that changes while it is read, resolves outside its root, or contains cockpit's own
+text. A copy leaves out a **CLAUDE.md** line importing the sibling's own **AGENTS.md** when that file
+is copied as well. Sync refuses a guide that changes while it is read, resolves outside its root, or contains cockpit's own
 instruction region or owner markers.
 
 A copy goes stale when the guide changes: `check` and `preflight` report `GENERATED_ARTIFACT_DRIFT`

@@ -21,8 +21,7 @@ The values cockpit uses for a key the configuration leaves out.
     "guides": [
       "CLAUDE.md",
       "AGENTS.md"
-    ],
-    "instruction_pointer": false
+    ]
   },
   "ports": {
     "step": 100,
@@ -119,7 +118,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `gate` | Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it. | string |  | exactly `"operator"` |
 | `host_reason` | Why the sibling cannot join the stack; required when mount is host. | string |  | at least 1 character |
 | `guides` | Guide files the sibling publishes, copied into the cockpit's root AGENTS.md by sync. | array of string | `["CLAUDE.md","AGENTS.md"]` | each item: pattern [P1](#patterns) |
-| `instruction_pointer` | Let setup add a pointer to the cockpit guide in this sibling, when the command line also approves it. | boolean | `false` |  |
 | `purpose` | What the sibling is for; printed when its checkout is missing. | string |  | required; at least 1 character |
 | `environment_files` | Template and instance environment file pairs the sibling needs. | array of table: [`[[sibling.environment_files]]`](#siblingenvironment_files) |  |  |
 | `rebuild_inputs` | Files or directories in the sibling, beyond its lockfiles, whose change leaves a running stack stale, such as a migrations directory. | array of string |  | at most 64 items; each item: pattern [P1](#patterns) |
@@ -528,6 +526,6 @@ Agent tools load every skill's frontmatter into each session, so cockpit caps it
 | cursor | frontmatter_bytes | 8192 | each skill's procedure |
 | grokcli | frontmatter_bytes | 8192 | each skill's procedure |
 
-Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `15bb5cfa9b7f3197589bce3d0c8e17303aa1fa3934773abd22a4637b8e9c9391`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `ea86b658235244e154bcaba976853738e75e7fb23098b2d0587f0c5bdabfab84`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `1d9c41f9313480b1e994e00e953c60684baea293e0881689d3dff20f2e60d364`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `ec0de70d6fc4ce381072a161f93347dc25b6f008a24881c817b69d505af31844`).
+Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `000c14256b531876338703e3a537da41aba6aa42d2b6a6cd061becb605ed44f7`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `ea86b658235244e154bcaba976853738e75e7fb23098b2d0587f0c5bdabfab84`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `1d9c41f9313480b1e994e00e953c60684baea293e0881689d3dff20f2e60d364`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `ec0de70d6fc4ce381072a161f93347dc25b6f008a24881c817b69d505af31844`).
 
 <!-- cockpit:ref schema=cockpit.guide_cap --> `cockpit.guide_cap` limits always-loaded guidance to 200 lines by default. The measured cost depends on each configuration's sibling guides, so it is not listed here.

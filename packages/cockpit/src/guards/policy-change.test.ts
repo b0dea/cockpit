@@ -143,7 +143,6 @@ describe('policyChange', () => {
         }],
         ['a removed MCP approval', config => { config.mcp.approved = {} }],
         ['a reworded purpose', config => { config.sibling[0].purpose = 'the storefront' }],
-        ['an instruction pointer', config => { config.sibling[0].instruction_pointer = true }],
         ['another gate text and longer or shorter timeouts', config => {
             config.testing.gates[0].changes = 'a change to one module'
             config.testing.stages[0].timeout_seconds = 30
@@ -302,6 +301,7 @@ describe('inspectGuardConfigChange', () => {
         ['sibling[].derives.mcp_sources[].provenance', config => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
         }],
+        ['sibling[].instruction_pointer', config => { config.sibling[0].instruction_pointer = true }],
     ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         try {

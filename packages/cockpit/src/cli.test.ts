@@ -162,7 +162,7 @@ describe('agent admission', () => {
             expect(agentMayRun(args, { ...authority, grants: authority.grants.filter(row => row !== grant) }), args.join(' ')).toBe(false)
         }
         const ungranted = { ...authority, grants: [] }
-        for (const args of [['sync'], ['upgrade', '1.2.3'], ['setup', '--write-instruction-files'], ['setup', '--write-instruction-pointers'], ['sync', '--dry-run'], ['reset']]) {
+        for (const args of [['sync'], ['upgrade', '1.2.3'], ['setup', '--write-instruction-files'], ['sync', '--dry-run'], ['reset']]) {
             expect(agentMayRun(args, ungranted), args.join(' ')).toBe(true)
         }
         // An agent's upgrade, --commit included, only records the install for approve, so the guard lets it run.
@@ -264,14 +264,14 @@ describe('CLI help', () => {
     it('lists every sibling flag in `sibling --help` and routes add and remove to their handlers', async () => {
         const help = await runInProcess(['sibling', '--help'])
         expect(help.status).toBe(0)
-        for (const flag of ['--config', '--create', '--from', '--remote', '--dir', '--var', '--purpose', '--instruction-pointer', '--json']) expect(help.stdout).toContain(flag)
+        for (const flag of ['--config', '--create', '--from', '--remote', '--dir', '--var', '--purpose', '--json']) expect(help.stdout).toContain(flag)
 
         const seen: unknown[] = []
         const sibling = async (request: unknown) => { seen.push(request); return { status: 0, result: null, diagnostics: [] } }
-        await runInProcess(['sibling', 'add', 'api', '--config', 'cockpit.toml', '--remote', 'https://git.invalid/a.git', '--dir', 'svc', '--instruction-pointer'], { sibling } as never)
+        await runInProcess(['sibling', 'add', 'api', '--config', 'cockpit.toml', '--remote', 'https://git.invalid/a.git', '--dir', 'svc'], { sibling } as never)
         await runInProcess(['sibling', 'remove', 'api', '--config', 'cockpit.toml'], { sibling } as never)
         expect(seen).toEqual([
-            { operation: 'add', input: { configPath: 'cockpit.toml', slug: 'api', create: false, remote: 'https://git.invalid/a.git', dir: 'svc', instructionPointer: true } },
+            { operation: 'add', input: { configPath: 'cockpit.toml', slug: 'api', create: false, remote: 'https://git.invalid/a.git', dir: 'svc' } },
             { operation: 'remove', input: { configPath: 'cockpit.toml', slug: 'api' } },
         ])
 
@@ -281,7 +281,7 @@ describe('CLI help', () => {
 
         const invalid = await runInProcess(['sibling', 'unknown', 'api'])
         expect(invalid.status).toBe(2)
-        expect(invalid.stderr).toContain('[--instruction-pointer]')
+        expect(invalid.stderr).toContain('[--mount <always|none|profile:NAME>]')
     })
 
     it('lists the commands for a bare invocation and points usage errors at --help', async () => {
@@ -1155,15 +1155,6 @@ describe('setup process contract', () => {
         expect(capture.output().stderr).toBe('')
     })
 
-    it('routes explicit instruction-pointer write authority to setup', async () => {
-        const seen: unknown[] = []
-        const capture = captureIo()
-        expect(await runCli(['setup', '--config', 'cockpit.toml', '--write-instruction-pointers'], capture.io, {
-            setup: async input => { seen.push(input); return setupOutcome() },
-        })).toBe(0)
-        expect(seen).toEqual([{ configPath: 'cockpit.toml', writeInstructionPointers: true }])
-    })
-
     it('routes explicit sibling instruction file write authority to setup', async () => {
         const seen: unknown[] = []
         expect(await runCli(['setup', '--config', 'cockpit.toml', '--write-instruction-files'], captureIo().io, {
@@ -1200,11 +1191,11 @@ describe('setup process contract', () => {
         })
         expect(json.output().stderr).toBe('')
 
-        const pointer = captureIo()
-        expect(await runCli(['setup', '--config', 'cockpit.toml', '--write-instruction-pointers',
-            '--write-instruction-pointers', '--json'], pointer.io, { setup: handler })).toBe(2)
-        expect(JSON.parse(pointer.output().stdout).diagnostics).toEqual([
-            expect.objectContaining({ code: 'SETUP_OPTION_DUPLICATE', target: '--write-instruction-pointers' }),
+        const files = captureIo()
+        expect(await runCli(['setup', '--config', 'cockpit.toml', '--write-instruction-files',
+            '--write-instruction-files', '--json'], files.io, { setup: handler })).toBe(2)
+        expect(JSON.parse(files.output().stdout).diagnostics).toEqual([
+            expect.objectContaining({ code: 'SETUP_OPTION_DUPLICATE', target: '--write-instruction-files' }),
         ])
     })
 

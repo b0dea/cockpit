@@ -273,8 +273,6 @@ export const Sibling = z
         // own guide and report nothing. Defaulted rather than required: most repositories use
         // one or both of these, and one that does not is a row that says so.
         guides: z.array(SafeRelativePath).default([...SIBLING_DEFAULT_GUIDES]).describe('Guide files the sibling publishes, copied into the cockpit\'s root AGENTS.md by sync.'),
-        // Setup writes this repository only when the declaration and its command-line approval agree.
-        instruction_pointer: z.boolean().default(false).describe('Let setup add a pointer to the cockpit guide in this sibling, when the command line also approves it.'),
         // Printed when the checkout is missing, so it says what the absence costs.
         purpose: z.string().min(1).describe('What the sibling is for; printed when its checkout is missing.'),
         environment_files: z.array(EnvironmentFile).optional().describe('Template and instance environment file pairs the sibling needs.'),
@@ -301,10 +299,6 @@ export const Sibling = z
     .refine((s) => (s.mount === 'host' ? s.gate === 'operator' : true), {
         message: 'mount "host" needs gate = "operator"',
         path: ['gate'],
-    })
-    .refine((s) => !s.instruction_pointer || s.dir !== '.', {
-        message: 'the cockpit root already loads AGENTS.md and cannot point that file at itself',
-        path: ['instruction_pointer'],
     })
     .refine(
         (s) => !s.environment_files || !hasDuplicate(s.environment_files.map((file) => file.instance)),
@@ -801,7 +795,6 @@ export function configurationDefaults() {
         sibling: {
             toolchain: Sibling.shape.toolchain.parse(undefined),
             guides: Sibling.shape.guides.parse(undefined),
-            instruction_pointer: Sibling.shape.instruction_pointer.parse(undefined),
         },
         ports: {
             step: Ports.shape.step.parse(undefined),
@@ -993,7 +986,7 @@ export function mounted<Row extends Readonly<Pick<Sibling, 'mount'>>>(cfg: Reado
 
 // How a sibling is described, fetched, gated for agents, projected into guides or watched for a stale
 // stack. None of it reaches a container, so editing it must leave a running stack alone.
-const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'instruction_pointer', 'remote', 'branch', 'acquire', 'host_reason', 'gate', 'rebuild_inputs'])
+const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'remote', 'branch', 'acquire', 'host_reason', 'gate', 'rebuild_inputs'])
 
 // What the host checks or reports around the containers: the machine floor and cold-start budget
 // `up` and preflight hold the host to, the posture the browser commands read, the volumes `reset` may delete,

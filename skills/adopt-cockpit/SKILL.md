@@ -43,7 +43,7 @@ ask when scope is missing or an exact preview still needs review:
 6. Offer the human `work.grading` as a real choice with `init`'s proposal and reason: the grader is
    optional, and `off` is reasonable when tracking matters but grading is not wanted.
 7. "Use sensible defaults" covers `init` answers only, never another change inside a product
-   repository: an **AGENTS.md** pointer or a `package.json` change needs explicit product-change
+   repository: an **AGENTS.md** or a `package.json` change needs explicit product-change
    authorization covering its reviewed scope, which can already have been given. For the files
    `init` writes, that scope is the `writes` list of the preview the human reviews. Mark every answer you chose as `"agent-default"` in the answers file's
    `[provenance]` table, and end your report with every default you chose, its field and value.
@@ -296,16 +296,10 @@ it until the `cockpit-installed` gap is cleared.
    only when `git -C <sibling> status --short` prints nothing, write the files there, and put their
    diff against the starting branch in your report. Nothing is pushed, so the person reviews it
    before it reaches anyone else. Creating a hosted repository or a remote waits for their yes. Every
-   other product change (an **AGENTS.md** pointer, a `package.json`, a new test framework) needs
+   other product change (an **AGENTS.md** edit, a `package.json`, a new test framework) needs
    explicit product-change authorization covering its reviewed scope. Reuse that authorization
    when already given; ask for uncovered changes. Choosing interview defaults alone does not
    authorize product changes.
-   - For a dedicated cockpit, offer an instruction pointer for each product repository. If the
-     product has no **AGENTS.md**, show the exact proposed file as a draft; if it has one, show the
-     marked block that would be appended without changing the team's text. After approval, set
-     `instruction_pointer = true` on that sibling's table in `cockpit.toml` and run `sync`. Then
-     continue from step 4 of **Add or remove a repository** at its `setup` command. An in-repository
-     cockpit already uses the root guide and must not point it at itself.
    - After accepted initialization, and only with explicit permission to change the product's
      fixtures or auth setup, read `references/test-data-and-personas.md` beside the cockpit-setup
      skill and treat it as a separate product change. Bootstrap does not discover provider

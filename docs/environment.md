@@ -280,14 +280,6 @@ files; run `git fetch` in it, then `git merge --ff-only '@{upstream}'` in a call
 stack uses a checkout and `acquire` how it gets onto disk; the two are independent. Setup looks at
 declared secret-file paths but never reads or copies their contents.
 
-**Instruction pointers.** With `instruction_pointer = true`, plain
-`cockpit setup --config cockpit.toml` only reports the proposed path, so an agent cannot silently
-change the instructions later agents load. After a person reviews the exact block,
-`cockpit setup --config cockpit.toml --write-instruction-pointers` appends that marked block, which
-links to the **AGENTS.md** beside the selected `cockpit.toml`, and keeps every other byte. A missing
-guide is created only by this approved write. Edited, partial or duplicate marked blocks, redirected
-directories and invalid UTF-8 are refused.
-
 **Instruction files.** An agent started inside a sibling loads only what its own tool reads: Codex
 and OpenCode read **AGENTS.md**, Claude Code reads **CLAUDE.md**, as runs of each tool beside a
 decoy file showed. Every tool gets the same instructions only when AGENTS.md holds them and

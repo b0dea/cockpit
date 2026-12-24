@@ -41,7 +41,6 @@ export interface SiblingAddInput {
     readonly varName?: string
     /** How the stack uses the checkout; defaulted from the declared runtime when absent. */
     readonly mount?: string
-    readonly instructionPointer?: boolean
     readonly env: Readonly<Record<string, string | undefined>>
 }
 
@@ -400,7 +399,7 @@ export async function runSiblingAdd(input: SiblingAddInput, dependencies: Siblin
 
     const acquire = remote === undefined ? 'none' : 'auto'
     const row: SiblingTableRow = { slug: slug.data, dir, ...(remote === undefined ? {} : { remote }), mount: mount.value, acquire, var: varName,
-        toolchain: 'none', ...(input.instructionPointer === true ? { instruction_pointer: true } : {}), purpose }
+        toolchain: 'none', purpose }
     const original = await sourceText(configPath, loaded.result.source.sha256)
     if (typeof original !== 'string') return original
     const edit = appendSiblingTable(original, row, config.sibling.length)
