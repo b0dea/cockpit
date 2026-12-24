@@ -204,8 +204,8 @@ it('asks about an unsynced widening of cockpit.toml that nothing recorded', asyn
     const sync = vi.fn(async (input: { dryRun?: boolean }) => ({ status: 0, diagnostics: [],
         result: { action: 'sync', dryRun: input.dryRun === true, sourceSha256: 'a'.repeat(64), changes: [] } }))
     const person = terminal(['y'])
-    expect(await runCli(['approve', '--config', config], person.io, { sync, loadPolicy: async () => ({ ...await quietPolicy(), widened: ['guards.allow'] }) }, { env: {} })).toBe(0)
-    expect(person.shown()).toContain('1 of 1  Apply the cockpit.toml change\nWhy you: these changes widen what agents may do: guards.allow\n')
+    expect(await runCli(['approve', '--config', config], person.io, { sync, loadPolicy: async () => ({ ...await quietPolicy(), widened: ['guards.write_paths'] }) }, { env: {} })).toBe(0)
+    expect(person.shown()).toContain('1 of 1  Apply the cockpit.toml change\nWhy you: these changes widen what agents may do: guards.write_paths\n')
     expect(sync).toHaveBeenLastCalledWith(expect.objectContaining({ configPath: config, guardWidening: { configSha256: 'a'.repeat(64) } }))
     person.close()
 })

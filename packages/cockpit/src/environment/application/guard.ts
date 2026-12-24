@@ -22,12 +22,10 @@ import { instructionFrontmatterDenial } from '../../guards/instruction-frontmatt
 import { readAnchoredBoundedFile, readBoundedFile } from '../../bounded-read.js'
 import { policyChange } from '../../guards/policy-change.js'
 import { guardRuleAction } from '../../guards/rules.js'
-import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from '../../guards/related-checkouts.js'
 import { guardTemporaryDirectories } from '../../guards/agent-writable.js'
 import {
     evaluateGuard,
     settleGuardDecision,
-    approvedReadOnlyInvocation,
     cockpitLaunch,
     stashedBefore,
     cockpitShaped,
@@ -581,7 +579,7 @@ export async function runGuardEvaluationApplication(
             // did not, so calls are judged under it at once.
             const recorded = await lastSynced()
             if (!recorded) return unrecorded(`${identity.configPath} changed since the guards were generated`)
-            const change = policyChange(recorded.config, loaded.result.config, { root: realpathSync(identity.root), home: homedir() })
+            const change = policyChange(recorded.config, loaded.result.config)
             declared = change.kind === 'widening' ? recorded : loaded.result
             if (change.kind === 'widening') notice = underRecord(`${identity.configPath} has an unapproved edit that widens what agents may do (${change.fields.join(', ')})`, personSyncs())
         }
@@ -698,26 +696,14 @@ export async function runGuardEvaluationApplication(
         const watchedPaths = [...instancePaths, ...policy.secretPaths ?? []]
         const present = (path: string) => { try { lstatSync(path); return true } catch (error) { if (hasErrorCode(error, 'ENOENT', 'ENAMETOOLONG')) return false; throw error } }
         const allowed = (path: string) => policy.allowedRoots.some(root => confinedPath(root, path))
-        // These are exact observation requests, never roots for mutation or arbitrary execution.
-        const approvedReads = new Set<string>()
+        // The directories outside the roots a read-only Git command runs in, inspected as its working directory only.
         const approvedDirectories = new Set<string>()
         // A Git command requires its repository directory, which it reads through Git, not as content.
         const approvedRequirements = new Set<string>()
-        for (const invocation of parsed.invocations) {
-            const access = approvedReadOnlyInvocation(invocation, { ...policy, ripgrepConfigActive: data.ripgrepConfigActive === true })
-            if (!access) continue
-            for (const path of [...access.reads, ...access.trees, ...access.listings]) approvedReads.add(resolve(access.cwd, path))
-            for (const path of access.requires ?? []) approvedRequirements.add(resolve(access.cwd, path))
-            if (access.cwd !== invocation.cwd) approvedDirectories.add(access.cwd)
-        }
-        // Native external reads leave a read-only Git command to the agent tool, so its repository outside
-        // the roots is inspected as a granted one's is. The evaluator admits it only alone in the call.
-        // A related checkout admits the same read-only Git there.
-        const related = (path: string) => (policy.relatedCheckouts ?? []).some(root => confinedPath(root, path))
-        const nativeGit = (cwd: string) => policy.externalReads === 'native' || related(cwd)
+        // A read-only Git command outside the roots is the agent tool's to permit, so its repository there is inspected.
         for (const invocation of parsed.invocations) {
             const access = invocation.executable === 'git' ? classifyReadOnlyInvocation(invocation, { ripgrepConfigActive: data.ripgrepConfigActive === true }) : undefined
-            if (!access || allowed(access.cwd) || !nativeGit(access.cwd)) continue
+            if (!access || allowed(access.cwd)) continue
             approvedDirectories.add(access.cwd)
             for (const path of access.requires ?? []) approvedRequirements.add(resolve(access.cwd, path))
         }
@@ -812,9 +798,9 @@ export async function runGuardEvaluationApplication(
                 queries.push(async () => { staged.set(key, await guardStagedPaths(command.cwd, discards!.path, false, git.value, adapters.execute ?? executeProbe, tracked)) })
             }
             // Git takes the operand as the end of a worktree's path before it reads it as a path, so only an operand that is
-            // the top of a linked worktree of this repository says which one goes.
+            // the top of a linked worktree of this repository says which one goes. A sibling's may lie beside it, outside the roots.
             const worktree = gitForcedWorktreeRemoval(command)
-            const linked = worktree !== undefined && allowed(worktree) && lstatIfPresentSync(worktree)?.isDirectory() && realpathSync(worktree) === worktree ? checkoutOf(worktree) : undefined
+            const linked = worktree !== undefined && (allowed(worktree) || allowed(command.cwd)) && lstatIfPresentSync(worktree)?.isDirectory() && realpathSync(worktree) === worktree ? checkoutOf(worktree) : undefined
             if (linked && linked.top === worktree && linked.main !== worktree && linked.main === checkoutOf(command.cwd)?.main) {
                 const key = stagedKey(worktree, ':/', false, 'status')
                 if (!staged.has(key)) {
@@ -975,17 +961,12 @@ export async function runGuardEvaluationApplication(
             }
             const managedRoot = policy.allowedRoots.filter(root => confinedPath(root, path)).sort((a, b) => b.length - a.length)[0]
             const reading = ['read', 'list', 'search', 'unignored-search'].includes(request.operation)
-            // A related checkout is read as a root is: a named file, a listing or a search walked for secrets.
-            const relatedRoot = !managedRoot && reading ? policy.relatedCheckouts?.find(root => confinedPath(root, path)) : undefined
             // The agent's own files are read from the area that holds them, through the spelling that leads there,
             // such as /tmp; the evaluator decides which of them may be read.
-            const agentRoot = !managedRoot && !relatedRoot && reading ? agentRoots.filter(root => confinedPath(root, path)).sort((a, b) => b.length - a.length)[0] : undefined
-            // A person's read path admits this read, or with native external reads the agent tool's own permission decided it.
-            const declaredRead = !managedRoot && reading
-                && (policy.externalReads === 'native' || (policy.readPaths ?? []).some(root => confinedPath(root, path)))
-            const externalRead = reading && (approvedReads.has(path) || approvedRequirements.has(path)) || declaredRead
-                || request.operation === 'cwd' && approvedDirectories.has(path)
-            const root = managedRoot ?? relatedRoot ?? agentRoot ?? (externalRead ? '/' : undefined)
+            const agentRoot = !managedRoot && reading ? agentRoots.filter(root => confinedPath(root, path)).sort((a, b) => b.length - a.length)[0] : undefined
+            // The agent tool's own permission decides a read outside the roots.
+            const externalRead = !managedRoot && reading || request.operation === 'cwd' && approvedDirectories.has(path)
+            const root = managedRoot ?? agentRoot ?? (externalRead ? '/' : undefined)
             if (!root) return { status: 'unavailable', path, symlink: false }
             if (leavesLink(request.cwd, request.path)) return { status: 'resolved', path, symlink: true }
             let cursor = root
@@ -1011,7 +992,7 @@ export async function runGuardEvaluationApplication(
                     // file read, or a listing or search of a file or directory, follows that link to a target
                     // inside the roots and is judged there, a search by the same secret walk as any other. A working
                     // directory does not: its relative paths and program paths resolve where the link leads.
-                    // External grants never follow one.
+                    // A link met outside the roots is not followed here; the evaluator judges where it leads.
                     if (managedRoot && ['read', 'list', 'search', 'unignored-search'].includes(request.operation)) {
                         inspected.set(cursor, status)
                         // The link is resolved, not the whole path: a name below it that does not exist, as a
@@ -1031,8 +1012,8 @@ export async function runGuardEvaluationApplication(
                 chain.push(guardIdentity(status))
             }
             // Outside the managed roots the walk recognises only `.env*` and `.secrets` names, not other
-            // credential files, so an approved external read or search names a regular file, never a tree.
-            if (!managedRoot && !relatedRoot && request.operation !== 'cwd' && !approvedRequirements.has(path) && exists && !inspected.get(path)!.isFile()
+            // credential files, so a read or search there names a regular file, never a tree.
+            if (!managedRoot && request.operation !== 'cwd' && !approvedRequirements.has(path) && exists && !inspected.get(path)!.isFile()
                 && !(request.operation === 'list' && inspected.get(path)!.isDirectory())) return { status: 'unavailable', path, symlink: false }
             const search = request.operation === 'search' || request.operation === 'unignored-search'
             return { status: 'resolved', path, symlink: false, identity: exists ? chain.at(-1)! : null, ancestors: exists ? chain.slice(0, -1) : chain,
@@ -1359,7 +1340,6 @@ export async function prepareGuardEvaluationPolicy(
                 }
             }
             if (allowedRoots.size > 256 || instances.length > 256) throw new RefusalError('guard policy exceeds restriction root or instance bounds')
-            const relatedSpellings = config.guards.related_checkouts.map(spelled => relatedCheckoutPath(spelled, canonicalRoot, homedir()))
             // A declared secret path lies in the cockpit, or in every checkout of the sibling it names.
             const secretPaths: string[] = []
             for (const declared of config.guards.secret_paths) {
@@ -1408,45 +1388,18 @@ export async function prepareGuardEvaluationPolicy(
                 protectedBranches: [...config.guards.protected_branches],
                 hostedDatabaseHosts: [...config.guards.hosted_db_hosts],
                 vendorHosts: [...config.guards.vendor_endpoint_hosts],
-                declaredAllows: config.guards.allow.map(rule => ({ ...rule,
-                    ...(rule.cwd === undefined ? {} : { cwd: resolve(canonicalRoot, rule.cwd) }), argv: [...rule.argv] })),
                 declaredDenies: config.guards.deny.map(rule => ({
                     match: 'prefix' in rule ? 'prefix' as const : 'contains' as const,
                     argv: [...('prefix' in rule ? rule.prefix : rule.contains)], reason: rule.reason,
                     ...(rule.fix === undefined ? {} : { fix: rule.fix }),
                 })),
-                declaredApprovals: config.guards.approve.map(rule => ({
-                    match: 'prefix' in rule ? 'prefix' as const : 'contains' as const,
-                    argv: [...('prefix' in rule ? rule.prefix : rule.contains)], reason: rule.reason,
-                })),
                 rules: { ...config.guards.rules },
-                ripgrepConfigActive: false, externalReads: config.guards.external_reads,
+                ripgrepConfigActive: false,
                 homeDirectory: realpathSync(homedir()),
-                // A related checkout is granted only where it already exists under exactly the spelling declared: a
-                // missing one, or one reached through a link, could be a link an agent made to anywhere it likes.
-                relatedCheckouts: relatedSpellings.flatMap(path => {
-                    let real: string
-                    try { real = realpathSync(path) } catch (error) { if (hasErrorCode(error, 'ENOENT', 'ENOTDIR')) return []; throw error }
-                    const home = realpathSync(homedir())
-                    // The filesystem root, the home directory or a directory above it is no checkout, and one
-                    // overlapping a managed root would make that root read-only.
-                    if (real !== path || !lstatSync(real).isDirectory() || real === '/' || confinedPath(real, home)
-                        || [...allowedRoots].some(root => confinedPath(root, real)) || relatedCheckoutHoldsRoot(real, allowedRoots)) return []
-                    return [real]
-                }),
-                // Every declared spelling and its missing ancestors stay unwritten, so no agent can create one. A
-                // spelling that is a root or holds one names no other checkout: one cockpit.toml serves every
-                // checkout of a product, and reserving its own root refused every write in it.
-                relatedReserved: [...new Set(relatedSpellings.filter(path => !relatedCheckoutHoldsRoot(path, allowedRoots)).flatMap(path => {
-                    const reserved = [path]
-                    for (let cursor = dirname(path); cursor !== '/' && !lstatIfPresentSync(cursor); cursor = dirname(cursor)) reserved.push(cursor)
-                    return reserved
-                }))],
                 // One holding the home directory would admit every shell startup file below it.
                 // The system temporary directories are scratch space every agent tool's own sandbox already lets it write.
                 writePaths: [...new Set(canonicalOutsidePaths([...config.guards.write_paths.map(({ path }) => path), ...guardTemporaryDirectories()]))]
                     .filter(path => !confinedPath(path, realpathSync(homedir()))),
-                readPaths: canonicalOutsidePaths(config.guards.read_paths.map(({ path }) => path)),
                 secretPaths,
                 executionDirectories, cockpitPackageDirectories, searchDirectories: [],
                 secretFileIdentities: secretFiles.identities && [...secretFiles.identities], protectedFilesLinked,

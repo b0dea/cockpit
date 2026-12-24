@@ -365,19 +365,9 @@ const GuardHosts = z.array(z.string().regex(GUARD_HOST_PATTERN)).max(GUARD_HOST_
     .describe('Declared guard hosts; uniqueness after removing one leading wildcard is enforced at runtime.')
 
 const GuardRuleText = z.string().min(1).max(512).regex(/\S/).regex(/^[^\x00-\x1f\x7f-\x9f]+$/u)
-const GuardAllow = z.object({
-    argv: GuardCommandArgv.describe('Command prefix, as an argument list, that is allowed.'),
-    reason: GuardRuleText.describe('Why the command is allowed.'),
-    cwd: z.union([z.literal('.'), SafeRelativePath.max(4096)]).optional().describe('Allow only when run from this directory, relative to the cockpit.'),
-}).strict()
 const GuardOutsidePath = z.string().max(4096).regex(/^(?:\/|~\/)[^\x00-\x1f\x7f]+$/u)
     .refine(path => !path.endsWith('/') && !path.split('/').slice(1).some(part => ['', '.', '..'].includes(part)), 'write the path without empty, . or .. segments or a trailing slash')
     .describe('File or directory outside the cockpit, absolute or starting with ~/ for the home directory of whoever runs the agent.')
-// A location a person lets agents read, as a native additional-directory grant would, but held by the guard.
-const GuardReadPath = z.object({
-    path: GuardOutsidePath,
-    reason: GuardRuleText.describe('Why agents may read it.'),
-}).strict()
 // A location a person lets agents write, such as a folder they collect inputs from.
 const GuardWritePath = z.object({
     path: GuardOutsidePath,
@@ -387,20 +377,11 @@ const GuardWritePath = z.object({
 // them: `path` in the cockpit's own checkout or `<sibling slug>:path` in each checkout of a sibling.
 const GuardSecretPath = z.string().max(1_024).regex(REPOSITORY_FILE,
     'one relative path without wildcards, optionally <sibling slug>:path, without . or .. segments or a leading or trailing /')
-// Another checkout an agent may read but never change, such as the upstream of a tool this cockpit installs.
-const GuardRelatedCheckout = z.string().max(4096).regex(/^(?:\/|~\/|(?:\.\.\/)*)[^\x00-\x1f\x7f]+$/u)
-    .refine(path => !path.endsWith('/') && !path.replace(/^(?:\.\.\/)+/, '').replace(/^~?\//, '').split('/').some(part => ['', '.', '..'].includes(part)),
-        'write the checkout as an absolute path, a ~/ path or a path relative to the cockpit, with .. only as leading segments, and no empty or . segments or trailing slash')
 const GuardDeny = z.union([
     z.object({ prefix: GuardCommandArgv.describe('Command prefix, as an argument list, that is refused.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
     z.object({ contains: GuardCommandArgv.describe('Argument sequence that is refused wherever it appears in a command.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
 ])
 
-// A command a person wants asked about: the agent tool's own approval decides it, unless a hard denial also matches.
-const GuardApprove = z.union([
-    z.object({ prefix: GuardCommandArgv.describe('Command prefix, as an argument list, that the agent tool asks a person about.'), reason: GuardRuleText.describe('Why a person approves the command.') }).strict(),
-    z.object({ contains: GuardCommandArgv.describe('Argument sequence that makes the agent tool ask a person wherever it appears in a command.'), reason: GuardRuleText.describe('Why a person approves the command.') }).strict(),
-])
 // Unknown names are refused with the list of known ones, and a rule set to an action it does not take is refused.
 // A rule that protects the guard itself or keeps secrets from agents takes only deny: allow would let an agent
 // remove its own guard or read a secret, and approve defers, which a tool set never to ask runs unprompted.
@@ -422,15 +403,10 @@ export const Guards = z
         hosted_db_hosts: GuardHosts.default([]).describe('Hosted database host names the guards keep agents away from.'),
         vendor_endpoint_hosts: GuardHosts.default([]).describe('Real vendor endpoint host names the guards keep agents away from.'),
         protected_branches: z.array(z.string()).default(['main', 'master']).describe('Branches the guards keep agents from pushing to or rewriting.'),
-        allow: z.array(GuardAllow).max(64).default([]).describe('Exact commands to admit that the guard otherwise refuses: git clean of untracked files, a git config read that can print a credential and, under external_reads = "grant", a read of a named file outside the cockpit. Every other built-in refusal stands whatever an entry says.'),
         deny: z.array(GuardDeny).max(64).default([]).describe('Commands refused in addition to the built-in rules, whatever [guards.rules] says.'),
-        approve: z.array(GuardApprove).max(64).default([]).describe('Commands the guard leaves to the agent tool\'s own approval, so Claude Code prompts and Codex asks through its approval policy; a built-in or declared denial still refuses them.'),
         rules: GuardRules.default({}).describe(`The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are ${GUARD_RULE_NAMES.join(', ')}; ${GUARD_RULE_NAMES.filter(name => guardRuleActions(name).length === 1).join(' and ')} are fixed at "deny". Moving a rule toward allow waits for a person at approve.`),
-        read_paths: z.array(GuardReadPath).max(64).default([]).describe('Files and directories outside the cockpit whose named files agents may read, list and search; never written, searched recursively or used as a working directory.'),
         secret_paths: z.array(GuardSecretPath).max(64).default([]).describe('Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code\'s own file tools are denied them too.'),
-        related_checkouts: z.array(GuardRelatedCheckout).max(16).default([]).describe('Other checkouts agents may read, search and inspect with read-only Git, such as the upstream of a tool this cockpit installs: an absolute path, a ~/ path or a path relative to the cockpit. Writes there and Git commands that change them are refused unless [guards.rules] outside-write allows them; secret names and agent settings are always refused.'),
         write_paths: z.array(GuardWritePath).max(64).default([]).describe('Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool\'s or the shell\'s configuration, or a secret name.'),
-        external_reads: z.enum(['grant', 'native']).default('native').describe('Who admits a shell read outside the cockpit, of a named file or by a read-only Git command run alone in another repository: grant needs its complete command under allow; native leaves it to the agent tool\'s own permissions. Secret names, recursive searches and writes stay guarded either way.'),
         cases: z.string().min(1).max(4096).regex(/^[^\x00-\x1f\x7f]+$/).optional().describe('A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow or refuse and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do.'),
     })
     .strict()

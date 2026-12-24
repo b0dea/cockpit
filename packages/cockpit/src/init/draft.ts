@@ -627,7 +627,6 @@ function buildAttributions(
         // The guard hosts are not here: written, even as [], they record a decision that no
         // non-local host exists, and doctor stops warning GUARD_HOSTS_UNDECLARED.
         ['guards.protected_branches', defaults.guards.protected_branches, 'protected branches'],
-        ['guards.allow', defaults.guards.allow, 'allowed commands'],
         ['guards.deny', defaults.guards.deny, 'denied commands'],
         ['mcp.approved', defaults.mcp.approved, 'approved MCP servers'],
         ['work.attempt_cap', defaults.work.attempt_cap, 'the work-order attempt cap'],

@@ -155,7 +155,7 @@ The reference also lists the [defaults](configuration-reference.md#defaults) and
 | Browser checks | [`[browser]`](configuration-reference.md#browser) | [Browser evidence](work-and-browser.md#browser-evidence) |
 | Work orders | [`[work]`](configuration-reference.md#work) | [Work and browser workflows](work-and-browser.md) |
 | Who decides | no table: one fixed rule | [Who decides](safety-and-autonomy.md#who-decides) |
-| Guard rules | [`[[guards.allow]]`](configuration-reference.md#guardsallow), the `deny` row of [`[guards]`](configuration-reference.md#guards) | [Safety and autonomy](safety-and-autonomy.md) |
+| Guard rules | [`[guards]`](configuration-reference.md#guards): `deny`, `rules`, `write_paths`, `secret_paths` | [Safety and autonomy](safety-and-autonomy.md) |
 | MCP approvals and tool restrictions | [`[mcp]`](configuration-reference.md#mcp) | [MCP servers and restrictions](harness-surfaces.md#mcp-servers-and-restrictions) |
 | Surface overlays | [`[[surfaces.overlays]]`](configuration-reference.md#surfacesoverlays) | [Ownership and extension](harness-surfaces.md#ownership-and-extension) |
 | Living documents and decision records | [`[docs]`](configuration-reference.md#docs) | [Check living documents and decision records](docs-check.md) |

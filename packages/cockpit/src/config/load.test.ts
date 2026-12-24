@@ -405,6 +405,7 @@ install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]
     // An upgrade meets the file the older release needed, so a key only the newer one removed must stop neither.
     it('loads without the keys a release removed and warns once, naming each and what replaced it', async () => {
         const source = `unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work.gates]\naccept = "person"\n
+[guards]\nexternal_reads = "grant"\nread_paths = [{ path = "~/Downloads", reason = "Inputs" }]\nrelated_checkouts = ["../upstream"]\nallow = [{ argv = ["make", "verify"], reason = "Safe" }]\napprove = [{ prefix = ["make", "deploy"], reason = "Ask" }]\n
 [guards.rules]\ncockpit-install = "deny"\n
 [environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]
 install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], test = ["b"] }, { toolchain = "node", lockfile = "b.lock", test = ["b"] }]\n`
@@ -414,7 +415,8 @@ install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], te
             result: { config: { environment: { install_policies: [{ toolchain: 'node', lockfile: 'a.lock' }, { toolchain: 'node', lockfile: 'b.lock' }] } } } })
         expect(outcome.diagnostics).toHaveLength(1)
         const message = outcome.diagnostics[0]!.message
-        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements', 'guards.rules.cockpit-install'])
+        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements', 'guards.rules.cockpit-install',
+            'guards.allow', 'guards.approve', 'guards.external_reads', 'guards.read_paths', 'guards.related_checkouts'])
             expect(message, key).toContain(`${key} was removed; delete it: `)
         // Once per key, however many rows hold it.
         for (const key of ['environment.install_policies[].build', 'environment.install_policies[].test', 'sibling[].derives.mcp_sources[].provenance']) {

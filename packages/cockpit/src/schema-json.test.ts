@@ -50,7 +50,7 @@ describe('guard command scalar schema parity', () => {
 
     it('uses the same scalar pattern through runtime, emitted draft-04 and checked-in draft-04 schemas', () => {
         const schemas = [JSON.parse(renderCockpitSchema()), JSON.parse(readFileSync(new URL('../cockpit.schema.json', import.meta.url), 'utf8'))]
-        const validators = schemas.map(schema => compileDraft04Schema(schema.properties.guards.properties.allow.items))
+        const validators = schemas.map(schema => compileDraft04Schema(schema.properties.guards.properties.deny.items))
         const cases: Array<[string[], boolean]> = [
             [['a'.repeat(127)], true], [['a'.repeat(128)], true], [['a'.repeat(129)], false],
             [['😀'.repeat(127)], true], [['😀'.repeat(128)], true], [['😀'.repeat(129)], false],
@@ -59,9 +59,9 @@ describe('guard command scalar schema parity', () => {
             [['a\x7f'], false], [['a\x80'], false], [['a\x9f'], false],
         ]
         for (const [argv, expected] of cases) {
-            const allow = { argv, reason: 'Synthetic reason.' }
-            expect(Guards.safeParse({ allow: [allow] }).success, JSON.stringify(allow)).toBe(expected)
-            for (const validate of validators) expect(validate(allow), JSON.stringify({ allow, errors: validate.errors })).toBe(expected)
+            const deny = { prefix: argv, reason: 'Synthetic reason.' }
+            expect(Guards.safeParse({ deny: [deny] }).success, JSON.stringify(deny)).toBe(expected)
+            for (const validate of validators) expect(validate(deny), JSON.stringify({ deny, errors: validate.errors })).toBe(expected)
         }
     })
 })
@@ -143,11 +143,11 @@ describe('the published cockpit schema', () => {
         const schemas = [JSON.parse(renderCockpitSchema()), JSON.parse(readFileSync(new URL('../cockpit.schema.json', import.meta.url), 'utf8'))]
         const validators = schemas.map(schema => compileDraft04Schema(schema))
         for (const [guards, accepted] of [
-            [{ allow: [{ argv: ['make', 'verify'], reason: 'Repository verification is safe.', cwd: '.' }],
+            [{ write_paths: [{ path: '~/Downloads', reason: 'Inputs land there.' }],
                 deny: [{ contains: ['--environment', 'shared'], reason: 'Shared environments require an operator.', fix: 'Use local.' }] }, true],
-            [{ allow: [{ argv: [], reason: 'Empty.' }] }, false],
+            [{ deny: [{ prefix: [], reason: 'Empty.' }] }, false],
             [{ deny: [{ prefix: ['make'], contains: ['release'], reason: 'Ambiguous.' }] }, false],
-            [{ allow: [{ argv: ['make'], reason: 'Escapes.', cwd: '../outside' }] }, false],
+            [{ write_paths: [{ path: '../outside', reason: 'Escapes.' }] }, false],
         ] as Array<[Record<string, unknown>, boolean]>) {
             const config = { ...validConfig, guards }
             expect(CockpitConfig.safeParse(config).success, JSON.stringify(guards)).toBe(accepted)

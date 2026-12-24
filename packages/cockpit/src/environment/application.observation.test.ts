@@ -254,8 +254,8 @@ describe('observation application runners', () => {
                 .filter(row => row.code === 'GUARD_CONFIG_WIDENED')
             writeFileSync(configPath, synced)
             expect(await widened()).toEqual([])
-            writeFileSync(configPath, `${synced}\n[[guards.allow]]\nargv = ["cat", "notes.md"]\ncwd = "."\nreason = "Read the notes."\n`)
-            expect(await widened()).toEqual([expect.objectContaining({ severity: 'warning', target: 'guard', message: expect.stringContaining('(guards.allow)'),
+            writeFileSync(configPath, `${synced}\n[[guards.write_paths]]\npath = "/workspace/notes"\nreason = "Shared files."\n`)
+            expect(await widened()).toEqual([expect.objectContaining({ severity: 'warning', target: 'guard', message: expect.stringContaining('(guards.write_paths)'),
                 fix: expect.stringContaining('npx --no cockpit approve') })])
         } finally { rmSync(directory, { recursive: true, force: true }) }
     })

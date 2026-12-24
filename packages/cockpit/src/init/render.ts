@@ -43,7 +43,7 @@ export interface Attribution {
 }
 
 // A wrong value in one of these widens what an agent may do or delete, so a person confirms it.
-const PERSON_CONFIRMED_TARGETS: ReadonlySet<string> = new Set(['guards.protected_branches', 'guards.allow', 'guards.deny',
+const PERSON_CONFIRMED_TARGETS: ReadonlySet<string> = new Set(['guards.protected_branches', 'guards.deny',
     'mcp.approved', 'environment.resettable_volumes', 'environment.generated_host_paths'])
 
 /**

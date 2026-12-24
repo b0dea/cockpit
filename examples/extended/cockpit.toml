@@ -25,11 +25,6 @@ compose_files = ["compose.yml"]
 addressing = "port"
 authentication = "none"
 
-[[guards.allow]]
-argv = ["make", "verify"]
-reason = "The repository-owned verification target is non-destructive."
-cwd = "."
-
 [[guards.deny]]
 contains = ["--environment", "shared"]
 reason = "Shared environments require an operator."

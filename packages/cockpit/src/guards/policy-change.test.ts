@@ -28,11 +28,9 @@ const declared: Declared = {
     ports: { bases: { WEB_PORT: 3000 } },
     guards: {
         hosted_db_hosts: ['db.example.test'], vendor_endpoint_hosts: ['api.vendor.example.test'],
-        allow: [{ argv: ['make', 'verify'], reason: 'Verification is safe.' }],
         deny: [{ prefix: ['make', 'deploy'], reason: 'Deploys are a person\'s.' }],
-        approve: [{ prefix: ['terraform', 'apply'], reason: 'A person reads the plan.' }],
         rules: { 'outside-reach': 'deny' },
-        secret_paths: ['var/sessions'], related_checkouts: ['../upstream'], external_reads: 'grant',
+        secret_paths: ['var/sessions'],
     },
     mcp: { approved: { docs: 'a'.repeat(64) } },
     work: { attempt_cap: 1, wip_cap: 2 },
@@ -57,18 +55,13 @@ const newSibling = { slug: 'docs', dir: 'docs', remote: 'https://git.example.tes
 
 describe('policyChange', () => {
     it.each<[string, (config: Declared) => void, readonly string[]]>([
-        ['a new allow rule', config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }), ['guards.allow']],
         ['a removed hosted database host', config => { config.guards.hosted_db_hosts = [] }, ['guards.hosted_db_hosts']],
         ['a removed vendor host', config => { config.guards.vendor_endpoint_hosts = [] }, ['guards.vendor_endpoint_hosts']],
         ['a removed protected branch', config => { config.guards.protected_branches = ['main'] }, ['guards.protected_branches']],
         ['a removed deny rule', config => { config.guards.deny = [] }, ['guards.deny']],
-        ['a removed approval', config => { config.guards.approve = [] }, ['guards.approve']],
         // Unsetting a rule returns it to its default, which widens where the setting was stricter.
         ['guard rules moved toward allow', config => { config.guards.rules = { 'force-push': 'approve' } }, ['guards.rules.force-push', 'guards.rules.outside-reach']],
-        ['a new read path', config => { config.guards.read_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }, ['guards.read_paths']],
-        ['external reads handed to the agent tools', config => { config.guards.external_reads = 'native' }, ['guards.external_reads']],
         ['a removed secret path', config => { config.guards.secret_paths = [] }, ['guards.secret_paths']],
-        ['a new related checkout', config => config.guards.related_checkouts.push('~/src/tool'), ['guards.related_checkouts']],
         ['a new write path', config => { config.guards.write_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }, ['guards.write_paths']],
         ['weaker grading', config => { config.work.grading = 'self' }, ['work.grading']],
         ['relayed grading', config => { config.work.grading = 'subagent' }, ['work.grading']],
@@ -113,32 +106,14 @@ describe('policyChange', () => {
         expect(changed(edit)).toEqual({ kind: 'widening', fields })
     })
 
-    // One cockpit.toml serves every checkout of a product, so in the checkout an entry names, that entry is the cockpit
-    // itself, which the guard drops: restoring it there widens nothing.
-    it('compares related checkouts as the guard resolves them, without an entry that is or holds a root', () => {
-        const related = (...entries: string[]) => CockpitConfig.parse({ ...declared, guards: { ...declared.guards, related_checkouts: entries } })
-        const context = { root: '/workspace/person/upstream', home: '/workspace/person' }
-        for (const entries of [['../upstream'], ['/workspace'], ['~/upstream'], ['../web'], ['../upstream', '/workspace/person/upstream']]) {
-            expect(policyChange(related(), related(...entries), context), entries.join()).toEqual({ kind: 'non-widening' })
-        }
-        expect(policyChange(related(), related('../upstream', '../tool'), context)).toEqual({ kind: 'widening', fields: ['guards.related_checkouts'] })
-        expect(policyChange(related(), related('../upstream'), { root: '/workspace/person/project', home: '/workspace/person' }))
-            .toEqual({ kind: 'widening', fields: ['guards.related_checkouts'] })
-    })
-
     it.each<[string, (config: Declared) => void]>([
         ['an unchanged configuration', () => {}],
-        ['an added secret path and a removed related checkout', config => {
-            config.guards.secret_paths.push('web:var/sessions')
-            config.guards.related_checkouts = []
-        }],
-        ['an added deny rule, a removed allow rule and added hosts', config => {
+        ['an added secret path', config => { config.guards.secret_paths.push('web:var/sessions') }],
+        ['an added deny rule and added hosts', config => {
             config.guards.deny.push({ contains: ['--force'], reason: 'Forced writes are a person\'s.' })
-            config.guards.allow = []
             config.guards.hosted_db_hosts.push('*.warehouse.example.test')
             config.guards.vendor_endpoint_hosts.push('second.vendor.example.test')
             config.guards.protected_branches = ['main', 'master', 'release']
-            config.guards.approve.push({ contains: ['--admin'], reason: 'A person merges past protection.' })
             config.guards.rules = { 'outside-reach': 'deny', 'unread-shell': 'deny', 'gh-merge-admin': 'approve' }
         }],
         ['a removed MCP approval', config => { config.mcp.approved = {} }],
@@ -174,11 +149,9 @@ describe('policyChange', () => {
         expect(changed(edit)).toEqual({ kind: 'non-widening' })
     })
 
-    it('narrows when external reads return to grants and a read path and a write path are removed', () => {
+    it('narrows when a write path is removed', () => {
         const wide = structuredClone(declared)
-        wide.guards.external_reads = 'native'
         wide.guards.write_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }]
-        wide.guards.read_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }]
         expect(policyChange(CockpitConfig.parse(wide), before)).toEqual({ kind: 'non-widening' })
     })
 
@@ -257,7 +230,7 @@ describe('inspectGuardConfigChange', () => {
             for (const checkout of [root, worktree]) {
                 const reports = async (config: CockpitConfig) => inspectGuardConfigChange(join(checkout, 'cockpit.toml'), { sha256: 'f'.repeat(64), config })
                 // Neither edit holds calls: a widening one is judged under the configuration last synced, any other under itself.
-                expect(await reports(edited(config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }))), checkout)
+                expect(await reports(edited(config => { config.guards.deny = [] })), checkout)
                     .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED',
                         message: expect.stringMatching(/the guard judges agent calls under the configuration last synced, and refuses an agent's sync or upgrade, until a person syncs$/) })])
                 // The guard refuses an agent's sync in the worktree no sync has bound, so there the sync is a person's and the bind the agent's.
@@ -302,6 +275,11 @@ describe('inspectGuardConfigChange', () => {
         ['sibling[].derives.mcp_sources[].provenance', config => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
         }],
+        ['guards.allow', config => { config.guards.allow = [{ argv: ['make', 'verify'], reason: 'Verification is safe.' }] }],
+        ['guards.approve', config => { config.guards.approve = [{ prefix: ['terraform', 'apply'], reason: 'A person reads the plan.' }] }],
+        ['guards.external_reads', config => { config.guards.external_reads = 'grant' }],
+        ['guards.related_checkouts', config => { config.guards.related_checkouts = ['../upstream'] }],
+        ['guards.read_paths', config => { config.guards.read_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }],
     ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         try {
@@ -320,8 +298,8 @@ describe('inspectGuardConfigChange', () => {
             expect(await writeGuardRecord(root)).toEqual({ kind: 'complete' })
             const reports = (config: CockpitConfig) => inspectGuardConfigChange(join(root, 'cockpit.toml'), { sha256: 'f'.repeat(64), config })
             expect(await reports(CockpitConfig.parse(declared))).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED' })])
-            expect(await reports(edited(config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }))))
-                .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('guards.allow') })])
+            expect(await reports(edited(config => { config.guards.deny = [] })))
+                .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('guards.deny') })])
         } finally { rmSync(root, { recursive: true, force: true }) }
     })
 })

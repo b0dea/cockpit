@@ -5,7 +5,7 @@ import { GUARD_HOST_LIMITS, isGuardHost, normalizeGuardHost } from './host.js'
 import { GuardCommandArgv, McpAllowedTools } from '../schema.js'
 import { GUARD_LOCAL_PATHS } from './local-identity.js'
 import { installedSyncLine } from '../fix-catalogue.js'
-import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, gitPrintedFiles, type ReadOnlyAccess, type SearchGlobs } from './read-only.js'
+import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, gitPrintedFiles, gitRelativePrefix, type ReadOnlyAccess, type SearchGlobs } from './read-only.js'
 import { SURFACE_EXECUTION_CONTROL_PATHS } from '../surfaces/harness-registry.js'
 import { AGENT_HOME_TOOLS, classifyAgentHomeEntry, type AgentHomeTool } from './agent-homes.js'
 import { GUARD_RULES, guardRuleAction, guardRuleActions, isGuardRuleName, type GuardRuleName, type GuardRuleOverrides } from './rules.js'
@@ -41,21 +41,11 @@ export interface GuardProtectedIdentity {
     readonly identity: string | null
     readonly ancestors: readonly string[]
 }
-interface GuardDeclaredAllow {
-    readonly argv: readonly string[]
-    readonly reason: string
-    readonly cwd?: string
-}
 interface GuardDeclaredDeny {
     readonly match: 'prefix' | 'contains'
     readonly argv: readonly string[]
     readonly reason: string
     readonly fix?: string
-}
-interface GuardDeclaredApproval {
-    readonly match: 'prefix' | 'contains'
-    readonly argv: readonly string[]
-    readonly reason: string
 }
 export interface GuardEvaluationPolicy {
     readonly canonicalRoot: string
@@ -69,10 +59,7 @@ export interface GuardEvaluationPolicy {
     readonly protectedBranches: readonly string[]
     readonly hostedDatabaseHosts: readonly string[]
     readonly vendorHosts: readonly string[]
-    readonly declaredAllows: readonly GuardDeclaredAllow[]
     readonly declaredDenies: readonly GuardDeclaredDeny[]
-    /** `[[guards.approve]]`: commands left to the agent tool's own approval unless a denial also matches. */
-    readonly declaredApprovals?: readonly GuardDeclaredApproval[]
     /** `[guards.rules]`: the action of each built-in rule a person moved from its default. */
     readonly rules?: GuardRuleOverrides
     readonly ripgrepConfigActive: boolean
@@ -97,25 +84,14 @@ export interface GuardEvaluationPolicy {
      */
     readonly personInvocations?: readonly GuardInvocationProfile[]
     readonly mcpAllowedTools?: Readonly<Record<string, readonly string[]>>
-    /** `native` leaves a named read outside the roots to the agent tool's own permission. */
-    readonly externalReads?: 'grant' | 'native'
-    /** Canonical files and directories outside the roots whose named files may be read. */
-    readonly readPaths?: readonly string[]
     /** The home directory of whoever runs the agent, where the credential stores below it live. */
     readonly homeDirectory?: string
     /** The installed cockpit package's own directory under every spelling, wherever it is installed. */
     readonly cockpitPackageDirectories?: readonly string[]
     /** Canonical files and directories inside the roots that `[guards] secret_paths` keeps from agents. */
     readonly secretPaths?: readonly string[]
-    /** Canonical checkouts outside the roots that agents may read and inspect with read-only Git, never change. */
-    readonly relatedCheckouts?: readonly string[]
     /** Canonical files and directories outside the roots below which agents may write. */
     readonly writePaths?: readonly string[]
-    /**
-     * Every `[guards] related_checkouts` spelling, granted or not, with each ancestor of it that does not
-     * exist: writing there could plant a link that a later call would grant as a related checkout.
-     */
-    readonly relatedReserved?: readonly string[]
     /** Command search path directories outside the roots, where a planted file shadows a command everywhere. */
     readonly externalSearchDirectories?: readonly string[]
     /** The Node executable and install prefix the guard runs with, wherever they are. */
@@ -209,7 +185,7 @@ export type PathInspection = (request: PathInspectionRequest) => unknown
 /**
  * `defer` leaves the call to the agent tool's own permissions: no hook answer, so the tool asks the person.
  * Every `deny` and `defer` a built-in rule produced names it, so `[guards.rules]` can move it; a person's
- * own `[[guards.deny]]`, `[[guards.approve]]` or MCP tool list names none.
+ * own `[[guards.deny]]` or MCP tool list names none.
  */
 export interface GuardDecision {
     readonly decision: 'allow' | 'defer' | 'deny' | 'unavailable'
@@ -285,9 +261,8 @@ const shellWord = (word: string) => /^[\w./@%+=:,-]+$/.test(word) ? word : `'${w
 // The guard refuses only what crosses a boundary it keeps; a form it cannot read runs, as a project script it cannot read
 // runs, unless that form is how the boundary would be crossed unseen.
 const deny = (reason: string, rule: GuardRuleName): GuardDecision => ({ decision: 'deny', reason, rule })
-// A refusal or approval a person declared in cockpit.toml, which no rule moves.
+// A refusal a person declared in cockpit.toml, which no rule moves.
 const declaredDenial = (rule: GuardDeclaredDeny): GuardDecision => ({ decision: 'deny', reason: `${rule.reason}${rule.fix ? ` Fix: ${rule.fix}` : ''}` })
-const declaredApproval = (rule: GuardDeclaredApproval): GuardDecision => ({ decision: 'defer', reason: `${rule.reason} [[guards.approve]] leaves it to the agent tool's own approval.` })
 // A refusal names the command it judged, so an agent can tell which part of a chain was refused.
 const named = (invocation: ParsedInvocation) => {
     const words = invocation.executable === null ? [] : [invocation.executable, ...invocation.argv]
@@ -381,22 +356,19 @@ function agentAreas(p: JsonSnapshotObject): boolean {
 }
 function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
     const p = snapshotJson(value)
-    if (!record(p) || !keys(p, ['canonicalRoot', 'configPath', 'allowedRoots', 'instances', 'templates', 'protectedIdentities', 'protectedBranches', 'hostedDatabaseHosts', 'vendorHosts', 'declaredAllows', 'declaredDenies', 'ripgrepConfigActive', 'executionDirectories', 'searchDirectories', 'secretFileIdentities', 'protectedFilesLinked', 'cockpitInvocations', ...p.mcpAllowedTools === undefined ? [] : ['mcpAllowedTools'], ...p.externalReads === undefined ? [] : ['externalReads'], ...p.readPaths === undefined ? [] : ['readPaths'], ...p.homeDirectory === undefined ? [] : ['homeDirectory'], ...p.cockpitPackageDirectories === undefined ? [] : ['cockpitPackageDirectories'],
-        ...['secretPaths', 'relatedCheckouts', 'writePaths', 'relatedReserved', 'externalSearchDirectories', 'guardRuntime',
+    if (!record(p) || !keys(p, ['canonicalRoot', 'configPath', 'allowedRoots', 'instances', 'templates', 'protectedIdentities', 'protectedBranches', 'hostedDatabaseHosts', 'vendorHosts', 'declaredDenies', 'ripgrepConfigActive', 'executionDirectories', 'searchDirectories', 'secretFileIdentities', 'protectedFilesLinked', 'cockpitInvocations', ...p.mcpAllowedTools === undefined ? [] : ['mcpAllowedTools'], ...p.homeDirectory === undefined ? [] : ['homeDirectory'], ...p.cockpitPackageDirectories === undefined ? [] : ['cockpitPackageDirectories'],
+        ...['secretPaths', 'writePaths', 'externalSearchDirectories', 'guardRuntime',
             'agentHomes', 'agentMemoryKeys', 'agentType', 'agentWorkspaces', 'agentReadAreas', 'recordedGuardScript', 'checkoutGroups',
-            'declaredApprovals', 'rules', 'personInvocations'].filter(key => p[key] !== undefined)])
+            'rules', 'personInvocations'].filter(key => p[key] !== undefined)])
         // A rule that protects the guard or keeps secrets from agents stays deny, whatever produced the policy.
         || p.rules !== undefined && (!record(p.rules) || Object.entries(p.rules).some(([name, action]) => !isGuardRuleName(name)
             || !guardRuleActions(name).includes(action as never)))
         || p.recordedGuardScript !== undefined && p.recordedGuardScript !== true
-        || p.readPaths !== undefined && (!strings(p.readPaths) || p.readPaths.length > 64 || !p.readPaths.every(canonical))
-        || p.externalReads !== undefined && p.externalReads !== 'grant' && p.externalReads !== 'native'
-        || [p.writePaths, p.relatedReserved, p.guardRuntime].some(list => list !== undefined && (!strings(list) || list.length > 64 * 16 || !list.every(canonical)))
+        || [p.writePaths, p.guardRuntime].some(list => list !== undefined && (!strings(list) || list.length > 64 * 16 || !list.every(canonical)))
         // A write path or root that is the home directory or above it would admit every shell startup file below.
         || [p.writePaths, p.allowedRoots].some(list => Array.isArray(list) && typeof p.homeDirectory === 'string' && (list as string[]).some(path => within(p.homeDirectory as string, path)))
         || !agentAreas(p)
         || p.secretPaths !== undefined && (!strings(p.secretPaths) || p.secretPaths.length > GUARD_LOCATION_LIMITS.secretPaths || !p.secretPaths.every(canonical))
-        || p.relatedCheckouts !== undefined && (!strings(p.relatedCheckouts) || p.relatedCheckouts.length > 16 || !p.relatedCheckouts.every(canonical))
         || p.externalSearchDirectories !== undefined && (!strings(p.externalSearchDirectories) || p.externalSearchDirectories.length > GUARD_LOCATION_LIMITS.searchPathDirectories
             || !p.externalSearchDirectories.every(canonical))
         || p.homeDirectory !== undefined && (!canonical(p.homeDirectory) || p.homeDirectory === '/')
@@ -405,7 +377,7 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
         || p.mcpAllowedTools !== undefined && !McpAllowedTools.safeParse(p.mcpAllowedTools).success
         || !canonical(p.canonicalRoot) || !canonical(p.configPath) || posix.dirname(p.configPath) !== p.canonicalRoot || !strings(p.allowedRoots) || !p.allowedRoots.includes(p.canonicalRoot) || !p.allowedRoots.every(canonical)
         || !strings(p.protectedBranches) || !strings(p.hostedDatabaseHosts) || !strings(p.vendorHosts)
-        || !Array.isArray(p.instances) || !strings(p.templates) || p.templates.length > GUARD_LOCATION_LIMITS.templates || !Array.isArray(p.protectedIdentities) || !Array.isArray(p.declaredAllows) || !Array.isArray(p.declaredDenies)
+        || !Array.isArray(p.instances) || !strings(p.templates) || p.templates.length > GUARD_LOCATION_LIMITS.templates || !Array.isArray(p.protectedIdentities) || !Array.isArray(p.declaredDenies)
         || typeof p.ripgrepConfigActive !== 'boolean' || typeof p.protectedFilesLinked !== 'boolean' || !Array.isArray(p.cockpitInvocations)
         || !strings(p.executionDirectories) || p.executionDirectories.length > GUARD_LOCATION_LIMITS.packageDirectories
         || !strings(p.searchDirectories) || p.searchDirectories.length > GUARD_LOCATION_LIMITS.searchPathDirectories
@@ -418,20 +390,13 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
         || p.protectedBranches.some((branch) => /[\s:*?\[\\]/.test(branch))
         || p.instances.some((item) => !record(item) || !keys(item, ['name', 'path']) || !scalar(item.name) || !confined(item.path))
         || p.secretPaths !== undefined && !p.secretPaths.every(confined)
-        // A related checkout is read-only, so one overlapping a root would make that root unwritable or readable past its bounds.
-        || p.relatedCheckouts !== undefined && p.relatedCheckouts.some((path) => roots.some((root) => within(path, root) || within(root, path)))
         || p.checkoutGroups !== undefined && (!Array.isArray(p.checkoutGroups) || p.checkoutGroups.length > 256
             || p.checkoutGroups.some(group => !strings(group) || group.length < 2 || new Set(group).size !== group.length || !group.every(top => canonical(top) && roots.includes(top))))
         || !p.templates.every(confined)
-        || p.declaredAllows.length > 64 || p.declaredAllows.some((item) => !record(item)
-            || !keys(item, item.cwd === undefined ? ['argv', 'reason'] : ['argv', 'reason', 'cwd'])
-            || !ruleArgv(item.argv) || !scalar(item.reason) || item.cwd !== undefined && !confined(item.cwd))
         || p.declaredDenies.length > 64 || p.declaredDenies.some((item) => !record(item)
             || !keys(item, item.fix === undefined ? ['match', 'argv', 'reason'] : ['match', 'argv', 'reason', 'fix'])
             || !['prefix', 'contains'].includes(String(item.match)) || !ruleArgv(item.argv) || !scalar(item.reason)
             || item.fix !== undefined && !scalar(item.fix))
-        || p.declaredApprovals !== undefined && (!Array.isArray(p.declaredApprovals) || p.declaredApprovals.length > 64 || p.declaredApprovals.some((item) => !record(item)
-            || !keys(item, ['match', 'argv', 'reason']) || !['prefix', 'contains'].includes(String(item.match)) || !ruleArgv(item.argv) || !scalar(item.reason)))
         || [p.cockpitInvocations, ...p.personInvocations === undefined ? [] : [p.personInvocations]].some(list => !Array.isArray(list) || list.some((item) => !record(item) || !keys(item, ['executable', 'cwd', 'argv'])
             || !scalar(item.executable) || item.executable.includes('*') || !confined(item.cwd) || !argv(item.argv)))
         || p.protectedIdentities.some((item) => !record(item) || !keys(item, ['path', 'identity', 'ancestors']) || !confined(item.path)
@@ -536,31 +501,20 @@ function installsFromRegistry(invocation: ParsedInvocation): boolean {
         && packages.every(word => { const name = /^(?:@[a-z0-9][a-z0-9_-]*\/)?[a-z0-9][a-z0-9._-]*/i.exec(word!)?.[0]; return name !== undefined && !ARCHIVE_NAME.test(word!) && fold(name) !== '@b00dea/cockpit' && (word === name || installer[1].test(word!.slice(name.length))) })
 }
 
-function ruleMatches(invocation: ParsedInvocation, rule: GuardDeclaredAllow | GuardDeclaredDeny | GuardDeclaredApproval): boolean {
+function ruleMatches(invocation: ParsedInvocation, rule: GuardDeclaredDeny): boolean {
     if (invocation.executable === null) return false
     const words = [invocation.executable, ...invocation.argv]
-    if ('cwd' in rule && rule.cwd !== undefined && rule.cwd !== invocation.cwd) return false
-    const deny = 'match' in rule
-    if (!deny || rule.match === 'prefix') return rule.argv.every((_, index) => ruleWordMatches(rule.argv, index, words[index], deny))
-    return words.some((_, start) => rule.argv.every((_, index) => ruleWordMatches(rule.argv, index, words[start + index], deny)))
+    if (rule.match === 'prefix') return rule.argv.every((_, index) => ruleWordMatches(rule.argv, index, words[index]))
+    return words.some((_, start) => rule.argv.every((_, index) => ruleWordMatches(rule.argv, index, words[start + index])))
 }
 
 // A rule's first word names a program, and the parser reads a program's name folded, so the rule's is folded too.
-// A deny naming a bare program also refuses it run by path, `/usr/bin/make` for `make`, and one naming a path refuses it under
-// any case; an allow admits only the spelling it names.
-function ruleWordMatches(argv: readonly string[], index: number, word: string | undefined, deny: boolean): boolean {
+// One naming a bare program also matches it run by path, `/usr/bin/make` for `make`, and one naming a path matches it under any case.
+function ruleWordMatches(argv: readonly string[], index: number, word: string | undefined): boolean {
     if (word === undefined) return false
     if (index > 0) return argv[index] === word
     const program = foldGuardProgram(argv[0]!), spelled = foldGuardProgram(word)
-    return program === spelled || deny && (program.includes('/') ? fold(program) === fold(spelled) : posix.basename(spelled) === program)
-}
-
-
-/** A complete cwd-bound command approval supplies the paths this invocation may inspect. */
-export function approvedReadOnlyInvocation(invocation: ParsedInvocation, policy: Pick<GuardEvaluationPolicy, 'declaredAllows' | 'ripgrepConfigActive'>): ReadOnlyAccess | undefined {
-    if (invocation.redirects.length || !policy.declaredAllows.some(rule => rule.cwd === invocation.cwd && rule.argv.length === invocation.argv.length + 1
-        && ruleWordMatches(rule.argv, 0, invocation.executable ?? undefined, false) && invocation.argv.every((word, index) => word === rule.argv[index + 1]))) return undefined
-    return classifyReadOnlyInvocation(invocation, policy)
+    return program === spelled || (program.includes('/') ? fold(program) === fold(spelled) : posix.basename(spelled) === program)
 }
 
 /**
@@ -2377,8 +2331,16 @@ function inlineCode(invocation: ParsedInvocation): readonly string[] {
     const argv = invocation.argv
     const valued = argv.flatMap((arg, at) => /^(?:-[a-zA-Z]*[ceEpr]|--eval|--print|--command)$/.test(arg) && at + 1 < argv.length ? [argv[at + 1]!] : [])
     const program = /awk$/.test(name) && !argv.some(arg => /^-[a-zA-Z]*f/.test(arg)) ? argv.filter(arg => !arg.startsWith('-')).slice(0, 1) : []
-    const codes = [...valued, ...program, ...invocation.words.filter(word => word.role === 'heredoc-body').map(word => word.value)]
+    const codes = [...valued, ...program.map(withoutAwkPattern), ...invocation.words.filter(word => word.role === 'heredoc-body').map(word => word.value)]
     return /^(?:bash|sh|zsh)$/.test(name) ? codes : codes.map(withoutKeyFields)
+}
+/**
+ * An awk program without the regular expressions of its leading pattern, which only select lines, where the rest of it
+ * opens no file, runs no command and changes no operand, so nothing can use a name they match; otherwise the whole program.
+ */
+function withoutAwkPattern(program: string): string {
+    const rest = program.replace(/^\s*!?\s*\/(?:[^/\\\n]|\\[^\n])*\/(?:\s*,\s*!?\s*\/(?:[^/\\\n]|\\[^\n])*\/)?/, '')
+    return /[<>|@]|getline|system|ARG[VC]|ENVIRON/.test(rest) ? program : rest
 }
 // `row.key`, `rows[0].key` and `find(x)?.key` read a field in a program, though `.key` ends a key file's name: dropped where
 // what comes before can only start an expression, so a quoted name and a command line's word, `cat server.key`, stay.
@@ -2696,7 +2658,9 @@ function ghApiCall(args: readonly string[]): { readonly endpoint: string; readon
 
 /** Whether `program` is the command the parser followed `launcher` with: its words end the launcher's. */
 function launchedBy(program: ParsedInvocation, launcher: ParsedInvocation): boolean {
-    if (program.executable === null || launcher.executable === null || program.cwd !== launcher.cwd) return false
+    if (program.executable === null || launcher.executable === null) return false
+    // yarn and bun run it from the directory their `--cwd` names.
+    if (program.cwd !== launcher.cwd && !(/^(?:yarn|yarnpkg|bun|corepack)$/.test(posix.basename(launcher.executable)) && launcher.argv.some(word => /^--cwd(?:=|$)/.test(word)))) return false
     const own = [program.executable, ...program.argv]
     // Corepack takes a version on the package manager it runs, which the parser drops from the program's name.
     const versioned = posix.basename(launcher.executable) === 'corepack'
@@ -2822,10 +2786,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const inSecretPath = (folded: string) => secretPaths.some((path) => within(folded, path))
     const coversSecretPath = (folded: string) => secretPaths.some((path) => within(path, folded))
     const secretPathDenial = deny(`Refusing to read, write, search or stage a path [guards] secret_paths declares secret in ${posix.basename(resolved.configPath)}: it holds data agents are kept from, as an .env file is. Work with the files beside it.`, 'secrets')
-    // A checkout `[guards] related_checkouts` names is read and inspected, never changed, from this cockpit.
-    const relatedCheckouts = (resolved.relatedCheckouts ?? []).map(fold)
-    const inRelatedCheckout = (lexical: string) => relatedCheckouts.some((path) => within(fold(lexical), path))
-    const relatedDenial = deny(`Refusing to change a checkout [guards] related_checkouts names in ${posix.basename(resolved.configPath)}: agents read it and run read-only Git there, such as \`git -C <checkout> log\`, status, diff or show, but write, commit, push or run anything else there only from a session started in that checkout.`, 'outside-write')
     const writePaths = resolved.writePaths ?? []
     // The running agent tool's own directories and workspaces, judged on where a path lands as write paths are.
     const agentHomes = resolved.agentHomes ?? []
@@ -2839,19 +2799,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         .sort((a, b) => b.path.length - a.path.length)
     const agentAreaOf = (path: string) => agentAreas.find(area => area.workspace ? within(path, area.path) : within(fold(path), fold(area.path)))
     const agentWorkspaceOf = (path: string) => { const area = agentAreaOf(path); return area?.workspace ? area : undefined }
-    // An agent reads its session's own areas, its workspaces, this cockpit's Claude Code projects, and what it may
-    // write in its tool's home; never a credential. Everything else there, other projects' files included, is the agent tool's to permit.
-    const agentReadable = (lexical: string) => {
-        if (agentReadAreas.some(area => within(lexical, area))) return true
-        const home = agentHomeOf(lexical)
-        if (!home) return agentWorkspaceOf(lexical) !== undefined
-        const relative = fold(posix.relative(home.path, lexical))
-        if (relative === '') return true
-        const project = home.tool === 'claude' ? /^projects\/([^/]+)/.exec(relative)?.[1] : undefined
-        if (project !== undefined) return memoryKeys.has(project)
-        const kind = classifyAgentHomeEntry(home.tool, relative)?.kind
-        return kind === 'writable' || kind === 'confirm'
-    }
     // Set while the invocation being judged makes or moves a link, moves a file or directory, or leaves a file it names executable.
     let linking = false
     let moving = false
@@ -2871,20 +2818,17 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // The new directory of a `git worktree add` beside the checkout it runs in, alone in its call, which the invocation
     // being judged creates.
     let siblingWorktree: string | undefined
-    // Spellings a related checkout is declared under, with their missing ancestors: nothing is written there.
-    const relatedReserved = (resolved.relatedReserved ?? []).map(fold)
-    const reservedForRelated = (lexical: string) => relatedReserved.some((path) => within(fold(lexical), path))
-    // A path spelled through /System/Volumes/Data or /Volumes reaches the cockpit, a related checkout or a write path
+    // A path spelled through /System/Volumes/Data or /Volumes reaches the cockpit or a write path
     // under a name every rule here compares against the plain spelling, so it is refused rather than judged twice.
     const aliasedLocation = (lexical: string) => {
         const stripped = guardFirmlinkStripped(lexical)
         if (stripped === lexical) return false
         const folded = fold(stripped)
-        return [...resolved.allowedRoots, ...resolved.relatedCheckouts ?? [], ...relatedReserved, ...writePaths, ...resolved.secretPaths ?? [],
+        return [...resolved.allowedRoots, ...writePaths, ...resolved.secretPaths ?? [],
             ...agentHomes.map(home => home.path), ...agentWorkspaces.map(area => area.path)]
             .some((path) => within(folded, fold(path)))
     }
-    const aliasDenial = (path: string) => deny(`Refusing ${shownGuardWord(path)}: it names the cockpit, a related checkout or a write path through /System/Volumes/Data or /Volumes, a second spelling the guard does not judge. Name the path from /, as the cockpit does.`, 'guard-integrity')
+    const aliasDenial = (path: string) => deny(`Refusing ${shownGuardWord(path)}: it names the cockpit or a write path through /System/Volumes/Data or /Volumes, a second spelling the guard does not judge. Name the path from /, as the cockpit does.`, 'guard-integrity')
     const templates = new Set(resolved.templates.map(fold))
     // Documentation by its name or by the configuration; the guard checks spellings it was given, folded.
     const documentation = (folded: string) => templates.has(folded) || DOTENV_DOCUMENTATION.has(posix.basename(folded))
@@ -2938,10 +2882,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // Each command's first refusal of a form the guard cannot judge safe, as a push whose branch it cannot tell, reported
     // after every hard denial, which names the stronger boundary.
     const refusals = new Map<ParsedInvocation, GuardDecision>()
-    // A person's [[guards.allow]] rule for the command as spelled. Admitting a listing of Git configuration or a clean, it
-    // names the whole command: a rule for `git config --get-regexp user` matched as a prefix also admitted `… remote`.
-    const declaredAllow = (invocation: ParsedInvocation, whole = false) => !invocation.wrapped && !invocation.words.some((word) => word.role === 'environment-assignment-value')
-        && resolved.declaredAllows.some(rule => ruleMatches(invocation, rule) && (!whole || rule.argv.length === invocation.argv.length + 1))
     // Holds a denial and says whether it still refuses: one a person moved off deny must not skip the checks after it.
     const stops = (decision: GuardDecision) => { hold(decision); return actionOf(decision) === 'deny' }
     const holdRefusal = (invocation: ParsedInvocation, decision: GuardDecision) => {
@@ -3056,9 +2996,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         }
         return [...new Set(found)]
     }
-    // `[[guards.approve]]` and `[[guards.deny]]` matched against words the guard does not read as commands.
-    const declaredInWords = <Rule extends { readonly argv: readonly string[] }>(rules: readonly Rule[], words: readonly string[]) =>
-        rules.find(rule => words.some((_, at) => rule.argv.every((_, offset) => ruleWordMatches(rule.argv, offset, words[at + offset], true))))
+    // `[[guards.deny]]` matched against words the guard does not read as commands.
+    const declaredInWords = (words: readonly string[]) =>
+        resolved.declaredDenies.find(rule => words.some((_, at) => rule.argv.every((_, offset) => ruleWordMatches(rule.argv, offset, words[at + offset]))))
     // Shell the parser does not read is judged by the words its text spells: a refused name, host or push, or a person's
     // declared deny, and by the commands inside it the guard can read. Nothing else about it is known, so the rest is
     // left to the agent tool's own permissions, except text that may dump the environment or substitute a download,
@@ -3068,8 +3008,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const inner = unreadInner(input)
         const judged = inner.judged ?? input.unreadable.text
         const words = judged.split(/[\s;&|()<>`"'{}]+/).filter(Boolean)
-        const declared = declaredInWords(resolved.declaredDenies, words)
-        const approved = declaredInWords(resolved.declaredApprovals ?? [], words)
+        const declared = declaredInWords(words)
         const fragment = EXPANDED_TARGET.some(target => target.test(outsideSingleQuotes(judged))) ? controlFragment(judged) : undefined
         const candidates = [...textDenials(judged, input.cwd), ...fragment === undefined ? []
             : [deny(`Refusing a shell form the guard does not read (${input.unreadable.reason}) that writes or removes a path: ${expansionTargetReason(fragment)}`, 'guard-integrity')]]
@@ -3125,7 +3064,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const unread = settled({ decision: 'defer', reason: unreadDeferred, rule: 'unread-shell' })
         if (unread) return unread
         if (approvals.length) return settled(approvals[0]!)!
-        if (approved) return declaredApproval(approved)
         if (deferred) return deferred
         const reaching = outside ? settled({ decision: 'defer', reason: outsideDeferred, rule: 'outside-reach' }) : undefined
         return reaching ?? ruleAllowed('unread-shell', 'The guard does not read this shell form and its words name nothing it refuses')
@@ -3297,7 +3235,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const allowOutside = `To let agents write outside the cockpit, a person sets outside-write = "allow" under [guards.rules] in ${posix.basename(resolved.configPath)}.`
     // A write outside the roots is admitted only where it lands below a write path, judged where its
     // existing links lead (as the system resolves them, and from / for a Data volume spelling). One that
-    // lands in the roots is judged there; in a related checkout, a secret path or the code the guard runs,
+    // lands in the roots is judged there; in a secret path or the code the guard runs,
     // it is refused; below a write path the locations that change what runs later stay refused.
     const outsideWriteRefusal = deny(`Guard path escapes configured roots. This command writes outside every root this cockpit manages, and no [guards] write_paths entry covers it. Write inside the cockpit or a temporary directory. ${allowOutside}`, 'outside-write')
     // A person who moved outside-write off deny lets agents write anywhere outside the roots a write path would admit,
@@ -3324,7 +3262,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const landing = externalLanding(request, lexical)
         if (landing?.missing !== 1 || landing.landsAt !== lexical) return false
         const folded = fold(lexical)
-        if (inRelatedCheckout(lexical) || reservedForRelated(lexical) || guardScriptLocation(folded) || agentHomeOf(lexical) || agentAreaOf(lexical)
+        if (guardScriptLocation(folded) || agentHomeOf(lexical) || agentAreaOf(lexical)
             || [...resolved.guardRuntime ?? [], ...resolved.cockpitPackageDirectories ?? [], ...resolved.executionDirectories].some((path) => within(folded, fold(path)) || within(fold(path), folded))) return false
         // A resolver, a package manager or a shell walks up to some names beside a project, as Node does to `node_modules`.
         const hazard = externalWriteHazard(folded, resolved.homeDirectory, resolved.externalSearchDirectories ?? [])
@@ -3413,7 +3351,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         }
         const { landsAt } = landing
         const folded = fold(landsAt)
-        if ((inRelatedCheckout(landsAt) || reservedForRelated(landsAt)) && stops(relatedDenial)) return
         if (resolved.allowedRoots.some((root) => within(folded, fold(root)))) {
             // Another spelling of a root, such as its folded case, is judged once as that spelling: inspecting
             // it again would find it outside the roots and come back here.
@@ -3489,7 +3426,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (request.operation === 'write' && posix.basename(folded) === '.npmrc') hold(npmrcDenial)
         if (mutating && folded.split('/').includes('.git')) hold(gitMetadataDenial)
         if (aliasedLocation(lexical) && stops(aliasDenial(request.path))) return
-        if (((mutating || !approvedReadCwd) && inRelatedCheckout(lexical) || mutating && reservedForRelated(lexical)) && stops(relatedDenial)) return
         if (!resolved.allowedRoots.some((root) => within(lexical, root)) && !(request.operation === 'cwd' && approvedReadCwd)) {
             if (request.operation === 'write') { judgeExternalWrite(request, lexical); return }
             // A working directory outside the roots, as another repository's for `git -C`, is the agent tool's to permit:
@@ -3548,7 +3484,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         try { evidence = snapshotJson(inspect({ path, cwd, operation: 'pathspec', ...literal ? { literal: true } : {}, ...tracked ? { tracked } : {} })) }
         catch (error) { inspectionFailure = errorCause(error) }
         return record(evidence) && evidence.status === 'resolved' && evidence.path === posix.resolve(cwd, path) && strings(evidence.matches)
-            && evidence.matches.every(match => canonical(match) && inRoots(match)) ? evidence.matches : undefined
+            && evidence.matches.every(match => canonical(match) && (inRoots(match) || tracked === 'status' && within(match, cwd))) ? evidence.matches : undefined
     }
     const stageListed = (cwd: string, path: string, literal: boolean, tracked: GitStagedListing): boolean => {
         const matches = pathspecMatches(cwd, path, literal, tracked)
@@ -3582,7 +3518,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (generatedAgentControl(fold(lexical), true) && (hardDeny || stops(generatedControlDenial))) return false
         if (installedCode(fold(lexical), true) && stops(executionDenial)) return false
         if (aliasedLocation(lexical) && stops(aliasDenial(path))) return false
-        if ((inRelatedCheckout(lexical) || reservedForRelated(lexical)) && stops(relatedDenial)) return false
         if (!resolved.allowedRoots.some((root) => within(lexical, root))) {
             outside = true
             // Removing in the agent's own data or workspaces, or below a write path, as `mv` does to its source, is a
@@ -3665,13 +3600,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // configured roots; reading a protected instance is a hard denial, anything doubtful is not safe.
     // `chainReadOnly` says no other command in the call can create a protected path before the
     // search runs, which is what lets an absent one be ignored.
-    // A person's read paths, or native external reads, admit named reads outside the roots; the
-    // application then admits only an existing regular file, or a directory to list.
-    const readableOutside = (lexical: string) => {
-        outside = true
-        return resolved.externalReads === 'native' || [...resolved.readPaths ?? [], ...writePaths].some(path => within(lexical, path)) || inRelatedCheckout(lexical) || agentReadable(lexical)
-    }
-    const inspectReadOnly = (access: ReadOnlyAccess, chainReadOnly = false, approvedExternalRead = false): boolean => {
+    const environmentGlob = (folded: string) => /^\.env.*[*?[]/.test(posix.basename(folded))
+    const inspectReadOnly = (access: ReadOnlyAccess, chainReadOnly = false, matchesNoSecret: (glob: string) => boolean = () => false): boolean => {
         let safe = true
         searchBlocker = undefined
         searchBlockers = []
@@ -3688,46 +3618,44 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const folded = fold(lexical)
             // A search rooted at or below a protected path reads it as surely as `cat` does; only a
             // listing, which reports names, may name one.
+            // A shell glob the walk finds no secret behind names none, though its own spelling, `.env.ex*`, reads like one.
+            const harmlessGlob = kind === 'read' && environmentGlob(folded) && matchesNoSecret(spelled)
             const protectedRead = folded.split('/').includes('.secrets') || resolved.instances.some((item) => within(folded, fold(item.path)))
-            if (kind !== 'listing' && dotenvSecret(folded)) hold(dotenvDenial)
+            if (kind !== 'listing' && !harmlessGlob && dotenvSecret(folded)) hold(dotenvDenial)
             if (kind !== 'listing' && credential(folded)) hold(credentialDenial)
             if (kind !== 'listing' && protectedRead) hold(readDenial)
             if (kind !== 'listing' && inSecretPath(folded)) hold(secretPathDenial)
             if (kind === 'read') holdGitConfigRead(lexical)
             const external = !resolved.allowedRoots.some((root) => within(lexical, root))
             if (external) outside = true
-            // The application admits only an existing regular file, or a directory to list, there.
-            // A named file or listing outside the roots is the agent tool's to permit, its name already judged above; a
-            // recursive search there may reach a credential store under a name no rule here sees.
+            // A named file or listing outside the roots is the agent tool's to permit, its name already judged above, and the
+            // application inspects only an existing regular file, or a directory to list, there. A recursive search may
+            // reach a credential store under a name no rule here sees.
             const coversHome = home === undefined || within(home, folded)
             const outsideSearch = () => {
                 if (!coversHome) return
                 safe = false
                 block(deny(`Refusing a recursive search of ${shownGuardWord(path)}: it covers the home directory, whose credential stores no name in the command shows. Search a directory below it.`, 'credential-stores'))
             }
-            if (external && !approvedExternalRead && !readableOutside(lexical)) {
-                if (kind === 'tree') outsideSearch()
-                return
-            }
             pathCount++
             // Another `.env*` name, such as `.envrc`, is not known to hold secrets, nor to be data.
-            if (kind === 'read' && /^\.env/.test(posix.basename(folded)) && !documentation(folded)) { safe = false; block(envLike(path)) }
+            if (kind === 'read' && !harmlessGlob && /^\.env/.test(posix.basename(folded)) && !documentation(folded)) { safe = false; block(envLike(path)) }
             // Unenumerated secrets leave every content read unproven, and a second hard link to a
             // protected file leaves every recursive search unproven: either may reach it unnamed.
             if (kind !== 'listing' && !secretFiles || kind === 'tree' && resolved.protectedFilesLinked) safe = false
             const globbed = kind === 'tree' ? globComponents(spelled) : []
             const evidence = resolvedEvidence({ path, cwd: access.cwd, operation: kind === 'tree' ? access.skipsIgnored ? 'unignored-search' : 'search' : kind === 'listing' ? 'list' : 'read',
                 ...access.skipsIgnored && globbed.length ? { glob: globbed.join('/') } : {}, ...access.hiddenHere && spelled === '.' ? { hiddenHere: true as const } : {}, ...kind === 'tree' && access.followsLinks ? { followsLinks: true as const } : {}, ...kind === 'tree' && access.carries ? { carries: true as const } : {} })
-            // With native external reads a read outside the roots is the agent tool's to permit, so a link out of them, as an
-            // installed package's into a store elsewhere is, matters only for where it leads, which is judged as named: a secret
-            // refuses it, the roots judge it, and elsewhere it is left to the agent tool too. A link the inspector cannot
-            // resolve, or one left through `..`, keeps the refusal below.
-            if (!evidence && inspectedLink && resolved.externalReads === 'native') {
+            // A read outside the roots is the agent tool's to permit, so a link out of them, as an installed package's into a
+            // store elsewhere is, matters only for where it leads, which is judged as named: a secret refuses it, the roots
+            // judge it, and elsewhere it is left to the agent tool too. A link the inspector cannot resolve, or one left
+            // through `..`, keeps the refusal below.
+            if (!evidence && inspectedLink) {
                 const landing = externalLanding({ path, cwd: access.cwd, operation: 'read' }, lexical)
                 if (landing && landing.landsAt !== lexical) { visit(landing.landsAt, kind); return }
             }
-            // The inspector walks no tree outside the roots but a related checkout's, so a search the person's read paths, a grant
-            // or native external reads admit there is judged as one they do not: an agent tool's own home stays refused below.
+            // The inspector walks no tree outside the roots, so a search there is the agent tool's unless it covers the home
+            // directory; one in an agent tool's own home stays refused below.
             if (!evidence && external && kind === 'tree' && !inspectedLink && inspectionFailure === undefined && !agentHomeOf(lexical)) {
                 outsideSearch()
                 return
@@ -3741,8 +3669,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 return
             }
             const canonicalName = fold(typeof evidence.canonicalPath === 'string' ? evidence.canonicalPath : lexical)
-            if (kind === 'read' && /^\.env/.test(posix.basename(canonicalName)) && !documentation(canonicalName)) { safe = false; block(envLike(path)) }
-            if (kind !== 'listing' && dotenvSecret(canonicalName)) hold(dotenvDenial)
+            if (kind === 'read' && !harmlessGlob && /^\.env/.test(posix.basename(canonicalName)) && !documentation(canonicalName)) { safe = false; block(envLike(path)) }
+            if (kind !== 'listing' && !harmlessGlob && dotenvSecret(canonicalName)) hold(dotenvDenial)
             if (kind !== 'listing' && credential(canonicalName)) hold(credentialDenial)
             if (kind !== 'listing' && canonicalName.split('/').includes('.secrets')) hold(readDenial)
             if (kind !== 'listing' && inSecretPath(canonicalName)) hold(secretPathDenial)
@@ -3813,7 +3741,23 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // runs them in a product container that mounts the checkouts and may hold their credentials, so
     // that command is judged as one more invocation: neither admits more than the guard would. The
     // name-based denials apply to exec's command as to any other.
-    const invocations = input.invocations.flatMap((invocation): ParsedInvocation[] => {
+    // The command behind `varlock run --` is one more invocation too, run as written, so a launcher in front of it is judged
+    // by its own words alone and the command as it would be without them.
+    const varlockCommands = new Set<ParsedInvocation>()
+    const own = new Map<ParsedInvocation, ParsedInvocation>()
+    for (const [at, command] of input.invocations.entries()) {
+        const runs = input.invocations[at - 1]
+        if (!runs || posix.basename(runs.executable ?? '') !== 'varlock' || varlockRun(runs.argv) === undefined || !command.wrapped || !launchedBy(command, runs)) continue
+        varlockCommands.add(command)
+        const length = command.argv.length + 1
+        for (let index = at - 1; index >= 0 && (index === at - 1 || input.invocations[index + 1]!.wrapped && launchedBy(input.invocations[index + 1]!, input.invocations[index]!)); index--) {
+            const { dynamic: _, ...launcher } = input.invocations[index]!
+            const last = launcher.words.flatMap((word, position) => word.role === 'argument' ? [position] : []).slice(-length)
+            const words = launcher.words.filter((_, position) => !last.includes(position))
+            own.set(input.invocations[index]!, { ...launcher, argv: launcher.argv.slice(0, -length), words, ...words.some(word => word.dynamic) ? { dynamic: true as const } : {} })
+        }
+    }
+    const invocations = input.invocations.map(invocation => own.get(invocation) ?? invocation).flatMap((invocation): ParsedInvocation[] => {
         const cockpit = cockpitArgs(invocation)
         const command = cockpit && innerCommand(cockpit)
         if (!command) return [invocation]
@@ -3823,7 +3767,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     })
     const accesses = new Map(invocations.map((invocation) => {
         const cockpit = cockpitArgs(invocation)
-        return [invocation, classifyReadOnlyInvocation(invocation, { ripgrepConfigActive: resolved.ripgrepConfigActive, ...(cockpit ? { cockpit } : {}) })]
+        return [invocation, classifyReadOnlyInvocation(varlockCommands.has(invocation)
+            ? { ...invocation, wrapped: false, words: invocation.words.filter(word => word.role !== 'wrapper-option-value') } : invocation, { ripgrepConfigActive: resolved.ripgrepConfigActive, ...(cockpit ? { cockpit } : {}) })]
     }))
     // A definition or a `cd` runs nothing, so it cannot create a path before a search reads it; a bare redirect writes one.
     const externalGit = (invocation: ParsedInvocation, access: ReadOnlyAccess | undefined) => invocation.executable === 'git' && access !== undefined
@@ -3944,7 +3889,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     for (const path of input.paths) inspectPath({ path, cwd: input.cwd, operation: 'write' })
     // What a path below where a `cd` by a name without ./ was named from reaches from home: a credential store, a file
     // that runs programs, or the home directory itself, through every trailing run of its names.
-    const homeHazard = (run: string): string | undefined => {
+    // A checkout the call enters by name, as `.claude/checkouts/topic`, reads like the home directory's own `.claude`, where
+    // no CDPATH entry can lead while nothing by that name is there.
+    const homeHazard = (run: string, enters = false): string | undefined => {
         if (resolved.homeDirectory === undefined || run === '') return undefined
         // From a CDPATH entry above home, such as `/`, the whole run may spell the way down to home.
         if (fold(resolved.homeDirectory).endsWith(`/${fold(run)}`)) return 'the home directory itself'
@@ -3953,7 +3900,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const tail = fold(names.slice(at).join('/'))
             if (namesCredential(fold(posix.join(resolved.homeDirectory, tail)))) return 'a credential store'
             const configuration = HOME_RUN_CONFIGURATION.find(item => within(tail, item.path) || within(item.path, tail))
-            if (configuration) return configuration.what
+            if (configuration && !(enters && resolvedEvidence({ path: posix.join(resolved.homeDirectory, ...names.slice(at)), cwd: resolved.homeDirectory, operation: 'list' })?.identity === null)) return configuration.what
         }
         return undefined
     }
@@ -4004,7 +3951,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             || unquoted(after).split(/[\s;&|<>()]+/).flatMap(word => word.split('/')).some(segment => segment.startsWith('.') && /[?*[]/.test(segment) && expandsToDots(segment))
         if (climbsOut) for (const word of new Set([input.cdByName, unquoted(input.cdByName)].flatMap(text => text.split(/[^\w./@~+-]+/)))) {
             const name = word.replace(/^(?:\.{1,2}\/+|\/+)+/, '')
-            const hazard = name === '' || name.startsWith('~') ? undefined : homeHazard(name)
+            const hazard = name === '' || name.startsWith('~') ? undefined : homeHazard(name, spelled.startsWith('.') && word === spelled)
             if (hazard) hold(deny(`Refusing ${shownGuardWord(word)} after cd ${shownGuardWord(spelled)}: the commands after it may climb back out of the cockpit, and a shell with CDPATH set can resolve the name from the home directory, where it reaches ${hazard}. Write \`cd ./<dir>\`.`, 'guard-integrity'))
         }
     })
@@ -4066,7 +4013,11 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // `curl -K -` and `wget -i -` read their URLs from a heredoc.
         holdHostUse(invocation)
         // Inline interpreter code can do anything a command can, so its text meets the whole deny list.
-        for (const code of inlineCode(invocation)) { const refusal = pick(textDenials(code, invocation.cwd, true)); if (refusal) hold(refusal) }
+        // A shell's string holds commands judged on their own, Varlock's words among them, which may name the file it loads.
+        const loads = invocations.flatMap(({ executable, argv }) => posix.basename(executable ?? '') === 'varlock' && varlockRun(argv) !== undefined
+            ? [new RegExp(`(?<=varlock\\s+)${argv.slice(0, varlockRun(argv)).map(word => word.replace(/[^\w\s]/g, '\\$&')).join('\\s+')}(?=\\s+--\\s)`, 'g')] : [])
+        const codes = inlineCode(invocation).map(code => /^(?:ba|z)?sh$/.test(posix.basename(invocation.executable ?? '')) ? loads.reduce((text, words) => text.replace(words, 'run'), code) : code)
+        for (const code of codes) { const refusal = pick(textDenials(code, invocation.cwd, true)); if (refusal) hold(refusal) }
         // An expansion can name the home directory however it likes, as `$(getent passwd $USER | cut -d: -f6)` does, but
         // the literal rest after it still names the file.
         for (const word of invocation.words) {
@@ -4082,7 +4033,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const spelled = bareDirectory(invocation)
         const below = spelled === undefined ? undefined : resolved.allowedRoots.find(root => within(invocation.cwd, root))
         if (spelled !== undefined && below !== undefined && directory !== undefined) {
-            const hazard = input.cdByName === undefined ? undefined : homeHazard(posix.relative(below, invocation.cwd))
+            const hazard = input.cdByName === undefined ? undefined : homeHazard(posix.relative(below, invocation.cwd), spelled.startsWith('.'))
             if (hazard) hold(deny(`Refusing cd ${shownGuardWord(spelled)}: a shell with CDPATH set can resolve the name from the home directory, where it reaches ${hazard}. Write \`cd ./<dir>\` for the directory in the cockpit.`, 'guard-integrity'))
         }
         // A redirect writes the file it names, whatever the command does to its operands.
@@ -4436,6 +4387,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const varlockOwn = varlockWords(invocation)
         // Removing a file reads nothing, so in a workspace a remover may name any.
         const clears = (lexical: string) => REMOVERS.has(executableName) && removed !== undefined && !inRoots(lexical) && workspaceLanding(lexical, invocation.cwd)
+        const harmlessGlobs = new Set(globs.filter(word => plainGlob(word) && environmentGlob(fold(word.value)) && meetsNoSecret(word.value)).map(word => word.value))
         for (const [position, spelled] of invocation.argv.entries()) {
             const word = programText(invocation, position) ? withoutKeyFields(spelled) : spelled
             // `varlock run` loads the environment file or directory it is given and masks its values. A file it cannot parse as
@@ -4464,7 +4416,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 const lexical = posix.resolve(git?.cwd ?? invocation.cwd, candidate)
                 const folded = fold(lexical)
                 // A classified Git, search or script read's words, patterns and option values among them, meet the read checks above instead.
-                const secret = namesOnly || position === scriptAt || clears(lexical) || access && (git || ['sed', 'awk', 'grep', 'rg', 'jq'].includes(executableName)) ? undefined : wordSecret(folded)
+                const secret = namesOnly || position === scriptAt || clears(lexical) || access && (git || ['sed', 'awk', 'grep', 'rg', 'jq'].includes(executableName))
+                    || candidate === spelled && harmlessGlobs.has(spelled) ? undefined : wordSecret(folded)
                 // A writer's own refusal of the same name says more, so it stands.
                 if (secret && !hardDeny) hold(secret)
                 if (!unclassified) continue
@@ -4472,20 +4425,15 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 // path. Git resolves its operands from its own directory, which the Git checks above inspect.
                 if (position < nestedFrom && position !== scriptAt && !gitInvocation(invocation) && !URL_OPERAND.test(word) && !launcherPath(lexical) && (posix.isAbsolute(candidate) || candidate.split('/').includes('..')) && !lexical.startsWith('/dev/') && !inRoots(lexical)) outside = true
                 holdGitConfigRead(lexical)
-                // In the allow default any command may read what it names, so a path outside the roots
-                // follows external_reads for every command, not only the reading ones. A new worktree beside the
-                // checkout is a directory Git creates there, judged as that write.
             }
         }
         const externalAccess = access ?? classifyReadOnlyInvocation({ ...invocation, redirects: invocation.redirects.filter(item => !item.write) }, { ripgrepConfigActive: resolved.ripgrepConfigActive })
         const external = externalAccess && [externalAccess.cwd, ...externalAccess.reads, ...externalAccess.trees, ...externalAccess.listings]
             .some(path => { const lexical = posix.resolve(externalAccess.cwd, path); return !descriptor(lexical) && !inRoots(lexical) })
-        // Native external reads leave a read-only Git command in a repository outside the roots to the agent tool, as they
-        // do a named file, and a related checkout admits the same read-only Git there. Its repository's configured helpers
-        // run with it, so nothing else in the call may write and change what it prints.
-        const nativeGit = externalGit(invocation, access) && (resolved.externalReads === 'native' || inRelatedCheckout(access!.cwd))
+        // A read-only Git command in a repository outside the roots is left to the agent tool, as a named file is. Its
+        // repository's configured helpers run with it, so nothing else in the call may write and change what it prints.
+        const outsideGit = externalGit(invocation, access)
         const restReadOnly = invocations.every(other => other === invocation || accesses.get(other) !== undefined || other.executable === null && !other.redirects.some(redirect => redirect.write))
-        const approvedExternalRead = nativeGit && restReadOnly || !!approvedReadOnlyInvocation(invocation, resolved) && (chainReadOnly || externalGit(invocation, access) && restReadOnly)
         // A loop body reading `"$f"` is read-only when it is for each item the loop hands it.
         const loopAccesses = loopRead && invocation.dynamic ? (() => {
             const variable = references(invocation.words.find(word => word.dynamic)!.value)[0]!
@@ -4497,8 +4445,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         })() : undefined
         const globAccess = globRead ? spelledAccess(invocation, { ripgrepConfigActive: resolved.ripgrepConfigActive }) : undefined
         if (loopAccesses?.length && loopAccesses.every(item => item !== undefined && inspectReadOnly(item, chainReadOnly))) readOnly.add(invocation)
-        else if (globAccess && inspectReadOnly(globAccess, chainReadOnly)) readOnly.add(invocation)
-        else if (access && inspectReadOnly(access, chainReadOnly || nativeGit && restReadOnly, approvedExternalRead)) readOnly.add(invocation)
+        else if (globAccess && inspectReadOnly(globAccess, chainReadOnly, meetsNoSecret)) readOnly.add(invocation)
+        else if (access && inspectReadOnly(access, chainReadOnly || outsideGit && restReadOnly)) readOnly.add(invocation)
         // A wrapper, a `sh -c` string or an assignment keeps a command from counting as read-only, but does not
         // change what it reads: a search it runs is refused for a secret it would reach, as the bare command is.
         else if (!access && (invocation.wrapped || invocation.words.some(word => word.role === 'environment-assignment-value'))) {
@@ -4555,7 +4503,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         }
         // Git changes directory as the system does, resolving `..` from where a link leads, so each
         // directory is inspected as spelled rather than by the path `cwd` names.
-        for (const directory of git.directories) inspectPath({ ...directory, operation: 'cwd' }, false, nativeGit && restReadOnly || approvedExternalRead && readOnly.has(invocation))
+        for (const directory of git.directories) inspectPath({ ...directory, operation: 'cwd' }, false, outsideGit && restReadOnly)
         const globals = gitGlobalOptions(invocation.argv)
         // A worktree another repository makes outside the roots is no checkout of this cockpit.
         const elsewhere = (!inRoots(git.cwd) || git.uncertain) && !(created?.paths ?? []).some(path => inRoots(posix.resolve(git.cwd, path)))
@@ -4729,12 +4677,12 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it writes indexed files below a prefix, where no path the guard reads names them. Check out the files in place.`, 'guard-integrity'))
         }
         if (git.verb === 'config' && !gitConfigReads(git.args) && !gitConfigPlainWrite(git.args)) hold(gitMetadataDenial)
-        else if (git.verb === 'config' && gitConfigReads(git.args) && !externalAccess && !readsRemoteUrlKey(git) && !declaredAllow(invocation, true)) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: a listing, a pattern, another file or a key outside a few sections can print a remote URL, an http header or a credential helper that holds a credential. Read one key with \`git config --get <key>\` from a section such as user, core or init.`, 'credential-stores'))
+        else if (git.verb === 'config' && gitConfigReads(git.args) && !externalAccess && !readsRemoteUrlKey(git)) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: a listing, a pattern, another file or a key outside a few sections can print a remote URL, an http header or a credential helper that holds a credential. Read one key with \`git config --get <key>\` from a section such as user, core or init.`, 'credential-stores'))
         // Git metadata decides what read-only Git commands show and run, so agents do not write it.
         // `git clean -x` also deletes what Git ignores: environment files, machine-local guard state and installed packages.
         if (git.verb === 'clean' && !git.args.some(arg => /^-[^-]*n/.test(arg) || abbreviates(arg, '--dry-run', 3))) {
             if (git.args.some(arg => /^-[^-]*[xX]/.test(arg))) hold(deny('Refusing `git clean -x`: it deletes ignored files too, environment files, machine-local guard state and installed packages among them. Clean named paths, or preview with `git clean -n`.', 'git-clean'))
-            else if (git.args.some(arg => /^-[^-]*[fd]/.test(arg) || abbreviates(arg, '--force', 3)) && !declaredAllow(invocation, true)) holdRefusal(invocation, deny('Refusing `git clean`: it deletes untracked files, which may be work nobody committed. Remove the paths you mean by name.', 'git-clean'))
+            else if (git.args.some(arg => /^-[^-]*[fd]/.test(arg) || abbreviates(arg, '--force', 3))) holdRefusal(invocation, deny('Refusing `git clean`: it deletes untracked files, which may be work nobody committed. Remove the paths you mean by name.', 'git-clean'))
         }
         const stashVerb = git.args.find(arg => !arg.startsWith('-'))
         // Work nobody pushed or committed is lost to a forced branch deletion, a hard reset or a checkout over local changes,
@@ -4794,10 +4742,14 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // Git says which files the command prints, a committed one the work tree no longer holds included. Without an
         // answer, as for a revision that does not exist yet, nothing is known to be printed, and the command runs.
         const printing = gitPrintedFiles(git.verb, git.args)
+        const relative = git.verb === 'grep' ? undefined : gitRelativePrefix(git.args)
+        // The work tree's top, which the prefix starts from, is the working directory or one above it.
+        const starts = (path: string, prefix: string) => git.cwd.split('/').some((_, at, names) => fold(posix.relative(names.slice(0, at + 1).join('/') || '/', path)).startsWith(fold(prefix)))
         if (printing) {
             let evidence: JsonSnapshot | undefined
             try { evidence = snapshotJson(inspect({ path: '.', cwd: git.cwd, operation: 'printed', listing: printing })) } catch { evidence = undefined }
-            const printed = record(evidence) && evidence.status === 'resolved' && evidence.path === git.cwd && strings(evidence.printed) ? evidence.printed.find(path => !documentation(fold(path))) : undefined
+            const printed = record(evidence) && evidence.status === 'resolved' && evidence.path === git.cwd && strings(evidence.printed)
+                ? evidence.printed.find(path => !documentation(fold(path)) && (!relative || (relative.prefix === undefined ? within(fold(path), fold(git.cwd)) : starts(path, relative.prefix)))) : undefined
             if (printed !== undefined) holdRefusal(invocation, deny(`This Git command prints ${posix.relative(git.cwd, printed)}, an environment file, secrets file, declared instance or declared secret path. Limit it with \`-- <path>\` to paths that do not hold one.`, 'secrets'))
         }
         if (gitPrintsContent(git)) {
@@ -4815,13 +4767,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 }
             }
         }
-        // A path outside the repository turns a diff into a comparison of files there, which is the agent tool's to permit,
-        // unless the policy lets agents read it; one that covers the home directory reads its credential stores.
-        for (const arg of gitPrintsContent(git) ? gitContentOperands(git.verb, git.args).revisions : []) {
-            const lexical = posix.resolve(git.cwd, arg)
-            if (!(posix.isAbsolute(arg) || arg.startsWith('..')) || inRoots(lexical) || readableOutside(lexical)) continue
-            if (home === undefined || within(home, fold(lexical))) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it compares ${shownGuardWord(arg)}, which covers the home directory and its credential stores. Name files below it.`, 'credential-stores'))
-        }
+        // A path outside the repository turns a diff into a comparison of files there, which is the agent tool's to permit.
+        if (gitPrintsContent(git) && gitContentOperands(git.verb, git.args).revisions
+            .some(arg => (posix.isAbsolute(arg) || arg.startsWith('..')) && !inRoots(posix.resolve(git.cwd, arg)))) outside = true
         if (git.verb === 'add') {
             let options = true
             for (const arg of git.args) {
@@ -4865,12 +4813,11 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // Named as a person pastes it after `!`, which Claude Code runs without the hook.
     if (hardDeny === stagedControlDenial) return deny(`Refusing to stage guard files that differ from what the last cockpit sync recorded. Review them; they are staged from a terminal: ! git add -- ${stagedControls.map(shellWord).join(' ')}`, 'guard-integrity')
     if (hardDeny) return hardDeny
-    for (const invocation of invocations) {
+    for (const invocation of [...input.invocations, ...invocations]) {
         const declared = resolved.declaredDenies.find(rule => ruleMatches(invocation, rule))
         if (declared) return declaredDenial(declared)
     }
     if (authorityUnavailable) return authorityUnavailable
-    // A rule admits a command, never a read the guard found would reach a secret.
     for (const invocation of invocations) { const refusal = refusals.get(invocation); if (refusal) return refusal }
     // What the guard leaves to the agent tool by default, as a person's rules settle it: one that still refuses comes
     // first, since a refusal outranks every approval.
@@ -4879,12 +4826,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const refused = leftToTool.find(item => item?.decision === 'deny')
     if (refused) return refused
     if (approvals.length) return settled(approvals[0]!)!
-    const approved = invocations.map(invocation => (resolved.declaredApprovals ?? []).find(rule => ruleMatches(invocation, rule))).find(Boolean)
-    if (approved) return declaredApproval(approved)
     const deferred = leftToTool.find(item => item?.decision === 'defer')
     if (deferred) return deferred
-    const declaredReasons = invocations.flatMap(invocation => declaredAllow(invocation) ? resolved.declaredAllows.find(rule => ruleMatches(invocation, rule))!.reason : [])
     if (mergeDeferred) return ruleAllowed('gh-merge-admin', 'The call merges past branch protection')
     if (outside) return ruleAllowed('outside-reach', 'The call reaches outside the configured roots')
-    return declaredReasons.length === 1 ? { decision: 'allow', reason: declaredReasons[0]! } : allowed
+    return allowed
 }

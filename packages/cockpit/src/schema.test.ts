@@ -43,8 +43,8 @@ describe('bounded exact project command declarations', () => {
 
 describe('declared guard hosts', () => {
     it('defaults vendor authority separately and refuses normalized duplicates in either declaration', () => {
-        expect(Guards.parse({})).toEqual({ hosted_db_hosts: [], vendor_endpoint_hosts: [], protected_branches: ['main', 'master'], allow: [], deny: [], approve: [], rules: {},
-            read_paths: [], external_reads: 'native', secret_paths: [], related_checkouts: [], write_paths: [] })
+        expect(Guards.parse({})).toEqual({ hosted_db_hosts: [], vendor_endpoint_hosts: [], protected_branches: ['main', 'master'], deny: [], rules: {},
+            secret_paths: [], write_paths: [] })
         for (const field of ['hosted_db_hosts', 'vendor_endpoint_hosts']) {
             for (const hosts of [['db.example.test', 'db.example.test'], ['db.example.test', '*.db.example.test'], ['*.db.example.test', 'db.example.test'], Array.from({ length: 129 }, (_, index) => `host-${index}.example.test`)]) {
                 expect(Guards.safeParse({ [field]: hosts }).success, `${field}: ${hosts}`).toBe(false)
@@ -56,9 +56,8 @@ describe('declared guard hosts', () => {
 
     // The guard must not be able to switch itself off, and secrets never reach an agent's context: an approve there defers,
     // which a tool set never to ask runs unprompted. A removed rule says to delete its line.
-    it('accepts guard rule actions and approvals, and refuses an unknown rule or an action the rule does not take', () => {
-        expect(Guards.parse({ rules: { 'force-push': 'approve', 'gh-merge-admin': 'allow', 'guard-integrity': 'deny', secrets: 'deny' },
-            approve: [{ prefix: ['terraform', 'apply'], reason: 'A person reads the plan.' }] })).toMatchObject({
+    it('accepts guard rule actions, and refuses an unknown rule or an action the rule does not take', () => {
+        expect(Guards.parse({ rules: { 'force-push': 'approve', 'gh-merge-admin': 'allow', 'guard-integrity': 'deny', secrets: 'deny' } })).toMatchObject({
             rules: { 'force-push': 'approve', 'gh-merge-admin': 'allow', 'guard-integrity': 'deny', secrets: 'deny' } })
         for (const rule of ['guard-integrity', 'secrets']) {
             for (const action of ['allow', 'approve']) {
@@ -68,31 +67,23 @@ describe('declared guard hosts', () => {
         }
         expect(Guards.safeParse({ rules: { 'force-pushes': 'allow' } }).error?.issues[0]?.message).toContain('the rules are secrets, credential-stores,')
         expect(Guards.safeParse({ rules: { 'force-push': 'ask' } }).success).toBe(false)
-        expect(Guards.safeParse({ approve: [{ prefix: ['make'], reason: 'ok', fix: 'no fix for an approval' }] }).success).toBe(false)
     })
 
-    it('accepts bounded command allow and deny rules and rejects ambiguous deny matchers', () => {
+    it('accepts bounded command deny rules and rejects ambiguous matchers', () => {
         const declared = Guards.parse({
-            allow: [{ argv: ['make', 'verify'], reason: 'The repository-owned verification target is read-only.', cwd: '.' }],
             deny: [
                 { prefix: ['make', 'release'], reason: 'Release changes shared state.', fix: 'Run make verify instead.' },
                 { contains: ['--environment', 'shared'], reason: 'Shared environments are human-operated.' },
             ],
         })
-        expect(declared.allow).toEqual([{ argv: ['make', 'verify'], reason: 'The repository-owned verification target is read-only.', cwd: '.' }])
         expect(declared.deny).toHaveLength(2)
         for (const deny of [
             { reason: 'missing matcher' },
             { prefix: ['make'], contains: ['release'], reason: 'ambiguous matcher' },
             { prefix: [], reason: 'empty matcher' },
             { contains: ['x\n'], reason: 'control word' },
+            { prefix: ['make'], reason: '' },
         ]) expect(Guards.safeParse({ deny: [deny] }).success, JSON.stringify(deny)).toBe(false)
-        for (const allow of [
-            { argv: [], reason: 'empty matcher' },
-            { argv: ['make'], reason: '' },
-            { argv: ['make'], reason: 'valid', cwd: '../outside' },
-            { argv: ['make'], reason: 'valid', cwd: '/outside' },
-        ]) expect(Guards.safeParse({ allow: [allow] }).success, JSON.stringify(allow)).toBe(false)
     })
 })
 const stackConfig = {
