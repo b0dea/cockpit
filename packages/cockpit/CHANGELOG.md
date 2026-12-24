@@ -13,6 +13,148 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.53
+
+### Patch Changes
+
+- 5c2ec00: cockpit no longer drives a browser. `browser drive`, `browser screenshot`, the `cockpit-browser` skill and
+  the `[browser]` table are gone, and so are `environment.addressing` and `environment.authentication`, which
+  only those commands read. `cockpit.toml` still loads with them and `sync` works, but `check` fails, naming each,
+  until you delete them.
+  
+  - **Prove work in a browser** with the product's own browser tests, declared as a `[testing]` gate.
+  - **Let agents drive a browser** through your own MCP server, listed in a sibling's `derives.mcp_sources`, or
+    a skill added as a surface overlay. An approved `playwright` server is now published as declared, like any
+    other server.
+  - `init` no longer asks how the product is reached and signed in to, and `environment.test_data` takes
+    `seeded_data` alone.
+  
+  Upgrade: delete `[browser]`, `environment.addressing` and `environment.authentication` from cockpit.toml, with each `environment.generated_host_paths` entry only the browser used, then run `cockpit sync`. Take a stack that was running before the upgrade down and up again, because this release records a stack's identity differently, whether or not you declared a browser. Remove `posture` and `signed_in_users` from any init answers file, and `browser drive` and `browser screenshot` from scripts and work-order checks.
+- 5c2ec00: Five `[guards]` keys are gone: `external_reads`, `read_paths`, `related_checkouts`, `[[guards.allow]]` and
+  `[[guards.approve]]`. A cockpit that set none of them keeps the guard it has. In one that did:
+  
+  - **`read_paths`:** no answer changes. The agent tool's own permissions already decided those reads.
+  - **`external_reads = "grant"`:** a read or search through a link that leads outside the cockpit is now left
+    to the agent tool, unless the link leads to a secret, which is refused.
+  - **`related_checkouts`:** a listed checkout is now like any other directory outside the cockpit. Git commands
+    and searches there are left to the agent tool's own permissions instead of being refused. Writes there are
+    refused unless `write_paths` or the `outside-write` rule admits them. Secrets, agent settings, Git's own
+    files and pushes to protected branches are judged there as before.
+  - **`[[guards.allow]]`:** `git clean` and commands that list credentials, such as `git config --list`, are
+    refused again. Set `git-clean` or `credential-stores` to `"allow"` in `[guards.rules]` to admit them.
+    Every other command that no rule refuses ran without the entry.
+  - **`[[guards.approve]]`:** the listed commands now run without a prompt. To stop one, list it in
+    `[[guards.deny]]`; to be asked first, add an ask rule to the agent tool's own permissions.
+  
+  The guard also answers these commands correctly now. It no longer refuses:
+  
+  - `git diff --relative=<dir>` where only a file outside that directory is protected
+  - a reader over a glob that can match only environment templates, such as `cat .env.ex*`
+  - `awk '/\.env/' README.md`, where the pattern only mentions the name
+  - a command behind `varlock run --`, or `sh -c` around one, when the bare command would run
+  - `git worktree remove --force` of a sibling's worktree kept beside the sibling, when it holds no uncommitted changes
+  - `cd` by plain name under Codex into a checkout below `.claude/`
+  
+  And it now judges as their plain form:
+  
+  - `git grep -f -`, which could print a protected file
+  - the program that `yarn --cwd <dir> <program>` or `bun <program>` runs
+  
+  Upgrade: delete `external_reads`, `read_paths`, `related_checkouts`, `[[guards.allow]]` and `[[guards.approve]]` from `cockpit.toml`, move any `[[guards.approve]]` command that must not run unasked to `[[guards.deny]]` or the agent tool's own ask rules, then run `cockpit sync`.
+- 5c2ec00: `sync` no longer writes an `evaluator` subagent for your agent tools. It served the removed `subagent`
+  grading mode, and no grade counted its answer. `independent` grading is unchanged: cockpit gives the
+  evaluator's instructions to the process it starts.
+  
+  The next `sync` deletes `.claude/agents/evaluator.md`, `.codex/agents/evaluator.toml` and
+  `.opencode/agents/evaluator.md`. If a `[[surfaces.overlays]]` entry replaces `evaluator`, delete its `replaces`
+  line to keep your own subagent.
+- 5c2ec00: A surface overlay names its files instead of repeating their text. `sync` reads each `path` under `[[surfaces.overlays.sources]]` from `cockpit/overlays/` beside `cockpit.toml`, so you review an ordinary Markdown or JSON file and its diff. `check` fails once a file changes, until `sync` publishes it, and a changed file still waits for a person's `npx --no cockpit approve`.
+  
+  `bytes` and an overlay's `source` are gone: `cockpit.toml` still loads with them, but `sync` refuses until every overlay file exists, and `check` fails until you delete the keys. When each file holds exactly the text its `bytes` held, the next sync needs no approval.
+  
+  Upgrade: for each overlay source, save the text in `bytes` to `cockpit/overlays/<path>` beside `cockpit.toml`, delete `bytes` and the overlay's `source`, then run cockpit sync.
+- 5c2ec00: Removed settings nobody set, and made `logs` a plain read of Compose's logs.
+  
+  - `environment.entrypoint_derivatives` is gone. Each leased port still has its local URL as `COCKPIT_ENTRYPOINT_<NAME>`;
+    set any other address, such as a callback URL, in your own product configuration.
+  - `mount = "host"` and `host_reason` are gone. Use `mount = "none"`; a comment can say why the sibling stays out.
+  - `ports.count` is gone: 27 stacks can always run side by side. `ports.step` stays.
+    A base too high for 27 stacks is refused when `cockpit.toml` loads; lower the base or the step.
+  - `logs` shows `docker compose logs` for one service, with secrets redacted. `--follow` is gone. `--json` returns
+    `service` and `lines`. Output past 1 MiB is refused; lower `--tail`.
+  
+  Upgrade: delete `environment.entrypoint_derivatives`, `ports.count` and `host_reason` from `cockpit.toml`, change
+  `mount = "host"` to `mount = "none"`, drop `logs --follow` from scripts, then run `cockpit sync`.
+- 5c2ec00: Setup is smaller: commands and settings nobody used are gone, and a changed `init` answer simply counts.
+  
+  Delete each of these from `cockpit.toml`. They are ignored until you do, and `check` fails with one message that names them all:
+  
+  - **`cases` under `[guards]`:** only `guard prove` read it.
+  - **`decisions_index` under `[docs]`:** `work decide --record` no longer appends to an index, and `docs check` no longer compares one with the records. Link a new record from your index yourself.
+  - **`spec` and `route` in a testing stage's `select`:** use `file` or `test`. `test-run --select` and a work order's `check` take only those two kinds.
+  
+  Deleting the keys does not widen what agents may do, so `sync` applies it without a second approval.
+  
+  Delete these commands from scripts:
+  
+  - **`cockpit guard prove`:** `cockpit check` still reports a changed guard file. Reports under `.cockpit/local/guard-prove/` can be deleted.
+  - **`cockpit adopt --import-guard`:** declare what your older hook refused as `[[guards.deny]]` entries. Settings kept under `cockpit/adopted/` work as before.
+  - **`cockpit init --reset-answer` and `--accept-reset`:** change the value in the answers file and rerun `init --answers <file>`. Until `cockpit.toml` is written, the file's value replaces the recorded one, and the answers after it are taken from the file again. After that, change the value in `cockpit.toml` itself.
+  
+  In an `init` answers file, `"derived"` is the only mark `[provenance]` takes. Delete `"human"` and `"agent-default"` marks. `cockpit.toml` no longer gets a `# Not stated by a person` comment: review the answers in its diff.
+  
+  An `init` that an older version started and did not finish cannot be resumed by this one. Finish it before upgrading.
+  
+  Upgrade: delete `cases` under `[guards]`, `decisions_index` under `[docs]`, and `spec` and `route` under `select` in `[testing]` stages from `cockpit.toml`, then run `cockpit sync`.
+- 5c2ec00: cockpit sets up Claude Code, Codex and OpenCode, and three little-used commands and flags are gone.
+  
+  - Cursor and Grok Build are no longer set up: neither ever had a guard, and nobody had confirmed they load
+    the files. Delete `cursor` and `grokcli` from `[surfaces] tools`; `cockpit.toml` is refused until you do.
+    The next `sync` deletes the files cockpit wrote for them.
+  - `tool add` and `tool remove` are gone. Edit the `[surfaces] tools` list and run `sync`, which writes an
+    added tool's files and deletes a removed tool's. Dropping a tool still waits for `approve`.
+  - The sibling instruction pointer is gone. Delete `instruction_pointer` from every `[[sibling]]`, and drop
+    `--instruction-pointer` from `sibling add` and `--write-instruction-pointers` from `setup`. `sync` still
+    copies sibling guides into the root `AGENTS.md`, and `setup --write-instruction-files` still makes a
+    sibling's own guide load in every tool. If `setup` wrote a block between
+    `<!-- cockpit:instruction-pointer:start -->` and `<!-- cockpit:instruction-pointer:end -->` in a
+    sibling's `AGENTS.md`, delete it by hand.
+  
+  The Codex hook is unchanged, so Codex does not ask you to trust it again.
+- 5c2ec00: Upgrading cockpit takes one approve and no editing of `cockpit.toml` first.
+  
+  - Every line that hands a person the approve now gives the one that works there. In a linked worktree the
+    guidance named `npx --no cockpit approve`, which approve then refused with `APPROVE_COCKPIT_UNBOUND`; under
+    Safe Chain it left out the age exemption.
+  - A key a release removed no longer stops commands. It is ignored, `sync` warns once with every such key
+    (`CONFIG_KEYS_REMOVED`), and `check` fails and names them until you delete them. This covers the
+    removed `cockpit-install` guard rule too. A key cockpit never had is still refused.
+  - An unsynced `cockpit.toml` edit is part of the upgrade's step in approve: you see what it widens and answer
+    once. It used to be a second step that failed after the upgrade had already applied the edit.
+  - `init` says which command to run again when the agent tools changed since the recorded run
+    (`INIT_STATE_STALE`).
+  
+  Queue an upgrade with `upgrade <version>`, then run the approve line it prints, once.
+- 5c2ec00: Work orders are smaller: a contract, a check, a grade and a close. Order records written by earlier
+  releases still read as they are.
+  
+  - **Grading has three modes: `independent`, `checks` and `off`.** `subagent` and `self` are gone, with
+    `work grade --from-subagent`, `--verdict` and `--note`. If `cockpit.toml` names either, choose one of the
+    three; `independent` still works with one agent tool, as a separate run of it. An order already closed
+    under a removed mode stays closed as its record says. One still open is graded again before it closes as done.
+  - **Delete these from `[work]`:** `attempt_cap`, `wip_cap`, `verification_timeout_seconds`,
+    `evaluator_timeout_seconds` and `evaluators`. An order may be graded unmet 8 times, 3 accepted orders may
+    be open at once, a criterion's check command may run for 30 minutes and a grading run for 15. The tools
+    `[surfaces] tools` lists grade, one other than the tool doing the work first; `--evaluator <tool>` picks one.
+  - **`work retry` is gone.** The 8 attempts are what an order could reach with it.
+  - **`work recover` is gone.** The next `work` command takes over the lock a crashed one left, once its
+    holder is shown gone from this machine. When that cannot be checked, the refusal names the file to remove.
+  - **A decision takes one command:** `work decide --work-order <id> --text "<title>" --record`, or
+    `--record-file <path>` to cite a record that exists. `work note --decision`, and `work decide` with
+    `--decision`, `--none` or `--reason`, are gone; a decision that does not last is a plain note.
+  - **A question is a plain `work note`.** `work note --ask` and `work answer` are gone, and a question no
+    longer blocks an order.
+
 ## 0.1.52
 
 ### Patch Changes
