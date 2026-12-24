@@ -56,7 +56,6 @@ async function fixture(portCount = 2) {
         '',
         '[environment]',
         'compose_files = ["compose.yml"]',
-        'entrypoint_derivatives = [{ name = "web", kind = "entrypoint", port = "APP_PORT", path = "/" }]',
         '',
         '[environment.machine]',
         'runtime_memory_mb = 1024',

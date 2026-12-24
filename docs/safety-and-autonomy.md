@@ -1380,7 +1380,7 @@ An edit does not widen only when every difference is one of these:
 
 - descriptive or host-only fields: a sibling's `purpose`, `host_reason`, `toolchain`, `rebuild_inputs`
   and `instruction_pointer`, a gate's `changes` text, `cockpit.guide_cap`, `[ports]`,
-  `environment.install_policies`, `environment.entrypoint_derivatives`, `environment.machine` and
+  `environment.install_policies`, `environment.machine` and
   `docs.living`;
 - timeouts that decide no verdict: a test stage's `timeout_seconds`, `work.verification_timeout_seconds`
   and `work.evaluator_timeout_seconds`. What times out never passes;

@@ -157,54 +157,6 @@ afterwards. If startup reports a bind failure, resolve the conflicting process a
 `cockpit up --config cockpit.toml`. The lease stays reserved until cockpit has confirmed its
 cleanup, even when its holder is no longer running.
 
-### Named local URLs
-
-Entrypoint derivatives turn a port lease into application origins and other declared addresses. Add
-an optional `hostname` and `scheme` for a named local URL:
-
-```toml
-[ports.bases]
-APP_HOST_PORT = 8443
-
-[[environment.entrypoint_derivatives]]
-name = "application"
-kind = "origin"
-port = "APP_HOST_PORT"
-path = "/"
-hostname = "app.sample.localhost"
-scheme = "https"
-```
-
-`cockpit up --config cockpit.toml --json` returns `https://app.sample.localhost:<leased-port>/`.
-Omitting `hostname` uses `127.0.0.1`; omitting `scheme` uses `http`. These declarations set no
-environment variables in the application: configure the product's public origin and callback
-settings to match the returned address.
-
-Names must be lowercase DNS subdomains of `.localhost`, which
-[RFC 6761](https://www.rfc-editor.org/rfc/rfc6761.html#section-6.3) reserves for loopback. Arbitrary
-suffixes, bare `localhost`, wildcard names and embedded ports are refused. Use a distinct hostname
-per project, because
-[cookies are not isolated by port](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5).
-
-Inside a container, loopback is that container's own, so a product container calling the
-host-published URL needs its own `extra_hosts` mapping; service-to-service traffic normally uses
-Compose service names. `browser.resolver` supplies mappings only to the browser the `browser`
-commands launch, not to a remote browser, MCP server or other client.
-
-`scheme = "https"` only declares a URL; the product's stack must serve TLS on that leased port.
-cockpit does not install trust roots, change host DNS or start a shared HTTPS proxy. To set it up:
-
-1. Provision a certificate whose subjectAltName covers the exact hostname. Port offsets do not
-   change the certificate identity.
-2. Keep private keys outside tracked files and build contexts, and mount only the leaf key into the
-   TLS service.
-3. Explicitly trust the issuer in each runtime that connects. Clients need the public CA
-   certificate, never the CA signing key.
-4. Rerun `cockpit up --config cockpit.toml` and open the returned URL with certificate validation
-   enabled.
-
-[Compose patterns](compose-patterns.md#serve-tls) shows a TLS service in front of the app.
-
 ## Sibling and template paths
 
 `sync` and `check` require each declared [sibling](concepts.md#sibling-repository) directory to
@@ -535,8 +487,8 @@ A stack's identity is a digest of the Compose files and of the `cockpit.toml` de
 reach its containers, not of the bytes of `cockpit.toml`. Editing a sibling's `purpose`, the guards,
 MCP, skills, surfaces, comments or formatting leaves a running stack alone. So do the fields the
 host checks rather than the containers receive: `[environment.machine]` (including
-`cold_start_seconds`), `addressing`, `authentication`, `resettable_volumes`,
-`seed` and `entrypoint_derivatives`. Those need only `sync`.
+`cold_start_seconds`), `addressing`, `authentication`, `resettable_volumes`
+and `seed`. Those need only `sync`.
 
 A change to a Compose file, ports, mounts or anything else the containers receive gives the stack a
 new identity, and `up` refuses with `LIFECYCLE_PROGRESS_INVALID` rather than replace the running

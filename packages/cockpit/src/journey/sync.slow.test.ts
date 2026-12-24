@@ -98,7 +98,7 @@ it('compares a new worktree with a main checkout\'s record that an older release
     shop.git('add', '--all')
     shop.git('commit', '--quiet', '--message', 'Adopt cockpit')
     const older = (config: string) => `${config}\n[guards.rules]\ncockpit-install = "allow"\n`
-        .replace('[environment]\n', '[environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]\ninstall_policies = [{ toolchain = "node", lockfile = "package-lock.json", test = ["npm", "test"] }]\n')
+        .replace('[environment]\n', '[environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]\nentrypoint_derivatives = []\ninstall_policies = [{ toolchain = "node", lockfile = "package-lock.json", test = ["npm", "test"] }]\n')
     olderGuardRecord(shop, machine, older(shop.read('cockpit.toml')))
     const feature = linkedWorktree(shop, 'legacy-record-feature', machine)
     feature.install()
@@ -110,7 +110,7 @@ it('compares a new worktree with a main checkout\'s record that an older release
     const refused = feature.cockpit(['check'])
     expect(refused.errors, explain(refused)).toEqual(['CONFIG_SCHEMA_INVALID'])
     expect(refused.stdout).toMatch(/cockpit-install was removed: .*Delete the line/)
-    for (const key of ['environment.posture_requirements', 'environment.install_policies[].test']) expect(refused.stdout, key).toContain(`${key} was removed; delete it`)
+    for (const key of ['environment.posture_requirements', 'environment.entrypoint_derivatives', 'environment.install_policies[].test']) expect(refused.stdout, key).toContain(`${key} was removed; delete it`)
 }, JOURNEY_TIMEOUT)
 
 // An upgrade approved in a linked worktree installs the new cockpit there and runs its sync, which binds the worktree's

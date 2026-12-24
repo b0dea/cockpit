@@ -62,7 +62,6 @@ The values cockpit uses for a key the configuration leaves out.
     "generated_host_paths": [],
     "compose_files": [],
     "profiles": [],
-    "entrypoint_derivatives": [],
     "install_policies": []
   },
   "surfaces": {
@@ -389,7 +388,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `generated_host_paths` | Host paths cockpit generates and owns, relative to the cockpit. | array of string | `[]` | unique items; each item: pattern [P1](#patterns) |
 | `compose_files` | Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written. | array of string | `[]` | unique items; each item: pattern [P1](#patterns), pattern `^[^:]+$` |
 | `profiles` | Compose profiles every up and session activates; up --profile adds more for one run. | array of string | `[]` | at most 64 items; each item: pattern `^[a-z0-9][a-z0-9_.-]*$`, at most 64 characters |
-| `entrypoint_derivatives` | Addresses derived from leased ports, such as application origins and callback URLs. | array of table: [`[[environment.entrypoint_derivatives]]`](#environmententrypoint_derivatives) | `[]` |  |
 | `install_policies` | Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale. | array of table: [`[[environment.install_policies]]`](#environmentinstall_policies) | `[]` |  |
 | `seed` | Command up runs once the stack is healthy, whenever a resettable volume was created since the last successful seed. | table: [`[environment.seed]`](#environmentseed) |  |  |
 
@@ -401,17 +399,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `runtime_cpus` | Least number of CPUs the container runtime must offer before the stack starts. | number |  | required; greater than 0 |
 | `free_disk_mb` | Least free disk space in megabytes the stack needs before it starts. | integer |  | required; greater than 0; at most 9007199254740991 |
 | `cold_start_seconds` | Seconds a first start may take; start fails and reports unhealthy beyond it. At most one hour. | integer |  | required; greater than 0; at most 3600 |
-
-### `[[environment.entrypoint_derivatives]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `name` | Name that identifies this entrypoint in command output. | string |  | required; pattern `^[a-z0-9][a-z0-9-]*$` |
-| `kind` | What the address is used for, such as an application origin or a callback URL. | string |  | required; one of `"entrypoint"`, `"origin"`, `"callback_url"`, `"advertised_listener"`, `"cors_origin"`, `"public_base_url"` |
-| `port` | Port-base variable from [ports.bases] whose leased port this address uses. | string |  | required; pattern `^[A-Z][A-Z0-9_]*$` |
-| `path` | Absolute URL path appended to the origin. | string |  | required; pattern `^\/(?!\/)(?!\.{1,2}(?:\/\|$))(?!.*\/\.{1,2}(?:\/\|$))(?!.*[%\\?#\x00-\x20\x7f]).*$` |
-| `hostname` | Named local URL host, a subdomain of .localhost; omit to use 127.0.0.1. | string |  | pattern `^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+localhost(?![\s\S])`; at most 253 characters |
-| `scheme` | URL scheme, http or https; omit to use http. | string |  | one of `"http"`, `"https"` |
 
 ### `[[environment.install_policies]]`
 
@@ -498,9 +485,7 @@ cockpit checks these rules when it loads the configuration (`x-cockpit-runtime-c
 | `environment.resettable_volumes[]` | `declared_compose_volume_key` |  |
 | `environment.generated_host_paths[]` | `unique` |  |
 | `environment.compose_files[]` | `unique` |  |
-| `environment.entrypoint_derivatives[].name` | `unique` | yes |
 | `environment.install_policies[].toolchain+lockfile` | `unique` | yes |
-| `environment.entrypoint_derivatives[].port` | `declared_in_ports.bases` | yes |
 | `browser.artifacts` | `exact_environment.generated_host_paths_coverage` | yes |
 | `browser` | `matches_environment_addressing_authentication_and_client_cap` | yes |
 | `browser.images` | `mcp_driver_shares_major_minor_with_project_driver` | yes |

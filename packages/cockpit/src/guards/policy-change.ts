@@ -162,7 +162,6 @@ const CHANGE_RULES: Rules = {
     // Reset deletes exactly these volumes.
     'environment.resettable_volumes': onlyRemoves,
     // Addresses derived from leased ports, and the floor the host is held to: neither reaches the guard.
-    'environment.entrypoint_derivatives': safe,
     'environment.machine': safe,
     // Removing a tool deletes its guard registration.
     'surfaces.tools': onlyAdds,

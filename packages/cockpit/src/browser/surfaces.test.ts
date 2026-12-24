@@ -72,7 +72,7 @@ async function fixture(authentication: 'real' | 'bypassed' = 'bypassed', preappr
         listenerEvidence: [{ ports: [3001], observation: { state: 'available', value: [], observedAt: now, producer: 'browser-surface-fixture' } }],
     })
     if (lease.kind !== 'complete') throw new Error('browser surface lease fixture refused')
-    const entrypoints = deriveEntrypoints({ lease: lease.lease, declarations: [] })
+    const entrypoints = deriveEntrypoints({ lease: lease.lease })
     if (entrypoints.kind !== 'complete') throw new Error('browser surface entrypoint fixture refused')
     const runtime = unresolved
     if (!localHostname && runtime.connection.kind !== 'remote') throw new Error('fixture expected a remote browser endpoint')

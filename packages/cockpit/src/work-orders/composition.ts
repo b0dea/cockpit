@@ -1159,7 +1159,7 @@ async function leasedStackEnvironment(configPath: string, env: Readonly<Record<s
         if (retained.diagnostics.some(({ code }) => code === ENVIRONMENT_CODES.CLAIM_CO_TENANT)) return {}
         throw new RefusalError(`the stack lease could not be read: ${retained.diagnostics[0]?.message ?? 'retained ports are unavailable'}`)
     }
-    const entrypoints = deriveEntrypoints({ lease: retained.lease, declarations: context.entrypointDerivatives })
+    const entrypoints = deriveEntrypoints({ lease: retained.lease })
     if (entrypoints.kind !== 'complete') throw new RefusalError(`the stack lease could not be read: ${entrypoints.diagnostics[0]?.message ?? 'declared entrypoints are unavailable'}`)
     return leaseVariables(retained.lease.ports, entrypoints.values)
 }
@@ -1237,7 +1237,7 @@ export async function createConfiguredWorkApplicationComposition(input: Readonly
             const retained = await observeRetainedPortFamily({ namespace: browserAuthority.namespace, stackId: loaded.result.stackId,
                 holderId: record.value.holderId, checkoutId: loaded.result.checkoutId, config: loaded.result.ports })
             if (retained.kind !== 'complete') throw new RefusalError('retained application ports are unavailable')
-            const entrypoints = deriveEntrypoints({ lease: retained.lease, declarations: loaded.result.entrypointDerivatives })
+            const entrypoints = deriveEntrypoints({ lease: retained.lease })
             if (entrypoints.kind !== 'complete') throw new RefusalError('declared application routes are unavailable')
             const runtime = browserAuthority.runtime
             const mcp = browserAuthority.mcp
@@ -1245,10 +1245,10 @@ export async function createConfiguredWorkApplicationComposition(input: Readonly
             if (connection.kind === 'remote' && mcp.args.filter(argument => argument === connection.endpoint).length !== 1) {
                 throw new RefusalError('browser MCP declaration does not uniquely bind its current endpoint')
             }
-            const origins = entrypoints.values.filter(row => row.kind === 'origin')
+            const origins = entrypoints.values.filter((row: { kind: string }) => row.kind === 'origin')
             if (origins.length !== 1) throw new RefusalError('browser application requires exactly one declared HTTP origin')
             const originUrl = new URL(origins[0]!.value)
-            const declaredNames = new Set(loaded.result.entrypointDerivatives.map(row => row.name))
+            const declaredNames = new Set<string>()
             const routeNames = new Map<string, string>()
             const routesByUrl = new Map<string, Readonly<{ name: string; path: string }>>()
             for (const row of entrypoints.values) {

@@ -48,8 +48,8 @@ volumes:
   caddy-data: {}
 ```
 
-Declare the matching [named local URL](environment.md#named-local-urls) with
-`hostname = "app.sample.localhost"` and `scheme = "https"` on `APP_HOST_PORT`. Each client that
+Open `https://app.sample.localhost:<port>/` with the port `up` returns for `APP_HOST_PORT`, and
+configure the product's public origin to match. Each client that
 connects must trust the proxy's root certificate, which Caddy keeps in the `caddy-data` volume
 under `/data/caddy/pki/authorities/local/`; copy it out with `docker compose cp` and trust only
 that public certificate. Leave `caddy-data` out of

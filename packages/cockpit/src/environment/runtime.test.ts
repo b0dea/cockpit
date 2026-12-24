@@ -346,7 +346,7 @@ describe('runtime plan construction', () => {
         })
         expect(lease.kind, JSON.stringify(lease)).toBe('complete')
         if (lease.kind !== 'complete') return
-        const entrypoints = deriveEntrypoints({ lease: lease.lease, declarations: [] })
+        const entrypoints = deriveEntrypoints({ lease: lease.lease })
         expect(entrypoints.kind).toBe('complete')
         if (entrypoints.kind !== 'complete') return
         const portLeaseProjection = projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })
@@ -376,7 +376,7 @@ describe('runtime plan construction', () => {
         })
         expect(hostileLease.kind, JSON.stringify(hostileLease)).toBe('complete')
         if (hostileLease.kind !== 'complete') return
-        const hostileEntrypoints = deriveEntrypoints({ lease: hostileLease.lease, declarations: [] })
+        const hostileEntrypoints = deriveEntrypoints({ lease: hostileLease.lease })
         expect(hostileEntrypoints.kind).toBe('complete')
         if (hostileEntrypoints.kind !== 'complete') return
         const hostileProjection = projectPortLeaseResult({ leaseResult: hostileLease, entrypointResult: hostileEntrypoints })
@@ -1193,7 +1193,7 @@ fi
                 })),
             })
             if (lease.kind !== 'complete') throw new Error(JSON.stringify(lease))
-            const entrypoints = deriveEntrypoints({ lease: lease.lease, declarations: [] })
+            const entrypoints = deriveEntrypoints({ lease: lease.lease })
             if (entrypoints.kind !== 'complete') throw new Error(JSON.stringify(entrypoints))
             const portLeaseProjection = projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })
             if (!portLeaseProjection) throw new Error('runtime environment port authority unavailable')
@@ -1476,7 +1476,7 @@ fi
                 } }],
             })
             if (lease.kind !== 'complete') throw new Error(JSON.stringify(lease))
-            const entrypoints = deriveEntrypoints({ lease: lease.lease, declarations: [] })
+            const entrypoints = deriveEntrypoints({ lease: lease.lease })
             if (entrypoints.kind !== 'complete') throw new Error(JSON.stringify(entrypoints))
             const projection = projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })
             if (!projection) throw new Error('port projection unavailable')

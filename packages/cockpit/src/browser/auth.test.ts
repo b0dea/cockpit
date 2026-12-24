@@ -95,7 +95,7 @@ async function fixture(authentication: 'real' | 'bypassed', mutateState: false |
         listenerEvidence: [{ ports: [webPort, 3001], observation: { state: 'available', value: [], observedAt: now, producer: 'browser-auth-fixture' } }],
     })
     if (lease.kind !== 'complete') throw new Error(`browser authentication lease fixture refused: ${JSON.stringify(lease)}`)
-    const entrypoints = deriveEntrypoints({ lease: lease.lease, declarations: [] })
+    const entrypoints = deriveEntrypoints({ lease: lease.lease })
     if (entrypoints.kind !== 'complete') throw new Error('browser authentication entrypoint fixture refused')
     // The lease fixture records the coordination state serialized authentication reads.
     const runtime = unresolved

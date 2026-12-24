@@ -3,7 +3,6 @@ import { isIP } from 'node:net'
 import { z } from 'zod'
 import { parseDocument } from 'yaml'
 import { browserProxyAuthorityMatches } from './browser/proxy.js'
-import { ENTRYPOINT_KINDS } from './entrypoint-kinds.js'
 import { GUARD_HOST_LIMITS, GUARD_HOST_PATTERN, normalizeGuardHost } from './guards/host.js'
 import { GUARD_RULE_ACTIONS, GUARD_RULE_NAMES, guardRuleActions, isGuardRuleName, type GuardRuleOverrides } from './guards/rules.js'
 import { SURFACE_FEATURES, SURFACE_TARGETS, surfaceSourcesMatchFeature } from './surfaces/contract.js'
@@ -126,17 +125,6 @@ export function parseBrowserNetworkExposure(
     return { value: exposure, reason }
 }
 
-export const EntrypointDerivative = z
-    .object({
-        name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe('Name that identifies this entrypoint in command output.'),
-        kind: z.enum(ENTRYPOINT_KINDS).describe('What the address is used for, such as an application origin or a callback URL.'),
-        port: z.string().regex(/^[A-Z][A-Z0-9_]*$/).describe('Port-base variable from [ports.bases] whose leased port this address uses.'),
-        path: SafeUrlPath.describe('Absolute URL path appended to the origin.'),
-        hostname: z.string().max(253).regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+localhost(?![\s\S])/).optional().describe('Named local URL host, a subdomain of .localhost; omit to use 127.0.0.1.'),
-        scheme: z.enum(['http', 'https']).optional().describe('URL scheme, http or https; omit to use http.'),
-    })
-    .strict()
-
 const CommandArgv = z.array(z.string().min(1)).min(1)
 
 // Unicode mode counts scalar values, excluding lone surrogate code units before UTF-8 encoding.
@@ -165,7 +153,6 @@ export const Environment = z
         generated_host_paths: z.array(GeneratedHostPath).default([]).describe('Host paths cockpit generates and owns, relative to the cockpit.'),
         compose_files: z.array(LocalComposePath).default([]).describe('Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written.'),
         profiles: z.array(ComposeProfileName).max(64).default([]).describe('Compose profiles every up and session activates; up --profile adds more for one run.'),
-        entrypoint_derivatives: z.array(EntrypointDerivative).default([]).describe('Addresses derived from leased ports, such as application origins and callback URLs.'),
         install_policies: z.array(InstallPolicy).default([]).describe('Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale.'),
         // Product data lives in the resettable volumes, so the seed reruns exactly when one of them is
         // new: after `reset`, a `docker volume rm`, or the first start.
@@ -181,7 +168,6 @@ export const Environment = z
             generated_host_paths: environment.generated_host_paths,
             compose_files: environment.compose_files,
             profiles: environment.profiles,
-            entrypoint_derivatives: environment.entrypoint_derivatives.map((row) => row.name),
         }
 
         for (const [field, values] of Object.entries(identities)) {
@@ -905,15 +891,6 @@ export const CockpitConfig = z
                 }
             }
         }
-        for (const [index, derivative] of cfg.environment.entrypoint_derivatives.entries()) {
-            if (!leasedPorts.has(derivative.port)) {
-                ctx.addIssue({
-                    code: 'custom',
-                    path: ['environment', 'entrypoint_derivatives', index, 'port'],
-                    message: `entrypoint derivative references undeclared port "${derivative.port}"`,
-                })
-            }
-        }
 
         // Reset matches each entry against a Compose volume key, so a name no volume declares
         // would reset nothing while reading as a control. A stack's keys live in its Compose files
@@ -973,7 +950,6 @@ export type EnvironmentFile = z.infer<typeof EnvironmentFile>
 export type MachineFloor = z.infer<typeof MachineFloor>
 export type ResettableVolumeId = z.infer<typeof ResettableVolumeId>
 export type GeneratedHostPath = z.infer<typeof GeneratedHostPath>
-export type EntrypointDerivative = z.infer<typeof EntrypointDerivative>
 export type InstallPolicy = z.infer<typeof InstallPolicy>
 export type Browser = z.infer<typeof Browser>
 export type Testing = z.infer<typeof Testing>
@@ -997,10 +973,10 @@ const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'gui
 
 // What the host checks or reports around the containers: the machine floor and cold-start budget
 // `up` and preflight hold the host to, the posture the browser commands read, the volumes `reset` may delete,
-// the host command that seeds them, and the URLs derived from leased ports. Hashing them made raising cold_start_seconds strand a
+// and the host command that seeds them. Hashing them made raising cold_start_seconds strand a
 // healthy stack behind a demand to run `down`.
 const ENVIRONMENT_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set([
-    'machine', 'addressing', 'authentication', 'resettable_volumes', 'entrypoint_derivatives', 'seed',
+    'machine', 'addressing', 'authentication', 'resettable_volumes', 'seed',
 ])
 
 // What a declaration says to its reader: why it is so, what a probe proves, how long a start once

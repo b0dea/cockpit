@@ -91,7 +91,6 @@ vi.mock('./lifecycle-composition.js', () => ({
             stackId,
             holderId,
             ports: { step: 10, count: 1, bases: { APP_PORT: 61000 } },
-            entrypointDerivatives: [],
         } })),
         withRuntimeReadiness: vi.fn(async (_context, use, ports, refuse) => {
             if (controls.readinessRefusal) return refuse?.(controls.readinessRefusal)

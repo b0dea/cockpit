@@ -205,7 +205,7 @@ export function createReadCommandAdapters(
         const retained = await observeRetainedPortFamily({ namespace: context.namespace, stackId: context.stackId,
             holderId: lifecycleValue.holderId, checkoutId: context.checkoutId, config: context.ports })
         if (retained.kind !== 'complete') throw new RefusalError('retained port authority is unavailable')
-        const entrypoints = deriveEntrypoints({ lease: retained.lease, declarations: context.entrypointDerivatives })
+        const entrypoints = deriveEntrypoints({ lease: retained.lease })
         const ports: PortLeaseProjection | undefined = await projectRetainedPortFamilyResult({ retainedResult: retained, entrypointResult: entrypoints })
         if (!ports) throw new RefusalError('retained port projection is unavailable')
         const readiness = await lifecycle.withRuntimeReadiness(context, async (value) => value, ports, refuse)

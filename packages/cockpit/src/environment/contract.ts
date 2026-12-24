@@ -1,7 +1,6 @@
 import { dirname, isAbsolute, normalize } from 'node:path'
 import { isProxy } from 'node:util/types'
 
-import { isEntrypointKind, type EntrypointKind } from '../entrypoint-kinds.js'
 import { exactKeys } from '../exact-keys.js'
 
 export interface Diagnostic<Code extends string = string> {
@@ -182,8 +181,6 @@ export const ENVIRONMENT_CODES = Object.freeze({
     PORT_LISTENER_EVIDENCE_INVALID: 'PORT_LISTENER_EVIDENCE_INVALID',
     PORT_FAMILY_OUT_OF_RANGE: 'PORT_FAMILY_OUT_OF_RANGE',
     PORT_LEASE_EXHAUSTED: 'PORT_LEASE_EXHAUSTED',
-    PORT_LOCAL_VALUE_CORRECTED: 'PORT_LOCAL_VALUE_CORRECTED',
-    PORT_EXTERNAL_REGISTRATION_GAP: 'PORT_EXTERNAL_REGISTRATION_GAP',
     CLAIM_CO_TENANT: 'CLAIM_CO_TENANT',
     CLAIM_LIVENESS_UNKNOWN: 'CLAIM_LIVENESS_UNKNOWN',
     TEMPLATE_NOT_FOUND: 'TEMPLATE_NOT_FOUND',
@@ -624,7 +621,7 @@ type LifecycleStepBase = Readonly<{ id: string }>
 
 interface LifecycleEntrypoint {
     readonly name: string
-    readonly kind: EntrypointKind
+    readonly kind: 'entrypoint'
     readonly port: string
     readonly value: string
 }
@@ -840,7 +837,7 @@ export function snapshotLifecyclePlan(value: unknown): LifecyclePlan | undefined
                     || !exactKeys(entrypoint, ['name', 'kind', 'port', 'value'])) return false
                 const value = entrypoint as unknown as LifecycleEntrypoint
                 if (typeof value.name !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(value.name)
-                    || entrypointNames.has(value.name) || !isEntrypointKind(value.kind)
+                    || entrypointNames.has(value.name) || value.kind !== 'entrypoint'
                     || typeof value.port !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(value.port)
                     || !boundedContractText(value.value, 4_096)) return false
                 entrypointNames.add(value.name)

@@ -286,7 +286,7 @@ async function readRunningStack(input: {
         config: loaded.result.ports,
     })
     if (retained.kind !== 'complete') return undefined
-    const entrypoints = deriveEntrypoints({ lease: retained.lease, declarations: loaded.result.entrypointDerivatives })
+    const entrypoints = deriveEntrypoints({ lease: retained.lease })
     if (entrypoints.kind !== 'complete') return undefined
     const ports = await projectRetainedPortFamilyResult({ retainedResult: retained, entrypointResult: entrypoints })
     if (!ports) return undefined
