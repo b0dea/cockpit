@@ -5,7 +5,7 @@ import { access, lstat, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describeHandler, GUARD_LOCAL_PATHS, handlerVersion, installedGuardHandler, parseGuardLocalIdentity, pinnedCockpitVersion, writeCockpitLocalFiles, writeGuardLocalIdentity, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { linkedWorktreeMainCheckout } from '../../guards/linked-worktree.js'
+import { linkedWorktreeMainCheckout, ownSyncCommand } from '../../guards/linked-worktree.js'
 import { ENVIRONMENT_CODES, errorCause, hasErrorCode } from '../contract.js'
 import { readBoundedFile } from '../../bounded-read.js'
 import { ADOPTABLE_SURFACE_PATHS } from '../../surfaces/contract.js'
@@ -128,7 +128,7 @@ async function personBindRoute(configPath: string): Promise<string> {
     const pending = readPendingApprovals(root)
     const config = await realpath(configPath)
     const waiting = pending.kind === 'complete' ? pending.items.filter(item => item.config === config).map(item => item.argv[0]) : []
-    if (waiting.includes('upgrade') || waiting.includes('sync')) {
+    if (waiting.includes('upgrade') || waiting.includes('sync') && ownSyncCommand(config) === undefined) {
         return `a person runs \`cd ${formatShellCommand([root])} && ${await personApproveCommand(process.env, config)}\` in a terminal outside the agent: `
             + `the ${waiting.includes('upgrade') ? 'upgrade waiting there installs and syncs' : 'sync waiting there runs'}, which binds the worktree's guard to the cockpit installed there, and no bind follows it`
     }

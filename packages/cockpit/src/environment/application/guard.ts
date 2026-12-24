@@ -20,7 +20,8 @@ import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutable, type ResolvedExecutabl
 import { CockpitConfig } from '../../schema.js'
 import { instructionFrontmatterDenial } from '../../guards/instruction-frontmatter.js'
 import { readAnchoredBoundedFile, readBoundedFile } from '../../bounded-read.js'
-import { policyChange } from '../../guards/policy-change.js'
+import { guardConfigHeldReason, observeGuardConfigChange, policyChange } from '../../guards/policy-change.js'
+import { currentOverlaySourcesSha256 } from '../../surfaces/overlay-sources.js'
 import { guardRuleAction } from '../../guards/rules.js'
 import { guardTemporaryDirectories } from '../../guards/agent-writable.js'
 import {
@@ -63,7 +64,7 @@ import { nodeAuthority } from '../../generated-environment/transaction.js'
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
 import { GUARD_IDENTITY_KEYS, GUARD_LOCAL_PATHS, guardHandlerSuperseded, handlerVersion, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { approveCommandFor, checkoutOf, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, recordedWorktreeHolds, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { checkoutOf, LOCKFILE_INSTALLS, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, personSyncCommand, recordedWorktreeHolds, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
 import { inspectGuardRecord } from '../../guards/guard-record.js'
 import {
     guardInstalledDirectories,
@@ -176,9 +177,6 @@ function versionOrder(left: string, right: string): number | undefined {
     for (let index = 0; index < 3; index++) if (a[index] !== b[index]) return a[index]! - b[index]!
     return undefined
 }
-
-const LOCKFILE_INSTALLS: readonly (readonly [string, string])[] = [['pnpm-lock.yaml', 'pnpm install --frozen-lockfile'], ['package-lock.json', 'npm ci'],
-    ['yarn.lock', 'yarn install --immutable'], ['bun.lock', 'bun install --frozen-lockfile'], ['bun.lockb', 'bun install --frozen-lockfile']]
 
 /** The hold for guards a different cockpit version generated, naming the direction and the command that fixes it. */
 function versionDrift(identity: GuardHandlerIdentity, generated: string | undefined): string {
@@ -338,6 +336,15 @@ function syncingCommand(args: readonly string[]): string | undefined {
 }
 
 /**
+ * The cockpit command `args` spell when an agent's run of it would apply cockpit.toml, or undefined. An upgrade is none: run
+ * outside a person's approve it installs and syncs nothing, whatever terminal it has, and only leaves the step for them.
+ */
+function applyingCommand(args: readonly string[]): string | undefined {
+    const command = syncingCommand(args)
+    return command === 'upgrade' ? undefined : command
+}
+
+/**
  * The refusal of a command that syncs, launched as `entry` spells it, that could bind the guard of a linked worktree no sync
  * has recorded a guard for to code an agent can write; undefined for any other call. Such a worktree is judged by another
  * checkout's guard, so the cockpit installed in it is no guard's package: an agent may install it and write into it, and
@@ -366,6 +373,36 @@ function unboundWorktreeBind(entry: Readonly<{ executable: string; cwd: string; 
         return `Refusing cockpit ${command} in the linked worktree ${top}: no sync has recorded a guard there, so another checkout's guard judges it and the cockpit installed in it is code an agent can write; ${command} run from that copy would bind the worktree's guard to it. ${fix}`
     }
     return undefined
+}
+
+/**
+ * The refusal of a command that syncs one of `configurations`, this checkout's cockpit.toml or the same file in another
+ * checkout of its repository, while that file or an overlay source it names holds an edit a person must confirm; undefined
+ * for any other call. The hold over a widening reads only this checkout's cockpit.toml, so an agent's sync of another
+ * checkout, or of new overlay text alone, met no guard at all, only the person test sync makes itself.
+ * The bind is left out: it refuses a configuration that differs from the one the main checkout synced.
+ */
+async function unconfirmedEdit(entry: Readonly<{ cwd: string; args: readonly string[] }>, configurations: readonly string[],
+    loadConfig: typeof loadCockpitConfig): Promise<string | undefined> {
+    const command = applyingCommand(entry.args)
+    if (command === undefined || command === 'sync' && entry.args.includes('--bind-worktree')) return undefined
+    const spelled = commandConfiguration(entry.args, entry.cwd)
+    if (spelled === undefined || spelled === 'unclear') return undefined
+    const configPath = join(canonicalAsFarAsExists(dirname(spelled)), basename(spelled))
+    const judged = [configPath, canonicalAsFarAsExists(spelled)].find(path => configurations.includes(path))
+    if (judged === undefined) return undefined
+    const loaded = await loadConfig(judged)
+    let held: string
+    if (loaded.kind !== 'complete') held = `it does not load (${forwardedReason(loaded.diagnostics[0]?.message ?? 'no reason given')})`
+    else if (loaded.result.source.path !== judged) held = 'it is a link'
+    else {
+        const { config, source } = loaded.result
+        const change = await observeGuardConfigChange(judged, { sha256: source.sha256, config, overlaysSha256: currentOverlaySourcesSha256(dirname(judged), config) })
+        if (change === undefined || change.kind === 'unchanged' || change.kind === 'non-widening') return undefined
+        held = guardConfigHeldReason(change)
+    }
+    return `Refusing to run cockpit ${command} on ${judged}: that file or an overlay source it names changed since the guards were generated, and ${held}. `
+        + `A person reviews it and runs \`${oneCommandLine([personSyncCommand(judged)], dirname(judged))}\` in a terminal outside the agent, or the change is reverted.`
 }
 
 // A guard message reaches the agent and the harness's log: text it forwards from a failure stays one
@@ -556,7 +593,7 @@ export async function runGuardEvaluationApplication(
             return recorded.kind === 'complete' && recorded.result.source.path === recordPath && recorded.result.source.sha256 === identity.configSha256
                 ? recorded.result : undefined
         }
-        const personSyncs = () => `a person runs \`${oneCommandLine([approveCommandFor(identity.configPath)], identity.root)}\` in a terminal outside the agent, and confirms it`
+        const personSyncs = () => `a person runs \`${oneCommandLine([personSyncCommand(identity.configPath)], identity.root)}\` in a terminal outside the agent, and confirms it`
         // Plain sync refuses a configuration it cannot compare with the last one, so the fix names the sync
         // that asks a person; one with no cockpit.toml to read keeps the recovery for a missing file.
         const unrecorded = (why: string) => unavailable(guardHeld(identity, `${why}, and the configuration last synced is missing from ${GUARD_LOCAL_PATHS.generatedConfig} or does not load there`,
@@ -1033,24 +1070,37 @@ export async function runGuardEvaluationApplication(
             if (nested && nestedPrefix !== undefined) launched.push({ ...nested, cwd: invocation.cwd, prefix: nestedPrefix, nested: true })
         }
         // A command that syncs would apply what the configuration last synced does not grant, and a person reviews it first.
-        const applying = widening ? launched.find(entry => syncingCommand(entry.argv.slice(entry.prefix)) !== undefined) : undefined
+        const applying = widening ? launched.find(entry => applyingCommand(entry.argv.slice(entry.prefix)) !== undefined) : undefined
         // The widening hold protects the guard itself, so it is guard-integrity's, which no rule setting moves.
-        if (applying) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${syncingCommand(applying.argv.slice(applying.prefix))} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
+        if (applying) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${applyingCommand(applying.argv.slice(applying.prefix))} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         // A spelling that does not name cockpit, such as a path into the package through `/./` or another
-        // case, still runs it: any cockpit-shaped command naming sync or upgrade is held too.
+        // case, still runs it: any cockpit-shaped command naming sync or upgrade is held too, but an upgrade spelled provably.
         const packages = [...policy.cockpitPackageDirectories ?? [], ...policy.executionDirectories]
-        const unproven = widening ? parsed.invocations.find(invocation => cockpitShaped(invocation, packages)
+        const upgrades = (invocation: (typeof parsed.invocations)[number]) => {
+            const prefix = cockpitLaunch(invocation)
+            return prefix !== undefined && commandSpelling(invocation.argv.slice(prefix)).name === 'upgrade'
+        }
+        const unproven = widening ? parsed.invocations.find(invocation => cockpitShaped(invocation, packages) && !upgrades(invocation)
             && [invocation.executable ?? '', ...invocation.argv].some(word => /(?:^|:)(?:sync|upgrade)$/.test(word))) : undefined
         if (unproven) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${[unproven.executable ?? '', ...unproven.argv].find(word => /(?:^|:)upgrade$/.test(word)) ? 'upgrade' : 'sync'} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         const unbound = launched.map(entry => unboundWorktreeBind(entry, identity)).find(reason => reason !== undefined)
         if (unbound) return refused({ decision: 'deny', rule: 'guard-integrity', reason: unbound })
+        // The same configuration in another checkout of this repository, such as the agent's own worktree, is this one's.
+        const ownConfigurations = otherCheckoutsOfRepository(identity.root).filter(top => policy.allowedRoots.includes(top))
+            .map(top => join(top, relative(identity.root, identity.configPath)))
+        // One that names cockpit unprovably is read from its sync word on, as the hold above matches it.
+        for (const entry of [...launched.map(({ cwd, argv, prefix }) => ({ cwd, args: argv.slice(prefix) })),
+            ...parsed.invocations.filter(invocation => cockpitShaped(invocation, packages)).flatMap(({ cwd, argv }) => {
+                const at = argv.findIndex(word => /(?:^|:)sync$/.test(word))
+                return at < 0 ? [] : [{ cwd, args: [argv[at]!.slice(argv[at]!.lastIndexOf(':') + 1), ...argv.slice(at + 1)] }]
+            })]) {
+            const unconfirmed = await unconfirmedEdit(entry, [identity.configPath, ...ownConfigurations], adapters.loadConfig)
+            if (unconfirmed) return refused({ decision: 'deny', rule: 'guard-integrity', reason: unconfirmed })
+        }
         const authority = { grants: ordinaryGrants(config), operatorProfiles: operatorProfiles(config) }
         // A cockpit command acts on the configuration it loads, so an agent's runs only on this guard's own,
         // resolved as the CLI resolves it, links included. Another has no guard of this one's to judge an
         // edit against, and sync would publish guards and settings from a file the agent wrote.
-        // The same configuration in another checkout of this repository, such as the agent's own worktree, is this one's.
-        const ownConfigurations = otherCheckoutsOfRepository(identity.root).filter(top => policy.allowedRoots.includes(top))
-            .map(top => join(top, relative(identity.root, identity.configPath)))
         const foreignConfiguration = (entry: Launched): string | undefined => {
             const target = commandConfiguration(entry.argv.slice(entry.prefix), entry.cwd)
             if (target === undefined) return undefined

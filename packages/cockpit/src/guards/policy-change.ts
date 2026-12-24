@@ -3,7 +3,7 @@
 // run is needed (the edit does not widen, and the guard judges calls under it at once) or a person must
 // confirm it at sync (it widens, and the guard keeps judging calls under the configuration last synced).
 // It is the one rule for who may change what agents may do: an agent may apply everything else, and
-// a widening waits for a person's yes at `cockpit approve`.
+// a widening waits for a person's yes, at `cockpit approve` or at a sync they run in a terminal.
 // It fails closed: a field with no rule here widens whenever it changes, so a field added to the
 // schema later is a person's decision until someone writes down why it is not. A rule exists only
 // for a field that cannot widen the guard's trust inputs (the commands agents run unprompted, the
@@ -28,7 +28,7 @@ import { sha256Hex } from '../sha256.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS } from '../surfaces/harness-registry.js'
 import { currentOverlaySourcesSha256, overlaySourcesSha256 } from '../surfaces/overlay-sources.js'
 import { guardIdentityRecorded } from './guard-record.js'
-import { boundApproveArgv, checkoutOf, unboundLinkedWorktree, unboundWorktreeBindArgv } from './linked-worktree.js'
+import { boundApproveArgv, checkoutOf, ownSyncCommand, unboundLinkedWorktree, unboundWorktreeBindArgv } from './linked-worktree.js'
 import { GUARD_LOCAL_PATHS, parseGuardIdentityConfig, type GuardIdentityConfig } from './local-identity.js'
 import { GUARD_RULE_NAMES, GUARD_RULE_RANK, guardRuleAction, type GuardRuleOverrides } from './rules.js'
 
@@ -290,11 +290,14 @@ function bindLine(root: string): string {
 }
 
 /**
- * The approve line for the cockpit configured at `configPath`: in a linked worktree, the cockpit its guard is bound to,
- * when npx would run one installed there that an agent may have written.
+ * The line a person runs to be asked about a waiting change of the cockpit.toml at `configPath`: approve, which in a linked
+ * worktree is that of the cockpit its guard is bound to when npx would run one installed there that an agent may have
+ * written, or the worktree's own sync where that approve cannot sync it.
  */
-function approveLine(configPath: string): string {
+export function wideningLine(configPath: string): string {
     const root = configuredRoot(configPath)
+    const own = ownSyncCommand(join(root, basename(configPath)))
+    if (own !== undefined) return `\`${oneCommandLine([own], root)}\``
     const bound = boundApproveArgv(join(root, basename(configPath)))
     return `\`${bound ? oneCommandLine([formatShellCommand(bound)], root) : 'cd <the cockpit root> && npx --no cockpit approve'}\``
 }
@@ -308,7 +311,7 @@ export function guardWideningUnconfirmedDiagnostic(fields: readonly string[] | '
     return { severity: 'error' as const, target: 'guard',
         code: 'GUARD_CONFIG_WIDENED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED,
         message: `${fields === 'unrecorded' ? 'cockpit.toml' : editedInput(fields)} changed since the guards were generated and ${reason}; nothing was written, as sync applies it only once a person confirms it`,
-        fix: `this needs a person: they run ${approveLine(configPath)} in a terminal outside the agent, or the change is reverted` }
+        fix: `this needs a person: they run ${wideningLine(configPath)} in a terminal outside the agent, or the change is reverted` }
 }
 
 /** What `check` reports about an edit the guards were not regenerated for, or nothing. */
@@ -324,13 +327,13 @@ export async function inspectGuardConfigChange(configPath: string,
         fix: unboundLinkedWorktree(configuredRoot(configPath))
             ? `a person runs ${cockpitCommand('sync', { config: configPath })} in a terminal outside the agent, since the guard refuses an agent's sync in a linked worktree no sync has bound; or correct or revert the edit${
                 bindLine(configuredRoot(configPath))}`
-            : `run ${cockpitCommand('sync', { config: configPath })}; an agent may run it while the guard can build its policy from the edit. Where it cannot, calls are judged under the configuration last synced and an agent's sync is refused: correct or revert the edit, or a person runs ${approveLine(configPath)} in a terminal outside the agent` }]
+            : `run ${cockpitCommand('sync', { config: configPath })}; an agent may run it while the guard can build its policy from the edit. Where it cannot, calls are judged under the configuration last synced and an agent's sync is refused: correct or revert the edit, or a person runs ${wideningLine(configPath)} in a terminal outside the agent` }]
     return [{ severity: 'error' as const, target: 'guard',
         code: 'GUARD_CONFIG_WIDENED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED,
         message: `${change.kind === 'widening' ? editedInput(change.fields) : 'cockpit.toml'} changed since the guards were generated and ${guardConfigHeldReason(change)}; ${change.kind === 'widening'
-            ? 'the guard judges agent calls under the configuration last synced, and refuses an agent\'s sync or upgrade, until a person syncs'
+            ? 'the guard judges agent calls under the configuration last synced, and refuses an agent\'s sync, until a person syncs'
             : `the guard holds ${GUARD_HELD_CALLS} until a person syncs, while ${GUARD_UNHELD_CALLS} continue`}`,
         fix: change.kind === 'widening'
-            ? `this needs a person: they run ${approveLine(configPath)} in a terminal outside the agent, or the change is reverted`
+            ? `this needs a person: they run ${wideningLine(configPath)} in a terminal outside the agent, or the change is reverted`
             : `a person reads the change and runs ${cockpitCommand('sync', { config: configPath })} in a terminal outside the agent, or the change is reverted` }]
 }

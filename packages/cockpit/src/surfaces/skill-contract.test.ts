@@ -307,7 +307,7 @@ describe('shipped skill contract', () => {
         expect(body).toContain('Show the human the proposed sibling declaration before invoking the command')
         expect(body).toContain('The command writes cockpit.toml immediately; `--json` changes only its output format')
         // A new repository is a new directory the agent may write, so its sync is a person's; an added tool is not, so the agent runs it.
-        expect(body).toContain('Adding or removing a repository widens what agents may do (a new repository is a new directory they may write), so hand the person `npx --no cockpit approve`; until they answer, calls are judged under the configuration last synced')
+        expect(body).toContain('Adding or removing a repository widens what agents may do (a new repository is a new directory they may write), so hand the person the line `check` prints; until they answer, calls are judged under the configuration last synced')
         expect(body).not.toContain('the hold names')
         expect(body).toContain('Adding a tool does not widen what agents may do. Removing one deletes that tool\'s guard, so its sync waits for the person\'s approval')
         expect(body).not.toContain('until a person runs `./node_modules/.bin/cockpit down')

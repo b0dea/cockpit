@@ -27,9 +27,9 @@ export async function runWorkApplication(request: WorkApplicationRequest, compos
         // A [work] or [testing] edit that widens what agents may do is not in force until a person
         // applies it at sync; test-run reads the grading too, to judge test weakening.
         const unsynced = await composition.unsyncedWork()
-        if (unsynced.length) {
-            return refusal(operation, `cockpit.toml changes ${unsynced.join(', ')} since the guards were generated, which widens what agents may do; `
-                + 'this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, or the change is reverted')
+        if (unsynced.fields.length) {
+            return refusal(operation, `cockpit.toml changes ${unsynced.fields.join(', ')} since the guards were generated, which widens what agents may do; `
+                + `this needs a person: they run ${unsynced.apply} in a terminal outside the agent, or the change is reverted`)
         }
         if (captured.operation === 'test-run') return await testRun(captured, composition)
         return await work(captured as WorkRequest, composition)

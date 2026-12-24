@@ -21,7 +21,8 @@ measures elapsed time; [invocation records](../../packages/cockpit/src/invocatio
 common completion fields.
 
 A step only a person may take runs for them only from `cockpit approve`, which refuses JSON mode,
-CI, an agent tool's session and input or output that is not a terminal. Every other run of that step
+CI, an agent tool's session and input or output that is not a terminal. The exception is a `sync` that meets
+a widening: where that same test finds a person, it asks them itself. Every other run of that step
 refuses and records it for `approve`; a reset outside it stays a preview. Declining a step at
 `approve` exits that step with 130 and no result; a declined reset waits for cleanup first, and if
 that cleanup throws, the run reports failure instead of cancellation. The

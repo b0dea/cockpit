@@ -20,7 +20,7 @@ budget: uncapped
   or the command says so. When every guarded call is held (`GUARD_AUTHORITY_UNAVAILABLE`), run the
   command the refusal offers an agent, or hand the person its fix.
 - After editing `cockpit.toml`, run `sync` yourself. `GUARD_CONFIG_WIDENED` means the edit widens what
-  agents may do: hand the person `npx --no cockpit approve` for a terminal outside the agent, and carry
+  agents may do: hand the person the line it prints for a terminal outside the agent, and carry
   on without the edit. Never answer it for them.
 - The system temporary directories and Claude Code's scratchpad are yours to fill and clear. A person
   can allow other writes outside the cockpit with `outside-write = "allow"` under `[guards.rules]`.
@@ -300,7 +300,7 @@ deletes that tool's guard, so its sync waits for the person's approval.
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml --dry-run`. Done when it lists
    that tool's files.
 3. After adding a tool, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`; after
-   removing one, hand the person `npx --no cockpit approve`. That sync writes an added tool's files and deletes a
+   removing one, hand the person the line `check` prints. That sync writes an added tool's files and deletes a
    removed tool's. Done when
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json` exits 0.
 
@@ -330,7 +330,7 @@ reached by path. You may run `sibling` commands.
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs down --config cockpit.toml`. Done when the command
    exits 0.
 3. **Sync.** Adding or removing a repository widens what agents may do (a new repository is a new
-   directory they may write), so hand the person `npx --no cockpit approve`; until they answer, calls
+   directory they may write), so hand the person the line `check` prints; until they answer, calls
    are judged under the configuration last synced. Then run
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json`. Done when the
    check exits 0.
@@ -373,9 +373,11 @@ An upgrade changes the generated files that guard and instruct every agent, and 
    `upgrade <version>`; `--commit` also commits exactly the files it changes). Your run installs
    nothing: it queues the install for the person (`UPGRADE_PERSON_REQUIRED`) and prints one line.
    Hand them that line exactly as printed; they run it once, and their yes installs the release and runs
-   its `sync`. Leave `cockpit.toml` as it is until then. When that sync fails
+   its `sync`. A `cockpit.toml` edit that waits for a person does not stop you queueing it: their yes covers
+   both, or that sync asks them about the edit. When that sync fails
    (`UPGRADE_SYNC_FAILED`), the new version is installed and the guard
-   holds every guarded call until the person acts on what sync reported and runs the sync it names. Done
+   holds every guarded call until the person acts on what sync reported and runs the sync it names, which
+   asks them about a change that widens. Done
    when `approve` has installed the release and its sync wrote the new files.
 2. **Review the diff.** A hand edit to a skill, agent settings file or cockpit-owned region stops
    sync with `SURFACE_STATE_CONFLICT`: move that change into a `[surfaces].overlays` entry instead of

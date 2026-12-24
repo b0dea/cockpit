@@ -131,12 +131,13 @@ function wideningApproval(preview: WideningPreview): Approval {
 
 export async function runSyncOperatorCommand(
     input: GeneratedEnvironmentSyncHandlerInput,
-    // `confirm` is set when a person answers, on a run from `cockpit approve`.
+    // `confirm` is set when a person answers: on a run from `cockpit approve`, or on their own sync, which `atTerminal` marks.
     confirm: ((approval: Approval) => Promise<boolean>) | undefined,
     handler: GeneratedEnvironmentSyncHandler,
     policy: typeof loadOperatorPolicy = loadOperatorPolicy,
+    atTerminal = false,
 ): Promise<GeneratedEnvironmentDispatchOutcome> {
-    return runSyncOperatorApplication(input, { person: confirm !== undefined }, {
+    return runSyncOperatorApplication(input, { person: confirm !== undefined && !atTerminal, atTerminal }, {
         synchronize: handler,
         policy,
         confirmWidening: async preview => confirm !== undefined && confirm(wideningApproval(preview)),

@@ -451,7 +451,8 @@ each tool beside a deliberately broken control; nothing on your machine needs to
 `cockpit.toml` needs no edit before the upgrade. Keys the new release removed are ignored: `sync` warns
 once, naming each (`CONFIG_KEYS_REMOVED`), and `check` fails until you delete them. An edit already
 waiting in `cockpit.toml` is part of the same yes: the screen shows what it widens, and approve applies
-it before the install.
+it before the install. Where the running version cannot show it, as in a linked worktree that pins another
+version than its main checkout runs, the new version's sync asks about it after the install.
 
 `upgrade` refuses a version older than the installed one. On the person's yes, approve detects the
 package manager from the one lockfile at the cockpit root, installs the exact version as a dev
@@ -493,9 +494,8 @@ review the lockfile diff before committing and check it with the package manager
 install. An agent's
 `upgrade --commit` records the commit too: the person's yes installs and syncs, and a second yes on
 the exact list of changed files commits them, since anything that wrote during the install would
-ride along. The guard
-refuses an agent's `upgrade` (`GUARD_CONFIG_WIDENED`) while an unsynced widening waits. `--dry-run`
-is never gated. Until
+ride along. The guard admits an agent's `upgrade` while an unsynced widening waits, since that run only
+records the step. Until
 `sync` finishes, the guard holds every guarded agent tool call, because it trusts only the cockpit
 it was generated for. A second Node install does not hold calls, since the hook
 runs Node by the path sync found on the search path, but a change to that Node file does, a Node

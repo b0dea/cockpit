@@ -35,7 +35,7 @@ other files of that skill beside it, or `hooks.jsonc`. Each is a regular UTF-8 f
 not a link.
 
 `sync` reads the files and `check` fails once one changes, until `sync` publishes the new text. That
-sync waits for a person's `npx --no cockpit approve`, as a widening edit of `cockpit.toml` does.
+sync waits for a person's yes, as a widening edit of `cockpit.toml` does.
 
 ## Build beside cockpit
 
