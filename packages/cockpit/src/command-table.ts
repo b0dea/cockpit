@@ -1,4 +1,3 @@
-import { SURFACE_TARGETS } from './surfaces/contract.js'
 import { parseArgs, type ParseArgsConfig } from 'node:util'
 import { join, resolve } from 'node:path'
 import { isSensitiveGuardName, WRAPPING_COMMANDS } from './guards/evaluator.js'
@@ -32,7 +31,6 @@ export type HandlerIdentifier = WorkHandlerIdentifier
     | 'restart'
     | 'setup'
     | 'sibling'
-    | 'tool'
     | 'session'
     | 'sleep'
     | 'stacks'
@@ -269,17 +267,6 @@ const sources = [
         visibility: 'public',
         // The agent's sync applies an edit that widens what agents may do only after a person approves it.
         flags: { config: str(), create: bool(), from: str(), remote: str(), dir: str(), var: str(), purpose: str(), mount: str(), json: bool() },
-    },
-    {
-        name: 'tool',
-        stage: 'set-up',
-        summary: 'Add or remove an agent tool in cockpit.toml (tool add, tool remove)',
-        usage: `add|remove <${SURFACE_TARGETS.join('|')}> [options]`,
-        handler: 'tool',
-        visibility: 'public',
-        // Both edit only [surfaces] tools. Removing a tool deletes its guard, which widens, so sync leaves that
-        // removal for a person at approve.
-        flags: { config: configFlag, 'dry-run': bool(), json: jsonFlag },
     },
     {
         name: 'upgrade',

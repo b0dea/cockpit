@@ -87,9 +87,9 @@ separate, read-only run of the same tool grades, with a warning where cockpit de
 the work. With several, another listed tool grades first when the work ran in Claude Code or Codex ([How
 grading can run](work-and-browser.md#how-grading-can-run)).
 
-`./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add <tool> --config <your cockpit.toml>` and `tool remove` edit only that
-line (`--dry-run` previews). A removed tool's files are deleted by the `sync` that applies the removal,
-which waits for a person's `npx --no cockpit approve` because it deletes that tool's guard.
+To change tools later, edit that line and run `sync`: it writes an added tool's files and deletes the ones it
+wrote for a tool no longer listed. Dropping a tool deletes its guard, so that `sync` waits for a person's
+`npx --no cockpit approve`.
 
 ### Trust the Codex hook
 

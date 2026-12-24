@@ -127,24 +127,6 @@ Reads `cockpit.toml` from `--config`.
 | 2 | failure |
 | 130 | cancelled |
 
-## cockpit tool
-
-Add or remove an agent tool in cockpit.toml (tool add, tool remove).
-
-Reads `cockpit.toml` from `--config`.
-
-| Flag | Type | Default |
-| --- | --- | --- |
-| `--config` | string | unset |
-| `--dry-run` | boolean | `false` |
-| `--json` | boolean | `false` |
-
-| Exit | Meaning |
-| --- | --- |
-| 0 | success |
-| 2 | failure |
-| 130 | cancelled |
-
 ## cockpit upgrade
 
 Move the exact cockpit pin to a newer version and re-run sync.

@@ -352,7 +352,6 @@ describe('CLI help', () => {
             '  adopt      Replay guard cases through an existing PreToolUse hook and cockpit\'s guard, and propose deny rules for the gaps\n' +
             '  pull       Fast-forward the cockpit and its siblings to their upstreams\n' +
             '  sibling    Add or remove a repository in cockpit.toml (sibling add, sibling remove)\n' +
-            '  tool       Add or remove an agent tool in cockpit.toml (tool add, tool remove)\n' +
             '  upgrade    Move the exact cockpit pin to a newer version and re-run sync\n\n' +
             'Generate and verify:\n' +
             '  sync       Write the Compose ownership override and agent files from cockpit.toml\n' +

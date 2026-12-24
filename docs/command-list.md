@@ -12,7 +12,6 @@ This generated index is for users choosing the command that owns their next oper
 - `cockpit adopt`: Replay guard cases through an existing PreToolUse hook and cockpit's guard, and propose deny rules for the gaps.
 - `cockpit pull`: Fast-forward the cockpit and its siblings to their upstreams.
 - `cockpit sibling`: Add or remove a repository in cockpit.toml (sibling add, sibling remove).
-- `cockpit tool`: Add or remove an agent tool in cockpit.toml (tool add, tool remove).
 - `cockpit upgrade`: Move the exact cockpit pin to a newer version and re-run sync.
 
 ## Generate and verify

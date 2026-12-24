@@ -62,7 +62,6 @@ import { createLifecycleCommandAdapters } from './environment/lifecycle-composit
 import { isProcessStart, listenerHost, observeProcessAncestry, observeProcessStart, processHost, type HolderProcess } from './environment/claims.js'
 import { createReadCommandAdapters } from './environment/read-composition.js'
 import { initializeLocalGitRepository, runSiblingAdd, runSiblingRemove, type SiblingAddInput, type SiblingRemoveInput } from './environment/sibling-registration.js'
-import { runToolChange, type ToolChangeInput } from './environment/tool-registration.js'
 import { runPull, runUse, type PullCommandInput, type UseCommandInput } from './environment/application/siblings.js'
 import { issueSetupRunContext, setupEnvironment, type SetupCommandAdapters, type SetupRunContext } from './environment/application/setup.js'
 import {
@@ -164,7 +163,6 @@ interface HandlerInputById extends Record<WorkHandlerIdentifier, WorkCommandInpu
     preflight: PreflightCommandInput
     reset: ResetCommandInput
     sibling: Readonly<{ operation: 'add'; input: Omit<SiblingAddInput, 'env'> }> | Readonly<{ operation: 'remove'; input: Omit<SiblingRemoveInput, 'env'> }>
-    tool: ToolChangeInput
     setup: SetupCommandInput
     session: Readonly<{ configPath: string; argv: readonly [string, ...string[]]; sessionId: string; profiles: readonly string[] }>
     sleep: SleepCommandInput
@@ -726,7 +724,6 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
         sibling: (request) => request.operation === 'add'
             ? runSiblingAdd({ ...request.input, env }, { execute: executeProbe })
             : runSiblingRemove({ ...request.input, env }),
-        tool: runToolChange,
         use: (input) => runUse({ ...input, env }, { execute: executeProbe }),
         pull: (input) => runPull({ ...input, env }, { execute: executeProbe }),
         logs: withSession((input, configPath, sessionId) => runLogsApplication({ ...input, configPath }, readAdapters(configPath, runtime, sessionId).logs)),
@@ -1261,20 +1258,10 @@ async function decodeRequest(
             ...(checkout === undefined ? {} : { checkout: resolve(checkout) }) } }
     }
 
-    if (handler === 'pull') {
-        const values = parsed.values as { config?: string }
-        if (parsed.positionals.length > 0) return usageOutcome('CLI_USAGE_INVALID', 'pull accepts named inputs only')
-        if (!values.config) return missingConfig()
-        return { handler, input: { configPath: values.config } }
-    }
-
-    const values = parsed.values as { config?: string; 'dry-run'?: boolean }
-    const [operation, tool, ...extra] = parsed.positionals
-    if ((operation !== 'add' && operation !== 'remove') || !tool || extra.length > 0) {
-        return usageOutcome('CLI_USAGE_INVALID', `tool requires an operation and one tool: ./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add|remove <${SURFACE_TARGETS.join('|')}> --config <your cockpit.toml> [--dry-run]`)
-    }
+    const values = parsed.values as { config?: string }
+    if (parsed.positionals.length > 0) return usageOutcome('CLI_USAGE_INVALID', 'pull accepts named inputs only')
     if (!values.config) return missingConfig()
-    return { handler, input: { operation, configPath: values.config, tool, dryRun: values['dry-run'] === true } }
+    return { handler, input: { configPath: values.config } }
 }
 
 type InvocationOptions = { readonly interactive: boolean; readonly apply?: boolean; readonly json: boolean; readonly ci: string | undefined;
@@ -1402,7 +1389,6 @@ async function dispatchHandler(
         })
     }
     if (request.handler === 'sibling') return handlers.sibling?.(request.input) ?? unavailable()
-    if (request.handler === 'tool') return handlers.tool?.(request.input) ?? unavailable()
     if (request.handler === 'use') return handlers.use?.(request.input) ?? unavailable()
     if (request.handler === 'pull') return handlers.pull?.(request.input) ?? unavailable()
     return unavailable()

@@ -300,16 +300,17 @@ cockpit's own checks load.
 
 ## Add or remove an agent tool
 
-When the team starts or stops using an agent tool, `tool add` and `tool remove` edit only `[surfaces]
-tools` in `cockpit.toml`, and you may run both. Adding a tool does not widen what agents may do.
-Removing one deletes that tool's guard, so its sync waits for the person's approval.
+When the team starts or stops using an agent tool, edit the `[surfaces] tools` list in `cockpit.toml`
+(**Bootstrap** step 1 names the values). Adding a tool does not widen what agents may do. Removing one
+deletes that tool's guard, so its sync waits for the person's approval.
 
-1. Preview with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add <tool> --config cockpit.toml --dry-run` (or
-   `tool remove`) and show the person the list it prints. Done when they agree to that list.
-2. Run it without `--dry-run`. Done when the command exits 0.
-3. After `tool add`, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`;
-   after `tool remove`, hand the person `npx --no cockpit approve`. That sync writes an added tool's
-   files and deletes a removed tool's. Done when
+1. Show the person the new list. Done when they agree to it.
+2. Edit the list and preview with
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml --dry-run`. Done when it lists
+   that tool's files.
+3. After adding a tool, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`; after
+   removing one, hand the person `npx --no cockpit approve`. That sync writes an added tool's files and deletes a
+   removed tool's. Done when
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json` exits 0.
 
 ## Add or remove a repository

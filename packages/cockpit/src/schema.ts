@@ -766,7 +766,7 @@ export const SurfaceOverlay = SurfaceDeclaration.safeExtend({
     feature: z.enum(['rules', 'subagents', 'skills', 'hooks']).describe('Kind of surface the overlay provides.'),
 })
 
-// A list rather than per-tool switches so `tool add` and `tool remove` edit one line. A cockpit with
+// A cockpit with
 // no guarded tool would render instructions and skills and enforce nothing, so one must be listed.
 const SurfaceTools = z.array(z.enum(SURFACE_TARGETS)).min(1).max(SURFACE_TARGETS.length)
     .refine(tools => !hasDuplicate(tools), 'each tool is listed once')
@@ -872,7 +872,7 @@ export const CockpitConfig = z
             // A browser wired to a tool sync does not render would be a declaration that does nothing.
             for (const [index, row] of cfg.browser.harnesses.entries()) if (!cfg.surfaces.tools.includes(row.target)) {
                 ctx.addIssue({ code: 'custom', path: ['browser', 'harnesses', index, 'target'],
-                    message: `browser harness ${row.target} is not in surfaces.tools; add it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add ${row.target} --config <your cockpit.toml> or remove this row` })
+                    message: `browser harness ${row.target} is not in surfaces.tools; add it there or remove this row` })
             }
             const proxyVariable = cfg.browser.proxy.host_variable
             if (proxyVariable !== undefined && cfg.ports.bases[proxyVariable] !== cfg.browser.proxy.proxy_port) {

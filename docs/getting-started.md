@@ -40,7 +40,8 @@ those of the three it finds on `PATH`, or all three when it finds none. One tool
 grading included ([Choose the tools](harness-surfaces.md#choose-the-tools)). `init` records them as
 `[surfaces] tools` and installs the `cockpit-setup` skill for each. `cursor` and `grokcli` are written
 only when listed, and nobody has confirmed they load the files ([capability
-matrix](capability-matrix.md)). `cockpit tool add|remove <tool>` changes the list later.
+matrix](capability-matrix.md)). Edit that list to change
+tools later, then run `sync`.
 
 A single product repository gets an in-repo cockpit: `cockpit.toml`, the instructions and the guard
 live in the repository itself, with `siblings_root = "."`. `init` previews every file, then asks

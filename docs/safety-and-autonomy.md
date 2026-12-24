@@ -1090,7 +1090,7 @@ while each tool was asked to use the feature for real:
 
 The guard treats a cockpit command as it treats any program, by the words it spells, except the
 commands below, which change what agents may do or wait for a person. Every other one runs: `check`,
-`doctor`, `up`, `down`, `logs`, `test-run`, `work`, `grade`, `tool add`, `tool remove`, `init`, `adopt`, `pull`, `sync`, `upgrade`, `setup` and the rest. A
+`doctor`, `up`, `down`, `logs`, `test-run`, `work`, `grade`, `init`, `adopt`, `pull`, `sync`, `upgrade`, `setup` and the rest. A
 word in it that names a blocked item is refused as anywhere else, and the command `session` or `exec`
 runs after `--` is judged as a call of its own.
 
@@ -1115,7 +1115,7 @@ An agent's `sync` regenerates the files the configuration declares. `upgrade` in
 after it, for a person there, so clearing the variable that marks an agent's session gains nothing.
 After `cockpit.toml` changes, sync applies the edit only when it [does not
 widen](#edits-the-guard-has-not-applied) what agents may do, so an agent's sync never publishes a
-widening of its own. That covers `tool remove`, whose edit deletes a tool's guard and so waits for
+widening of its own. That covers a tool taken off `[surfaces] tools`, which deletes its guard and so waits for
 `approve`, and `init --answers`, which ends with the same sync. `adopt` runs the hook program it names,
 which an agent may run directly. `setup --write-instruction-files` writes the
 sibling `AGENTS.md` and `CLAUDE.md` `setup` proposes, which the agent could write with

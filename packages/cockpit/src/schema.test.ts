@@ -446,7 +446,7 @@ describe('work and browser declarations', () => {
         if (unlisted.success) throw new Error('Unlisted browser harness was accepted')
         expect(unlisted.error.issues).toContainEqual(expect.objectContaining({
             path: ['browser', 'harnesses', 0, 'target'],
-            message: 'browser harness codexcli is not in surfaces.tools; add it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add codexcli --config <your cockpit.toml> or remove this row',
+            message: 'browser harness codexcli is not in surfaces.tools; add it there or remove this row',
         }))
     })
 
