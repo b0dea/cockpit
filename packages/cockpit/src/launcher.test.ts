@@ -49,20 +49,6 @@ describe('the installed launcher runtime floor', () => {
         // Human mode writes no invocation record; it is part of the --json envelope only.
         expect(result.stderr).toBe('')
     })
-
-    it('supplies cancellation to follow logs before authenticating the environment', () => {
-        const result = spawnSync(process.execPath, [launcher, 'logs', '--config',
-            '/synthetic/missing-cockpit.toml', '--service', 'api', '--follow', '--json'], {
-            encoding: 'utf8', timeout: 10_000,
-        })
-
-        expect(result.error).toBeUndefined()
-        expect(result.status).toBe(2)
-        expect(JSON.parse(result.stdout)).toMatchObject({
-            result: null,
-            diagnostics: [{ code: 'CONFIG_NOT_FOUND' }],
-        })
-    })
 })
 
 describe('the compiled CLI entry', () => {

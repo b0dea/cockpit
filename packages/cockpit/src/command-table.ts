@@ -96,7 +96,6 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     dir: 'Directory for the sibling checkout',
     evaluator: 'Grade with only this agent tool (codexcli, claudecode or opencode), with no fallback to another',
     'dry-run': 'Preview without writing or installing anything',
-    follow: 'Continue collecting logs until cancelled',
     from: 'Path to an existing local repository',
     gate: 'Declared product gate to run',
     interactive: 'Ask the init questions in a terminal',
