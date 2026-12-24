@@ -336,6 +336,15 @@ function syncingCommand(args: readonly string[]): string | undefined {
 }
 
 /**
+ * The cockpit command `args` spell when an agent's run of it would apply cockpit.toml, or undefined. An upgrade is none: run
+ * outside a person's approve it installs and syncs nothing, whatever terminal it has, and only leaves the step for them.
+ */
+function applyingCommand(args: readonly string[]): string | undefined {
+    const command = syncingCommand(args)
+    return command === 'upgrade' ? undefined : command
+}
+
+/**
  * The refusal of a command that syncs, launched as `entry` spells it, that could bind the guard of a linked worktree no sync
  * has recorded a guard for to code an agent can write; undefined for any other call. Such a worktree is judged by another
  * checkout's guard, so the cockpit installed in it is no guard's package: an agent may install it and write into it, and
@@ -375,7 +384,7 @@ function unboundWorktreeBind(entry: Readonly<{ executable: string; cwd: string; 
  */
 async function unconfirmedEdit(entry: Readonly<{ cwd: string; args: readonly string[] }>, configurations: readonly string[],
     loadConfig: typeof loadCockpitConfig): Promise<string | undefined> {
-    const command = syncingCommand(entry.args)
+    const command = applyingCommand(entry.args)
     if (command === undefined || command === 'sync' && entry.args.includes('--bind-worktree')) return undefined
     const spelled = commandConfiguration(entry.args, entry.cwd)
     if (spelled === undefined || spelled === 'unclear') return undefined
@@ -1061,13 +1070,17 @@ export async function runGuardEvaluationApplication(
             if (nested && nestedPrefix !== undefined) launched.push({ ...nested, cwd: invocation.cwd, prefix: nestedPrefix, nested: true })
         }
         // A command that syncs would apply what the configuration last synced does not grant, and a person reviews it first.
-        const applying = widening ? launched.find(entry => syncingCommand(entry.argv.slice(entry.prefix)) !== undefined) : undefined
+        const applying = widening ? launched.find(entry => applyingCommand(entry.argv.slice(entry.prefix)) !== undefined) : undefined
         // The widening hold protects the guard itself, so it is guard-integrity's, which no rule setting moves.
-        if (applying) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${syncingCommand(applying.argv.slice(applying.prefix))} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
+        if (applying) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${applyingCommand(applying.argv.slice(applying.prefix))} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         // A spelling that does not name cockpit, such as a path into the package through `/./` or another
-        // case, still runs it: any cockpit-shaped command naming sync or upgrade is held too.
+        // case, still runs it: any cockpit-shaped command naming sync or upgrade is held too, but an upgrade spelled provably.
         const packages = [...policy.cockpitPackageDirectories ?? [], ...policy.executionDirectories]
-        const unproven = widening ? parsed.invocations.find(invocation => cockpitShaped(invocation, packages)
+        const upgrades = (invocation: (typeof parsed.invocations)[number]) => {
+            const prefix = cockpitLaunch(invocation)
+            return prefix !== undefined && commandSpelling(invocation.argv.slice(prefix)).name === 'upgrade'
+        }
+        const unproven = widening ? parsed.invocations.find(invocation => cockpitShaped(invocation, packages) && !upgrades(invocation)
             && [invocation.executable ?? '', ...invocation.argv].some(word => /(?:^|:)(?:sync|upgrade)$/.test(word))) : undefined
         if (unproven) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${[unproven.executable ?? '', ...unproven.argv].find(word => /(?:^|:)upgrade$/.test(word)) ? 'upgrade' : 'sync'} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         const unbound = launched.map(entry => unboundWorktreeBind(entry, identity)).find(reason => reason !== undefined)
@@ -1078,7 +1091,7 @@ export async function runGuardEvaluationApplication(
         // One that names cockpit unprovably is read from its sync word on, as the hold above matches it.
         for (const entry of [...launched.map(({ cwd, argv, prefix }) => ({ cwd, args: argv.slice(prefix) })),
             ...parsed.invocations.filter(invocation => cockpitShaped(invocation, packages)).flatMap(({ cwd, argv }) => {
-                const at = argv.findIndex(word => /(?:^|:)(?:sync|upgrade)$/.test(word))
+                const at = argv.findIndex(word => /(?:^|:)sync$/.test(word))
                 return at < 0 ? [] : [{ cwd, args: [argv[at]!.slice(argv[at]!.lastIndexOf(':') + 1), ...argv.slice(at + 1)] }]
             })]) {
             const unconfirmed = await unconfirmedEdit(entry, [identity.configPath, ...ownConfigurations], adapters.loadConfig)

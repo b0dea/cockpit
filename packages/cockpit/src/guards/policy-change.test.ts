@@ -217,7 +217,7 @@ describe('inspectGuardConfigChange', () => {
                 // Neither edit holds calls: a widening one is judged under the configuration last synced, any other under itself.
                 expect(await reports(edited(config => { config.guards.deny = [] })), checkout)
                     .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED',
-                        message: expect.stringMatching(/the guard judges agent calls under the configuration last synced, and refuses an agent's sync or upgrade, until a person syncs$/) })])
+                        message: expect.stringMatching(/the guard judges agent calls under the configuration last synced, and refuses an agent's sync, until a person syncs$/) })])
                 // The guard refuses an agent's sync in the worktree no sync has bound, so there the sync is a person's and the bind the agent's.
                 expect(await reports(edited(config => { config.sibling[0].purpose = 'the storefront' })), checkout).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED',
                     message: expect.stringMatching(/the guard judges agent calls under it, while the generated files still follow the configuration last synced until it is synced$/),

@@ -1,8 +1,8 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { executeForegroundProcess, executeProbe } from '../environment-exec/execute.js'
 import { installedPackageMetadata } from '../package-metadata.js'
 import { runUpgrade } from './upgrade-application.js'
@@ -303,6 +303,30 @@ describe('cockpit upgrade for an agent and a person', () => {
         // Staged by explicit path: a file the upgrade did not write stays untracked.
         expect(f.git('status', '--porcelain')).toBe('?? notes.md\n')
         expect(f.pending()).toEqual([])
+    })
+
+    // The guard admits an agent's upgrade while a cockpit.toml change waits for a person, because this is all it can do.
+    it('writes nothing but the waiting step outside approve, whatever terminal it has', async () => {
+        const f = repository({ branch: 'topic' })
+        const files = () => {
+            const root = join(f.project, '..')
+            return new Map(readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(path => !path.endsWith('calls.log') && lstatSync(join(root, path)).isFile())
+                .map(path => [path, readFileSync(join(root, path), 'utf8')]))
+        }
+        const before = files()
+        const confirm = vi.fn(async () => true)
+        // A person's terminal, one an agent opened after clearing its marker, and an agent's own run, each ready to answer yes.
+        for (const env of [f.env, { ...f.env, CLAUDECODE: '' }, { ...f.env, CLAUDECODE: '1' }, { ...f.env, CI: '1' }]) for (const args of [[], ['9.9.9'], ['--commit'], ['--json']]) {
+            const run = await f.cli(['upgrade', ...args, '--config', f.config], env, { confirm, stdin: { isTTY: true }, stderr: { write: () => true, isTTY: true } } as unknown as Partial<CliIo>)
+            expect(run.status, args.join(' ')).toBe(2)
+        }
+        expect(confirm).not.toHaveBeenCalled()
+        expect(new Set(f.calls())).toEqual(new Set(['npm view @b00dea/cockpit version --json exempt=']))
+        const after = files()
+        expect([...after].filter(([path, text]) => before.get(path) !== text).map(([path]) => path).sort())
+            // The ignore file keeps the machine-local list out of Git.
+            .toEqual(['.cockpit/local/.gitignore', PENDING_APPROVALS_PATH].map(path => join('project', path)))
+        expect([...before.keys()].filter(path => !after.has(path))).toEqual([])
     })
 
     it('ends with the checklist in order: a branch when the tree was dirty or the branch is the default, the exact files, then check and doctor', async () => {

@@ -1410,11 +1410,15 @@ describe('guard policy construction', () => {
         const launcher = resolve(dirname(identity.module), '../bin/cockpit.mjs')
         // A spelling the guard cannot prove starts the installed cockpit is held as surely: `/./`, another case, or a path from inside the package's scope.
         const scope = dirname(dirname(dirname(launcher)))
-        for (const command of [`${launcher} upgrade`, `${launcher} init . --target codexcli --answers=answers.toml`, `${launcher} session --config ${canonicalConfig} -- ${launcher} sync --config ${canonicalConfig}`,
+        for (const command of [`${launcher} init . --target codexcli --answers=answers.toml`, `${launcher} session --config ${canonicalConfig} -- ${launcher} sync --config ${canonicalConfig}`,
             `node ${scope}/./cockpit/dist/cli.js sync --config ${canonicalConfig}`, `node ${scope.toUpperCase()}/COCKPIT/dist/cli.js upgrade`,
             `cd ${scope} && node cockpit/dist/cli.js sync --config ${canonicalConfig}`]) {
             expect((await runGuardEvaluationApplication({ ...sync, payload: shellPayload(command, root) }, adapters)).decision.reason, command).toMatch(/^Refusing to run cockpit (sync|upgrade|init)/)
         }
+        // An upgrade only leaves the step for the person, whose yes covers the edit too; beside a sync the call is still held.
+        const upgrade = `${launcher} upgrade --config ${canonicalConfig}`
+        expect((await runGuardEvaluationApplication({ ...sync, payload: shellPayload(upgrade, root) }, adapters)).decision.decision).toBe('allow')
+        expect((await runGuardEvaluationApplication({ ...sync, payload: shellPayload(`${upgrade} && ${launcher} sync --config ${canonicalConfig}`, root) }, adapters)).decision.reason).toMatch(/^Refusing to run cockpit sync/)
         expect((await runGuardEvaluationApplication({ ...sync, searchPath: homebrew, payload: shellPayload(`/opt/homebrew/bin/node ${script} sync --config cockpit.toml --dry-run`, root) }, adapters))
             .decision.reason).toMatch(/^Refusing to run cockpit sync/)
         expect(await runGuardEvaluationApplication(sync, adapters)).toMatchObject({ decision: { decision: 'deny',

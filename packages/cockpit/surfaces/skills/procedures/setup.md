@@ -373,7 +373,8 @@ An upgrade changes the generated files that guard and instruct every agent, and 
    `upgrade <version>`; `--commit` also commits exactly the files it changes). Your run installs
    nothing: it queues the install for the person (`UPGRADE_PERSON_REQUIRED`) and prints one line.
    Hand them that line exactly as printed; they run it once, and their yes installs the release and runs
-   its `sync`. Leave `cockpit.toml` as it is until then. When that sync fails
+   its `sync`. A `cockpit.toml` edit that waits for a person does not stop you queueing it: their yes covers
+   both, or that sync asks them about the edit. When that sync fails
    (`UPGRADE_SYNC_FAILED`), the new version is installed and the guard
    holds every guarded call until the person acts on what sync reported and runs the sync it names, which
    asks them about a change that widens. Done

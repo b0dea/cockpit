@@ -1249,10 +1249,11 @@ protected branch takes effect on the next call, and `check` reports the edit as
 `GUARD_CONFIG_UNSYNCED` until sync records it; an agent's plain `sync` applies it. An edit that
 widens is not applied: the guard keeps judging every call under the configuration last synced, as `.cockpit/local/guard-config` records
 it, so the agent keeps working and the widened rule is not yet in force. While it waits, an agent's
-`cockpit sync`, `cockpit upgrade` or `cockpit init --answers` is refused (`GUARD_CONFIG_WIDENED`), work-order commands and `test-run`
+`cockpit sync` or `cockpit init --answers` is refused (`GUARD_CONFIG_WIDENED`), work-order commands and `test-run`
 refuse while a `[work]` or `[testing]` field is changed that way, and every refusal ends with a sentence naming the widened fields and `npx --no cockpit approve`.
-Those three commands are refused the same way when they name another checkout of the repository, such as a
-linked worktree, whose `cockpit.toml` holds such an edit or does not load.
+Those two commands are refused the same way when they name another checkout of the repository, such as a
+linked worktree, whose `cockpit.toml` holds such an edit or does not load. An agent's `upgrade` is admitted,
+since outside `approve` it only records the step for a person.
 
 Sync itself refuses to publish a widening that nobody confirmed (`GUARD_CONFIG_WIDENED`), whoever
 runs it: a person runs the line it prints, reads the screen and answers `y`. Sync judges
@@ -1268,7 +1269,7 @@ program driving a terminal.
 
 When `cockpit.toml` is missing, a link, unreadable or does not load, or loads but the guard cannot
 build its policy from it, every call is judged under the configuration last synced, as with a
-widening edit: nothing is held, the agent's `sync`, `upgrade` and `init --answers` are refused, and the agent repairs
+widening edit: nothing is held, the agent's `sync` and `init --answers` are refused, and the agent repairs
 the file with any tool. Only a missing or mismatched recorded copy, or one that no longer loads,
 holds every guarded call until a person syncs: there is nothing to judge by. Without a recorded copy
 that loads, as after an upgrade that changed the schema, `approve` or a person's sync asks for the yes saying

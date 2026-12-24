@@ -331,7 +331,7 @@ export async function inspectGuardConfigChange(configPath: string,
     return [{ severity: 'error' as const, target: 'guard',
         code: 'GUARD_CONFIG_WIDENED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED,
         message: `${change.kind === 'widening' ? editedInput(change.fields) : 'cockpit.toml'} changed since the guards were generated and ${guardConfigHeldReason(change)}; ${change.kind === 'widening'
-            ? 'the guard judges agent calls under the configuration last synced, and refuses an agent\'s sync or upgrade, until a person syncs'
+            ? 'the guard judges agent calls under the configuration last synced, and refuses an agent\'s sync, until a person syncs'
             : `the guard holds ${GUARD_HELD_CALLS} until a person syncs, while ${GUARD_UNHELD_CALLS} continue`}`,
         fix: change.kind === 'widening'
             ? `this needs a person: they run ${wideningLine(configPath)} in a terminal outside the agent, or the change is reverted`

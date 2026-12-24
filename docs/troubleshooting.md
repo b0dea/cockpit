@@ -47,7 +47,7 @@ spelling the reason names; where it names none, it finishes the rest and reports
 | `Refusing … it expires reflog entries or prunes unreachable objects sooner than Git's defaults` / `… it deletes the packs it replaces and the unreachable objects in them` | `reflog expire`, `gc --prune`, `prune` or a `gc.*expire` key with an expiry sooner than Git's defaults, or `git repack -a -d` without `-A`, `--cruft` or `-k`; those objects keep a dropped stash, a reset or a deleted branch recoverable. | Leave expiry to Git's defaults; repack with `-A` or `--cruft`. |
 | `Refusing \`--no-verify\`` / `Refusing \`git -c <key>\`` | Skipping hooks, or a configuration key that chooses a program Git runs, other than a pager or editor (`core.pager`, `pager.*`, `core.editor`, `sequence.editor`) that is one program with literal arguments. | Run without it and fix what the hook reports. |
 | `Refusing …: only a person runs this cockpit command here` | `approve`, an applied reset with no declared seed, a profile that mounts an operator-gated sibling, or a command on another cockpit's configuration, however spelled. | A person runs it in a terminal. |
-| `Refusing to sync the cockpit` / `Refusing to run cockpit upgrade` | An agent ran it while `cockpit.toml` holds an unsynced edit that widens what agents may do (`GUARD_CONFIG_WIDENED`). | A person reviews the edit and runs the line the message or `check` prints in a terminal outside the agent, or reverts it. |
+| `Refusing to run cockpit sync` / `… init` | An agent ran it while `cockpit.toml` holds an unsynced edit that widens what agents may do (`GUARD_CONFIG_WIDENED`). | A person reviews the edit and runs the line the message or `check` prints in a terminal outside the agent, or reverts it. |
 | `Refusing … it runs sync or upgrade from a copy of cockpit` / `… runs a copy of cockpit outside the installed package` | `node <copy>/dist/cli.js sync` would bind the guard to a copy an agent can edit. | Run the installed package as the refusal prints it, `cd <cockpit root> && ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`; an agent may run it. |
 | `… names <path>, which holds guard files, and the guard does not know whether it writes them` | A Git command, an operand writer such as `rsync` or `cp -R`, or a program the guard does not know names a directory that holds guard files: `cp -R . build/snapshot`, `git clone . <dir>` into the cockpit. | Name the files it needs, or run it from a subdirectory. |
 | `Refusing … it would write <path> into the working tree from another revision` | In a repository whose work tree holds guard controls, `merge`, `checkout`, `switch`, `reset --hard`, `cherry-pick`, `revert`, `rebase` or `stash pop` would overwrite a guard control, a secrets directory or a declared instance. | Do it in a new worktree, which carries its own guard, or leave that path out of the revision. |
@@ -167,7 +167,8 @@ agent hands over names that cockpit and its Node by absolute path, and an approv
 copy refuses with `APPROVE_COCKPIT_UNBOUND`, printing the line to run. For a waiting `cockpit.toml` change in
 a worktree with its own cockpit installed or another version pinned, the line is that worktree's own `sync`
 instead, since the bound cockpit cannot sync it: the person reviews the worktree, runs it and answers there, and
-it binds the worktree's guard.
+it binds the worktree's guard. That line runs the cockpit installed in the worktree, so a person who did not
+install it themselves first reinstalls the worktree's dependencies from its lockfile.
 
 An upgrade approved in a linked worktree needs nothing after the approval: its sync binds the
 worktree's guard to the cockpit it installed there. A sync that changes no generated file but binds

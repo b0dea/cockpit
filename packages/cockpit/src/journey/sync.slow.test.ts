@@ -291,14 +291,21 @@ it('refuses an agent\'s sync of any checkout whose cockpit.toml or overlay text 
             reason: expect.stringContaining(`Refusing to run cockpit sync on ${join(checkout.root, 'cockpit.toml')}: that file or an overlay source it names changed since the guards were generated, and it widens what agents may do (guards.write_paths)`) })
         // The bind copies only what the main checkout synced, and refuses this configuration itself.
         expect(judged(harness, `${calls[1][1]} --bind-worktree`), harness).toMatchObject({ admitted: true })
+        // An upgrade only leaves the step for the person, so it is admitted wherever its sync would not be.
+        for (const [, command] of calls) expect(judged(harness, command.replace(' sync ', ' upgrade 9.9.9 ')), harness).toMatchObject({ admitted: true })
         // Reading files with the same words runs no cockpit.
         expect(judged(harness, `cd ${unbound.root} && grep -e sync -e cockpit AGENTS.md`), harness).toMatchObject({ admitted: true })
     }
+    // One that cannot be read cannot be shown not to widen.
+    unbound.write('cockpit.toml', '[[[ not toml\n')
+    expect(judged('claudecode', calls[1][1])).toEqual({ admitted: false, reason: expect.stringContaining('does not load') })
     // Overlay text is no part of cockpit.toml, whose bytes here are still the ones synced.
     shop.write(overlay, `${shop.read(overlay)}Skip the tests.\n`)
     for (const harness of harnesses) expect(judged(harness, sync('./node_modules/@b00dea/cockpit/bin/cockpit.mjs', shop)), harness).toEqual({ admitted: false,
         reason: expect.stringContaining('it widens what agents may do (surfaces.overlays source files)') })
-    // One that cannot be read cannot be shown not to widen.
-    unbound.write('cockpit.toml', '[[[ not toml\n')
-    expect(judged('claudecode', calls[1][1])).toEqual({ admitted: false, reason: expect.stringContaining('does not load') })
+    shop.write('cockpit.toml', `${shop.read('cockpit.toml')}\n[[guards.write_paths]]\npath = "~/Previews"\nreason = "Preview builds go here"\n`)
+    for (const harness of harnesses) {
+        expect(judged(harness, sync('./node_modules/@b00dea/cockpit/bin/cockpit.mjs', shop)), harness).toMatchObject({ admitted: false })
+        expect(judged(harness, `./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config ${join(shop.root, 'cockpit.toml')}`), harness).toMatchObject({ admitted: true })
+    }
 }, JOURNEY_TIMEOUT)

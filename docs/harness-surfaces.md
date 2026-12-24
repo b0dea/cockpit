@@ -494,9 +494,8 @@ review the lockfile diff before committing and check it with the package manager
 install. An agent's
 `upgrade --commit` records the commit too: the person's yes installs and syncs, and a second yes on
 the exact list of changed files commits them, since anything that wrote during the install would
-ride along. The guard
-refuses an agent's `upgrade` (`GUARD_CONFIG_WIDENED`) while an unsynced widening waits. `--dry-run`
-is never gated. Until
+ride along. The guard admits an agent's `upgrade` while an unsynced widening waits, since that run only
+records the step. Until
 `sync` finishes, the guard holds every guarded agent tool call, because it trusts only the cockpit
 it was generated for. A second Node install does not hold calls, since the hook
 runs Node by the path sync found on the search path, but a change to that Node file does, a Node

@@ -7,5 +7,6 @@ An upgrade no longer gets stuck in a linked worktree whose main checkout runs an
 yes, and so does the sync at the end of an approved upgrade. Where the approve line could not work, the messages print the
 worktree's own `sync` line instead.
 
-The guard now also refuses an agent's `sync`, `upgrade` or `init --answers` that names another checkout of the repository
-whose `cockpit.toml` holds such a change.
+The guard now also refuses an agent's `sync` or `init --answers` that names another checkout of the repository whose
+`cockpit.toml` holds such a change. An agent may queue an `upgrade` while one waits, since that only leaves the step for
+you to approve.
