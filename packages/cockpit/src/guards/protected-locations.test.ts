@@ -268,6 +268,9 @@ describe('guard protected locations', () => {
         expect(await printed('log -p --diff-filter=M')).toEqual([])
         expect(await printed('log -p --diff-filter=D')).toEqual([env, instance])
         expect(await printed('grep SYNTHETIC HEAD~2')).toEqual([env, instance])
+        // Patterns on standard input are not here to ask with, so every file the command searches may hold one.
+        for (const command of ['grep -f - HEAD~2', 'grep -n -v -f - -e absent HEAD~2', 'grep -nf- HEAD~2', 'grep -f /dev/stdin HEAD~2 -- .']) expect(await printed(command), command).toEqual([env, instance])
+        for (const command of ['grep -f - HEAD~2 -- src', 'grep -f -']) expect(await printed(command), command).toEqual([])
         // Whatever colour the command or the configuration asks for, the names it is asked for come plain.
         expect(await printed('grep --color=always SYNTHETIC HEAD~2')).toEqual([env, instance])
         run('config', 'color.ui', 'always')

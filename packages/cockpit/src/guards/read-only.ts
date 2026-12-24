@@ -461,6 +461,13 @@ export function gitPrintedFiles(verb: string, args: readonly string[]): readonly
         // later option undoes them, and `--no-index` is judged as a search of its trees.
         if (gitGrepReadsIgnored(args) || !chosen.some(arg => /^-[^-efABCm]*O|^--(?:no-(?:files|na|cou|q)|op)/.test(arg))
             && chosen.some(arg => /^-[^-efABCmO]*[lLcq]/.test(arg) || /^--(?:files-with|name-only|count|quiet)/.test(arg))) return undefined
+        // Patterns the command reads from standard input or a descriptor are not here to ask with, so it is asked for every file
+        // it searches, which an empty pattern matches.
+        const words = args.slice(0, operands)
+        if (words.some((arg, at) => { const value = /^-[^-efABCmO]*f(.*)$/s.exec(arg)?.[1]; return value !== undefined && /^(?:-$|\/dev\/|<\()/.test(value || (words[at + 1] ?? '')) })) {
+            const where = chosen.filter(arg => abbreviates(arg, '--cached', 4) || abbreviates(arg, '--untracked', 3) || abbreviates(arg, '--recurse-submodules', 9))
+            return ['grep', ...where, '-l', '-z', '--full-name', '--no-color', '--no-textconv', '-e', '', ...args.slice(operands)]
+        }
         // The last of two options that disagree wins, so these follow the command's own, and no pager or filter starts.
         return ['grep', ...args.slice(0, operands), '-l', '-z', '--full-name', '--no-color', '--no-textconv', '--no-open-files-in-pager', ...args.slice(operands)]
     }
