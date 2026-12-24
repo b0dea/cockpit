@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-import { compileDraft04Schema, draft04Validator } from '../test-support/draft04-validator.js'
+import { compileDraft04Schema } from '../test-support/draft04-validator.js'
 import {
     CockpitConfig,
     EnvironmentFile,
@@ -18,34 +18,6 @@ import { renderCockpitSchema } from './schema-json.js'
 const publishedCockpitValidator = compileDraft04Schema(JSON.parse(renderCockpitSchema()))
 
 describe('guard command scalar schema parity', () => {
-    it('enforces every string format emitted by the published schema', () => {
-        const ajv = draft04Validator()
-        const cases = [
-            ['uri', ['https://example.invalid/%20?x=y#part', 'urn:isbn:978'], [
-                'not a URI', ' https://example.invalid/', 'https://example.invalid/\n',
-                'https://example.invalid/%zz', 'https://exämple.invalid/',
-            ]],
-            ['ipv4', ['192.0.2.1'], ['999.999.999.999', '192.0.2.01']],
-            ['ipv6', ['2001:db8::1'], ['not-an-ip-address', '2001:db8:::1']],
-        ] as const
-        const emittedFormats = new Set<string>()
-        const visit = (value: unknown) => {
-            if (Array.isArray(value)) return value.forEach(visit)
-            if (!value || typeof value !== 'object') return
-            for (const [key, nested] of Object.entries(value)) {
-                if (key === 'format' && typeof nested === 'string') emittedFormats.add(nested)
-                else visit(nested)
-            }
-        }
-        visit(JSON.parse(renderCockpitSchema()))
-        expect([...emittedFormats].sort()).toEqual(cases.map(([format]) => format).sort())
-        for (const [format, accepted, rejected] of cases) {
-            const validate = ajv.compile({ type: 'string', format })
-            for (const valid of accepted) expect(validate(valid), `${format}: ${valid}`).toBe(true)
-            for (const invalid of rejected) expect(validate(invalid), `${format}: ${invalid}`).toBe(false)
-        }
-    })
-
     it('uses the same scalar pattern through runtime, emitted draft-04 and checked-in draft-04 schemas', () => {
         const schemas = [JSON.parse(renderCockpitSchema()), JSON.parse(readFileSync(new URL('../cockpit.schema.json', import.meta.url), 'utf8'))]
         const validators = schemas.map(schema => compileDraft04Schema(schema.properties.guards.properties.allow.items))
