@@ -6,9 +6,9 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { readBoundedFile } from '../bounded-read.js'
 import { hasErrorCode } from '../environment/contract.js'
 import { lstatIfPresentSync } from '../environment/presence.js'
-import { formatShellCommand, NPX_APPROVE } from '../fix-catalogue.js'
+import { cockpitCommand, formatShellCommand, NPX_APPROVE, oneCommandLine } from '../fix-catalogue.js'
 import { guardIdentityRecorded } from './guard-record.js'
-import { GUARD_LOCAL_PATHS, installedGuardHandler, parseGuardIdentityBinding, parseGuardLocalIdentity, type GuardHandlerIdentity, type GuardIdentityBinding } from './local-identity.js'
+import { GUARD_LOCAL_PATHS, handlerVersion, installedGuardHandler, parseGuardIdentityBinding, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity, type GuardIdentityBinding } from './local-identity.js'
 
 /**
  * The canonical main checkout of the linked worktree at `worktree`, or undefined when its `.git` file, the worktree's
@@ -139,6 +139,32 @@ export function approveCommandFor(configPath: string): string {
     // approve reads cockpit.toml beside it unless told otherwise.
     const name = basename(configPath)
     return name === 'cockpit.toml' ? NPX_APPROVE : `${NPX_APPROVE} --config ${formatShellCommand([name])}`
+}
+
+/** Each lockfile and the install that puts exactly what it pins in place. */
+export const LOCKFILE_INSTALLS: readonly (readonly [string, string])[] = [['pnpm-lock.yaml', 'pnpm install --frozen-lockfile'], ['package-lock.json', 'npm ci'],
+    ['yarn.lock', 'yarn install --immutable'], ['bun.lock', 'bun install --frozen-lockfile'], ['bun.lockb', 'bun install --frozen-lockfile']]
+
+/**
+ * The sync a person runs in the linked worktree configured at canonical `configPath`, where the cockpit its guard is bound to
+ * cannot sync it: the worktree installs its own cockpit, or pins another version. Sync binds the guard to the installed copy
+ * and refuses to run from another, so the bound cockpit's approve failed there whatever the person answered. It starts with
+ * the install where the pinned version is not the one in place. Undefined where the bound cockpit's approve works.
+ */
+export function ownSyncCommand(configPath: string): string | undefined {
+    const root = dirname(configPath)
+    const bound = linkedWorktreeBinding(root)
+    if (bound === undefined) return undefined
+    const [installed, pinned] = [installedGuardHandler(root), pinnedCockpitVersion(root)]
+    if (installed === bound.module || installed === undefined && (pinned === undefined || pinned === handlerVersion(bound.module))) return undefined
+    const install = installed !== undefined && (pinned === undefined || pinned === handlerVersion(installed)) ? []
+        : [LOCKFILE_INSTALLS.find(([file]) => lstatIfPresentSync(join(root, file)))?.[1] ?? 'npm install']
+    return oneCommandLine([...install, cockpitCommand('sync', { config: basename(configPath) })])
+}
+
+/** What a person runs in the directory of the canonical `configPath` to be asked about a cockpit.toml change that waits for them. */
+export function personSyncCommand(configPath: string): string {
+    return ownSyncCommand(configPath) ?? approveCommandFor(configPath)
 }
 
 /** The command, as argv, that binds the guard of the worktree at `root` through the Node and cockpit package the main checkout's `identity` names. */

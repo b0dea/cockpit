@@ -21,6 +21,9 @@ import type { Diagnostic } from './contract.js'
 interface OperatorAdmission {
     // A person is answering: the run comes from `cockpit approve`, which checked for one.
     readonly person: boolean
+    // A person runs sync itself at a terminal, by the same test as approve's. They are asked only where the sync
+    // would otherwise refuse a change for want of their yes.
+    readonly atTerminal?: boolean
     // `reset --apply`: apply without a person's confirmation, which only a declared seed allows.
     readonly apply?: boolean
 }
@@ -63,7 +66,7 @@ export type GeneratedEnvironmentSyncHandlerInput = GeneratedEnvironmentSyncInput
     ) => Promise<GeneratedStaleRemovalApproval | undefined>
 }>
 
-/** What `cockpit approve` shows a person before a sync's one yes: what widens, and the MCP servers it enables. */
+/** What a person is shown before a sync's one yes: what widens, and the MCP servers it enables. */
 // `unrecorded` says the change since the last sync cannot be shown, so the person reads cockpit.toml itself.
 export type WideningPreview = Readonly<{ widens: readonly string[]; unrecorded: boolean; mcpServers: readonly McpApproval[] }>
 
@@ -192,17 +195,25 @@ function previewedApprovals(outcome: OperatorCommandOutcome): readonly McpApprov
 
 // The one place sync's decision lives. A dry run writes nothing and passes untouched. An agent's sync
 // applies every change that does not widen what agents may do; the team sync refuses one that does.
-// A person's run, from `cockpit approve`, shows one preview of what widens and the MCP servers a yes
-// enables, and on yes records the approvals in cockpit.toml and applies exactly the bytes shown. The
-// yes is a bar, not a proof of a person: an agent that allocates a pseudo-terminal can answer it, which
-// is why approve also refuses inside a session an agent tool marks.
+// A person's run, from `cockpit approve` or a sync of their own that meets such a change, shows one preview of
+// what widens and the MCP servers a yes enables, and on yes records the approvals in cockpit.toml and applies
+// exactly the bytes shown; a no at their own sync leaves the refusal an agent gets. The yes is a bar, not a proof
+// of a person: an agent that allocates a pseudo-terminal can answer it, which is why neither asks inside a session
+// an agent tool marks, and the guard refuses an agent's sync while such a change waits.
 export async function runSyncOperatorApplication(
     input: GeneratedEnvironmentCommandInput & Readonly<{ dryRun?: boolean }>,
     admission: OperatorAdmission,
     adapters: SyncOperatorApplicationAdapters,
 ): Promise<OperatorCommandOutcome> {
     if (input.dryRun === true) return adapters.synchronize(input)
-    if (!admission.person) return adapters.synchronize({ ...input, authorizeStaleRemoval: approveStaleRemoval })
+    if (admission.person) return synchronizeForPerson(input, adapters)
+    const outcome = await adapters.synchronize({ ...input, authorizeStaleRemoval: approveStaleRemoval })
+    if (!admission.atTerminal || !outcome.diagnostics.some(row => row.code === ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED)) return outcome
+    const answered = await synchronizeForPerson(input, adapters)
+    return answered.status === EXIT_CODES.cancelled ? outcome : answered
+}
+
+async function synchronizeForPerson(input: GeneratedEnvironmentCommandInput, adapters: SyncOperatorApplicationAdapters): Promise<OperatorCommandOutcome> {
     const preview = await adapters.synchronize({ ...input, dryRun: true, approveDeclaredMcp: true })
     if (preview.status !== 0) return preview
     const declared = previewedApprovals(preview)

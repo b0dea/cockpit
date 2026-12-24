@@ -20,7 +20,7 @@ budget: uncapped
   or the command says so. When every guarded call is held (`GUARD_AUTHORITY_UNAVAILABLE`), run the
   command the refusal offers an agent, or hand the person its fix.
 - After editing `cockpit.toml`, run `sync` yourself. `GUARD_CONFIG_WIDENED` means the edit widens what
-  agents may do: hand the person `npx --no cockpit approve` for a terminal outside the agent, and carry
+  agents may do: hand the person the line it prints for a terminal outside the agent, and carry
   on without the edit. Never answer it for them.
 - The system temporary directories and Claude Code's scratchpad are yours to fill and clear. A person
   can allow other writes outside the cockpit with `outside-write = "allow"` under `[guards.rules]`.
@@ -375,7 +375,8 @@ An upgrade changes the generated files that guard and instruct every agent, and 
    Hand them that line exactly as printed; they run it once, and their yes installs the release and runs
    its `sync`. Leave `cockpit.toml` as it is until then. When that sync fails
    (`UPGRADE_SYNC_FAILED`), the new version is installed and the guard
-   holds every guarded call until the person acts on what sync reported and runs the sync it names. Done
+   holds every guarded call until the person acts on what sync reported and runs the sync it names, which
+   asks them about a change that widens. Done
    when `approve` has installed the release and its sync wrote the new files.
 2. **Review the diff.** A hand edit to a skill, agent settings file or cockpit-owned region stops
    sync with `SURFACE_STATE_CONFLICT`: move that change into a `[surfaces].overlays` entry instead of

@@ -7,6 +7,13 @@ import { createMachine, createProduct, explain, JOURNEY_TIMEOUT, linkedWorktree,
 
 afterAll(removeScratch)
 
+// The npm of a person's PATH that installs release 9.9.9 in place: the same bytes under another version.
+const REPLACE_INSTALLED = `const fs = require('node:fs')
+const edit = (file, change) => fs.writeFileSync(file, JSON.stringify(change(JSON.parse(fs.readFileSync(file, 'utf8'))), null, 2) + '\\n')
+edit('package.json', manifest => ({ ...manifest, devDependencies: { ...manifest.devDependencies, '@b00dea/cockpit': '9.9.9' } }))
+edit('node_modules/@b00dea/cockpit/package.json', manifest => ({ ...manifest, version: '9.9.9' }))
+`
+
 it('applies a narrowing edit to cockpit.toml on an agent\'s sync, and a widening one only on a person\'s yes at a terminal', () => {
     const shop = createProduct('shop')
     ok(shop, ['sync'])
@@ -76,11 +83,7 @@ it('upgrades through one approve a checkout whose guard identity an older releas
     expect(shop.cockpit(['sync'], { env: { CLAUDECODE: '1' } }).errors).toEqual(['GUARD_CONFIG_WIDENED'])
     const bin = join(machine.home, '..', 'registry-bin')
     mkdirSync(bin)
-    writeFileSync(join(bin, 'install.cjs'), `const fs = require('node:fs')
-const edit = (file, change) => fs.writeFileSync(file, JSON.stringify(change(JSON.parse(fs.readFileSync(file, 'utf8'))), null, 2) + '\\n')
-edit('package.json', manifest => ({ ...manifest, devDependencies: { ...manifest.devDependencies, '@b00dea/cockpit': '9.9.9' } }))
-edit('node_modules/@b00dea/cockpit/package.json', manifest => ({ ...manifest, version: '9.9.9' }))
-`)
+    writeFileSync(join(bin, 'install.cjs'), REPLACE_INSTALLED)
     writeFileSync(join(bin, 'npm'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(bin, 'install.cjs'))}\n`, { mode: 0o755 })
     const approved = shop.cockpit(['approve'], { json: false, answer: 'y', env: { PATH: `${bin}:${shop.env.PATH}` } })
     expect(approved.status, `${approved.stdout}${approved.stderr}`).toBe(0)
@@ -185,6 +188,65 @@ it('binds a linked worktree\'s guard in the sync an upgrade there runs, and answ
         message: expect.stringContaining('the approval installs it and syncs, which binds this checkout\'s guard to it') })])
     expect(JSON.parse(bind(mainLauncher, true).stdout)).toMatchObject({ diagnostics: [{ code: 'GUARD_WORKTREE_BIND_REFUSED' }],
         guidance: [{ text: `a person runs \`cd ${feature.root} && npx --no cockpit approve\` in a terminal outside the agent: the upgrade waiting there installs and syncs, which binds the worktree's guard to the cockpit installed there, and no bind follows it` }] })
+}, JOURNEY_TIMEOUT)
+
+// A main checkout that lags leaves a new linked worktree judged by an older cockpit and an older synced configuration. The
+// upgrade a person approved there installed the release, then its sync refused the committed configuration as a widening
+// nobody confirmed, and every line printed named an approve of the bound cockpit, which could not sync that worktree.
+it('finishes an upgrade in a worktree whose main checkout lags, asking the person about the change in the upgrade\'s sync', () => {
+    const machine = createMachine('lagging-main')
+    const shop = createProduct('lagging-main', { machine })
+    ok(shop, ['sync'])
+    const [, node, module] = shop.read('.cockpit/local/guard-identity').split('\n') as [string, string, string]
+    const bound = [node, join(dirname(dirname(module)), 'bin/cockpit.mjs')]
+    // The default branch moved on: a teammate's widening edit is committed, and this checkout has not synced it.
+    shop.write('cockpit.toml', `${shop.read('cockpit.toml')}\n[[guards.write_paths]]\npath = "~/Previews"\nreason = "Preview builds go here"\n`)
+    shop.write('package-lock.json', '{}\n')
+    shop.git('add', '--all')
+    shop.git('commit', '--quiet', '--message', 'Adopt cockpit')
+    const own = ['./node_modules/@b00dea/cockpit/bin/cockpit.mjs']
+    const line = (product: Product) => `\`cd ${product.root} && ${own[0]} sync --config cockpit.toml\``
+    const boundTo = (product: Product) => product.read('.cockpit/local/guard-identity').split('\n')[2]
+    const agent = { env: { CLAUDECODE: '1' } }
+
+    // Another version installed there, or the same one: only the worktree's own cockpit can sync it, so its sync is the line.
+    const upgraded = linkedWorktree(shop, 'lagging-main-upgrade', machine)
+    upgraded.install('9.9.8')
+    const plain = linkedWorktree(shop, 'lagging-main-plain', machine)
+    plain.install()
+    for (const worktree of [upgraded, plain]) for (const command of ['sync', 'check']) {
+        const refused = worktree.cockpit([command], { launcher: own, ...agent })
+        expect(refused.errors, explain(refused)).toContain('GUARD_CONFIG_WIDENED')
+        expect(refused.stdout).toContain(line(worktree))
+        expect(refused.stdout).not.toMatch(/cockpit(?:\.mjs)? approve/)
+    }
+    // The bound cockpit's approve says the same, and leaves nothing for an agent to queue again.
+    const elsewhere = upgraded.cockpit(['approve'], { launcher: bound, json: false, answer: 'y' })
+    expect(elsewhere.status, elsewhere.stdout).toBe(2)
+    expect(elsewhere.stdout).toContain(`Dropped "Apply the cockpit.toml change": the cockpit installed in ${upgraded.root} applies it, not this one. Run ${line(upgraded)}`)
+    expect(elsewhere.stdout).not.toContain('an agent runs')
+
+    // A person's own sync asks, applies the change and binds the worktree to the cockpit installed there.
+    const synced = plain.cockpit(['sync'], { launcher: own, json: false, answer: 'y' })
+    expect(synced.status, synced.stdout).toBe(0)
+    expect(synced.stdout).toContain('Widens guards.write_paths')
+    expect(boundTo(plain)).toBe(join(plain.root, 'node_modules/@b00dea/cockpit/dist/cli.js'))
+    ok(plain, ['check'])
+
+    const queued = upgraded.cockpit(['upgrade', '9.9.9'], { launcher: bound, ...agent })
+    expect(queued.errors, explain(queued)).toEqual(['UPGRADE_PERSON_REQUIRED'])
+    const bin = join(machine.home, '..', 'registry-bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'install.cjs'), REPLACE_INSTALLED)
+    writeFileSync(join(bin, 'npm'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(bin, 'install.cjs'))}\n`, { mode: 0o755 })
+    const approved = upgraded.cockpit(['approve'], { launcher: bound, json: false, answer: 'y', env: { PATH: `${bin}:${upgraded.env.PATH}` } })
+    expect(approved.status, `${approved.stdout}${approved.stderr}`).toBe(0)
+    expect(approved.stdout).toContain('the new version\'s sync asks you about it after the install')
+    // One yes for the install, one for the change in the new version's own process.
+    expect(approved.stdout.match(/Approve\? \[y\/N/g)).toHaveLength(2)
+    expect(approved.stdout).toContain('Approved 1, declined 0, failed 0.')
+    expect(boundTo(upgraded)).toBe(join(upgraded.root, 'node_modules/@b00dea/cockpit/dist/cli.js'))
+    ok(upgraded, ['check'])
 }, JOURNEY_TIMEOUT)
 
 // Each guard held only a widening of its own checkout's cockpit.toml, so an agent's sync that named another checkout of the

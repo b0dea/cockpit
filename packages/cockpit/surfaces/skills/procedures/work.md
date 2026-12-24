@@ -20,7 +20,7 @@ budget: uncapped
   or the command says so. When every guarded call is held (`GUARD_AUTHORITY_UNAVAILABLE`), run the
   command the refusal offers an agent, or hand the person its fix.
 - After editing `cockpit.toml`, run `sync` yourself. `GUARD_CONFIG_WIDENED` means the edit widens what
-  agents may do: hand the person `npx --no cockpit approve` for a terminal outside the agent, and carry
+  agents may do: hand the person the line it prints for a terminal outside the agent, and carry
   on without the edit. Never answer it for them.
 - The system temporary directories and Claude Code's scratchpad are yours to fill and clear. A person
   can allow other writes outside the cockpit with `outside-write = "allow"` under `[guards.rules]`.

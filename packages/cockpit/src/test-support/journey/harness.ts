@@ -251,7 +251,7 @@ export interface Product {
     readonly docker: FakeDocker
     /**
      * Runs one installed-cockpit command as its own process, with `--config cockpit.toml --json` unless told otherwise.
-     * `answer` runs it on a pseudo-terminal, as a person's shell does, and types that line once it asks `Approve?`.
+     * `answer` runs it on a pseudo-terminal, as a person's shell does, and types that line each time it asks `Approve?`.
      * `env` adds to or replaces variables of the developer's shell for that one command.
      */
     cockpit(args: readonly string[], options?: { launcher?: readonly string[]; json?: boolean; config?: boolean; answer?: string; env?: NodeJS.ProcessEnv }): Run
@@ -302,9 +302,11 @@ answer=$1; shift
 out=$(mktemp); done="$out.done"
 if [ "$(uname)" = Darwin ]; then set -- script -q /dev/null "$@"
 else command=$(for word in "$@"; do printf "'%s' " "$(printf %s "$word" | sed "s/'/'\\\\\\\\''/g")"; done); set -- script -qec "$command" /dev/null; fi
-(until grep -q 'Approve? \\[y/N' "$out" || [ -e "$done" ]; do sleep 0.2; done
- printf '%s\\n' "$answer"
- until [ -e "$done" ]; do sleep 0.2; done) | { "$@" > "$out"; echo $? > "$done"; }
+(asked=0
+ until [ -e "$done" ]; do
+   if [ "$(grep -o 'Approve? \\[y/N' "$out" | wc -l)" -gt "$asked" ]; then asked=$((asked + 1)); printf '%s\\n' "$answer"; fi
+   sleep 0.2
+ done) | { "$@" > "$out"; echo $? > "$done"; }
 cat "$out"; status=$(cat "$done"); rm -f "$out" "$done"; exit "$status"
 `
 

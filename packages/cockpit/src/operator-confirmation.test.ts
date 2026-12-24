@@ -199,6 +199,42 @@ it('asks about an unsynced widening of cockpit.toml that nothing recorded', asyn
     person.close()
 })
 
+it('asks a person at a terminal about a widening their own sync meets, and leaves every other run and a no the refusal', async () => {
+    const { config, pending } = cockpitRoot()
+    const widened = { severity: 'error' as const, code: 'GUARD_CONFIG_WIDENED', target: 'guard', message: 'cockpit.toml widens (guards.write_paths); nothing was written', fix: 'a person applies it, or the change is reverted' }
+    const sync = vi.fn(async (input: { dryRun?: boolean; guardWidening?: object }) => input.dryRun || input.guardWidening
+        ? { status: 0, diagnostics: [], result: { action: 'sync', dryRun: input.dryRun === true, sourceSha256: 'a'.repeat(64), changes: [] } }
+        : { status: 2, diagnostics: [widened], result: null })
+    const overrides = { sync, loadPolicy: async () => ({ ...await quietPolicy(), widened: ['guards.write_paths'] }) }
+    const applied = () => sync.mock.calls.filter(([input]) => input.guardWidening !== undefined)
+    // A terminal an agent opened, one in CI, a redirected screen and --json have no person, by the test approve uses.
+    for (const [env, redirected, args] of [[{ CLAUDECODE: '1' }, false, []], [{ CI: '1' }, false, []], [{}, true, []], [{}, false, ['--json']]] as const) {
+        const run = terminal(['y'])
+        if (redirected) Object.assign(run.io.stderr, { isTTY: false })
+        expect(await runCli(['sync', '--config', config, ...args], run.io, overrides, { env })).toBe(2)
+        expect(run.shown()).not.toContain('Approve?')
+        expect(args.length ? run.stdout() : run.shown()).toContain(widened.message)
+        run.close()
+    }
+    expect(sync.mock.calls.every(([input]) => input.dryRun !== true)).toBe(true)
+    expect(pending()).toHaveLength(1)
+
+    const declined = terminal(['n'])
+    expect(await runCli(['sync', '--config', config], declined.io, overrides, { env: {} })).toBe(2)
+    expect(declined.shown()).toContain('1 of 1  Apply the cockpit.toml change\nWhy you: these changes widen what agents may do: guards.write_paths\n')
+    expect(declined.shown()).toContain(`ERROR GUARD_CONFIG_WIDENED [guard]: ${widened.message}`)
+    expect(applied()).toEqual([])
+    declined.close()
+
+    const agreed = terminal(['y'])
+    expect(await runCli(['sync', '--config', config], agreed.io, overrides, { env: {} })).toBe(0)
+    expect(applied()).toEqual([[expect.objectContaining({ guardWidening: { configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64) } })]])
+    expect(agreed.shown()).not.toContain('GUARD_CONFIG_WIDENED')
+    // The step the refused runs left for approve is answered with it.
+    expect(pending()).toEqual([])
+    agreed.close()
+})
+
 it('drops a waiting work retry an earlier release recorded, says so once, and keeps every other step', async () => {
     const { root, config, pending } = cockpitRoot()
     const entry = (argv: string[]) => ({ argv: [...argv, '--config', config], config, title: 'Synthetic', at: '2026-01-01T00:00:00.000Z' })

@@ -10,7 +10,7 @@ import { isProxy } from 'node:util/types'
 import { readBoundedFile } from '../bounded-read.js'
 import { tmpdir } from 'node:os'
 import { loadCockpitConfig, type ConsumedWorkEnvironmentConfig } from '../config/load.js'
-import { observeGuardConfigChange } from '../guards/policy-change.js'
+import { observeGuardConfigChange, wideningLine } from '../guards/policy-change.js'
 import { chainUnavailable, defaultEvaluatorOrder, evaluate, locateEvaluators, type EvaluatorChain } from '../grading/evaluate.js'
 import { gradingDocument, gradingSchema, readGradingAnswer, type ChangedFile, type GradingSubject, type Verdict } from '../grading/grade.js'
 import { ENVIRONMENT_CODES, errorCause, hasErrorCode, INHERITED_TOOL_ENVIRONMENT, type ConsumedFile, type ExecutionFailureCode, type FilesystemCheck, type SourceProvenance, type ExecutionStep, RefusalError } from '../environment/contract.js'
@@ -75,8 +75,8 @@ export interface WorkApplicationComposition {
     readonly policy: Readonly<{ grading: WorkGrading }>
     readonly env: Readonly<Record<string, string | undefined>>
     readonly store: WorkStore
-    /** The [work] fields cockpit.toml widens since the guards were generated, which wait for a person's sync. */
-    readonly unsyncedWork: () => Promise<readonly string[]>
+    /** The [work] and [testing] fields cockpit.toml widens since the guards were generated, and the line a person runs to apply them. */
+    readonly unsyncedWork: () => Promise<Readonly<{ fields: readonly string[]; apply: string }>>
     readonly orderIds: () => Promise<readonly string[]>
     readonly readOrder: (id: string) => Promise<ParsedFile<WorkOrder>>
     readonly readCriteriaFile: (path: string) => Promise<ReturnType<typeof parseCriteriaFile>>
@@ -994,7 +994,7 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
             // [testing] decides which files count as tests and what each stage runs, so it grades work as [work]
             // does.
             const held = (field: string) => ['work', 'testing'].some(table => field === table || field.startsWith(`${table}.`))
-            return change?.kind === 'widening' ? change.fields.filter(held) : []
+            return { fields: change?.kind === 'widening' ? change.fields.filter(held) : [], apply: wideningLine(config.source.path) }
         }, orderIds, readOrder,
         readCriteriaFile: async (path: string) => parseCriteriaFile(readBounded(root, path, 65_536)),
         sourceDigests: async (order: Pick<WorkOrder, 'criteria'>) => Object.fromEntries(order.criteria.flatMap(row => row.source ? [row.source] : [])

@@ -64,7 +64,7 @@ import { nodeAuthority } from '../../generated-environment/transaction.js'
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
 import { GUARD_IDENTITY_KEYS, GUARD_LOCAL_PATHS, guardHandlerSuperseded, handlerVersion, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { approveCommandFor, checkoutOf, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, recordedWorktreeHolds, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { checkoutOf, LOCKFILE_INSTALLS, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, personSyncCommand, recordedWorktreeHolds, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
 import { inspectGuardRecord } from '../../guards/guard-record.js'
 import {
     guardInstalledDirectories,
@@ -177,9 +177,6 @@ function versionOrder(left: string, right: string): number | undefined {
     for (let index = 0; index < 3; index++) if (a[index] !== b[index]) return a[index]! - b[index]!
     return undefined
 }
-
-const LOCKFILE_INSTALLS: readonly (readonly [string, string])[] = [['pnpm-lock.yaml', 'pnpm install --frozen-lockfile'], ['package-lock.json', 'npm ci'],
-    ['yarn.lock', 'yarn install --immutable'], ['bun.lock', 'bun install --frozen-lockfile'], ['bun.lockb', 'bun install --frozen-lockfile']]
 
 /** The hold for guards a different cockpit version generated, naming the direction and the command that fixes it. */
 function versionDrift(identity: GuardHandlerIdentity, generated: string | undefined): string {
@@ -398,7 +395,7 @@ async function widenedElsewhere(entry: Readonly<{ cwd: string; args: readonly st
         held = guardConfigHeldReason(change)
     }
     return `Refusing to run cockpit ${command} on ${judged}: that file changed since the guards were generated, and ${held}. `
-        + `A person reviews it and runs \`${oneCommandLine([approveCommandFor(judged)], dirname(judged))}\` in a terminal outside the agent, or the change is reverted.`
+        + `A person reviews it and runs \`${oneCommandLine([personSyncCommand(judged)], dirname(judged))}\` in a terminal outside the agent, or the change is reverted.`
 }
 
 // A guard message reaches the agent and the harness's log: text it forwards from a failure stays one
@@ -589,7 +586,7 @@ export async function runGuardEvaluationApplication(
             return recorded.kind === 'complete' && recorded.result.source.path === recordPath && recorded.result.source.sha256 === identity.configSha256
                 ? recorded.result : undefined
         }
-        const personSyncs = () => `a person runs \`${oneCommandLine([approveCommandFor(identity.configPath)], identity.root)}\` in a terminal outside the agent, and confirms it`
+        const personSyncs = () => `a person runs \`${oneCommandLine([personSyncCommand(identity.configPath)], identity.root)}\` in a terminal outside the agent, and confirms it`
         // Plain sync refuses a configuration it cannot compare with the last one, so the fix names the sync
         // that asks a person; one with no cockpit.toml to read keeps the recovery for a missing file.
         const unrecorded = (why: string) => unavailable(guardHeld(identity, `${why}, and the configuration last synced is missing from ${GUARD_LOCAL_PATHS.generatedConfig} or does not load there`,

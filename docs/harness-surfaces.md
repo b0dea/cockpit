@@ -451,7 +451,8 @@ each tool beside a deliberately broken control; nothing on your machine needs to
 `cockpit.toml` needs no edit before the upgrade. Keys the new release removed are ignored: `sync` warns
 once, naming each (`CONFIG_KEYS_REMOVED`), and `check` fails until you delete them. An edit already
 waiting in `cockpit.toml` is part of the same yes: the screen shows what it widens, and approve applies
-it before the install.
+it before the install. Where the running version cannot show it, as in a linked worktree that pins another
+version than its main checkout runs, the new version's sync asks about it after the install.
 
 `upgrade` refuses a version older than the installed one. On the person's yes, approve detects the
 package manager from the one lockfile at the cockpit root, installs the exact version as a dev

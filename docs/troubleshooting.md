@@ -47,7 +47,7 @@ spelling the reason names; where it names none, it finishes the rest and reports
 | `Refusing … it expires reflog entries or prunes unreachable objects sooner than Git's defaults` / `… it deletes the packs it replaces and the unreachable objects in them` | `reflog expire`, `gc --prune`, `prune` or a `gc.*expire` key with an expiry sooner than Git's defaults, or `git repack -a -d` without `-A`, `--cruft` or `-k`; those objects keep a dropped stash, a reset or a deleted branch recoverable. | Leave expiry to Git's defaults; repack with `-A` or `--cruft`. |
 | `Refusing \`--no-verify\`` / `Refusing \`git -c <key>\`` | Skipping hooks, or a configuration key that chooses a program Git runs, other than a pager or editor (`core.pager`, `pager.*`, `core.editor`, `sequence.editor`) that is one program with literal arguments. | Run without it and fix what the hook reports. |
 | `Refusing …: only a person runs this cockpit command here` | `approve`, an applied reset with no declared seed, a profile that mounts an operator-gated sibling, or a command on another cockpit's configuration, however spelled. | A person runs it in a terminal. |
-| `Refusing to sync the cockpit` / `Refusing to run cockpit upgrade` | An agent ran it while `cockpit.toml` holds an unsynced edit that widens what agents may do (`GUARD_CONFIG_WIDENED`). | A person reviews the edit and runs `npx --no cockpit approve` in a terminal outside the agent, or reverts it. |
+| `Refusing to sync the cockpit` / `Refusing to run cockpit upgrade` | An agent ran it while `cockpit.toml` holds an unsynced edit that widens what agents may do (`GUARD_CONFIG_WIDENED`). | A person reviews the edit and runs the line the message or `check` prints in a terminal outside the agent, or reverts it. |
 | `Refusing … it runs sync or upgrade from a copy of cockpit` / `… runs a copy of cockpit outside the installed package` | `node <copy>/dist/cli.js sync` would bind the guard to a copy an agent can edit. | Run the installed package as the refusal prints it, `cd <cockpit root> && ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`; an agent may run it. |
 | `… names <path>, which holds guard files, and the guard does not know whether it writes them` | A Git command, an operand writer such as `rsync` or `cp -R`, or a program the guard does not know names a directory that holds guard files: `cp -R . build/snapshot`, `git clone . <dir>` into the cockpit. | Name the files it needs, or run it from a subdirectory. |
 | `Refusing … it would write <path> into the working tree from another revision` | In a repository whose work tree holds guard controls, `merge`, `checkout`, `switch`, `reset --hard`, `cherry-pick`, `revert`, `rebase` or `stash pop` would overwrite a guard control, a secrets directory or a declared instance. | Do it in a new worktree, which carries its own guard, or leave that path out of the revision. |
@@ -77,12 +77,13 @@ spelling the reason names; where it names none, it finishes the rest and reports
 | `the installed cockpit changed since the guards were generated: sync bound the guard to …` | The package manager installed another cockpit at a new path, as pnpm does on an upgrade, and the guard is still bound to the earlier one. | A person runs the sync command the message names in a terminal; it binds the guard to the installed cockpit. |
 | `the installed cockpit is older than the one that generated the guards` | The checkout's dependencies install an older cockpit than the one that generated its guards, as after a branch switch. | Run the install the message names, such as `npm ci`; sync only when the older version is intended. |
 | `cockpit guard failed (<status>): <script>; sync the cockpit` | The hook could not run the guard script, or it failed: 127 means the script is missing. | Start the agent from the cockpit root on a branch that has the cockpit, or a person runs sync. |
-| `… has an unapproved edit that widens what agents may do` (appended) | `cockpit.toml` widens the policy; calls are judged under the configuration last synced. | A person runs `npx --no cockpit approve` in a terminal outside the agent, reads the widened fields and answers yes, or reverts the edit. |
+| `… has an unapproved edit that widens what agents may do` (appended) | `cockpit.toml` widens the policy; calls are judged under the configuration last synced. | A person runs the line the message names in a terminal outside the agent, reads the widened fields and answers yes, or reverts the edit. |
 | `The guard ran out of time` | The guard did not decide within its own 25-second deadline, so it refused the call rather than leave it to the harness's hook timeout. | Retry; a call that searches or lists a very large tree is slow, so name a narrower path. On a heavily loaded machine, wait for other work to finish. |
 
 `sync` itself reports `GUARD_CONFIG_WIDENED` and writes nothing when `cockpit.toml` widens what
-agents may do and nobody confirmed it: a person runs `npx --no cockpit approve`, reads the widened
-fields and answers yes, or the edit is reverted. A narrowing or neutral edit syncs unattended.
+agents may do and nobody confirmed it: a person runs the line it prints, reads the widened
+fields and answers yes, or the edit is reverted. A `sync` a person runs in a terminal asks them itself. A
+narrowing or neutral edit syncs unattended.
 
 ## GENERATED_ARTIFACT_DRIFT
 
@@ -163,7 +164,10 @@ In a linked worktree, approve runs from the cockpit the worktree's guard is boun
 checkout's until a person syncs the worktree: `npx --no cockpit approve` there would run the cockpit
 installed in the worktree, which an agent can write before anything binds it. So the approve line an
 agent hands over names that cockpit and its Node by absolute path, and an approve run from any other
-copy refuses with `APPROVE_COCKPIT_UNBOUND`, printing the line to run.
+copy refuses with `APPROVE_COCKPIT_UNBOUND`, printing the line to run. For a waiting `cockpit.toml` change in
+a worktree with its own cockpit installed or another version pinned, the line is that worktree's own `sync`
+instead, since the bound cockpit cannot sync it: the person reviews the worktree, runs it and answers there, and
+it binds the worktree's guard.
 
 An upgrade approved in a linked worktree needs nothing after the approval: its sync binds the
 worktree's guard to the cockpit it installed there. A sync that changes no generated file but binds
@@ -500,7 +504,7 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `UPGRADE_PACKAGE_MANAGER_UNKNOWN` | keep exactly one of package-lock.json, pnpm-lock.yaml or yarn.lock at the cockpit root and put its package manager (npm, pnpm or yarn) on PATH, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config <your cockpit.toml> |
 | `UPGRADE_PERSON_REQUIRED` | in a terminal outside the agent, run `cd <the cockpit root> && npx --no cockpit approve` |
 | `UPGRADE_REGISTRY_UNREACHABLE` | check the network, the registry login and that npm is on PATH, or name the version: ./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config <your cockpit.toml> <version> |
-| `UPGRADE_SYNC_FAILED` | act on what sync reported above, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
+| `UPGRADE_SYNC_FAILED` | act on what sync reported above, then run `cd <the cockpit root> && ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>` in a terminal outside the agent, which asks about a change that widens what agents may do |
 | `WORK_CHECK_FAILED` | read result.results: fix the product for a check that failed, make one that did not run runnable from the cockpit root, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work check --config <your cockpit.toml> --work-order <id> |
 | `WORK_GRADE_INTERRUPTED` | a cockpit or machine error ended the grade before it judged the product, so no attempt was spent. The message names that error's code and its own fix; follow it, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work grade --config <your cockpit.toml> --work-order <id>, or grade --criteria <file> for a grade without an order, and report it if the same error returns |
 | `WORK_PERSON_REQUIRED` | this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, which shows the step and asks them; never answer it for them |

@@ -1192,8 +1192,8 @@ An agent may do everything except apply a change to `cockpit.toml` that widens w
 That is the one fixed rule; no setting moves it. `[work] grading` says how a work order earns done;
 the work-order fields are in [Who passes each gate](work-and-grading.md#who-passes-each-gate).
 
-A person says yes to a widening once, at `npx --no cockpit approve` in a terminal of their own,
-outside the agent. A run that reaches a step only a person may take refuses with the step's code,
+A person says yes to a widening once, at `npx --no cockpit approve` or at a `cockpit sync` they run
+themselves, in a terminal of their own, outside the agent. A run that reaches a step only a person may take refuses with the step's code,
 records the command in `.cockpit/local/pending-approvals` (machine-local, git-ignored) and says a
 person must run `approve`. `approve` re-checks each waiting step against the current state, so it
 never trusts the stored text, shows the fields that widen and the MCP servers a yes would enable, and
@@ -1207,11 +1207,13 @@ the summary names the command that records it again. Detail lines that say what 
 whole; explanatory notes are cut to one line until the person answers `d`. `approve` also picks up an
 unsynced widening edit that no sync has recorded, and shows it as part of the upgrade's step when an
 upgrade waits, so one yes covers both. It is refused (`APPROVE_TERMINAL_REQUIRED`)
-inside an agent tool's session, in CI, with `--json` and without a terminal.
+inside an agent tool's session, in CI, with `--json` and without a terminal. A person's own `sync` shows the
+same screen when it meets a widening and applies it on `y`; on `n`, or in any run where `approve` would be
+refused, it refuses the change as it does an agent's.
 
 | Decision | Who | Why |
 | --- | --- | --- |
-| A change to `cockpit.toml` that widens what agents may do (`GUARD_CONFIG_WIDENED`), including a new or changed MCP server or [overlay source file](extending.md#write-an-overlay), and the first sync after an upgrade that widens | a person, at `npx --no cockpit approve` | It widens what the agent may run, read or write; [Edits the guard has not applied](#edits-the-guard-has-not-applied). |
+| A change to `cockpit.toml` that widens what agents may do (`GUARD_CONFIG_WIDENED`), including a new or changed MCP server or [overlay source file](extending.md#write-an-overlay), and the first sync after an upgrade that widens | a person, at `npx --no cockpit approve` or their own `sync` | It widens what the agent may run, read or write; [Edits the guard has not applied](#edits-the-guard-has-not-applied). |
 | Any other `cockpit.toml` edit, and `sync` | the agent | The edit does not widen; the agent's plain `sync` applies it. |
 | `upgrade`, which installs a new cockpit release | a person, at `npx --no cockpit approve`; any other run records it (`UPGRADE_PERSON_REQUIRED`), whatever marks it as an agent's or a person's | It installs a new package version, with Safe Chain's minimum package age check waived for `@b00dea/cockpit` for that install only. |
 | `reset --apply`, and a `stacks prune --apply` that deletes volumes | the agent where `[environment] seed` is declared and no widening is unsynced; otherwise a person, at `npx --no cockpit approve` | A seed brings the data back. Without one the refusal is `RESET_CONFIRMATION_REQUIRED`. |
@@ -1253,7 +1255,7 @@ Those three commands are refused the same way when they name another checkout of
 linked worktree, whose `cockpit.toml` holds such an edit or does not load.
 
 Sync itself refuses to publish a widening that nobody confirmed (`GUARD_CONFIG_WIDENED`), whoever
-runs it: a person runs `npx --no cockpit approve`, reads the screen and answers `y`. Sync judges
+runs it: a person runs the line it prints, reads the screen and answers `y`. Sync judges
 the exact bytes it publishes, so an edit made while it runs is judged too. An `init` rerun is gated
 the same way. The first sync on a machine, before any guard is recorded, runs unattended. A linked
 worktree nobody has synced has no record of its own, so its `cockpit.toml` is compared with the one
@@ -1269,7 +1271,7 @@ build its policy from it, every call is judged under the configuration last sync
 widening edit: nothing is held, the agent's `sync`, `upgrade` and `init --answers` are refused, and the agent repairs
 the file with any tool. Only a missing or mismatched recorded copy, or one that no longer loads,
 holds every guarded call until a person syncs: there is nothing to judge by. Without a recorded copy
-that loads, as after an upgrade that changed the schema, `approve` asks for the yes saying
+that loads, as after an upgrade that changed the schema, `approve` or a person's sync asks for the yes saying
 it cannot show what changed, lists every MCP server the yes leaves enabled, and the person reads
 `cockpit.toml` itself. A guarded call is one a generated hook fires on: shell commands, file edits
 and writes, and restricted MCP tools under Claude Code. A hold stops nothing else, so file reads and

@@ -542,7 +542,7 @@ describe('cockpit upgrade for an agent and a person', () => {
         expect(widening.run.stdout).toContain('Approved 1, declined 0, failed 0.\n')
         expect(widening.shown).toHaveLength(1)
         expect(widening.shown[0]).toMatchObject({ title: `Upgrade cockpit from ${installedPackageMetadata.version} to 9.9.9`, details: expect.arrayContaining(['Widens guards.write_paths']) })
-        // The upgrade's own sync has nobody to ask, so what the person read is applied before the install.
+        // What the person read is applied before the install, so the upgrade's own sync has nothing left to ask.
         expect(applied).toEqual([expect.objectContaining({ guardWidening: { configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64) } })])
         expect(f.pending()).toEqual([])
 

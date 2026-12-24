@@ -247,7 +247,7 @@ const sources = [
         handler: 'sync',
         visibility: 'public',
         // A real sync applies an edit that widens what agents may do only once a person approves it, so an
-        // agent's sync applies everything else and leaves the widening for approve.
+        // agent's sync applies everything else and leaves the widening for a person, whose own sync asks them.
         flags: { config: configFlag, 'dry-run': bool(), 'bind-worktree': bool(), json: jsonFlag },
     },
     {

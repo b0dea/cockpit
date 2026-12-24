@@ -224,7 +224,7 @@ modes.
   guard itself, and privilege escalation or downloaded code piped to an interpreter. A person can move
   each rule but secrets and the guard itself in
   [`[guards.rules]`](docs/safety-and-autonomy.md#rule-overrides). An agent may run `sync`, except for an
-  edit that widens what agents may do, which a person confirms at `npx --no cockpit approve`. For a
+  edit that widens what agents may do, which a person confirms in their own terminal. For a
   stricter boundary, run the agent tool in its own OS sandbox.
 - **Sees** shell commands in all three tools. In Claude Code also its Edit and Write tools, and its
   Read tool through generated deny rules. Those rules also refuse documentation names such as
