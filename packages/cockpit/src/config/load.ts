@@ -304,6 +304,7 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
     'guards.external_reads': 'the agent tool\'s own permissions decide every read outside the cockpit',
     'guards.read_paths': 'the agent tool\'s own permissions decide every read outside the cockpit, listed or not',
+    'guards.related_checkouts': 'the agent tool\'s own permissions decide reads and Git in another checkout, and a write there stays refused unless write_paths lists it or outside-write is "allow" under [guards.rules]',
 }
 
 /** Whether `path` lies where `pattern` says, `*` standing for any one segment. */
@@ -368,7 +369,7 @@ export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
 // is refused with the line to delete.
 const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements',
     'environment.install_policies.*.build', 'environment.install_policies.*.test',
-    'sibling.*.derives.mcp_sources.*.provenance', 'guards.external_reads', 'guards.read_paths']
+    'sibling.*.derives.mcp_sources.*.provenance', 'guards.external_reads', 'guards.read_paths', 'guards.related_checkouts']
 
 function dropRemovedSettings(parsed: unknown): void {
     const drop = (node: unknown, [segment, ...rest]: readonly string[]): void => {

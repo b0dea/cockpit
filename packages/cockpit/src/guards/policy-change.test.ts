@@ -32,7 +32,7 @@ const declared: Declared = {
         deny: [{ prefix: ['make', 'deploy'], reason: 'Deploys are a person\'s.' }],
         approve: [{ prefix: ['terraform', 'apply'], reason: 'A person reads the plan.' }],
         rules: { 'outside-reach': 'deny' },
-        secret_paths: ['var/sessions'], related_checkouts: ['../upstream'],
+        secret_paths: ['var/sessions'],
     },
     mcp: { approved: { docs: 'a'.repeat(64) } },
     work: { attempt_cap: 1, wip_cap: 2 },
@@ -66,7 +66,6 @@ describe('policyChange', () => {
         // Unsetting a rule returns it to its default, which widens where the setting was stricter.
         ['guard rules moved toward allow', config => { config.guards.rules = { 'force-push': 'approve' } }, ['guards.rules.force-push', 'guards.rules.outside-reach']],
         ['a removed secret path', config => { config.guards.secret_paths = [] }, ['guards.secret_paths']],
-        ['a new related checkout', config => config.guards.related_checkouts.push('~/src/tool'), ['guards.related_checkouts']],
         ['a new write path', config => { config.guards.write_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }, ['guards.write_paths']],
         ['weaker grading', config => { config.work.grading = 'self' }, ['work.grading']],
         ['relayed grading', config => { config.work.grading = 'subagent' }, ['work.grading']],
@@ -111,25 +110,9 @@ describe('policyChange', () => {
         expect(changed(edit)).toEqual({ kind: 'widening', fields })
     })
 
-    // One cockpit.toml serves every checkout of a product, so in the checkout an entry names, that entry is the cockpit
-    // itself, which the guard drops: restoring it there widens nothing.
-    it('compares related checkouts as the guard resolves them, without an entry that is or holds a root', () => {
-        const related = (...entries: string[]) => CockpitConfig.parse({ ...declared, guards: { ...declared.guards, related_checkouts: entries } })
-        const context = { root: '/workspace/person/upstream', home: '/workspace/person' }
-        for (const entries of [['../upstream'], ['/workspace'], ['~/upstream'], ['../web'], ['../upstream', '/workspace/person/upstream']]) {
-            expect(policyChange(related(), related(...entries), context), entries.join()).toEqual({ kind: 'non-widening' })
-        }
-        expect(policyChange(related(), related('../upstream', '../tool'), context)).toEqual({ kind: 'widening', fields: ['guards.related_checkouts'] })
-        expect(policyChange(related(), related('../upstream'), { root: '/workspace/person/project', home: '/workspace/person' }))
-            .toEqual({ kind: 'widening', fields: ['guards.related_checkouts'] })
-    })
-
     it.each<[string, (config: Declared) => void]>([
         ['an unchanged configuration', () => {}],
-        ['an added secret path and a removed related checkout', config => {
-            config.guards.secret_paths.push('web:var/sessions')
-            config.guards.related_checkouts = []
-        }],
+        ['an added secret path', config => { config.guards.secret_paths.push('web:var/sessions') }],
         ['an added deny rule, a removed allow rule and added hosts', config => {
             config.guards.deny.push({ contains: ['--force'], reason: 'Forced writes are a person\'s.' })
             config.guards.allow = []
@@ -299,6 +282,7 @@ describe('inspectGuardConfigChange', () => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
         }],
         ['guards.external_reads', config => { config.guards.external_reads = 'grant' }],
+        ['guards.related_checkouts', config => { config.guards.related_checkouts = ['../upstream'] }],
         ['guards.read_paths', config => { config.guards.read_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }],
     ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))

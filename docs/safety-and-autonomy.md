@@ -652,7 +652,7 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 | `fetched-code` | deny | downloaded text run as code | allow, approve, deny |
 | `gh-publish` | deny | `gh` release, secret and variable changes, deletes on the host, renaming, archiving, deleting or reconfiguring a repository | allow, approve, deny |
 | `gh-merge-admin` | approve | `gh pr merge --admin` and a `gh api` merge | allow, approve, deny |
-| `outside-write` | deny | a write or removal outside the roots that no `write_paths` entry covers, a global install of a registry package by name, and changing a related checkout | allow, approve, deny |
+| `outside-write` | deny | a write or removal outside the roots that no `write_paths` entry covers, and a global install of a registry package by name | allow, approve, deny |
 | `outside-reach` | approve | a call that reads or runs something outside the roots | allow, approve, deny |
 | `git-environment` | deny | Git metadata and configuration writes, and keys and options that choose a program, except one pager or editor program with literal arguments set with `git -c` | allow, approve, deny |
 | `unread-shell` | approve | shell the guard does not read whose words name nothing it refuses | allow, approve, deny |
@@ -798,34 +798,14 @@ like a listed MCP tool, gets no answer from the guard, so the tool's own permiss
 the guard judged inside the roots is answered allow on Claude Code, so Claude Code does not prompt for
 it, and a native deny rule still refuses it. A named read outside the roots, and any command whose working directory
 is outside them, `git -C` included, is the agent tool's to permit; a read through a link is judged where the
-link leads. A person can name another checkout an agent inspects and must not change, such as the upstream of
-a tool this cockpit installs. Reads, recursive searches and read-only Git there are the guard's own:
+link leads.
 
-```toml
-[guards]
-related_checkouts = ["../../tools/cockpit"]
-```
-
-A related checkout is an absolute path, a `~/` path or a path relative to the cockpit. Inside it the
-guard admits what it admits inside the cockpit for reading: named files, listings and recursive searches
-walked for secrets, and a read-only Git command run alone with `git -C <checkout>`, such as `log`,
-`status`, `diff` or `show`. Anything else
-there counts as a [write outside the roots](#writes-outside-the-roots). Secret names stay refused there
-as anywhere. A checkout is granted only where it exists as a directory under exactly the spelling
-declared: one that is missing, or reached through a link, grants nothing, and the declared spelling and
-its missing ancestors are never written, so an agent cannot plant a link there. The home directory, a
-directory above it and one overlapping a managed root grant nothing. Adding one widens what agents may
-read and waits for a person's sync, except in a checkout where the entry is, or holds, the cockpit root
-or a sibling's: one `cockpit.toml` serves every checkout of a product, so there the entry is the cockpit
-itself, which the guard drops.
-
-The guard still
-refuses `.env*` and `.secrets` names, declared instances and credential stores, and writes outside the
-roots. It walks no directory outside the roots but a related checkout's, so a recursive search or
-comparison there is left to the agent tool, except one that covers the home directory or a credential
-store, which is refused. A command whose working directory is outside the roots, as `git -C` or
-`make -C` names, is left to the agent tool too. A read, listing or
-search through a link out of the roots is judged where the link leads; anything else through one stays refused. Copying an input in, as
+The guard still refuses `.env*` and `.secrets` names, declared instances and credential stores, and
+[writes outside the roots](#writes-outside-the-roots). It walks no directory outside the roots, so a
+recursive search or comparison there is left to the agent tool, except one that covers the home directory
+or a credential store, which is refused. A `make -C` there is left to the agent tool as `git -C` is; an
+ordinary write spelled in the call is not. To keep agents out of a location altogether, use the agent
+tool's own deny rules. Copying an input in, as
 `cp ~/Downloads/photo.jpg assets/`, is a write and is admitted as any write is, for example by a
 `[guards] allow` rule for `cp`.
 
@@ -927,11 +907,6 @@ agent tool's own settings decide the rest. `init` asks this once
 ([`outside_write`](getting-started.md#without-a-terminal)); on an existing cockpit the line widens what
 agents may do, so it waits for a person's `approve`.
 
-The line covers a [related checkout](#external-inputs-and-native-permissions) too. Until it is set, a
-write or removal there, a Git command that is not read-only (`commit`, `push`, `checkout`) and any other
-program run from there are refused, whatever `write_paths` says: change that checkout from a session
-started in it.
-
 Without the line, a write outside the cockpit and its siblings is refused unless it lands below a
 `[guards] write_paths` entry or in an [agent workspace](#agent-workspaces), such as a system temporary
 directory. A linked worktree of the repository is a root, not an outside path. In an entry
@@ -979,7 +954,7 @@ admitted apart from write paths, as [Agent workspaces](#agent-workspaces) descri
 widens what agents may do and waits for a person's sync; removing one narrows.
 
 A path spelled through `/System/Volumes/Data` or `/Volumes` that reaches the cockpit, a sibling, a
-related checkout, a secret path or a write path is refused wherever a call names it, as a word, an
+secret path or a write path is refused wherever a call names it, as a word, an
 option value, a redirect, a file tool's target or a working directory: it is the same location under
 a second spelling the guard's rules do not compare. Name it from `/`.
 
@@ -1372,7 +1347,7 @@ An edit does not widen only when every difference is one of these:
 - a lowered `work.attempt_cap` or `work.wip_cap`;
 - added agent tools and sibling operator gates;
 - removed Compose files, Compose profiles and resettable volumes;
-- removed guard allow rules, write paths and related checkouts; added guard deny rules,
+- removed guard allow rules and write paths; added guard deny rules,
   approvals, secret paths, protected branches, hosted database hosts and vendor endpoint hosts; guard
   rules moved toward `deny`;
 - removed MCP approvals and narrowed MCP tool allowlists.

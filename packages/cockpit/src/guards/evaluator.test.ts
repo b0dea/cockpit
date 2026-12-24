@@ -1028,50 +1028,26 @@ describe('built-in read-only profile', () => {
         for (const command of ['cat vendor/pkg/.env', 'rg -n needle vendor/person', 'cat vendor/person/.aws/credentials']) expect(through(command), command).toBe('deny')
     })
 
-    it('reads and inspects a related checkout with read-only Git, and never changes it', () => {
+    it('leaves another checkout to the agent tool, and keeps agent settings, Git metadata and secrets there from a write a person admits', () => {
         const upstream = '/workspace/upstream'
-        const related = { ...policy(), relatedCheckouts: [upstream] }
         const present = (request: Parameters<typeof inspect>[0]) => ({ ...withGit(request), identity: posix.resolve(request.cwd, request.path) === `${upstream}/.git` ? '9:2' : '8:2' })
-        const run = (command: string, configured: object = related, evidence: PathInspection = present) => evaluateGuard(parseGuardInput(shellPayload(command)), configured, evidence)
-        for (const command of [`git -C ${upstream} log -1`, `git -C ${upstream} status --short`, `git -C ${upstream} show HEAD --stat`,
-            `cat ${upstream}/README.md`, `rg needle ${upstream}/src`, `ls ${upstream}`]) {
-            expect(run(command), command).toMatchObject({ decision: 'defer' })
-        }
-        for (const command of [`git -C ${upstream} push origin topic`, `git -C ${upstream} commit -m x`, `git -C ${upstream} checkout -b other`,
-            `echo x > ${upstream}/notes.md`, `cp README.md ${upstream}/README.md`, `rm ${upstream}/README.md`, `cd ${upstream} && make`,
-            `cat ${upstream}/.env`, `cat ${upstream}/.secrets/token`]) {
-            expect(run(command), command).toMatchObject({ decision: 'deny' })
-        }
-        expect(run(`echo x > ${upstream}/notes.md`, { ...related, writePaths: [upstream] })).toMatchObject({ decision: 'deny', reason: expect.stringContaining('[guards] related_checkouts') })
-        expect(evaluateGuard(parseGuardInput({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: root, tool_input: { file_path: `${upstream}/x.md`, content: 'x' } }), related, present))
-            .toMatchObject({ decision: 'deny' })
-        // A person who allows outside writes leaves changes there to the agent tool; a write path alone does not.
         const lands: PathInspection = request => { const path = posix.resolve(request.cwd, request.path)
             return request.operation === 'external-write' ? { status: 'resolved', path, landsAt: path } : present(request) }
-        const allowing = { ...related, rules: { 'outside-write': 'allow' } }
-        for (const command of [`echo x > ${upstream}/notes.md`, `rm ${upstream}/README.md`, `git -C ${upstream} commit -m x`, `cd ${upstream} && make`]) {
-            expect(run(command, allowing, lands), command).toMatchObject({ decision: 'defer', rule: 'outside-reach' })
-            expect(run(command, { ...related, writePaths: [upstream] }, lands), command).toMatchObject({ decision: 'deny', rule: 'outside-write' })
+        const run = (command: string, configured: object = policy()) => evaluateGuard(parseGuardInput(shellPayload(command)), configured, lands)
+        for (const command of [`git -C ${upstream} log -1`, `git -C ${upstream} show HEAD --stat`, `git -C ${upstream} commit -m x`, `cd ${upstream} && make`,
+            `cat ${upstream}/README.md`, `rg needle ${upstream}/src`, `ls ${upstream}`]) {
+            expect(run(command), command).toMatchObject({ decision: 'defer', rule: 'outside-reach' })
         }
-        // Its configured helpers run with Git, so Git runs there beside reads only, and a search that would read a secret is refused.
-        expect(run(`git -C ${upstream} log -1 | head -n 1`).decision).toBe('defer')
-        expect(run(`git -C ${upstream} log -1 && touch notes.md`).decision).toBe('deny')
-        const holdsSecret: PathInspection = request => searches(request.operation) ? { ...present(request), sensitive: [`${upstream}/src/.env.local`] } : present(request)
-        expect(run(`rg needle ${upstream}/src`, related, holdsSecret)).toEqual({ decision: 'deny', rule: 'secrets', reason: expect.stringContaining('.env.local') })
-        // Without the key it is any directory outside the roots, the agent tool's to permit.
-        expect(verdict(run(`git -C ${upstream} log -1`, policy()))).toBe('deferred')
-        expect(verdict(run(`cat ${upstream}/README.md`, policy()))).toBe('deferred')
-        // A declared checkout that does not exist yet, and its missing ancestors, are never written: a link
-        // planted there would be granted as the checkout on the next call.
-        const reserved = { ...related, relatedCheckouts: [], relatedReserved: [`${root}/vendor/upstream`, `${root}/vendor`, '/workspace/tools/cockpit'], writePaths: ['/workspace/tools'] }
-        for (const command of ['ln -s /workspace/person/Documents vendor/upstream', 'mkdir -p vendor/upstream', 'touch vendor/notes.md',
-            'ln -s /workspace/person/Documents /workspace/tools/cockpit', 'mkdir /workspace/tools/cockpit']) {
-            expect(run(command, reserved), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('[guards] related_checkouts') })
+        for (const command of [`cat ${upstream}/.env`, `cat ${upstream}/.secrets/token`]) expect(run(command), command).toMatchObject({ decision: 'deny', rule: 'secrets' })
+        for (const configured of [{ ...policy(), writePaths: [upstream] }, { ...policy(), rules: { 'outside-write': 'allow' } }]) {
+            for (const command of [`echo x > ${upstream}/notes.md`, `rm ${upstream}/README.md`]) {
+                expect(run(command), command).toMatchObject({ decision: 'deny', rule: 'outside-write' })
+                expect(run(command, configured), command).toMatchObject({ decision: 'defer', rule: 'outside-reach' })
+            }
+            for (const target of ['.claude/settings.json', '.mcp.json', 'app/.codex/config.toml', '.git/config', '.env']) {
+                expect(run(`echo x > ${upstream}/${target}`, configured), target).toMatchObject({ decision: 'deny', rule: target === '.env' ? 'secrets' : 'guard-integrity' })
+            }
         }
-        expect(run('touch /workspace/tools/other.md', reserved, request => request.operation === 'external-write'
-            ? { status: 'resolved', path: posix.resolve(request.cwd, request.path), landsAt: posix.resolve(request.cwd, request.path) } : present(request))).toMatchObject({ decision: 'defer' })
-        // A related checkout overlapping a managed root is refused as a malformed policy.
-        expect(run('pwd', { ...related, relatedCheckouts: ['/workspace'] }).decision).toBe('unavailable')
     })
 
     it('keeps secret names, external paths and search proofs beyond a declared rule', () => {
@@ -2554,16 +2530,16 @@ git status -s | rg -v "^\?\?"`
         })
     })
 
-    it('refuses the Data volume spelling of the cockpit, a related checkout or a write path, never judging it as outside', () => {
+    it('refuses the Data volume spelling of the cockpit or a write path, never judging it as outside', () => {
         const configured = { ...policy(), homeDirectory: '/workspace/home',
-            writePaths: ['/workspace/person/Downloads'], relatedCheckouts: ['/workspace/upstream'], secretPaths: [`${root}/var/sessions`],
+            writePaths: ['/workspace/person/Downloads'], secretPaths: [`${root}/var/sessions`],
             protectedIdentities: [...policy().protectedIdentities, { path: `${root}/var/sessions`, identity: null, ancestors: [] }] }
         const evidence: PathInspection = request => request.operation === 'external-write'
             ? { status: 'resolved', path: posix.resolve(request.cwd, request.path), landsAt: posix.resolve(request.cwd, request.path) } : withGit(request)
         const run = (command: string) => evaluateGuard(parseGuardInput(shellPayload(command)), configured, evidence)
         for (const command of [`cp x /System/Volumes/Data${root}/node_modules/.bin/x`, `echo x > /System/Volumes/Data${root}/.cockpit/guards/bash-guard.sh`,
             `cat /System/Volumes/Data${root}/config/active.instance`, `cat /system/volumes/data${root}/var/sessions/owner.json`, `cd /System/Volumes/Data${root} && cat README.md`,
-            `rg needle /Volumes/Startup${root}/src`, 'cp x /System/Volumes/Data/workspace/person/Downloads/a.png', 'cat /System/Volumes/Data/workspace/upstream/README.md',
+            `rg needle /Volumes/Startup${root}/src`, 'cp x /System/Volumes/Data/workspace/person/Downloads/a.png',
             `node build.js --out=/System/Volumes/Data${root}/dist`]) {
             expect(run(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('/System/Volumes/Data or /Volumes') })
         }
@@ -3904,7 +3880,7 @@ describe('installed code, search path and secret links', () => {
     it('judges a recursive copy as rsync: its sources as trees read and its destination as a write', () => {
         const home = '/workspace/home'
         const upstream = '/workspace/upstream'
-        const configured = { ...policy(), homeDirectory: home, relatedCheckouts: [upstream] }
+        const configured = { ...policy(), homeDirectory: home }
         // What the inspector's walk of each tree finds named `.env*` or `.secrets` below it.
         const walking = (found: Readonly<Record<string, readonly string[]>>): PathInspection => request => {
             const evidence = withGit(request)
@@ -4358,8 +4334,6 @@ describe('work that runs and work that is lost', () => {
         expect(run('git worktree add -b topic .worktrees/topic origin/develop')).toMatchObject({ decision: 'allow' })
         // The deny list still runs over the words: a forced push from another repository is refused.
         expect(run('git -C /workspace/elsewhere/repo push --force origin topic')).toMatchObject({ decision: 'deny' })
-        // A related checkout stays read-only.
-        expect(run('git -C /workspace/upstream commit -m x', { ...policy(), relatedCheckouts: ['/workspace/upstream'] })).toMatchObject({ decision: 'deny' })
     })
 
     it('judges a working directory below a write path as a location there', () => {

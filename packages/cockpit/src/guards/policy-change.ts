@@ -16,7 +16,6 @@
 // operator gate) never reaches that policy, and building it observes the checkouts on disk.
 import { realpathSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
@@ -31,7 +30,6 @@ import { guardIdentityRecorded } from './guard-record.js'
 import { boundApproveArgv, checkoutOf, unboundLinkedWorktree, unboundWorktreeBindArgv } from './linked-worktree.js'
 import { GUARD_LOCAL_PATHS, parseGuardIdentityConfig, type GuardIdentityConfig } from './local-identity.js'
 import { GUARD_RULE_NAMES, GUARD_RULE_RANK, guardRuleAction, type GuardRuleOverrides } from './rules.js'
-import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from './related-checkouts.js'
 
 type PolicyChange = Readonly<{ kind: 'non-widening' }> | Readonly<{ kind: 'widening'; fields: readonly string[] }>
 
@@ -139,8 +137,6 @@ const CHANGE_RULES: Rules = {
     'guards.rules': guardRules,
     // A secret path keeps agents out of it; removing one hands its contents back to them.
     'guards.secret_paths': onlyAdds,
-    // A related checkout is a location agents may read.
-    'guards.related_checkouts': onlyRemoves,
     // A write path is a location outside the roots agents may write.
     'guards.write_paths': onlyRemoves,
     'guards.hosted_db_hosts': onlyAdds,
@@ -184,30 +180,12 @@ export const POLICY_CHANGE_RULE_PATHS: readonly string[] = Object.freeze([...Obj
     ...Object.entries({ sibling: SIBLING_RULES, 'testing.stages': STAGE_RULES, 'testing.gates': GATE_RULES })
         .flatMap(([list, rules]) => Object.keys(rules).map(field => `${list}[].${field}`))])
 
-/** Where the configuration applies: the cockpit root and the home directory its paths resolve from. */
-export type PolicyChangeContext = Readonly<{ root: string; home: string }>
-
-/**
- * The related checkouts as the guard resolves them for `context`, without an entry that is or holds the cockpit root
- * or a declared sibling's, which the guard drops. A sibling a checkout serves from elsewhere is left out of the
- * roots, so an entry naming it still counts.
- */
-function relatedCheckouts(config: CockpitConfig, { root, home }: PolicyChangeContext): readonly string[] {
-    const siblings = resolve(root, config.cockpit.siblings_root)
-    const roots = [root, ...config.sibling.map(sibling => resolve(siblings, sibling.dir))]
-    return [...new Set(config.guards.related_checkouts.map(spelled => relatedCheckoutPath(spelled, root, home)))]
-        .filter(path => !relatedCheckoutHoldsRoot(path, roots))
-}
-
 /**
  * Whether `after` lets agents do anything `before` did not, over the loaded configurations. Only a
- * difference a rule above proves safe is non-widening; every other difference widens. With `context`,
- * related checkouts are compared as the guard resolves them there; without it, as spelled.
+ * difference a rule above proves safe is non-widening; every other difference widens.
  */
-export function policyChange(before: CockpitConfig, after: CockpitConfig, context?: PolicyChangeContext): PolicyChange {
-    const resolved = (config: CockpitConfig) => context
-        ? { ...config, guards: { ...config.guards, related_checkouts: relatedCheckouts(config, context) } } : config
-    const fields = walk(resolved(before), resolved(after), CHANGE_RULES, '')
+export function policyChange(before: CockpitConfig, after: CockpitConfig): PolicyChange {
+    const fields = walk(before, after, CHANGE_RULES, '')
     return fields.length ? { kind: 'widening', fields: [...new Set(fields)] } : { kind: 'non-widening' }
 }
 
@@ -219,10 +197,10 @@ type GuardConfigChange = Readonly<{ kind: 'unchanged' | 'unrecorded' }> | Policy
  * names, cannot show the edit is safe.
  */
 export function guardConfigChange(generatedSha256: string, recorded: Uint8Array | undefined,
-    current: Readonly<{ sha256: string; config: CockpitConfig }>, context?: PolicyChangeContext): GuardConfigChange {
+    current: Readonly<{ sha256: string; config: CockpitConfig }>): GuardConfigChange {
     if (current.sha256 === generatedSha256) return { kind: 'unchanged' }
     const before = recorded && sha256Hex(recorded) === generatedSha256 ? parseRecordedCockpitConfigBytes(recorded) : undefined
-    return before ? policyChange(before, current.config, context) : { kind: 'unrecorded' }
+    return before ? policyChange(before, current.config) : { kind: 'unrecorded' }
 }
 
 /** Why a changed configuration needs a person before the guard applies it, for a hold or a check. */
@@ -242,9 +220,7 @@ export async function observeGuardConfigChange(configPath: string,
     const recorded = await readGuardRecord(configPath)
     if (!recorded) return undefined
     if ('unauthenticated' in recorded) return { kind: 'unrecorded' }
-    // The guard resolves related checkouts from the real cockpit root and the home directory.
-    const context = { root: await realpath(dirname(configPath)), home: homedir() }
-    return guardConfigChange(recorded.configSha256, recorded.config, current, context)
+    return guardConfigChange(recorded.configSha256, recorded.config, current)
 }
 
 type GuardRecord = Readonly<{ configSha256: string; config: Uint8Array | undefined }> | Readonly<{ unauthenticated: string }>

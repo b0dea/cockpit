@@ -103,15 +103,8 @@ export interface GuardEvaluationPolicy {
     readonly cockpitPackageDirectories?: readonly string[]
     /** Canonical files and directories inside the roots that `[guards] secret_paths` keeps from agents. */
     readonly secretPaths?: readonly string[]
-    /** Canonical checkouts outside the roots that agents may read and inspect with read-only Git, never change. */
-    readonly relatedCheckouts?: readonly string[]
     /** Canonical files and directories outside the roots below which agents may write. */
     readonly writePaths?: readonly string[]
-    /**
-     * Every `[guards] related_checkouts` spelling, granted or not, with each ancestor of it that does not
-     * exist: writing there could plant a link that a later call would grant as a related checkout.
-     */
-    readonly relatedReserved?: readonly string[]
     /** Command search path directories outside the roots, where a planted file shadows a command everywhere. */
     readonly externalSearchDirectories?: readonly string[]
     /** The Node executable and install prefix the guard runs with, wherever they are. */
@@ -378,19 +371,18 @@ function agentAreas(p: JsonSnapshotObject): boolean {
 function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
     const p = snapshotJson(value)
     if (!record(p) || !keys(p, ['canonicalRoot', 'configPath', 'allowedRoots', 'instances', 'templates', 'protectedIdentities', 'protectedBranches', 'hostedDatabaseHosts', 'vendorHosts', 'declaredAllows', 'declaredDenies', 'ripgrepConfigActive', 'executionDirectories', 'searchDirectories', 'secretFileIdentities', 'protectedFilesLinked', 'cockpitInvocations', ...p.mcpAllowedTools === undefined ? [] : ['mcpAllowedTools'], ...p.homeDirectory === undefined ? [] : ['homeDirectory'], ...p.cockpitPackageDirectories === undefined ? [] : ['cockpitPackageDirectories'],
-        ...['secretPaths', 'relatedCheckouts', 'writePaths', 'relatedReserved', 'externalSearchDirectories', 'guardRuntime',
+        ...['secretPaths', 'writePaths', 'externalSearchDirectories', 'guardRuntime',
             'agentHomes', 'agentMemoryKeys', 'agentType', 'agentWorkspaces', 'agentReadAreas', 'recordedGuardScript', 'checkoutGroups',
             'declaredApprovals', 'rules', 'personInvocations'].filter(key => p[key] !== undefined)])
         // A rule that protects the guard or keeps secrets from agents stays deny, whatever produced the policy.
         || p.rules !== undefined && (!record(p.rules) || Object.entries(p.rules).some(([name, action]) => !isGuardRuleName(name)
             || !guardRuleActions(name).includes(action as never)))
         || p.recordedGuardScript !== undefined && p.recordedGuardScript !== true
-        || [p.writePaths, p.relatedReserved, p.guardRuntime].some(list => list !== undefined && (!strings(list) || list.length > 64 * 16 || !list.every(canonical)))
+        || [p.writePaths, p.guardRuntime].some(list => list !== undefined && (!strings(list) || list.length > 64 * 16 || !list.every(canonical)))
         // A write path or root that is the home directory or above it would admit every shell startup file below.
         || [p.writePaths, p.allowedRoots].some(list => Array.isArray(list) && typeof p.homeDirectory === 'string' && (list as string[]).some(path => within(p.homeDirectory as string, path)))
         || !agentAreas(p)
         || p.secretPaths !== undefined && (!strings(p.secretPaths) || p.secretPaths.length > GUARD_LOCATION_LIMITS.secretPaths || !p.secretPaths.every(canonical))
-        || p.relatedCheckouts !== undefined && (!strings(p.relatedCheckouts) || p.relatedCheckouts.length > 16 || !p.relatedCheckouts.every(canonical))
         || p.externalSearchDirectories !== undefined && (!strings(p.externalSearchDirectories) || p.externalSearchDirectories.length > GUARD_LOCATION_LIMITS.searchPathDirectories
             || !p.externalSearchDirectories.every(canonical))
         || p.homeDirectory !== undefined && (!canonical(p.homeDirectory) || p.homeDirectory === '/')
@@ -412,8 +404,6 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
         || p.protectedBranches.some((branch) => /[\s:*?\[\\]/.test(branch))
         || p.instances.some((item) => !record(item) || !keys(item, ['name', 'path']) || !scalar(item.name) || !confined(item.path))
         || p.secretPaths !== undefined && !p.secretPaths.every(confined)
-        // A related checkout is read-only, so one overlapping a root would make that root unwritable or readable past its bounds.
-        || p.relatedCheckouts !== undefined && p.relatedCheckouts.some((path) => roots.some((root) => within(path, root) || within(root, path)))
         || p.checkoutGroups !== undefined && (!Array.isArray(p.checkoutGroups) || p.checkoutGroups.length > 256
             || p.checkoutGroups.some(group => !strings(group) || group.length < 2 || new Set(group).size !== group.length || !group.every(top => canonical(top) && roots.includes(top))))
         || !p.templates.every(confined)
@@ -2816,10 +2806,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const inSecretPath = (folded: string) => secretPaths.some((path) => within(folded, path))
     const coversSecretPath = (folded: string) => secretPaths.some((path) => within(path, folded))
     const secretPathDenial = deny(`Refusing to read, write, search or stage a path [guards] secret_paths declares secret in ${posix.basename(resolved.configPath)}: it holds data agents are kept from, as an .env file is. Work with the files beside it.`, 'secrets')
-    // A checkout `[guards] related_checkouts` names is read and inspected, never changed, from this cockpit.
-    const relatedCheckouts = (resolved.relatedCheckouts ?? []).map(fold)
-    const inRelatedCheckout = (lexical: string) => relatedCheckouts.some((path) => within(fold(lexical), path))
-    const relatedDenial = deny(`Refusing to change a checkout [guards] related_checkouts names in ${posix.basename(resolved.configPath)}: agents read it and run read-only Git there, such as \`git -C <checkout> log\`, status, diff or show, but write, commit, push or run anything else there only from a session started in that checkout.`, 'outside-write')
     const writePaths = resolved.writePaths ?? []
     // The running agent tool's own directories and workspaces, judged on where a path lands as write paths are.
     const agentHomes = resolved.agentHomes ?? []
@@ -2852,20 +2838,17 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // The new directory of a `git worktree add` beside the checkout it runs in, alone in its call, which the invocation
     // being judged creates.
     let siblingWorktree: string | undefined
-    // Spellings a related checkout is declared under, with their missing ancestors: nothing is written there.
-    const relatedReserved = (resolved.relatedReserved ?? []).map(fold)
-    const reservedForRelated = (lexical: string) => relatedReserved.some((path) => within(fold(lexical), path))
-    // A path spelled through /System/Volumes/Data or /Volumes reaches the cockpit, a related checkout or a write path
+    // A path spelled through /System/Volumes/Data or /Volumes reaches the cockpit or a write path
     // under a name every rule here compares against the plain spelling, so it is refused rather than judged twice.
     const aliasedLocation = (lexical: string) => {
         const stripped = guardFirmlinkStripped(lexical)
         if (stripped === lexical) return false
         const folded = fold(stripped)
-        return [...resolved.allowedRoots, ...resolved.relatedCheckouts ?? [], ...relatedReserved, ...writePaths, ...resolved.secretPaths ?? [],
+        return [...resolved.allowedRoots, ...writePaths, ...resolved.secretPaths ?? [],
             ...agentHomes.map(home => home.path), ...agentWorkspaces.map(area => area.path)]
             .some((path) => within(folded, fold(path)))
     }
-    const aliasDenial = (path: string) => deny(`Refusing ${shownGuardWord(path)}: it names the cockpit, a related checkout or a write path through /System/Volumes/Data or /Volumes, a second spelling the guard does not judge. Name the path from /, as the cockpit does.`, 'guard-integrity')
+    const aliasDenial = (path: string) => deny(`Refusing ${shownGuardWord(path)}: it names the cockpit or a write path through /System/Volumes/Data or /Volumes, a second spelling the guard does not judge. Name the path from /, as the cockpit does.`, 'guard-integrity')
     const templates = new Set(resolved.templates.map(fold))
     // Documentation by its name or by the configuration; the guard checks spellings it was given, folded.
     const documentation = (folded: string) => templates.has(folded) || DOTENV_DOCUMENTATION.has(posix.basename(folded))
@@ -3278,7 +3261,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const allowOutside = `To let agents write outside the cockpit, a person sets outside-write = "allow" under [guards.rules] in ${posix.basename(resolved.configPath)}.`
     // A write outside the roots is admitted only where it lands below a write path, judged where its
     // existing links lead (as the system resolves them, and from / for a Data volume spelling). One that
-    // lands in the roots is judged there; in a related checkout, a secret path or the code the guard runs,
+    // lands in the roots is judged there; in a secret path or the code the guard runs,
     // it is refused; below a write path the locations that change what runs later stay refused.
     const outsideWriteRefusal = deny(`Guard path escapes configured roots. This command writes outside every root this cockpit manages, and no [guards] write_paths entry covers it. Write inside the cockpit or a temporary directory. ${allowOutside}`, 'outside-write')
     // A person who moved outside-write off deny lets agents write anywhere outside the roots a write path would admit,
@@ -3305,7 +3288,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const landing = externalLanding(request, lexical)
         if (landing?.missing !== 1 || landing.landsAt !== lexical) return false
         const folded = fold(lexical)
-        if (inRelatedCheckout(lexical) || reservedForRelated(lexical) || guardScriptLocation(folded) || agentHomeOf(lexical) || agentAreaOf(lexical)
+        if (guardScriptLocation(folded) || agentHomeOf(lexical) || agentAreaOf(lexical)
             || [...resolved.guardRuntime ?? [], ...resolved.cockpitPackageDirectories ?? [], ...resolved.executionDirectories].some((path) => within(folded, fold(path)) || within(fold(path), folded))) return false
         // A resolver, a package manager or a shell walks up to some names beside a project, as Node does to `node_modules`.
         const hazard = externalWriteHazard(folded, resolved.homeDirectory, resolved.externalSearchDirectories ?? [])
@@ -3394,7 +3377,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         }
         const { landsAt } = landing
         const folded = fold(landsAt)
-        if ((inRelatedCheckout(landsAt) || reservedForRelated(landsAt)) && stops(relatedDenial)) return
         if (resolved.allowedRoots.some((root) => within(folded, fold(root)))) {
             // Another spelling of a root, such as its folded case, is judged once as that spelling: inspecting
             // it again would find it outside the roots and come back here.
@@ -3470,7 +3452,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (request.operation === 'write' && posix.basename(folded) === '.npmrc') hold(npmrcDenial)
         if (mutating && folded.split('/').includes('.git')) hold(gitMetadataDenial)
         if (aliasedLocation(lexical) && stops(aliasDenial(request.path))) return
-        if (((mutating || !approvedReadCwd) && inRelatedCheckout(lexical) || mutating && reservedForRelated(lexical)) && stops(relatedDenial)) return
         if (!resolved.allowedRoots.some((root) => within(lexical, root)) && !(request.operation === 'cwd' && approvedReadCwd)) {
             if (request.operation === 'write') { judgeExternalWrite(request, lexical); return }
             // A working directory outside the roots, as another repository's for `git -C`, is the agent tool's to permit:
@@ -3563,7 +3544,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (generatedAgentControl(fold(lexical), true) && (hardDeny || stops(generatedControlDenial))) return false
         if (installedCode(fold(lexical), true) && stops(executionDenial)) return false
         if (aliasedLocation(lexical) && stops(aliasDenial(path))) return false
-        if ((inRelatedCheckout(lexical) || reservedForRelated(lexical)) && stops(relatedDenial)) return false
         if (!resolved.allowedRoots.some((root) => within(lexical, root))) {
             outside = true
             // Removing in the agent's own data or workspaces, or below a write path, as `mv` does to its source, is a
@@ -3697,8 +3677,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 const landing = externalLanding({ path, cwd: access.cwd, operation: 'read' }, lexical)
                 if (landing && landing.landsAt !== lexical) { visit(landing.landsAt, kind); return }
             }
-            // The inspector walks no tree outside the roots but a related checkout's, so a search there is the agent tool's
-            // unless it covers the home directory; one in an agent tool's own home stays refused below.
+            // The inspector walks no tree outside the roots, so a search there is the agent tool's unless it covers the home
+            // directory; one in an agent tool's own home stays refused below.
             if (!evidence && external && kind === 'tree' && !inspectedLink && inspectionFailure === undefined && !agentHomeOf(lexical)) {
                 outsideSearch()
                 return
