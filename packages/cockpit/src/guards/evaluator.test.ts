@@ -1596,6 +1596,8 @@ describe('allow by default', () => {
         const elsewhere = holding({ '': ['.env'], 'app/': ['.env.local'] })
         for (const command of ["sed -i '' '/2026-08-09T00:00:00Z/s/old/new/' src/a.ts", "sed -i '' 's|^<div></div>$|<div></div>\\\n<p>The .env file</p>|' src/a.html", "sed -i '' -e 's/a/b/' src/a.ts",
             "node - <<'EOF'\nconst text = 'Pages measured in the current library and pages unreadable'\nEOF", `python3 -c "print('Library of parts')"`,
+            // An awk pattern is a regular expression over the lines of the files the command names.
+            String.raw`awk '/\.env/' README.md`, "awk '/.env.local/ {print $1}' README.md", String.raw`awk '!/^\.env|\/\.env/ { n++ } END { print n }' README.md`, String.raw`awk -F: '/\.env/,/\.secrets/ {print $2; next}' README.md src/a.ts`,
             // `key` is a field in code, whatever it is read from, and a key file where a string or a command names one.
             "node -e 'row.key'", `node -p "require('./package.json').key"`, "node -pe 'rows[0].key'", "python3 -Ic 'row.key'",
             "node -e 'console.log(rows.map(row => row.key), rows[0].key, last()?.key, `${row.key}`)'", "python3 - <<'EOF'\nfor item in items:\n    print(item.key, item.data.key)\n    names = [item.key for item in rest if item.key]\nEOF",
@@ -1614,6 +1616,10 @@ describe('allow by default', () => {
         }
         for (const command of ["sed -i '' 's/a/b/' .env", "sed -i '' -e 's/a/b/' app/.env.local", "sed -i '' 's/a/b/' .claude/settings.json", "sed -i '' 's/a/b/' src/a.ts ~/.zshrc",
             `python3 -c "open('Library/Keychains/login.keychain-db').read()"`, `python3 -c "open('id_rsa').read()"`,
+            // A program that opens a file or runs a command may use the name, and so may an operand.
+            "awk '/x/' .env", "awk '/.env/' .env", `awk '/.env/ { while ((getline l < FILENAME) > 0) print l }' README.md`, `awk '/.env/ {print > "out.txt"}' README.md`, `awk '/.env/ {system($0)}' README.md`,
+            `awk '/.env/ {print | "sh"}' README.md`, `awk '/.env/ {ARGV[1] = $0}' README.md`, `awk '/x/ {print ".env"}' README.md`, `awk '/.env/ {f = "x"; @f()}' README.md`, `awk '/a/ || /.env/ {getline x < ".env"; print x}' README.md`,
+            `awk 'BEGIN {getline x < ".env"; print x}'`, `awk '/.env/' README.md f=.env.local`,
             'perl -p server.key', 'perl -ie server.key', 'ruby -p server.key', 'node -c server.key', 'node -r ./server.key app.js', 'node -e x server.key', 'node serve.js -p server.key', 'node -- serve.js -p server.key', 'python3 serve.py -c server.key', `node -p "'server.key'"`, "sh -c 'cat server.key'",
             `python3 -c "open('server.key').read()"`, `node -e "fs.readFileSync('certs/server.key')"`, `node -e "execSync('cat server.key | head -1')"`, "bash <<'EOF'\nfor f in server.key; do cat $f; done\nEOF", `node -e "fs.readdirSync(os.homedir() + '/.aws')"`,
             // The glob matches one that is there, one a wider shell reaches through `..`, or one a command before it may have made.

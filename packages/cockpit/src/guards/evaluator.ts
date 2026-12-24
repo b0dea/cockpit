@@ -2331,8 +2331,16 @@ function inlineCode(invocation: ParsedInvocation): readonly string[] {
     const argv = invocation.argv
     const valued = argv.flatMap((arg, at) => /^(?:-[a-zA-Z]*[ceEpr]|--eval|--print|--command)$/.test(arg) && at + 1 < argv.length ? [argv[at + 1]!] : [])
     const program = /awk$/.test(name) && !argv.some(arg => /^-[a-zA-Z]*f/.test(arg)) ? argv.filter(arg => !arg.startsWith('-')).slice(0, 1) : []
-    const codes = [...valued, ...program, ...invocation.words.filter(word => word.role === 'heredoc-body').map(word => word.value)]
+    const codes = [...valued, ...program.map(withoutAwkPattern), ...invocation.words.filter(word => word.role === 'heredoc-body').map(word => word.value)]
     return /^(?:bash|sh|zsh)$/.test(name) ? codes : codes.map(withoutKeyFields)
+}
+/**
+ * An awk program without the regular expressions of its leading pattern, which only select lines, where the rest of it
+ * opens no file, runs no command and changes no operand, so nothing can use a name they match; otherwise the whole program.
+ */
+function withoutAwkPattern(program: string): string {
+    const rest = program.replace(/^\s*!?\s*\/(?:[^/\\\n]|\\[^\n])*\/(?:\s*,\s*!?\s*\/(?:[^/\\\n]|\\[^\n])*\/)?/, '')
+    return /[<>|@]|getline|system|ARG[VC]|ENVIRON/.test(rest) ? program : rest
 }
 // `row.key`, `rows[0].key` and `find(x)?.key` read a field in a program, though `.key` ends a key file's name: dropped where
 // what comes before can only start an expression, so a quoted name and a command line's word, `cat server.key`, stay.

@@ -17,7 +17,8 @@ and so is a forced or protected-branch push those words spell. A name inside a l
 commit message, a search pattern or a `sed`, `awk` or `jq` script, is text, not a name, so
 `git commit -m "Load .env first"` and `rg '\.env' docs` run. In inline code the guard cannot tell prose from
 a name the code opens, so a script that writes text naming an environment file is refused: write that
-file with the edit tool. A field such as `row.key` is not a key file there.
+file with the edit tool. An awk program's leading `/pattern/` is a pattern unless the rest of the program
+can open a file or run a command. A field such as `row.key` is not a key file there.
 
 The guard never prompts. A call is allowed, left to the agent tool's own permissions, or denied; a
 call it cannot evaluate is `unavailable`, which permits nothing. Each refusal and each call left to the
