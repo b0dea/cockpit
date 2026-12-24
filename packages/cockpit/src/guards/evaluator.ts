@@ -47,11 +47,6 @@ interface GuardDeclaredDeny {
     readonly reason: string
     readonly fix?: string
 }
-interface GuardDeclaredApproval {
-    readonly match: 'prefix' | 'contains'
-    readonly argv: readonly string[]
-    readonly reason: string
-}
 export interface GuardEvaluationPolicy {
     readonly canonicalRoot: string
     /** The configuration every guarded call reads; deleting it strands the agent. */
@@ -65,8 +60,6 @@ export interface GuardEvaluationPolicy {
     readonly hostedDatabaseHosts: readonly string[]
     readonly vendorHosts: readonly string[]
     readonly declaredDenies: readonly GuardDeclaredDeny[]
-    /** `[[guards.approve]]`: commands left to the agent tool's own approval unless a denial also matches. */
-    readonly declaredApprovals?: readonly GuardDeclaredApproval[]
     /** `[guards.rules]`: the action of each built-in rule a person moved from its default. */
     readonly rules?: GuardRuleOverrides
     readonly ripgrepConfigActive: boolean
@@ -192,7 +185,7 @@ export type PathInspection = (request: PathInspectionRequest) => unknown
 /**
  * `defer` leaves the call to the agent tool's own permissions: no hook answer, so the tool asks the person.
  * Every `deny` and `defer` a built-in rule produced names it, so `[guards.rules]` can move it; a person's
- * own `[[guards.deny]]`, `[[guards.approve]]` or MCP tool list names none.
+ * own `[[guards.deny]]` or MCP tool list names none.
  */
 export interface GuardDecision {
     readonly decision: 'allow' | 'defer' | 'deny' | 'unavailable'
@@ -268,9 +261,8 @@ const shellWord = (word: string) => /^[\w./@%+=:,-]+$/.test(word) ? word : `'${w
 // The guard refuses only what crosses a boundary it keeps; a form it cannot read runs, as a project script it cannot read
 // runs, unless that form is how the boundary would be crossed unseen.
 const deny = (reason: string, rule: GuardRuleName): GuardDecision => ({ decision: 'deny', reason, rule })
-// A refusal or approval a person declared in cockpit.toml, which no rule moves.
+// A refusal a person declared in cockpit.toml, which no rule moves.
 const declaredDenial = (rule: GuardDeclaredDeny): GuardDecision => ({ decision: 'deny', reason: `${rule.reason}${rule.fix ? ` Fix: ${rule.fix}` : ''}` })
-const declaredApproval = (rule: GuardDeclaredApproval): GuardDecision => ({ decision: 'defer', reason: `${rule.reason} [[guards.approve]] leaves it to the agent tool's own approval.` })
 // A refusal names the command it judged, so an agent can tell which part of a chain was refused.
 const named = (invocation: ParsedInvocation) => {
     const words = invocation.executable === null ? [] : [invocation.executable, ...invocation.argv]
@@ -367,7 +359,7 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
     if (!record(p) || !keys(p, ['canonicalRoot', 'configPath', 'allowedRoots', 'instances', 'templates', 'protectedIdentities', 'protectedBranches', 'hostedDatabaseHosts', 'vendorHosts', 'declaredDenies', 'ripgrepConfigActive', 'executionDirectories', 'searchDirectories', 'secretFileIdentities', 'protectedFilesLinked', 'cockpitInvocations', ...p.mcpAllowedTools === undefined ? [] : ['mcpAllowedTools'], ...p.homeDirectory === undefined ? [] : ['homeDirectory'], ...p.cockpitPackageDirectories === undefined ? [] : ['cockpitPackageDirectories'],
         ...['secretPaths', 'writePaths', 'externalSearchDirectories', 'guardRuntime',
             'agentHomes', 'agentMemoryKeys', 'agentType', 'agentWorkspaces', 'agentReadAreas', 'recordedGuardScript', 'checkoutGroups',
-            'declaredApprovals', 'rules', 'personInvocations'].filter(key => p[key] !== undefined)])
+            'rules', 'personInvocations'].filter(key => p[key] !== undefined)])
         // A rule that protects the guard or keeps secrets from agents stays deny, whatever produced the policy.
         || p.rules !== undefined && (!record(p.rules) || Object.entries(p.rules).some(([name, action]) => !isGuardRuleName(name)
             || !guardRuleActions(name).includes(action as never)))
@@ -405,8 +397,6 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
             || !keys(item, item.fix === undefined ? ['match', 'argv', 'reason'] : ['match', 'argv', 'reason', 'fix'])
             || !['prefix', 'contains'].includes(String(item.match)) || !ruleArgv(item.argv) || !scalar(item.reason)
             || item.fix !== undefined && !scalar(item.fix))
-        || p.declaredApprovals !== undefined && (!Array.isArray(p.declaredApprovals) || p.declaredApprovals.length > 64 || p.declaredApprovals.some((item) => !record(item)
-            || !keys(item, ['match', 'argv', 'reason']) || !['prefix', 'contains'].includes(String(item.match)) || !ruleArgv(item.argv) || !scalar(item.reason)))
         || [p.cockpitInvocations, ...p.personInvocations === undefined ? [] : [p.personInvocations]].some(list => !Array.isArray(list) || list.some((item) => !record(item) || !keys(item, ['executable', 'cwd', 'argv'])
             || !scalar(item.executable) || item.executable.includes('*') || !confined(item.cwd) || !argv(item.argv)))
         || p.protectedIdentities.some((item) => !record(item) || !keys(item, ['path', 'identity', 'ancestors']) || !confined(item.path)
@@ -511,7 +501,7 @@ function installsFromRegistry(invocation: ParsedInvocation): boolean {
         && packages.every(word => { const name = /^(?:@[a-z0-9][a-z0-9_-]*\/)?[a-z0-9][a-z0-9._-]*/i.exec(word!)?.[0]; return name !== undefined && !ARCHIVE_NAME.test(word!) && fold(name) !== '@b00dea/cockpit' && (word === name || installer[1].test(word!.slice(name.length))) })
 }
 
-function ruleMatches(invocation: ParsedInvocation, rule: GuardDeclaredDeny | GuardDeclaredApproval): boolean {
+function ruleMatches(invocation: ParsedInvocation, rule: GuardDeclaredDeny): boolean {
     if (invocation.executable === null) return false
     const words = [invocation.executable, ...invocation.argv]
     if (rule.match === 'prefix') return rule.argv.every((_, index) => ruleWordMatches(rule.argv, index, words[index]))
@@ -2996,9 +2986,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         }
         return [...new Set(found)]
     }
-    // `[[guards.approve]]` and `[[guards.deny]]` matched against words the guard does not read as commands.
-    const declaredInWords = <Rule extends { readonly argv: readonly string[] }>(rules: readonly Rule[], words: readonly string[]) =>
-        rules.find(rule => words.some((_, at) => rule.argv.every((_, offset) => ruleWordMatches(rule.argv, offset, words[at + offset]))))
+    // `[[guards.deny]]` matched against words the guard does not read as commands.
+    const declaredInWords = (words: readonly string[]) =>
+        resolved.declaredDenies.find(rule => words.some((_, at) => rule.argv.every((_, offset) => ruleWordMatches(rule.argv, offset, words[at + offset]))))
     // Shell the parser does not read is judged by the words its text spells: a refused name, host or push, or a person's
     // declared deny, and by the commands inside it the guard can read. Nothing else about it is known, so the rest is
     // left to the agent tool's own permissions, except text that may dump the environment or substitute a download,
@@ -3008,8 +2998,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const inner = unreadInner(input)
         const judged = inner.judged ?? input.unreadable.text
         const words = judged.split(/[\s;&|()<>`"'{}]+/).filter(Boolean)
-        const declared = declaredInWords(resolved.declaredDenies, words)
-        const approved = declaredInWords(resolved.declaredApprovals ?? [], words)
+        const declared = declaredInWords(words)
         const fragment = EXPANDED_TARGET.some(target => target.test(outsideSingleQuotes(judged))) ? controlFragment(judged) : undefined
         const candidates = [...textDenials(judged, input.cwd), ...fragment === undefined ? []
             : [deny(`Refusing a shell form the guard does not read (${input.unreadable.reason}) that writes or removes a path: ${expansionTargetReason(fragment)}`, 'guard-integrity')]]
@@ -3065,7 +3054,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const unread = settled({ decision: 'defer', reason: unreadDeferred, rule: 'unread-shell' })
         if (unread) return unread
         if (approvals.length) return settled(approvals[0]!)!
-        if (approved) return declaredApproval(approved)
         if (deferred) return deferred
         const reaching = outside ? settled({ decision: 'defer', reason: outsideDeferred, rule: 'outside-reach' }) : undefined
         return reaching ?? ruleAllowed('unread-shell', 'The guard does not read this shell form and its words name nothing it refuses')
@@ -4796,8 +4784,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const refused = leftToTool.find(item => item?.decision === 'deny')
     if (refused) return refused
     if (approvals.length) return settled(approvals[0]!)!
-    const approved = invocations.map(invocation => (resolved.declaredApprovals ?? []).find(rule => ruleMatches(invocation, rule))).find(Boolean)
-    if (approved) return declaredApproval(approved)
     const deferred = leftToTool.find(item => item?.decision === 'defer')
     if (deferred) return deferred
     if (mergeDeferred) return ruleAllowed('gh-merge-admin', 'The call merges past branch protection')

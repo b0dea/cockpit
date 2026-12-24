@@ -610,12 +610,11 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 - `approve` leaves the call to the agent tool's own approval: the guard answers with nothing, so Claude
   Code prompts and Codex asks through its approval policy. A tool set never to ask runs the call.
 - `allow` lets the call run as far as that rule goes. Every other rule the call breaks still applies.
-- A `[[guards.deny]]` entry refuses whatever a rule says. A `[[guards.approve]]` entry has the same
-  shape (`prefix` or `contains`, and `reason`) and leaves a matching command to the agent tool's
-  approval, unless a denial also matches.
-- Moving a rule toward `allow`, or removing a `[[guards.approve]]` entry, widens what agents may do, so
+- A `[[guards.deny]]` entry refuses whatever a rule says. To have a person asked about one command, use the
+  agent tool's own permission rules, such as `ask` in Claude Code's settings.
+- Moving a rule toward `allow` widens what agents may do, so
   it waits for a person at `approve` ([Edits the guard has not applied](#edits-the-guard-has-not-applied)).
-  Moving a rule toward `deny`, or adding an approval, applies at once.
+  Moving a rule toward `deny` applies at once.
 - `secrets` and `guard-integrity` are fixed at `deny`. `approve` would leave the call to the agent tool,
   and OpenCode, a bypass mode or an approval policy that never asks runs it unprompted.
 - A check the guard could not complete (`unavailable`) is not a rule, so no setting moves it.
@@ -657,15 +656,15 @@ since a path, archive, URL or Git source can hold a package an agent wrote.
 Under `git-environment`, the pager or editor `git -c` sets is judged only by the names it spells, not
 by the rules that need a command's shape, such as environment dumps.
 
-Ask a person before any Terraform apply, and let agents force-push work branches without a lease:
+Let agents force-push work branches without a lease, and refuse any Terraform apply:
 
 ```toml
 [guards.rules]
 force-push = "allow"
 
-[[guards.approve]]
+[[guards.deny]]
 prefix = ["terraform", "apply"]
-reason = "A person reads the plan before it applies."
+reason = "A person reads the plan and applies it."
 ```
 
 Refuse what the guard otherwise leaves to the agent tool:
@@ -1292,7 +1291,7 @@ An edit does not widen only when every difference is one of these:
 - added agent tools and sibling operator gates;
 - removed Compose files, Compose profiles and resettable volumes;
 - removed guard write paths; added guard deny rules,
-  approvals, secret paths, protected branches, hosted database hosts and vendor endpoint hosts; guard
+  secret paths, protected branches, hosted database hosts and vendor endpoint hosts; guard
   rules moved toward `deny`;
 - removed MCP approvals and narrowed MCP tool allowlists.
 

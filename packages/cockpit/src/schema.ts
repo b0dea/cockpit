@@ -382,11 +382,6 @@ const GuardDeny = z.union([
     z.object({ contains: GuardCommandArgv.describe('Argument sequence that is refused wherever it appears in a command.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
 ])
 
-// A command a person wants asked about: the agent tool's own approval decides it, unless a hard denial also matches.
-const GuardApprove = z.union([
-    z.object({ prefix: GuardCommandArgv.describe('Command prefix, as an argument list, that the agent tool asks a person about.'), reason: GuardRuleText.describe('Why a person approves the command.') }).strict(),
-    z.object({ contains: GuardCommandArgv.describe('Argument sequence that makes the agent tool ask a person wherever it appears in a command.'), reason: GuardRuleText.describe('Why a person approves the command.') }).strict(),
-])
 // Unknown names are refused with the list of known ones, and a rule set to an action it does not take is refused.
 // A rule that protects the guard itself or keeps secrets from agents takes only deny: allow would let an agent
 // remove its own guard or read a secret, and approve defers, which a tool set never to ask runs unprompted.
@@ -412,7 +407,6 @@ export const Guards = z
         vendor_endpoint_hosts: GuardHosts.default([]).describe('Real vendor endpoint host names the guards keep agents away from.'),
         protected_branches: z.array(z.string()).default(['main', 'master']).describe('Branches the guards keep agents from pushing to or rewriting.'),
         deny: z.array(GuardDeny).max(64).default([]).describe('Commands refused in addition to the built-in rules, whatever [guards.rules] says.'),
-        approve: z.array(GuardApprove).max(64).default([]).describe('Commands the guard leaves to the agent tool\'s own approval, so Claude Code prompts and Codex asks through its approval policy; a built-in or declared denial still refuses them.'),
         rules: GuardRules.default({}).describe(`The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are ${GUARD_RULE_NAMES.join(', ')}; ${GUARD_RULE_NAMES.filter(name => guardRuleActions(name).length === 1).join(' and ')} are fixed at "deny". Moving a rule toward allow waits for a person at approve.`),
         secret_paths: z.array(GuardSecretPath).max(64).default([]).describe('Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code\'s own file tools are denied them too.'),
         write_paths: z.array(GuardWritePath).max(64).default([]).describe('Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool\'s or the shell\'s configuration, or a secret name.'),

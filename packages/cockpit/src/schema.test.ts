@@ -43,7 +43,7 @@ describe('bounded exact project command declarations', () => {
 
 describe('declared guard hosts', () => {
     it('defaults vendor authority separately and refuses normalized duplicates in either declaration', () => {
-        expect(Guards.parse({})).toEqual({ hosted_db_hosts: [], vendor_endpoint_hosts: [], protected_branches: ['main', 'master'], deny: [], approve: [], rules: {},
+        expect(Guards.parse({})).toEqual({ hosted_db_hosts: [], vendor_endpoint_hosts: [], protected_branches: ['main', 'master'], deny: [], rules: {},
             secret_paths: [], write_paths: [] })
         for (const field of ['hosted_db_hosts', 'vendor_endpoint_hosts']) {
             for (const hosts of [['db.example.test', 'db.example.test'], ['db.example.test', '*.db.example.test'], ['*.db.example.test', 'db.example.test'], Array.from({ length: 129 }, (_, index) => `host-${index}.example.test`)]) {
@@ -56,9 +56,8 @@ describe('declared guard hosts', () => {
 
     // The guard must not be able to switch itself off, and secrets never reach an agent's context: an approve there defers,
     // which a tool set never to ask runs unprompted. A removed rule says to delete its line.
-    it('accepts guard rule actions and approvals, and refuses an unknown rule or an action the rule does not take', () => {
-        expect(Guards.parse({ rules: { 'force-push': 'approve', 'gh-merge-admin': 'allow', 'guard-integrity': 'deny', secrets: 'deny' },
-            approve: [{ prefix: ['terraform', 'apply'], reason: 'A person reads the plan.' }] })).toMatchObject({
+    it('accepts guard rule actions, and refuses an unknown rule or an action the rule does not take', () => {
+        expect(Guards.parse({ rules: { 'force-push': 'approve', 'gh-merge-admin': 'allow', 'guard-integrity': 'deny', secrets: 'deny' } })).toMatchObject({
             rules: { 'force-push': 'approve', 'gh-merge-admin': 'allow', 'guard-integrity': 'deny', secrets: 'deny' } })
         for (const rule of ['guard-integrity', 'secrets']) {
             for (const action of ['allow', 'approve']) {
@@ -72,7 +71,6 @@ describe('declared guard hosts', () => {
         }
         expect(Guards.safeParse({ rules: { 'force-pushes': 'allow' } }).error?.issues[0]?.message).toContain('the rules are secrets, credential-stores,')
         expect(Guards.safeParse({ rules: { 'force-push': 'ask' } }).success).toBe(false)
-        expect(Guards.safeParse({ approve: [{ prefix: ['make'], reason: 'ok', fix: 'no fix for an approval' }] }).success).toBe(false)
     })
 
     it('accepts bounded command deny rules and rejects ambiguous matchers', () => {

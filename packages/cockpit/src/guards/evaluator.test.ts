@@ -4658,13 +4658,8 @@ describe('guard rule overrides', () => {
         }
     })
 
-    it('leaves a [[guards.approve]] command to the agent tool unless a denial also matches, and a [[guards.deny]] beats a rule set to allow', () => {
-        const approving = ruled({ 'force-push': 'allow' }, { declaredApprovals: [{ match: 'prefix', argv: ['terraform', 'apply'], reason: 'A person reads the plan.' }] })
-        const approved = judge('terraform apply', approving)
-        expect(approved).toMatchObject({ decision: 'defer', reason: expect.stringContaining('A person reads the plan.') })
-        expect(adaptGuardDecision('claudecode', approved).stdout).toBe('')
-        expect(judge(`terraform apply && ${forced('main')}`, approving)).toMatchObject({ decision: 'deny', rule: 'protected-push' })
-        const declined = { ...approving, declaredDenies: [{ match: 'contains', argv: ['--force'], reason: 'A person forces pushes.' }] }
+    it('lets a [[guards.deny]] beat a rule set to allow', () => {
+        const declined = ruled({ 'force-push': 'allow' }, { declaredDenies: [{ match: 'contains', argv: ['--force'], reason: 'A person forces pushes.' }] })
         expect(judge(forced('feature'), declined)).toEqual({ decision: 'deny', reason: 'A person forces pushes.' })
     })
 })

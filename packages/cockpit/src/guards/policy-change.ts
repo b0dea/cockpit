@@ -131,8 +131,6 @@ const GATE_RULES: Rules = { changes: safe }
 const CHANGE_RULES: Rules = {
     'cockpit.guide_cap': safe,
     'guards.deny': onlyAdds,
-    // An approval only asks a person about what would otherwise run; a denial still refuses it.
-    'guards.approve': onlyAdds,
     'guards.rules': guardRules,
     // A secret path keeps agents out of it; removing one hands its contents back to them.
     'guards.secret_paths': onlyAdds,

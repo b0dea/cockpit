@@ -1390,10 +1390,6 @@ export async function prepareGuardEvaluationPolicy(
                     argv: [...('prefix' in rule ? rule.prefix : rule.contains)], reason: rule.reason,
                     ...(rule.fix === undefined ? {} : { fix: rule.fix }),
                 })),
-                declaredApprovals: config.guards.approve.map(rule => ({
-                    match: 'prefix' in rule ? 'prefix' as const : 'contains' as const,
-                    argv: [...('prefix' in rule ? rule.prefix : rule.contains)], reason: rule.reason,
-                })),
                 rules: { ...config.guards.rules },
                 ripgrepConfigActive: false,
                 homeDirectory: realpathSync(homedir()),

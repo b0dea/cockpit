@@ -1554,7 +1554,7 @@ describe('guard policy construction', () => {
             protectedIdentities: expect.any(Array),
             protectedBranches: ['main', 'master'], hostedDatabaseHosts: ['db.example.test'], vendorHosts: ['api.vendor.example.test'],
             declaredDenies: [{ match: 'contains', argv: ['--environment', 'shared'], reason: 'Shared environments are human-operated.', fix: 'Use a local environment.' }],
-            declaredApprovals: [], rules: {},
+            rules: {},
             ripgrepConfigActive: false, homeDirectory: realpathSync(homedir()),
             secretPaths: [],
             // The system temporary directories are write paths with nothing declared, except one holding the home directory.
