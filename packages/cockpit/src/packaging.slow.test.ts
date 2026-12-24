@@ -296,7 +296,7 @@ describe('the published tarball carries only the consumer surface', { timeout: 4
                 'dist/environment/application/destructive.js',
                 'dist/environment/application/health.js',
                 'dist/environment/application/doctor.js',
-                'dist/environment/application/logs.js',
+                'dist/environment/application/services.js',
                 'dist/environment/application/shared.js',
                 'dist/work-orders/application.js',
                 'dist/work-orders/composition.js',

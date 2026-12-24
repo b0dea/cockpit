@@ -393,10 +393,9 @@ export function renderHumanDiagnostics(
                 + `Sync ${[written ? `wrote ${files(written)}` : '', removed ? `removed ${files(removed)}` : ''].filter(Boolean).join(' and ')}; ${unchanged}. `
                 + `Review them with git status --short and commit them so teammates get the same files.\n${also}`
         }
-        if (command === 'logs' && 'records' in outcome.result && Array.isArray(outcome.result.records)) {
-            const records = outcome.result.records as readonly { timestamp: unknown; stream: unknown; message: unknown }[]
-            return records.length === 0 ? 'No log records.\n'
-                : `${records.map(record => escapeForTerminal(`${String(record.timestamp)} ${String(record.stream)} ${String(record.message)}`)).join('\n')}\n`
+        if (command === 'logs' && 'lines' in outcome.result && Array.isArray(outcome.result.lines)) {
+            return outcome.result.lines.length === 0 ? 'No log records.\n'
+                : `${outcome.result.lines.map(line => escapeForTerminal(String(line))).join('\n')}\n`
         }
         if (command === 'doctor') {
             return doctorSummary(outcome.result as Readonly<Record<string, unknown>>, outcome.diagnostics ?? [], fixContext)

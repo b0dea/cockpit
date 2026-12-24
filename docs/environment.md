@@ -902,12 +902,8 @@ What the checks compare:
   compares current free space with an explicitly declared machine floor; without that declaration,
   host-floor checks do not apply.
 
-**Logs.** `logs` reads one declared service from the selected running stack, defaulting to
-`--tail 100 --since 15m`. `--tail` accepts 1 through 10000 records. A read without `--follow` has
-ten seconds and reports a timeout as a failure. `--follow` collects until you interrupt it (exit 130
-with the records collected), the container stops, or two hours pass. Output is limited to 1 MiB of
-stdout and 64 KiB of stderr; past that, `logs` keeps the newest whole records, sets `truncated` and
-warns with `LOGS_TRUNCATED`. It is returned after collection, not streamed.
+**Logs.** `logs` shows `docker compose logs` for one declared service of this checkout's stack, with
+secrets redacted, defaulting to `--tail 100 --since 15m`.
 
 ### Work on one service
 
@@ -920,7 +916,7 @@ started by `up` from this checkout; after `down` they refuse and name `up`.
   it as `up` does and reports its last log lines when it does not become healthy.
 - `rebuild --service <name>` builds the image, replaces the container and waits the same way, for a
   change baked into the image. It also works on a stack whose start stopped at that service, and
-  records the new container so `preflight` and `logs` follow it.
+  records the new container so `preflight` follows it.
 - `exec --service <name> -- <command> [args...]` runs the command inside the container and exits
   with its status. It gets a terminal only when cockpit runs in one.
 

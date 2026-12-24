@@ -4,7 +4,6 @@ import type { ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { type RuntimeEvidenceObservation } from './application/health.js'
 import { decodeLifecycleRecord } from './application/lifecycle.js'
 import { type ReadinessRefusal } from './application/lifecycle-context.js'
-import { type LogObservation, type LogsCommandAdapters } from './application/logs.js'
 import { publishLifecycleRecord } from './application/lifecycle-state.js'
 import type { LifecycleRunContext } from './application/lifecycle-context.js'
 import { type ServiceCommandAdapters, type ServiceObservation } from './application/services.js'
@@ -49,7 +48,6 @@ interface ReadCommandCompositionInput {
 }
 
 interface ReadCommandAdapterComposition {
-    readonly logs: LogsCommandAdapters
     readonly services: ServiceCommandAdapters
     readonly environment: Readonly<{ observe: (input: { readonly configPath: string }) => Promise<RuntimeEvidenceObservation> }>
 }
@@ -258,44 +256,6 @@ export function createReadCommandAdapters(
         }
     }
 
-    const observeLogs = async (request: { readonly configPath: string; readonly service: string }): Promise<LogObservation> => {
-        if (!input || resolve(request.configPath) !== input.configPath) throw new RefusalError('log configuration path does not match')
-        const context = await prepare(input.signal, (diagnostics) => { throw new DeclarationRefusalError(diagnostics[0]!) })
-        const declared = context.topology.services.map(({ id }) => id)
-        if (!declared.includes(request.service)) throw new DeclarationRefusalError(serviceNotDeclared(request.service, declared))
-        const completed = context.lifecycle.completedServices.find(({ service }) => service === request.service)
-        if (!completed) {
-            throw new RefusalError('requested service is not in the selected running stack')
-        }
-        const evidence = await authenticateService(context.topology, completed.service, completed.containerId, execute, input.signal)
-        if (!evidence) throw new RefusalError('requested service identity is unavailable')
-        const after = await readState(context.namespace.paths.lifecycle(context.stackId))
-        if (after.kind !== 'complete' || JSON.stringify(after.value) !== JSON.stringify(context.lifecycleRecord)) {
-            throw new RefusalError('lifecycle state changed during log observation')
-        }
-        return {
-            ownComposeAuthority: context.ownComposeAuthority,
-            request: {
-                runtime: 'docker-compose' as const,
-                executable: context.executable.value,
-                cwd: context.topology.cwd,
-                stackId: context.stackId,
-                configSha256: context.configuration.runtimeSha256,
-                batchId: context.topology.batchId,
-                containerId: evidence.containerId,
-                runtimeVersion: context.topology.runtimeVersion,
-                composeVersion: context.topology.composeVersion,
-                projectName: context.topology.projectName,
-                composeFiles: context.composeFiles,
-                services: context.topology.services.map(({ id }) => id),
-                service: request.service,
-                timeoutMs: input.timeoutMs,
-                outputLimitBytes: input.outputLimitBytes,
-                env: context.env,
-            },
-        }
-    }
-
     const observeEnvironment = async (request: { readonly configPath: string }): Promise<RuntimeEvidenceObservation> => {
         if (!input || resolve(request.configPath) !== input.configPath) throw new RefusalError('environment configuration path does not match')
         const context = await prepare()
@@ -369,7 +329,7 @@ export function createReadCommandAdapters(
         return {
             topology: context.topology,
             completedServices: context.lifecycle.completedServices,
-            // The recorded container is what `up`, `preflight` and `logs` revalidate, so a rebuild that
+            // The recorded container is what `up` and `preflight` revalidate, so a rebuild that
             // replaced it updates the record rather than leaving the stack looking broken.
             recordContainer: async (service, containerId) => {
                 const value = { ...context.lifecycle, completedServices: context.lifecycle.completedServices
@@ -395,10 +355,5 @@ export function createReadCommandAdapters(
         },
     }
 
-    const logs: LogsCommandAdapters = {
-        observe: observeLogs,
-        execute: (step: ExecutionStep, options: { readonly signal?: AbortSignal }) => execute(step, options),
-        ...(input?.signal ? { signal: input.signal } : {}),
-    }
-    return { logs, services, environment: { observe: observeEnvironment } }
+    return { services, environment: { observe: observeEnvironment } }
 }

@@ -171,6 +171,7 @@ const PROJECT_NAME = /^[a-z0-9][a-z0-9_-]*$/
 const REMOTE_REFERENCE = /^[A-Za-z][A-Za-z0-9+.-]*:/
 const MAX_TIMEOUT_MS = 300_000
 const OUTPUT_LIMIT_BYTES = 65_536
+const LOG_OUTPUT_LIMIT_BYTES = 1_048_576
 const RUNTIME_OPERATIONS = ['validate', 'up', 'down'] as const
 const SHA256 = /^[a-f0-9]{64}$/
 const VERSION = /^\d+\.\d+\.\d+$/
@@ -2239,6 +2240,22 @@ export function planRuntimeServiceExec(input: {
         randomBytes(32).toString('hex'), MAX_OBSERVATION_WINDOW_MS, undefined, contract.topologyContract.runtime.interpolatedNames)
     if (!contract || !step) return undefined
     return { executable: contract.topologyContract.runtime.runtimeExecutable, argv: step.argv.slice(1), cwd: step.cwd, env: step.env }
+}
+
+/** `compose logs` for one service of the stack: its newest `tail` lines per container since `since`. */
+export function planRuntimeServiceLogs(input: {
+    readonly topology: RuntimeTopologyEvidence
+    readonly service: string
+    readonly since: string
+    readonly tail: number
+}): ExecutionStep | undefined {
+    const contract = runtimeServiceContract(input.topology, input.service)
+    const step = contract && derivedComposeStep(contract.topologyContract.step, `runtime:docker-compose:logs:${contract.service.id}`, 'logs',
+        ['logs', '--no-color', '--no-log-prefix', '--timestamps', '--since', input.since, '--tail', String(input.tail), '--', contract.service.id],
+        LOG_OUTPUT_LIMIT_BYTES, randomBytes(32).toString('hex'), MAX_OBSERVATION_WINDOW_MS, undefined,
+        contract.topologyContract.runtime.interpolatedNames)
+    // A service that logs to stderr needs the same room there.
+    return step && snapshotExecutionPlan({ steps: [{ ...step, stderrLimitBytes: LOG_OUTPUT_LIMIT_BYTES }] })?.steps[0]
 }
 
 /** The observation as healthy-service evidence, or undefined when the service is not running healthy. */
