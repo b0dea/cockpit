@@ -3050,6 +3050,18 @@ git status -s | rg -v "^\?\?"`
         expect(decisions).toEqual(refusals.map(command => `${command}: ${/^(?:sudoedit|run0|runuser|osascript)/.test(command) ? 'unavailable' : 'deny'}`))
     })
 
+    it('judges a program yarn or bun runs by name as that program, from the directory --cwd names', () => {
+        const decided = (command: string) => evaluateGuard(parseGuardInput(shellPayload(command), { home }), open(), onBranch('refs/heads/topic')).decision
+        for (const [command, plain] of [['bun sudo true', 'sudo true'], ['yarn --cwd app sudo true', 'sudo true'], ['bun rimraf .cockpit', 'rimraf .cockpit'],
+            ['yarn --cwd .codex rm hooks.json', 'rm .codex/hooks.json'], ['bun --cwd=.codex cp /dev/null hooks.json', 'cp /dev/null .codex/hooks.json'],
+            ['yarn --cwd app cat .env', 'cat app/.env'], ['yarn --cwd app git push --force origin main', 'git push --force origin main']] as const) {
+            expect(decided(command), command).toBe(decided(plain))
+            expect(decided(command), command).not.toBe('allow')
+        }
+        for (const command of ['yarn --cwd app eslint .', 'yarn --cwd app tsc -p ../tsconfig.json', 'yarn --cwd app test', 'yarn --cwd app add left-pad', 'yarn --cwd app dev',
+            'bun eslint .', 'bun dev', 'bun test', 'bun install', 'bun run build', 'bun src/index.ts']) expect(decided(command), command).toBe('allow')
+    })
+
     it('judges a nested or launched command as that command, not as a path the outer one reads', () => {
         const config = `${root}/cockpit.toml`
         for (const launcher of ['/opt/cockpit/bin/cockpit.mjs', './node_modules/.bin/cockpit']) {

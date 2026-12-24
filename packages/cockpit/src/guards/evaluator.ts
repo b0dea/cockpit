@@ -2658,7 +2658,9 @@ function ghApiCall(args: readonly string[]): { readonly endpoint: string; readon
 
 /** Whether `program` is the command the parser followed `launcher` with: its words end the launcher's. */
 function launchedBy(program: ParsedInvocation, launcher: ParsedInvocation): boolean {
-    if (program.executable === null || launcher.executable === null || program.cwd !== launcher.cwd) return false
+    if (program.executable === null || launcher.executable === null) return false
+    // yarn and bun run it from the directory their `--cwd` names.
+    if (program.cwd !== launcher.cwd && !(/^(?:yarn|yarnpkg|bun|corepack)$/.test(posix.basename(launcher.executable)) && launcher.argv.some(word => /^--cwd(?:=|$)/.test(word)))) return false
     const own = [program.executable, ...program.argv]
     // Corepack takes a version on the package manager it runs, which the parser drops from the program's name.
     const versioned = posix.basename(launcher.executable) === 'corepack'
