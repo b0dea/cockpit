@@ -765,7 +765,8 @@ because its `GET` returns any file the repository holds), and the cockpit comman
   the call is left to the agent tool. An unexpanded glob that can match a secret or credential name
   (`nl .en?`) is refused, unless it is a reader's, inside the roots, with no command that may write
   before it, and matches none that is there (`rg start src/.*`, which needs none anywhere in the
-  directory that holds `src`, since some shells match `..`), and so is an assignment value or loop item
+  directory that holds `src`, since some shells match `..`; `cat docs/.env.ex*`, where the only file it
+  matches is a template), and so is an assignment value or loop item
   that names one, since the word that uses it is not visible (`f=.env; nl "$f"`). `~` and `$HOME` are
   expanded unless the call changes HOME. `git commit -m "$(cat <<'EOF' … EOF)"` is read as the literal
   message it is. Printing the environment or a variable named as a secret (`echo "$API_TOKEN"`) is

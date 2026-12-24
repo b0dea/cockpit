@@ -1603,6 +1603,15 @@ describe('allow by default', () => {
             'git --version && git status --short', 'git --help', 'git -P log -3', 'cp -cR src build/src']) {
             expect(['allow', 'defer'], command).toContain(run(command, paths, elsewhere).decision)
         }
+        // A name the glob spells is judged by what is there too: a template it matches is documentation, and nothing there is no secret.
+        const templates = holding({ '': ['.env.example'], 'docs/': ['.env.example', '.env.sample'], 'app/': ['.env.example', '.env.local'], 'lib/': ['.envrc'] })
+        for (const command of ['cat .env.ex*', 'cat .env*', 'head -n 3 docs/.env.*', 'grep -n KEY docs/.env.[es]*', 'grep -rn KEY docs/.env.ex*', 'rg KEY docs/.env*', 'wc -l src/plan/.env*', 'cat app/.env.ex*']) {
+            expect(run(command, paths, templates), command).toMatchObject({ decision: 'allow' })
+        }
+        for (const command of ['cat app/.env*', 'cat app/.env.l*', 'grep KEY app/.env.*', 'cat lib/.env*', 'cat docs/.env.ex* .env', 'cat --x=.env.* docs/a.md', 'touch docs/x; cat docs/.env*',
+            'xxd docs/.env.ex*', 'cat */.env.ex*', 'cat "$DIR"/.env.ex*', 'rm docs/.env.ex*', 'cp docs/.env.ex* build/', 'cat docs/.env.ex* > docs/.env', 'cat < .env*']) {
+            expect(run(command, paths, templates).decision, command).toBe('deny')
+        }
         for (const command of ["sed -i '' 's/a/b/' .env", "sed -i '' -e 's/a/b/' app/.env.local", "sed -i '' 's/a/b/' .claude/settings.json", "sed -i '' 's/a/b/' src/a.ts ~/.zshrc",
             `python3 -c "open('Library/Keychains/login.keychain-db').read()"`, `python3 -c "open('id_rsa').read()"`,
             'perl -p server.key', 'perl -ie server.key', 'ruby -p server.key', 'node -c server.key', 'node -r ./server.key app.js', 'node -e x server.key', 'node serve.js -p server.key', 'node -- serve.js -p server.key', 'python3 serve.py -c server.key', `node -p "'server.key'"`, "sh -c 'cat server.key'",

@@ -3590,7 +3590,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // configured roots; reading a protected instance is a hard denial, anything doubtful is not safe.
     // `chainReadOnly` says no other command in the call can create a protected path before the
     // search runs, which is what lets an absent one be ignored.
-    const inspectReadOnly = (access: ReadOnlyAccess, chainReadOnly = false): boolean => {
+    const environmentGlob = (folded: string) => /^\.env.*[*?[]/.test(posix.basename(folded))
+    const inspectReadOnly = (access: ReadOnlyAccess, chainReadOnly = false, matchesNoSecret: (glob: string) => boolean = () => false): boolean => {
         let safe = true
         searchBlocker = undefined
         searchBlockers = []
@@ -3607,8 +3608,10 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const folded = fold(lexical)
             // A search rooted at or below a protected path reads it as surely as `cat` does; only a
             // listing, which reports names, may name one.
+            // A shell glob the walk finds no secret behind names none, though its own spelling, `.env.ex*`, reads like one.
+            const harmlessGlob = kind === 'read' && environmentGlob(folded) && matchesNoSecret(spelled)
             const protectedRead = folded.split('/').includes('.secrets') || resolved.instances.some((item) => within(folded, fold(item.path)))
-            if (kind !== 'listing' && dotenvSecret(folded)) hold(dotenvDenial)
+            if (kind !== 'listing' && !harmlessGlob && dotenvSecret(folded)) hold(dotenvDenial)
             if (kind !== 'listing' && credential(folded)) hold(credentialDenial)
             if (kind !== 'listing' && protectedRead) hold(readDenial)
             if (kind !== 'listing' && inSecretPath(folded)) hold(secretPathDenial)
@@ -3626,7 +3629,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             }
             pathCount++
             // Another `.env*` name, such as `.envrc`, is not known to hold secrets, nor to be data.
-            if (kind === 'read' && /^\.env/.test(posix.basename(folded)) && !documentation(folded)) { safe = false; block(envLike(path)) }
+            if (kind === 'read' && !harmlessGlob && /^\.env/.test(posix.basename(folded)) && !documentation(folded)) { safe = false; block(envLike(path)) }
             // Unenumerated secrets leave every content read unproven, and a second hard link to a
             // protected file leaves every recursive search unproven: either may reach it unnamed.
             if (kind !== 'listing' && !secretFiles || kind === 'tree' && resolved.protectedFilesLinked) safe = false
@@ -3656,8 +3659,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 return
             }
             const canonicalName = fold(typeof evidence.canonicalPath === 'string' ? evidence.canonicalPath : lexical)
-            if (kind === 'read' && /^\.env/.test(posix.basename(canonicalName)) && !documentation(canonicalName)) { safe = false; block(envLike(path)) }
-            if (kind !== 'listing' && dotenvSecret(canonicalName)) hold(dotenvDenial)
+            if (kind === 'read' && !harmlessGlob && /^\.env/.test(posix.basename(canonicalName)) && !documentation(canonicalName)) { safe = false; block(envLike(path)) }
+            if (kind !== 'listing' && !harmlessGlob && dotenvSecret(canonicalName)) hold(dotenvDenial)
             if (kind !== 'listing' && credential(canonicalName)) hold(credentialDenial)
             if (kind !== 'listing' && canonicalName.split('/').includes('.secrets')) hold(readDenial)
             if (kind !== 'listing' && inSecretPath(canonicalName)) hold(secretPathDenial)
@@ -4351,6 +4354,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const varlockOwn = varlockWords(invocation)
         // Removing a file reads nothing, so in a workspace a remover may name any.
         const clears = (lexical: string) => REMOVERS.has(executableName) && removed !== undefined && !inRoots(lexical) && workspaceLanding(lexical, invocation.cwd)
+        const harmlessGlobs = new Set(globs.filter(word => plainGlob(word) && environmentGlob(fold(word.value)) && meetsNoSecret(word.value)).map(word => word.value))
         for (const [position, spelled] of invocation.argv.entries()) {
             const word = programText(invocation, position) ? withoutKeyFields(spelled) : spelled
             // `varlock run` loads the environment file or directory it is given and masks its values. A file it cannot parse as
@@ -4379,7 +4383,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                 const lexical = posix.resolve(git?.cwd ?? invocation.cwd, candidate)
                 const folded = fold(lexical)
                 // A classified Git, search or script read's words, patterns and option values among them, meet the read checks above instead.
-                const secret = namesOnly || position === scriptAt || clears(lexical) || access && (git || ['sed', 'awk', 'grep', 'rg', 'jq'].includes(executableName)) ? undefined : wordSecret(folded)
+                const secret = namesOnly || position === scriptAt || clears(lexical) || access && (git || ['sed', 'awk', 'grep', 'rg', 'jq'].includes(executableName))
+                    || candidate === spelled && harmlessGlobs.has(spelled) ? undefined : wordSecret(folded)
                 // A writer's own refusal of the same name says more, so it stands.
                 if (secret && !hardDeny) hold(secret)
                 if (!unclassified) continue
@@ -4407,7 +4412,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         })() : undefined
         const globAccess = globRead ? spelledAccess(invocation, { ripgrepConfigActive: resolved.ripgrepConfigActive }) : undefined
         if (loopAccesses?.length && loopAccesses.every(item => item !== undefined && inspectReadOnly(item, chainReadOnly))) readOnly.add(invocation)
-        else if (globAccess && inspectReadOnly(globAccess, chainReadOnly)) readOnly.add(invocation)
+        else if (globAccess && inspectReadOnly(globAccess, chainReadOnly, meetsNoSecret)) readOnly.add(invocation)
         else if (access && inspectReadOnly(access, chainReadOnly || outsideGit && restReadOnly)) readOnly.add(invocation)
         // A wrapper, a `sh -c` string or an assignment keeps a command from counting as read-only, but does not
         // change what it reads: a search it runs is refused for a secret it would reach, as the bare command is.
