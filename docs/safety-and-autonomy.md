@@ -1249,6 +1249,8 @@ widens is not applied: the guard keeps judging every call under the configuratio
 it, so the agent keeps working and the widened rule is not yet in force. While it waits, an agent's
 `cockpit sync`, `cockpit upgrade` or `cockpit init --answers` is refused (`GUARD_CONFIG_WIDENED`), work-order commands and `test-run`
 refuse while a `[work]` or `[testing]` field is changed that way, and every refusal ends with a sentence naming the widened fields and `npx --no cockpit approve`.
+Those three commands are refused the same way when they name another checkout of the repository, such as a
+linked worktree, whose `cockpit.toml` holds such an edit or does not load.
 
 Sync itself refuses to publish a widening that nobody confirmed (`GUARD_CONFIG_WIDENED`), whoever
 runs it: a person runs `npx --no cockpit approve`, reads the screen and answers `y`. Sync judges

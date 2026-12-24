@@ -186,3 +186,45 @@ it('binds a linked worktree\'s guard in the sync an upgrade there runs, and answ
     expect(JSON.parse(bind(mainLauncher, true).stdout)).toMatchObject({ diagnostics: [{ code: 'GUARD_WORKTREE_BIND_REFUSED' }],
         guidance: [{ text: `a person runs \`cd ${feature.root} && npx --no cockpit approve\` in a terminal outside the agent: the upgrade waiting there installs and syncs, which binds the worktree's guard to the cockpit installed there, and no bind follows it` }] })
 }, JOURNEY_TIMEOUT)
+
+// Each guard held only a widening of its own checkout's cockpit.toml, so an agent's sync that named another checkout of the
+// repository ran, and nothing but sync's own refusal stood between it and the edit.
+it('refuses an agent\'s sync of another checkout whose cockpit.toml widens, under every agent tool\'s guard', () => {
+    const machine = createMachine('widened-elsewhere')
+    const shop = createProduct('widened-elsewhere', { machine })
+    ok(shop, ['sync'])
+    shop.git('add', '--all')
+    shop.git('commit', '--quiet', '--message', 'Adopt cockpit')
+    const [, node, module] = shop.read('.cockpit/local/guard-identity').split('\n') as [string, string, string]
+    const mainLauncher = join(dirname(dirname(module)), 'bin/cockpit.mjs')
+    const [bound, unbound] = ['bound', 'unbound'].map(name => linkedWorktree(shop, `widened-elsewhere-${name}`, machine)) as [ReturnType<typeof linkedWorktree>, ReturnType<typeof linkedWorktree>]
+    bound.install()
+    ok(bound, ['sync'])
+    // Each session runs in the main checkout, whose own cockpit.toml holds no edit.
+    const judged = (harness: 'claudecode' | 'codexcli' | 'opencode', command: string) => {
+        const run = spawnSync('/bin/bash', [join(machine.home, '.cockpit/guards/check.sh'), shop.root, '--harness', harness], { cwd: shop.root, encoding: 'utf8', env: shop.env,
+            input: JSON.stringify(harness === 'opencode' ? { tool: 'bash', args: { command }, cwd: shop.root }
+                : { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: shop.root, tool_input: { command } }) })
+        // OpenCode's plugin reads the exit status; the others read the decision, where no answer admits the call.
+        if (harness === 'opencode') return { admitted: run.status === 0, reason: run.stderr }
+        expect(run.status, run.stderr).toBe(0)
+        const answer = run.stdout ? JSON.parse(run.stdout).hookSpecificOutput as { permissionDecision: string; permissionDecisionReason: string } : undefined
+        return { admitted: answer === undefined || answer.permissionDecision === 'allow', reason: answer?.permissionDecisionReason ?? '' }
+    }
+    const sync = (launcher: string, checkout: Product) => `${launcher} sync --config ${join(checkout.root, 'cockpit.toml')}`
+    const calls = [[bound, sync(join(bound.root, 'node_modules/@b00dea/cockpit/bin/cockpit.mjs'), bound)], [unbound, sync(`${node} ${mainLauncher}`, unbound)]] as const
+    const harnesses = ['claudecode', 'codexcli', 'opencode'] as const
+    // An edit that widens nothing there stays the agent's to sync.
+    for (const checkout of [bound, unbound]) checkout.write('cockpit.toml', checkout.read('cockpit.toml').replace('purpose = "Synthetic app"', 'purpose = "Storefront app"'))
+    for (const harness of harnesses) for (const [, command] of calls) expect(judged(harness, command), `${harness}: ${command}`).toMatchObject({ admitted: true })
+    for (const checkout of [bound, unbound]) checkout.write('cockpit.toml', `${checkout.read('cockpit.toml')}\n[[guards.write_paths]]\npath = "~/Previews"\nreason = "Preview builds go here"\n`)
+    for (const harness of harnesses) {
+        for (const [checkout, command] of calls) expect(judged(harness, command), `${harness}: ${command}`).toEqual({ admitted: false,
+            reason: expect.stringContaining(`Refusing to run cockpit sync on ${join(checkout.root, 'cockpit.toml')}: that file changed since the guards were generated, and it widens what agents may do (guards.write_paths)`) })
+        // The bind copies only what the main checkout synced, and refuses this configuration itself.
+        expect(judged(harness, `${calls[1][1]} --bind-worktree`), harness).toMatchObject({ admitted: true })
+    }
+    // One that cannot be read cannot be shown not to widen.
+    unbound.write('cockpit.toml', '[[[ not toml\n')
+    expect(judged('claudecode', calls[1][1])).toEqual({ admitted: false, reason: expect.stringContaining('does not load') })
+}, JOURNEY_TIMEOUT)

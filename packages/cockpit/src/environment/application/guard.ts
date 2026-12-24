@@ -20,7 +20,8 @@ import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutable, type ResolvedExecutabl
 import { CockpitConfig } from '../../schema.js'
 import { instructionFrontmatterDenial } from '../../guards/instruction-frontmatter.js'
 import { readAnchoredBoundedFile, readBoundedFile } from '../../bounded-read.js'
-import { policyChange } from '../../guards/policy-change.js'
+import { guardConfigHeldReason, observeGuardConfigChange, policyChange } from '../../guards/policy-change.js'
+import { currentOverlaySourcesSha256 } from '../../surfaces/overlay-sources.js'
 import { guardRuleAction } from '../../guards/rules.js'
 import { guardTemporaryDirectories } from '../../guards/agent-writable.js'
 import {
@@ -366,6 +367,38 @@ function unboundWorktreeBind(entry: Readonly<{ executable: string; cwd: string; 
         return `Refusing cockpit ${command} in the linked worktree ${top}: no sync has recorded a guard there, so another checkout's guard judges it and the cockpit installed in it is code an agent can write; ${command} run from that copy would bind the worktree's guard to it. ${fix}`
     }
     return undefined
+}
+
+/**
+ * The refusal of a command that syncs the cockpit.toml of another checkout of this repository, one of `configurations`,
+ * while that file holds an edit a person must confirm; undefined for any other call. The guard's own hold over a widening
+ * reads only its own checkout's file, so an agent's sync there met no guard at all, only the person test sync makes itself.
+ * The bind is left out: it refuses a configuration that differs from the one the main checkout synced.
+ */
+async function widenedElsewhere(entry: Readonly<{ cwd: string; args: readonly string[] }>, configurations: readonly string[], identity: GuardHandlerIdentity,
+    loadConfig: typeof loadCockpitConfig): Promise<string | undefined> {
+    const command = syncingCommand(entry.args)
+    if (command === undefined || command === 'sync' && entry.args.includes('--bind-worktree')) return undefined
+    const target = commandConfiguration(entry.args, entry.cwd)
+    // Words that name no file, as a package script's do, act on the checkout they run in.
+    const top = target === undefined ? checkoutOf(canonicalAsFarAsExists(entry.cwd))?.top : undefined
+    const spelled = target ?? (top === undefined ? undefined : join(top, relative(identity.root, identity.configPath)))
+    if (spelled === undefined || spelled === 'unclear') return undefined
+    const configPath = join(canonicalAsFarAsExists(dirname(spelled)), basename(spelled))
+    const judged = [configPath, canonicalAsFarAsExists(spelled)].find(path => configurations.includes(path))
+    if (judged === undefined) return undefined
+    const loaded = await loadConfig(judged)
+    let held: string
+    if (loaded.kind !== 'complete') held = `it does not load (${forwardedReason(loaded.diagnostics[0]?.message ?? 'no reason given')})`
+    else if (loaded.result.source.path !== judged) held = 'it is a link'
+    else {
+        const { config, source } = loaded.result
+        const change = await observeGuardConfigChange(judged, { sha256: source.sha256, config, overlaysSha256: currentOverlaySourcesSha256(dirname(judged), config) })
+        if (change === undefined || change.kind === 'unchanged' || change.kind === 'non-widening') return undefined
+        held = guardConfigHeldReason(change)
+    }
+    return `Refusing to run cockpit ${command} on ${judged}: that file changed since the guards were generated, and ${held}. `
+        + `A person reviews it and runs \`${oneCommandLine([approveCommandFor(judged)], dirname(judged))}\` in a terminal outside the agent, or the change is reverted.`
 }
 
 // A guard message reaches the agent and the harness's log: text it forwards from a failure stays one
@@ -1044,13 +1077,22 @@ export async function runGuardEvaluationApplication(
         if (unproven) return refused({ decision: 'deny', rule: 'guard-integrity', reason: `Refusing to run cockpit ${[unproven.executable ?? '', ...unproven.argv].find(word => /(?:^|:)upgrade$/.test(word)) ? 'upgrade' : 'sync'} while calls are judged under the configuration last synced: a person reviews ${identity.configPath} and syncs.` })
         const unbound = launched.map(entry => unboundWorktreeBind(entry, identity)).find(reason => reason !== undefined)
         if (unbound) return refused({ decision: 'deny', rule: 'guard-integrity', reason: unbound })
+        // The same configuration in another checkout of this repository, such as the agent's own worktree, is this one's.
+        const ownConfigurations = otherCheckoutsOfRepository(identity.root).filter(top => policy.allowedRoots.includes(top))
+            .map(top => join(top, relative(identity.root, identity.configPath)))
+        // One that names cockpit unprovably is read from its sync word on, as the hold above matches it.
+        for (const entry of [...launched.map(({ cwd, argv, prefix }) => ({ cwd, args: argv.slice(prefix) })),
+            ...parsed.invocations.filter(invocation => cockpitShaped(invocation, packages)).flatMap(({ cwd, argv }) => {
+                const at = argv.findIndex(word => /(?:^|:)(?:sync|upgrade)$/.test(word))
+                return at < 0 ? [] : [{ cwd, args: [argv[at]!.slice(argv[at]!.lastIndexOf(':') + 1), ...argv.slice(at + 1)] }]
+            })]) {
+            const elsewhere = await widenedElsewhere(entry, ownConfigurations, identity, adapters.loadConfig)
+            if (elsewhere) return refused({ decision: 'deny', rule: 'guard-integrity', reason: elsewhere })
+        }
         const authority = { grants: ordinaryGrants(config), operatorProfiles: operatorProfiles(config) }
         // A cockpit command acts on the configuration it loads, so an agent's runs only on this guard's own,
         // resolved as the CLI resolves it, links included. Another has no guard of this one's to judge an
         // edit against, and sync would publish guards and settings from a file the agent wrote.
-        // The same configuration in another checkout of this repository, such as the agent's own worktree, is this one's.
-        const ownConfigurations = otherCheckoutsOfRepository(identity.root).filter(top => policy.allowedRoots.includes(top))
-            .map(top => join(top, relative(identity.root, identity.configPath)))
         const foreignConfiguration = (entry: Launched): string | undefined => {
             const target = commandConfiguration(entry.argv.slice(entry.prefix), entry.cwd)
             if (target === undefined) return undefined
