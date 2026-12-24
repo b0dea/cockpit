@@ -170,8 +170,7 @@ describe('Codex hook trust', () => {
         const read = (name: string) => readFile(new URL(`../../surfaces/guards/${name}`, import.meta.url), 'utf8')
         const expanded = expandRestrictions({ canonicalProjectRoot: '/workspace/product', guardTemplate: await read('bash-guard.sh'),
             guardPath: '.cockpit/guards/bash-guard.sh', instances: [], configFile: 'cockpit.toml',
-            policy: { hosted_db_hosts: [], protected_branches: ['main'], readonly: { kind: 'agent', name: 'evaluator' } },
-            adapters: await Promise.all(['claude', 'codex', 'opencode'].map(async name => JSON.parse(await read(`${name}.adapter.json`)) as unknown)) })
+            policy: { hosted_db_hosts: [], protected_branches: ['main'], readonly: { kind: 'agent', name: 'evaluator' } } })
         if (expanded.kind !== 'complete') throw new Error(expanded.message)
         const fixture = await estate(expanded.targets.find(row => row.target === 'codexcli')!.files[0]!.bytes)
         await fixture.trust(fixture.root, {

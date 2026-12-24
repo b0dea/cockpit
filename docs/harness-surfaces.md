@@ -62,8 +62,7 @@ defines the four states (`enforced`, `instructed`, `generated`, `unavailable`), 
 measurement. Those versions say nothing about the version you have installed. Generating a file
 never upgrades a state: a feature moves to `enforced` only after a dated run of the real tool.
 
-The shared guard is generated only for harnesses with a checked-in guard adapter: Claude Code, Codex
-and OpenCode. The scripts deny, and fail closed, whenever a harness runs them; whether it does was
+The shared guard is generated for Claude Code, Codex and OpenCode. The scripts deny, and fail closed, whenever a harness runs them; whether it does was
 established by running the real tool. Codex is `enforced` only after a person
 [trusts the hook](#trust-the-codex-hook). Claude's own Read, Grep and Glob tools never reach the
 hook; generated `Read` deny rules
@@ -218,17 +217,12 @@ a personal `"edit": "ask"` is lost, while `"edit": { "*": "ask" }` keeps asking 
 
 ### Guard adapters
 
-The checked-in adapters (the [Claude](../packages/cockpit/surfaces/guards/claude.adapter.json),
-[Codex](../packages/cockpit/surfaces/guards/codex.adapter.json) and
-[OpenCode](../packages/cockpit/surfaces/guards/opencode.adapter.json) ones) record how the guard
-talks to each harness, as tested on an older version.
-[Restriction expansion](../packages/cockpit/src/surfaces/restrictions.ts) checks the adapter's
-recorded details but still emits `instructed`; only a dated run recorded in
-[the harness registry](../packages/cockpit/src/surfaces/harness-registry.ts) changes a matrix state.
-A harness without an adapter gets no control and is recorded as `unavailable`. The guard never
-prompts: each call is [allowed or denied](safety-and-autonomy.md#native-adapter-behavior). Read-only subagent support is
-reported on its own, because an instruction-only restriction is weaker than a native tool
-restriction.
+[One constant per tool](../packages/cockpit/src/surfaces/restrictions.ts) holds how the guard attaches to
+it: the file that registers the hook or plugin, the tool names the hook fires on, and the line that makes
+the grading agent read-only. Codex has no such line, because its agent roles ignored edit restrictions when
+tried. Only a dated run recorded in
+[the harness registry](../packages/cockpit/src/surfaces/harness-registry.ts) changes a matrix state. The
+guard never prompts: each call is [allowed or denied](safety-and-autonomy.md#native-adapter-behavior).
 
 ## MCP servers and restrictions
 

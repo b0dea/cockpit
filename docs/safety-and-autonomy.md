@@ -1438,8 +1438,7 @@ copied plans, failed transport, signals, oversized output, nonzero handler statu
 become `unavailable`, refused as above. Lexical path normalization in this adapter does not itself verify
 filesystem identity.
 
-If an adapter is unavailable, no target-specific registration or read-only fragment is emitted; the
-shared guard file may still be generated. What each harness is confirmed to enforce is in
+What each harness is confirmed to enforce is in
 [Capability states](harness-surfaces.md#capability-states).
 
 ## Prove the guard after a change

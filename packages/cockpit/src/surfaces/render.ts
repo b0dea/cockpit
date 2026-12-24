@@ -442,8 +442,7 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
     for (const guide of captured.projection.guides) for (const [target, path] of instructionPaths) {
         add(markdown, path, { harnesses: [target], scope: 'always', capability: 'instructed', bytes: (guide as JsonSnapshotObject).bytes as string })
     }
-    const restrictedHarnesses = captured.restrictions.targets.filter(row => object(row) && row.capability === 'instructed')
-        .map(row => (row as JsonSnapshotObject).target as string)
+    const restrictedHarnesses = captured.restrictions.targets.filter(object).map(row => row.target as string)
     if (restrictedHarnesses.length > 0) add(whole, captured.restrictions.sharedGuard.path as string, {
         harnesses: restrictedHarnesses, scope: 'always', capability: 'instructed', bytes: captured.restrictions.sharedGuard.bytes as string,
     })
@@ -451,11 +450,6 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
         if (!object(target) || typeof target.target !== 'string' || !configuredSet.has(target.target) || !Array.isArray(target.files) || !object(target.readonly)) {
             return refuse('SURFACE_INPUT_INVALID', 'restriction output is malformed')
         }
-        if (target.capability === 'unavailable') {
-            if (target.files.length !== 0 || target.readonly.fragment !== null) return refuse('SURFACE_INPUT_INVALID', 'unavailable restriction target emitted output')
-            continue
-        }
-        if (target.capability !== 'instructed') return refuse('SURFACE_INPUT_INVALID', 'restriction capability was promoted')
         for (const file of target.files) {
             if (!validFile(file)) return refuse('SURFACE_INPUT_INVALID', 'restriction file is malformed')
             add(whole, file.path as string, { harnesses: [target.target], scope: 'always', capability: 'instructed', bytes: file.bytes as string })

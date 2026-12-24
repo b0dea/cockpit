@@ -9,9 +9,9 @@ import { commandStages, commands } from '../packages/cockpit/src/command-table.j
 import { EXIT_CODES } from '../packages/cockpit/src/invocation.js'
 import { configurationDefaults } from '../packages/cockpit/src/schema.js'
 import { renderCockpitSchema } from '../packages/cockpit/src/schema-json.js'
-import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS, harnessFact, SURFACE_TARGETS, type SurfaceTarget } from '../packages/cockpit/src/surfaces/harness-registry.js'
+import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS, harnessFact, SURFACE_TARGETS, type GuardSurfaceTarget, type HarnessRegistryRow, type SurfaceTarget } from '../packages/cockpit/src/surfaces/harness-registry.js'
 import { shippedInstructionCapabilities } from '../packages/cockpit/src/surfaces/projection.js'
-import { inspectShippedRestrictionCapabilities } from '../packages/cockpit/src/surfaces/restrictions.js'
+import { GUARD_ADAPTERS } from '../packages/cockpit/src/surfaces/restrictions.js'
 import { inspectSkillSet } from '../packages/cockpit/src/surfaces/skill-contract.js'
 import { CORE_PROCEDURE_ASSETS, shippedSkillSources } from '../packages/cockpit/src/surfaces/core-declarations.js'
 import { diagnosticInventory, type DiagnosticInventory } from './diagnostic-inventory.ts'
@@ -34,7 +34,6 @@ export interface ReferenceSources {
     readonly troubleshooting: string
     readonly adoptSkillTemplate: string
     readonly guardTemplate: string
-    readonly adapters: readonly unknown[]
     /** Each shipped skill's source bytes, by skill name. */
     readonly skills: ReadonlyMap<string, string>
     readonly collection: string
@@ -50,7 +49,6 @@ export async function readReferenceSources(root: string): Promise<ReferenceSourc
         troubleshooting: await read(TROUBLESHOOTING_PATH),
         adoptSkillTemplate: await read(ADOPT_SKILL_TEMPLATE_PATH),
         guardTemplate: await read(`${SURFACES}/guards/bash-guard.sh`),
-        adapters: await Promise.all(['claude', 'codex', 'opencode'].map(async name => JSON.parse(await read(`${SURFACES}/guards/${name}.adapter.json`)) as unknown)),
         skills: new Map(await Promise.all(SKILLS.map(async name => [name, await read(`${SURFACES}/skills/${name}.skill.md`)] as const))),
         collection: await read(COLLECTION_PATH),
         procedures: new Map(await Promise.all(CORE_PROCEDURE_ASSETS.map(async path => [path, await read(`${SURFACES}/${path}`)] as const))),
@@ -148,8 +146,6 @@ const MATRIX_STATES = 'Each cell holds one of four states:\n\n'
     + 'Only a dated run of the real tool changes a state; writing a file or passing cockpit\'s own tests never does.\n\n'
 
 async function capabilityCells(sources: ReferenceSources) {
-    const restrictions = inspectShippedRestrictionCapabilities({ guardTemplate: sources.guardTemplate, adapters: sources.adapters })
-    if (restrictions.kind !== 'complete') throw new Error(`shipped guards: ${restrictions.message}`)
     const collection = { path: 'skills/collection.json', bytes: sources.collection, sha256: digest(sources.collection) }
     const procedures = [...sources.procedures].map(([path, bytes]) => ({ path, bytes, sha256: digest(bytes) }))
     const assets = new Map<string, { bytes: string }>([['skills/collection.json', { bytes: sources.collection }],
@@ -161,17 +157,10 @@ async function capabilityCells(sources: ReferenceSources) {
     const skills = await inspectSkillSet({ sources: skillSources, collection, procedures })
     if (skills.kind !== 'complete') throw new Error(`shipped skills: ${skills.diagnostics.map(row => row.message).join('; ')}`)
     const cells: CapabilityCell[] = []
-    for (const row of restrictions.targets) {
-        const guard = harnessFact(row.target).guard
-        // A dated run of the real tool outranks the adapter's record, but never revives an adapter
-        // that no longer emits a hook. The adapter's own date records the transport it was written
-        // against, not a run of the tool, so it is never shown as a measurement.
-        const firing = row.capability !== 'unavailable' && 'firing' in guard ? guard.firing : undefined
-        cells.push(firing
-            ? { target: row.target, capability: 'guard-firing', state: firing.state, evidence: firing.evidence,
-                provenance: firing.provenance, measuredOn: firing.measuredOn, measuredVersion: firing.measuredVersion, location: null }
-            : { target: row.target, capability: 'guard-firing', state: row.capability, evidence: row.evidenceStatus,
-                provenance: row.provenance, measuredOn: NEVER_PROBED, measuredVersion: null, location: null })
+    for (const target of GUARD_SURFACE_TARGETS) {
+        const { firing } = (harnessFact(target) as Extract<HarnessRegistryRow, { target: GuardSurfaceTarget }>).guard
+        cells.push({ target, capability: 'guard-firing', state: firing.state, evidence: firing.evidence,
+            provenance: firing.provenance, measuredOn: firing.measuredOn, measuredVersion: firing.measuredVersion, location: null })
     }
     // Without an adapter no guard is generated, so nothing was probed; the registry's date only
     // records when that was decided.
@@ -230,7 +219,7 @@ async function capabilityCells(sources: ReferenceSources) {
     // The rendered skill digests stay out of the table but in the manifest, so editing a skill
     // still changes the page.
     const manifest = digest(JSON.stringify({ cells, renderedSkills: skills.files.map(file => [file.target, file.path, file.sha256]),
-        guardTemplate: digest(sources.guardTemplate), adapters: sources.adapters }))
+        guardTemplate: digest(sources.guardTemplate), adapters: GUARD_ADAPTERS }))
     return { cells, manifest, collection: skills.collection }
 }
 

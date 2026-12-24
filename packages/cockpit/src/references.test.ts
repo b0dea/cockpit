@@ -345,18 +345,11 @@ describe('reference pages', () => {
         expect(section('Without a measurement')).toContain('- Browser native transports (the playwright MCP tools and the pinned Playwright CLI) in Claude Code, Codex and OpenCode: ')
         expect(matrix).not.toMatch(/pending_evidence|human_needed|not_applicable/)
 
-        await expect(renderReferences(sources({ guardTemplate: '#!/bin/sh\nexit 0\n' }))).rejects.toThrow(/shipped guards/)
         const manifest = (page: string) => /^<!-- Source manifest: ([0-9a-f]{64}) -->$/m.exec(page)?.[1]
         const edited = new Map(shipped.skills)
         edited.set('cockpit-fix', edited.get('cockpit-fix')!.replace(/(\S)\n$/, '$1 Reworded.\n'))
         // The manifest is invisible to readers but moves with any shipped skill byte.
         expect(manifest((await pages({ skills: edited })).get('docs/capability-matrix.md')!)).not.toBe(manifest(matrix))
-        const adapters = (shipped.adapters as Record<string, unknown>[]).map(row => row.target === 'codexcli'
-            ? { format: row.format, target: row.target, mechanism: 'unavailable', measuredOn: row.measuredOn, measuredVersion: null,
-                provenance: 'synthetic unavailable adapter', reason: 'native entry unavailable' } : row)
-        const changed = (await pages({ adapters })).get('docs/capability-matrix.md')!
-        expect(changed).toContain('| Codex (`codexcli`) | by default | unavailable | instructed | instructed |')
-        expect(changed).toContain('- Guard firing in Codex: synthetic unavailable adapter.\n')
     })
 
     it('copies shipped procedure sections into the adopt-cockpit skill and refuses a template every harness would not load', async () => {

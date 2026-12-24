@@ -61,7 +61,7 @@ import {
     MAX_SURFACE_FILE_BYTES,
     type PreparedEnvironment,
     REFERENCE_ASSETS,
-    RESTRICTION_ASSETS,
+    GUARD_ASSET,
     type RefusalOutcome,
     SURFACE_ROOT,
     type SourceRootIdentity,
@@ -98,7 +98,7 @@ import {
 // init syncs and then checks, and each renders the same estate to compare against.
 const estates = keptRenders<SurfaceEstateGenerationOutcome>()
 
-const SURFACE_ASSET_PATHS = [EVALUATOR_ASSET, ...SKILL_ASSETS, ...REFERENCE_ASSETS, ...RESTRICTION_ASSETS, ...WORK_ASSETS]
+const SURFACE_ASSET_PATHS = [EVALUATOR_ASSET, ...SKILL_ASSETS, ...REFERENCE_ASSETS, GUARD_ASSET, ...WORK_ASSETS]
 
 /** A read the caller needs judged before anything is rendered, carried with the surface inputs' own reads. */
 export interface SurfacePreflight {
@@ -513,13 +513,12 @@ export async function prepareSurfaces(
         canonicalProjectRoot: prepared.root,
         restrictedMcpServers: Object.keys(config.mcp.allowed_tools).sort(compareCodeUnits),
         allowedProjectRoots: [...new Set([prepared.root, ...selected.map(row => siblingRoots.get(row.slug)!)])].sort(compareCodeUnits),
-        guardTemplate: asset(RESTRICTION_ASSETS[0]).bytes, guardPath: '.cockpit/guards/bash-guard.sh',
+        guardTemplate: asset(GUARD_ASSET).bytes, guardPath: '.cockpit/guards/bash-guard.sh',
         instances: prepared.registry.secretPaths.filter(row => siblingRoots.has(row.slug)).map(row => ({
             kind: 'instance' as const, name: `${row.slug}-${sha256(row.path).slice(0, 12)}`, root: siblingRoots.get(row.slug)!, path: row.path,
         })),
         policy: { hosted_db_hosts: config.guards.hosted_db_hosts, protected_branches: config.guards.protected_branches,
             readonly: { kind: 'agent', name: 'evaluator' } },
-        adapters: RESTRICTION_ASSETS.slice(1).map(path => JSON.parse(asset(path).bytes)),
         configFile: relative(prepared.root, prepared.configPath),
     })
     if (restrictions.kind !== 'complete') return refuse(restrictions.code, restrictions.message, 'surfaces')

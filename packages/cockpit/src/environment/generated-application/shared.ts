@@ -433,12 +433,7 @@ export const MAX_SURFACE_FILE_BYTES = 65_536
 const MAX_SURFACE_BYTES = 4_194_304
 export const HELPER_TIMEOUT_MS = 10_000
 export const SURFACE_ROOT = fileURLToPath(new URL('../../../surfaces', import.meta.url))
-export const RESTRICTION_ASSETS = Object.freeze([
-    'guards/bash-guard.sh',
-    'guards/claude.adapter.json',
-    'guards/codex.adapter.json',
-    'guards/opencode.adapter.json',
-] as const)
+export const GUARD_ASSET = 'guards/bash-guard.sh' as const
 // Shipped beside the setup skill, outside the skill contract: the skill set admits only entry points and the
 // shared procedure, and these are pulled on demand like the browser reference.
 export const REFERENCE_ASSETS = Object.freeze([
@@ -449,7 +444,7 @@ export const WORK_ASSETS = Object.freeze([
     'references/browser.md',
     'references/testing-tiers.md',
 ] as const)
-export type SurfaceAssetPath = typeof RESTRICTION_ASSETS[number] | typeof EVALUATOR_ASSET | typeof SKILL_ASSETS[number] | typeof REFERENCE_ASSETS[number] | typeof WORK_ASSETS[number]
+export type SurfaceAssetPath = typeof GUARD_ASSET | typeof EVALUATOR_ASSET | typeof SKILL_ASSETS[number] | typeof REFERENCE_ASSETS[number] | typeof WORK_ASSETS[number]
 interface GeneratedApplicationRecord {
     readonly root: string
     readonly stackId: ReturnType<typeof stackId>

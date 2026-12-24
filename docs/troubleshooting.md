@@ -253,10 +253,8 @@ executable is absent or not executable; restore that executable rather than chan
 credential, such as OpenCode for a server with a `headersHelper`; see
 [Remote servers](harness-surfaces.md#remote-servers) for what each tool can carry.
 
-For `RESTRICTION_INPUT_INVALID`, `RESTRICTION_ADAPTER_INVALID`, `RESTRICTION_EVENT_UNADAPTED`,
-`RESTRICTION_TEMPLATE_INVALID` or `RESTRICTION_OUTPUT_LIMIT`, correct the named guard policy,
-adapter, template or output. An unadapted event stays unavailable; do not replace it with an
-instruction and call it enforced.
+For `RESTRICTION_INPUT_INVALID`, `RESTRICTION_TEMPLATE_INVALID` or `RESTRICTION_OUTPUT_LIMIT`,
+correct the named guard policy, template or output.
 
 ### Sibling projection and skills
 
@@ -437,8 +435,6 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `PROJECTION_ROOT_AMBIGUOUS` | [see above](#sibling-projection-and-skills) |
 | `REGISTRY_INPUT_INVALID` | [see above](#harness-surface-failures) |
 | `RESET_CONFIRMATION_REQUIRED` | this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, or the team declares [environment] seed in cockpit.toml |
-| `RESTRICTION_ADAPTER_INVALID` | [see above](#mcp-and-restrictions) |
-| `RESTRICTION_EVENT_UNADAPTED` | [see above](#mcp-and-restrictions) |
 | `RESTRICTION_INPUT_INVALID` | [see above](#mcp-and-restrictions) |
 | `RESTRICTION_OUTPUT_LIMIT` | [see above](#mcp-and-restrictions) |
 | `RESTRICTION_TEMPLATE_INVALID` | [see above](#mcp-and-restrictions) |

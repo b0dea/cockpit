@@ -29,7 +29,7 @@ function input() {
         projection: { kind: 'complete', guides: [] as unknown[], grants },
         mcp: { kind: 'complete', result: mcpResult, diagnostics: [] },
         restrictions: { kind: 'complete', sharedGuard: guard, targets: [
-            { target: 'claudecode', capability: 'instructed', files: [], readonly: { fragment: null } },
+            { target: 'claudecode', files: [], readonly: { fragment: null } },
         ] },
         nativeMcp: { modelSha256: surfaceModelSha256(mcpResult)!, fragments: [] },
         nativeGrants: { modelSha256: surfaceModelSha256(grants)!, fragments: [{ target: 'opencode', path: 'opencode.jsonc',
