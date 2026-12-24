@@ -300,7 +300,7 @@ deletes that tool's guard, so its sync waits for the person's approval.
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml --dry-run`. Done when it lists
    that tool's files.
 3. After adding a tool, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`; after
-   removing one, hand the person `npx --no cockpit approve`. That sync writes an added tool's files and deletes a
+   removing one, hand the person the line `check` prints. That sync writes an added tool's files and deletes a
    removed tool's. Done when
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json` exits 0.
 
@@ -330,7 +330,7 @@ reached by path. You may run `sibling` commands.
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs down --config cockpit.toml`. Done when the command
    exits 0.
 3. **Sync.** Adding or removing a repository widens what agents may do (a new repository is a new
-   directory they may write), so hand the person `npx --no cockpit approve`; until they answer, calls
+   directory they may write), so hand the person the line `check` prints; until they answer, calls
    are judged under the configuration last synced. Then run
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json`. Done when the
    check exits 0.

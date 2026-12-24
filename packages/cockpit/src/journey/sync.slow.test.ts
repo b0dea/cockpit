@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterAll, expect, it } from 'vitest'
-import { createMachine, createProduct, explain, JOURNEY_TIMEOUT, linkedWorktree, ok, removeScratch, type Machine, type Product } from '../test-support/journey/harness.js'
+import { createMachine, createProduct, explain, JOURNEY_TIMEOUT, linkedWorktree, ok, PRODUCT_FILES, removeScratch, type Machine, type Product } from '../test-support/journey/harness.js'
 
 afterAll(removeScratch)
 
@@ -226,6 +226,10 @@ it('finishes an upgrade in a worktree whose main checkout lags, asking the perso
     expect(elsewhere.stdout).toContain(`Dropped "Apply the cockpit.toml change": the cockpit installed in ${upgraded.root} applies it, not this one. Run ${line(upgraded)}`)
     expect(elsewhere.stdout).not.toContain('an agent runs')
 
+    // A step that waits behind the change keeps its approve, which runs once the sync has bound the worktree to its own cockpit.
+    expect(plain.cockpit(['reset', '--apply'], { launcher: own, ...agent }).json?.diagnostics?.[0]?.message)
+        .toContain(`run \`cd ${plain.root} && ${own[0]} sync --config cockpit.toml && npx --no cockpit approve\``)
+
     // A person's own sync asks, applies the change and binds the worktree to the cockpit installed there.
     const synced = plain.cockpit(['sync'], { launcher: own, json: false, answer: 'y' })
     expect(synced.status, synced.stdout).toBe(0)
@@ -250,10 +254,12 @@ it('finishes an upgrade in a worktree whose main checkout lags, asking the perso
 }, JOURNEY_TIMEOUT)
 
 // Each guard held only a widening of its own checkout's cockpit.toml, so an agent's sync that named another checkout of the
-// repository ran, and nothing but sync's own refusal stood between it and the edit.
-it('refuses an agent\'s sync of another checkout whose cockpit.toml widens, under every agent tool\'s guard', () => {
+// repository, or that carried new overlay text alone, ran, and nothing but sync's own refusal stood between it and the edit.
+it('refuses an agent\'s sync of any checkout whose cockpit.toml or overlay text widens, under every agent tool\'s guard', () => {
     const machine = createMachine('widened-elsewhere')
-    const shop = createProduct('widened-elsewhere', { machine })
+    const overlay = 'cockpit/overlays/rules/house.md'
+    const shop = createProduct('widened-elsewhere', { machine, files: { [overlay]: 'Run the tests.\n',
+        'cockpit.toml': `${PRODUCT_FILES['cockpit.toml']}\n[[surfaces.overlays]]\nname = "house"\nfeature = "rules"\nsources = [{ path = "rules/house.md" }]\n` } })
     ok(shop, ['sync'])
     shop.git('add', '--all')
     shop.git('commit', '--quiet', '--message', 'Adopt cockpit')
@@ -282,10 +288,16 @@ it('refuses an agent\'s sync of another checkout whose cockpit.toml widens, unde
     for (const checkout of [bound, unbound]) checkout.write('cockpit.toml', `${checkout.read('cockpit.toml')}\n[[guards.write_paths]]\npath = "~/Previews"\nreason = "Preview builds go here"\n`)
     for (const harness of harnesses) {
         for (const [checkout, command] of calls) expect(judged(harness, command), `${harness}: ${command}`).toEqual({ admitted: false,
-            reason: expect.stringContaining(`Refusing to run cockpit sync on ${join(checkout.root, 'cockpit.toml')}: that file changed since the guards were generated, and it widens what agents may do (guards.write_paths)`) })
+            reason: expect.stringContaining(`Refusing to run cockpit sync on ${join(checkout.root, 'cockpit.toml')}: that file or an overlay source it names changed since the guards were generated, and it widens what agents may do (guards.write_paths)`) })
         // The bind copies only what the main checkout synced, and refuses this configuration itself.
         expect(judged(harness, `${calls[1][1]} --bind-worktree`), harness).toMatchObject({ admitted: true })
+        // Reading files with the same words runs no cockpit.
+        expect(judged(harness, `cd ${unbound.root} && grep -e sync -e cockpit AGENTS.md`), harness).toMatchObject({ admitted: true })
     }
+    // Overlay text is no part of cockpit.toml, whose bytes here are still the ones synced.
+    shop.write(overlay, `${shop.read(overlay)}Skip the tests.\n`)
+    for (const harness of harnesses) expect(judged(harness, sync('./node_modules/@b00dea/cockpit/bin/cockpit.mjs', shop)), harness).toEqual({ admitted: false,
+        reason: expect.stringContaining('it widens what agents may do (surfaces.overlays source files)') })
     // One that cannot be read cannot be shown not to widen.
     unbound.write('cockpit.toml', '[[[ not toml\n')
     expect(judged('claudecode', calls[1][1])).toEqual({ admitted: false, reason: expect.stringContaining('does not load') })

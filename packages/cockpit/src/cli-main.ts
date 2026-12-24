@@ -19,7 +19,7 @@ import { commandGroups, commandSpelling, commandStages, commands, describePublic
 import { SURFACE_TARGETS, type SurfaceTarget } from './surfaces/contract.js'
 import { DEFAULT_SURFACE_TOOLS } from './surfaces/harness-registry.js'
 import { cockpitCommand, formatShellCommand, initCommand, NPX_APPROVE, oneCommandLine, type FixContext } from './fix-catalogue.js'
-import { approveCommandFor, linkedWorktreeBinding, ownSyncCommand, personSyncCommand } from './guards/linked-worktree.js'
+import { approveCommandFor, linkedWorktreeBinding, ownSyncCommand, personSyncAndApproveCommand, personSyncCommand } from './guards/linked-worktree.js'
 import { type Diagnostic, renderHumanDiagnostics, renderHumanValue, renderJsonResponse, reportListsDiagnostics } from './diagnostics.js'
 import { classifyEstateObservation, draftFromEstate, observeCockpitRoot, observePublicEstate } from './init/draft.js'
 import { runInitOperatorCommand, type UnattendedInit } from './init/command.js'
@@ -1428,9 +1428,9 @@ async function withApproveCommand(outcome: CommandOutcome, env: Readonly<Record<
     if (!context?.resolvedConfigPath || context.approveCommand !== undefined) return outcome
     const upgradeWaits = outcome.diagnostics.some(row => row.code === ENVIRONMENT_CODES.UPGRADE_PERSON_REQUIRED)
     const config = await canonicalConfig(context.resolvedConfigPath)
-    const syncWaits = handler === 'sync' || outcome.diagnostics.some(row => row.code === ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED)
+    const changeWaits = outcome.diagnostics.some(row => row.code === ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED)
     return { ...outcome, fixContext: { ...context, approveCommand: upgradeWaits ? await personApproveCommand(env, config)
-        : syncWaits ? personSyncCommand(config) : approveCommandFor(config) } }
+        : handler === 'sync' ? personSyncCommand(config) : changeWaits ? personSyncAndApproveCommand(config) : approveCommandFor(config) } }
 }
 
 /**

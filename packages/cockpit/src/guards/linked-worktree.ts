@@ -135,7 +135,10 @@ export function boundApproveArgv(configPath: string): readonly string[] | undefi
 /** The approve of the canonical `configPath` a person runs in its directory: `npx --no cockpit approve`, or the bound cockpit's. */
 export function approveCommandFor(configPath: string): string {
     const bound = boundApproveArgv(configPath)
-    if (bound) return formatShellCommand(bound)
+    return bound ? formatShellCommand(bound) : npxApprove(configPath)
+}
+
+function npxApprove(configPath: string): string {
     // approve reads cockpit.toml beside it unless told otherwise.
     const name = basename(configPath)
     return name === 'cockpit.toml' ? NPX_APPROVE : `${NPX_APPROVE} --config ${formatShellCommand([name])}`
@@ -165,6 +168,12 @@ export function ownSyncCommand(configPath: string): string | undefined {
 /** What a person runs in the directory of the canonical `configPath` to be asked about a cockpit.toml change that waits for them. */
 export function personSyncCommand(configPath: string): string {
     return ownSyncCommand(configPath) ?? approveCommandFor(configPath)
+}
+
+/** The same for a step that waits behind that change: approve asks about both, or about the step once the checkout's own sync bound it. */
+export function personSyncAndApproveCommand(configPath: string): string {
+    const own = ownSyncCommand(configPath)
+    return own === undefined ? approveCommandFor(configPath) : oneCommandLine([own, npxApprove(configPath)])
 }
 
 /** The command, as argv, that binds the guard of the worktree at `root` through the Node and cockpit package the main checkout's `identity` names. */
