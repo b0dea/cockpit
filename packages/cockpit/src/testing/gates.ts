@@ -6,13 +6,11 @@ import { classifyRun, type RunClassification, type RunInput, type StageObservati
 import { RefusalError, errorCause } from '../environment/contract.js'
 
 export const GATE_SELECTOR_OPTION = '--select'
-const SELECTOR_KINDS = Object.freeze(['spec', 'file', 'test', 'route'] as const)
+const SELECTOR_KINDS = Object.freeze(['file', 'test'] as const)
 const SELECTOR_VALUE = '{value}'
 export type GateSelector =
-    | Readonly<{ kind: 'spec'; value: string }>
     | Readonly<{ kind: 'file'; value: string }>
     | Readonly<{ kind: 'test'; value: string }>
-    | Readonly<{ kind: 'route'; value: string }>
 
 export interface GateStage {
     readonly id: string
@@ -190,7 +188,7 @@ export function renderTierGuide(registry: GateRegistry, projection: ProjectionPl
     const bytes = registry.kind === 'unbound' ? NO_GATE_GUIDE : `# Testing tiers\n\nChoose the narrowest product-owned gate that proves the change.\n\n`
         + '| Tier | Change | Gate and ordered stages |\n| --- | --- | --- |\n' + rows.join('\n') + '\n\n'
         + 'Extend an existing behavior test at the nearest public boundary when it can prove the change; add a test only when no existing test owns that behavior. Each test must fail when that behavior regresses. Do not duplicate proof already supplied by a stronger test.\n\n'
-        + `Run a gate with \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs test-run --config cockpit.toml --gate <id>\`. Narrow it with \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs test-run --config cockpit.toml --gate <id> ${GATE_SELECTOR_OPTION} <kind>:<value>\`, where kind is spec, file, test, or route. Each stage receives the value through its declared \`select\` arguments in its own tool's spelling; a stage that declares none for that kind is reported unavailable rather than run unselected.\n\n`
+        + `Run a gate with \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs test-run --config cockpit.toml --gate <id>\`. Narrow it with \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs test-run --config cockpit.toml --gate <id> ${GATE_SELECTOR_OPTION} <kind>:<value>\`, where kind is file or test. Each stage receives the value through its declared \`select\` arguments in its own tool's spelling; a stage that declares none for that kind is reported unavailable rather than run unselected.\n\n`
         + 'Use the targeted gate while iterating. When a stage runs the affected or changed-since selection of the product build or test tool, let that tool choose the tests instead of narrowing by hand. If the declared tier is Full, run the complete gate once after implementation and review stabilize, before handing back. A targeted tier ends with its declared targeted gate.\n\n'
         + 'Only the complete declared gate can PASS. A run narrowed with `' + GATE_SELECTOR_OPTION + '` is PARTIAL; unavailable checks are DEGRADED; changed subjects are VOID. Executed failures remain FAIL.\n\n'
         + 'All selected stages run. Stack-dependent stages name an unavailable stack. Generated hooks run no tests; call correctness gates explicitly or through CI.\n'

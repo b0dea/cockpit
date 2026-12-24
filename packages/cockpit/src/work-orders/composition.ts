@@ -140,7 +140,7 @@ const DEFAULT_BRANCH_WORK = ':default-branch'
 interface WorkApplicationGateRequest {
     readonly operation: 'test-run'
     readonly gate: string
-    readonly select?: Readonly<{ kind: 'spec' | 'file' | 'test' | 'route'; value: string }>
+    readonly select?: Readonly<{ kind: 'file' | 'test'; value: string }>
 }
 type VerificationObservation =
     | Readonly<{ kind: 'executed'; exitCode: number; stdout: string; stderr: string; truncated: boolean }>
@@ -813,7 +813,7 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
         }
         try {
             const prepared = await gate({ operation: 'test-run', gate: check.gate,
-                ...check.select ? { select: { kind: check.select.slice(0, check.select.indexOf(':')) as 'spec', value: check.select.slice(check.select.indexOf(':') + 1) } } : {} })
+                ...check.select ? { select: { kind: check.select.slice(0, check.select.indexOf(':')) as 'file' | 'test', value: check.select.slice(check.select.indexOf(':') + 1) } } : {} })
             const run = await runGate(prepared.registry, prepared.request, prepared.dependencies)
             return { criterion, kind: 'gate', passed: run.satisfiesGate, outcome: `gate ${check.gate}: ${run.verdict}`.slice(0, 256), output: outputTail(run.reasons.join('\n') || run.verdict),
                 ...run.verdict === 'PASS' || run.verdict === 'FAIL' ? {} : { inconclusive: true as const }, ...run.environmental ? { cockpitError: true as const } : {} }

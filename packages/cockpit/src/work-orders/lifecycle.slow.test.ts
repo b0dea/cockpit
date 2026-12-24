@@ -875,12 +875,12 @@ describe('work-order lifecycle', () => {
             writeFileSync(join(root, `workorders/${id}.md`), order(id, gated(check)))
             expect((await work(root, ['work', 'accept', '--work-order', id], env)).status).toBe(0)
         } }
-        await accept({ 'WO-60': '{ gate: stacked }', 'WO-61': '{ gate: absent }', 'WO-62': '{ gate: unit, select: "spec:add" }' })
+        await accept({ 'WO-60': '{ gate: stacked }', 'WO-61': '{ gate: absent }', 'WO-62': '{ gate: unit, select: "file:add" }' })
         const grade = (id: string) => work(root, ['work', 'grade', '--work-order', id], env)
         // No running stack, a command not on cockpit's search path and an undeclared selection are the environment's.
         expect(await grade('WO-60')).toMatchObject(interrupted(/^EVIDENCE_UNAVAILABLE: check AC1 gate stacked: DEGRADED[\s\S]*stack unavailable/))
         expect(await grade('WO-61')).toMatchObject(interrupted(/^EVIDENCE_UNAVAILABLE: check AC1 gate absent: DEGRADED[\s\S]*cockpit-absent-tool/))
-        expect(await grade('WO-62')).toMatchObject(interrupted(/^EVIDENCE_UNAVAILABLE: check AC1 gate unit: DEGRADED[\s\S]*declares no spec selection/))
+        expect(await grade('WO-62')).toMatchObject(interrupted(/^EVIDENCE_UNAVAILABLE: check AC1 gate unit: DEGRADED[\s\S]*declares no file selection/))
         for (const id of ['WO-60', 'WO-61', 'WO-62']) expect(record(root, id)).toMatchObject({ attempts: 0, interrupted: { code: 'EVIDENCE_UNAVAILABLE' } })
         expect(existsSync(join(tools, 'request.json'))).toBe(false)
         for (const id of ['WO-60', 'WO-61', 'WO-62']) expect((await work(root, ['work', 'signoff', '--work-order', id, '--abandon', '--note', 'environment'], env)).status).toBe(0)

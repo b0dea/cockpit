@@ -1292,17 +1292,6 @@
                 "description": "Arguments appended to the command when test-run --select names that kind; {value} becomes the selected value.",
                 "type": "object",
                 "properties": {
-                  "spec": {
-                    "description": "Arguments that select tests by spec; {value} becomes the selection.",
-                    "minItems": 1,
-                    "maxItems": 32,
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 4096
-                    }
-                  },
                   "file": {
                     "description": "Arguments that select tests by file; {value} becomes the selection.",
                     "minItems": 1,
@@ -1316,17 +1305,6 @@
                   },
                   "test": {
                     "description": "Arguments that select tests by test name; {value} becomes the selection.",
-                    "minItems": 1,
-                    "maxItems": 32,
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 4096
-                    }
-                  },
-                  "route": {
-                    "description": "Arguments that select tests by route; {value} becomes the selection.",
                     "minItems": 1,
                     "maxItems": 32,
                     "type": "array",

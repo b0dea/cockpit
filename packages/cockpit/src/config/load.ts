@@ -300,6 +300,8 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'environment.posture_requirements': 'addressing and authentication say how the product is reached and signed in to',
     'environment.install_policies.*.build': 'cockpit never ran it, and the guard allows the command without it',
     'environment.install_policies.*.test': 'cockpit never ran it, and the guard allows the command without it; [testing] stages declare what test-run runs',
+    'testing.stages.*.select.spec': 'select by file or test',
+    'testing.stages.*.select.route': 'select by file or test',
     'docs.decisions_index': 'a link checker covers the index, and the agent that records a decision links it there',
     'guards.cases': 'guard prove, the only command that read it, was removed; check still reports a changed guard file',
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
@@ -366,14 +368,20 @@ export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
 // keeps the record readable and comparable. A cockpit.toml that still names one is refused with the line to delete.
 const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements',
     'environment.install_policies.*.build', 'environment.install_policies.*.test',
-    'sibling.*.derives.mcp_sources.*.provenance', 'guards.cases', 'docs.decisions_index']
+    'sibling.*.derives.mcp_sources.*.provenance', 'guards.cases', 'docs.decisions_index',
+    'testing.stages.*.select.spec', 'testing.stages.*.select.route']
 
 function dropRemovedSettings(parsed: unknown): void {
     const drop = (node: unknown, [segment, ...rest]: readonly string[]): void => {
         if (node === null || typeof node !== 'object' || segment === undefined) return
         const record = node as Record<string, unknown>
         if (rest.length === 0) delete record[segment]
-        else for (const child of segment === '*' ? Object.values(record) : [record[segment]]) drop(child, rest)
+        else for (const name of segment === '*' ? Object.keys(record) : [segment]) {
+            const child = record[name]
+            drop(child, rest)
+            // A table left empty goes too, as it does from cockpit.toml, or the two would still differ.
+            if (rest.length === 1 && child !== null && typeof child === 'object' && Object.keys(child).length === 0) delete record[name]
+        }
     }
     for (const path of REMOVED_FROM_RECORDS) drop(parsed, path.split('.'))
 }

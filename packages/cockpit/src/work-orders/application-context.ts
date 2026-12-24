@@ -36,7 +36,7 @@ const Request = z.discriminatedUnion('operation', [
         route: z.string().regex(/^(?:[a-z0-9][a-z0-9_-]{0,63}|\/(?!\/)[^\s#\x00-\x1f\x7f]{0,511})$/).optional(),
         failOnFindings: z.boolean().optional() }).strict(),
     z.object({ operation: z.literal('test-run'), gate: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
-        select: z.object({ kind: z.enum(['spec', 'file', 'test', 'route']), value: z.string().min(1).refine(value => Buffer.byteLength(value) <= 4_096 && !/[\x00-\x1f\x7f]/.test(value)) }).strict().optional() }).strict(),
+        select: z.object({ kind: z.enum(['file', 'test']), value: z.string().min(1).refine(value => Buffer.byteLength(value) <= 4_096 && !/[\x00-\x1f\x7f]/.test(value)) }).strict().optional() }).strict(),
 ])
 export type WorkApplicationRequest = z.infer<typeof Request>
 export type Operation = WorkApplicationRequest['operation']

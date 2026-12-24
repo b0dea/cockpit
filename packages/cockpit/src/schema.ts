@@ -664,10 +664,8 @@ const TestingCommand = z.array(z.string().min(1).max(4096).refine((value) => !/[
 const TestingSelectArguments = z.array(z.string().min(1).max(4096).refine((value) => !/[\x00-\x1f\x7f]/.test(value))).min(1).max(32)
     .refine((values) => values.some((value) => value.includes('{value}')), 'a selection must place {value} in at least one argument')
 const TestingSelect = z.object({
-    spec: TestingSelectArguments.optional().describe('Arguments that select tests by spec; {value} becomes the selection.'),
     file: TestingSelectArguments.optional().describe('Arguments that select tests by file; {value} becomes the selection.'),
     test: TestingSelectArguments.optional().describe('Arguments that select tests by test name; {value} becomes the selection.'),
-    route: TestingSelectArguments.optional().describe('Arguments that select tests by route; {value} becomes the selection.'),
 }).strict()
 export const Testing = z.object({
     test_files: z.array(z.string().min(1).max(512).regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._@+\-/*?]+$/, 'a relative path or glob, without .. or a leading /')).min(1).max(64).optional()

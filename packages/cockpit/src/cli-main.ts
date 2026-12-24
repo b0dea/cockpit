@@ -1011,7 +1011,7 @@ async function decodeRequest(
             if (values.select !== undefined) {
                 const selector = text('select'), separator = selector?.indexOf(':') ?? -1
                 const kind = selector?.slice(0, separator), value = selector?.slice(separator + 1)
-                if (!value || kind !== 'spec' && kind !== 'file' && kind !== 'test' && kind !== 'route') return usageOutcome('CLI_USAGE_INVALID', '--select requires spec|file|test|route:<value>')
+                if (!value || kind !== 'file' && kind !== 'test') return usageOutcome('CLI_USAGE_INVALID', '--select requires file|test:<value>')
                 select = { kind, value }
             }
             request = { operation: handler, gate, ...(select ? { select } : {}) }

@@ -591,7 +591,7 @@ ignores; the next run of that stage replaces it. When a stage fails, `test-run` 
 file's path and the last 40 lines of its output, in `result.observations[].output` with `--json`.
 
 <!-- cockpit:ref schema=testing.stages --> `test-run --select <kind>:<value>` narrows a gate, where
-kind is `spec`, `file`, `test` or `route`. A stage receives the selection through its own `select`
+kind is `file` or `test`. A stage receives the selection through its own `select`
 table: for each kind it accepts, the arguments to append in its tool's spelling, with `{value}`
 replaced by the selected value. A stage that declares no arguments for the selected kind is not run
 and reports DEGRADED rather than running unselected:

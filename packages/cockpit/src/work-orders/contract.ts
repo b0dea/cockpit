@@ -25,7 +25,7 @@ const argument = z.string().min(1).refine(value => Buffer.byteLength(value) <= W
 const GateCheck = z.object({
     gate: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/, 'a declared [testing] gate id'),
     // A selected value that starts with `-` would reach the product's tool as an option of its own.
-    select: z.string().max(4_096).regex(/^(?:spec|file|test|route):[^-]/, 'spec|file|test|route:<value>').optional(),
+    select: z.string().max(4_096).regex(/^(?:file|test):[^-]/, 'file|test:<value>').optional(),
 }).strict()
 const Check = z.union([GateCheck, z.array(argument).min(1).max(WORK_ORDER_LIMITS.arguments)])
 export type WorkOrderCheck = z.infer<typeof Check>

@@ -363,10 +363,8 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `spec` | Arguments that select tests by spec; {value} becomes the selection. | array of string |  | 1–32 items; each item: 1–4096 characters |
 | `file` | Arguments that select tests by file; {value} becomes the selection. | array of string |  | 1–32 items; each item: 1–4096 characters |
 | `test` | Arguments that select tests by test name; {value} becomes the selection. | array of string |  | 1–32 items; each item: 1–4096 characters |
-| `route` | Arguments that select tests by route; {value} becomes the selection. | array of string |  | 1–32 items; each item: 1–4096 characters |
 
 ### `[[testing.gates]]`
 

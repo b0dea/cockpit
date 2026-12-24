@@ -302,6 +302,7 @@ describe('inspectGuardConfigChange', () => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
         }],
         ['guards.cases', config => { config.guards.cases = 'guard-cases.json' }],
+        ['testing.stages[].select.spec and route', config => { config.testing.stages[0].select = { spec: ['{value}'], route: ['{value}'] } }],
         ['docs.decisions_index', config => { config.docs.decisions_index = 'docs/adr/README.md' }],
     ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
