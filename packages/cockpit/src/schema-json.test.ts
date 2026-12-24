@@ -572,13 +572,11 @@ describe('the published cockpit schema', () => {
         }
     })
 
-    it('publishes bounded work, browser and testing contracts with runtime-only relations named', () => {
+    it('publishes bounded browser and testing contracts with runtime-only relations named', () => {
         const schema = object(JSON.parse(renderCockpitSchema()))
         const properties = object(schema.properties)
-        const work = object(object(properties.work).properties)
         const browserProperties = object(object(properties.browser).properties)
 
-        expect(work.wip_cap).toMatchObject({ type: 'integer', minimum: 1, maximum: 3, default: 3 })
         expect(object(browserProperties.artifacts).additionalProperties).toBe(false)
         expect(schema['x-cockpit-runtime-checks']).toContainEqual({ path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' })
         expect(schema['x-cockpit-editor-limitations']).toContainEqual({ path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' })
@@ -700,14 +698,14 @@ describe('the published cockpit schema', () => {
         expect(artifact).toBe(renderCockpitSchema())
     })
 
-    it('keeps attempt bounds and removed age control identical in runtime and editor schemas', () => {
+    it('accepts and refuses the same work settings in the runtime and editor schemas', () => {
         const validate = publishedCockpitValidator
-        for (const attempt_cap of [1, 2]) {
-            const config = { ...validConfig, work: { attempt_cap } }
+        for (const grading of ['independent', 'checks', 'off']) {
+            const config = { ...validConfig, work: { grading } }
             expect(CockpitConfig.safeParse(config).success).toBe(true)
             expect(validate(config), JSON.stringify(validate.errors)).toBe(true)
         }
-        for (const work of [{ attempt_cap: 3 }, { attempt_cap: 0 }, { attempt_cap: 1.5 }, { stale_park_days: 14 }]) {
+        for (const work of [{ grading: 'self' }, { attempt_cap: 2 }, { stale_park_days: 14 }]) {
             const config = { ...validConfig, work }
             expect(CockpitConfig.safeParse(config).success).toBe(false)
             expect(validate(config), JSON.stringify(validate.errors)).toBe(false)

@@ -35,7 +35,7 @@ const declared: Declared = {
         secret_paths: ['var/sessions'], related_checkouts: ['../upstream'], external_reads: 'grant',
     },
     mcp: { approved: { docs: 'a'.repeat(64) } },
-    work: { attempt_cap: 1, wip_cap: 2 },
+    work: {},
     testing: {
         stages: [{ id: 'unit', command: ['npm', 'test'], requires_stack: false }],
         gates: [{ id: 'quick', tier: 'targeted', stages: ['unit'], changes: 'any change' }],
@@ -70,11 +70,8 @@ describe('policyChange', () => {
         ['a removed secret path', config => { config.guards.secret_paths = [] }, ['guards.secret_paths']],
         ['a new related checkout', config => config.guards.related_checkouts.push('~/src/tool'), ['guards.related_checkouts']],
         ['a new write path', config => { config.guards.write_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }, ['guards.write_paths']],
-        ['weaker grading', config => { config.work.grading = 'self' }, ['work.grading']],
-        ['relayed grading', config => { config.work.grading = 'subagent' }, ['work.grading']],
+        ['weaker grading', config => { config.work.grading = 'checks' }, ['work.grading']],
         ['no grading', config => { config.work.grading = 'off' }, ['work.grading']],
-        ['a raised attempt cap and work-in-progress cap', config => { config.work = { attempt_cap: 2, wip_cap: 3 } }, ['work.attempt_cap', 'work.wip_cap']],
-        ['another evaluator', config => { config.work.evaluators = ['claudecode'] }, ['work.evaluators']],
         ['a new MCP approval and a changed digest', config => { config.mcp.approved = { docs: 'b'.repeat(64), search: 'c'.repeat(64) } },
             ['mcp.approved.docs', 'mcp.approved.search']],
         ['a new Compose file', config => config.environment.compose_files.push('extra.yml'), ['environment.compose_files']],
@@ -147,10 +144,7 @@ describe('policyChange', () => {
         ['another gate text and longer or shorter timeouts', config => {
             config.testing.gates[0].changes = 'a change to one module'
             config.testing.stages[0].timeout_seconds = 30
-            config.work.verification_timeout_seconds = 900
-            config.work.evaluator_timeout_seconds = 1200
         }],
-        ['a lowered work-in-progress cap', config => { config.work.wip_cap = 1 }],
         ['a new derived route', config => { config.environment.entrypoint_derivatives = [{ name: 'app', kind: 'origin', port: 'WEB_PORT', path: '/' }] }],
         ['a moved port base and a raised machine floor', config => {
             config.ports.bases.WEB_PORT = 4000
@@ -187,12 +181,6 @@ describe('policyChange', () => {
         restricted.mcp.allowed_tools = { docs: ['read_record'] }
         expect(policyChange(CockpitConfig.parse(restricted), before)).toEqual({ kind: 'widening', fields: ['mcp.allowed_tools.docs'] })
         expect(policyChange(before, CockpitConfig.parse(restricted))).toEqual({ kind: 'non-widening' })
-    })
-
-    it('lowers the attempt cap without a person', () => {
-        const high = structuredClone(declared)
-        high.work.attempt_cap = 2
-        expect(policyChange(CockpitConfig.parse(high), before)).toEqual({ kind: 'non-widening' })
     })
 
     it('treats a field it has no rule for as widening', () => {
@@ -302,6 +290,11 @@ describe('inspectGuardConfigChange', () => {
         ['sibling[].derives.mcp_sources[].provenance', config => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
         }],
+        ['work.attempt_cap, work.wip_cap, work.evaluators and timeouts', config => {
+            config.work = { attempt_cap: 1, wip_cap: 2, evaluators: ['claudecode'], verification_timeout_seconds: 900, evaluator_timeout_seconds: 1200 }
+        }],
+        ['work.grading = "subagent"', config => { config.work.grading = 'subagent' }],
+        ['work.grading = "self"', config => { config.work.grading = 'self' }],
     ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         try {

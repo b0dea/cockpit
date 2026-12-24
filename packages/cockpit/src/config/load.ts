@@ -12,7 +12,7 @@ import {
     type SourceProvenance,
     snapshotJson,
 } from '../environment/contract.js'
-import { browserDataQualifies, CockpitConfig, EVALUATOR_COMMANDS, runtimeDeclarationSha256, type EvaluatorTool, type WorkGrading } from '../schema.js'
+import { browserDataQualifies, CockpitConfig, EVALUATOR_COMMANDS, isRetiredGradeMode, runtimeDeclarationSha256, type EvaluatorTool, type WorkGrading } from '../schema.js'
 
 /** An explicit request_preapproval wins; otherwise preapproval follows the declared data posture. */
 export const browserPreapprovalRequested = (browser: Readonly<{ request_preapproval?: boolean | undefined; data: Parameters<typeof browserDataQualifies>[0] }>): boolean =>
@@ -74,13 +74,7 @@ export interface ConsumedWorkEnvironmentConfig {
     readonly source: SourceProvenance
     readonly siblings: readonly Readonly<{ slug: string; dir: string; environmentFiles: readonly Readonly<{ template: string; instance: string }>[] }>[]
     readonly grading: WorkGrading
-    readonly wipCap: number
-    readonly attemptCap: number
-    readonly verificationTimeoutSeconds: number
-    readonly evaluatorTimeoutSeconds: number
     readonly evaluators: readonly EvaluatorTool[]
-    /** False when the order is the surfaces.tools default, which the command may reorder for the tool running it. */
-    readonly evaluatorsDeclared: boolean
     readonly generatedHostPaths: readonly string[]
     readonly browser?: ReturnType<typeof projectBrowserConfig>
     readonly testing?: ReturnType<typeof projectTestingConfig>
@@ -163,12 +157,7 @@ export function projectWorkEnvironmentConfig(
             environmentFiles: (environment_files ?? []).map(row => ({ template: row.template, instance: row.instance })),
         }))),
         grading: loaded.config.work.grading,
-        wipCap: loaded.config.work.wip_cap,
-        attemptCap: loaded.config.work.attempt_cap,
-        verificationTimeoutSeconds: loaded.config.work.verification_timeout_seconds,
-        evaluatorTimeoutSeconds: loaded.config.work.evaluator_timeout_seconds,
         evaluators: Object.freeze([...evaluatorTools(loaded.config)]),
-        evaluatorsDeclared: loaded.config.work.evaluators !== undefined,
         generatedHostPaths: Object.freeze([...loaded.config.environment.generated_host_paths]),
         ...(browser === undefined ? {} : { browser }),
         ...(testing === undefined ? {} : { testing }),
@@ -296,6 +285,11 @@ const SCHEMA_ISSUES_SHOWN = 3
 // refused like any unknown key, but named. `*` stands for any one row of a list.
 const REMOVED_KEYS: Readonly<Record<string, string>> = {
     autonomy: 'an agent may do everything except apply a change that widens what agents may do, which a person approves with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent; declare [environment] seed to let an agent reset',
+    'work.attempt_cap': 'every order may be graded unmet 8 times before it only closes',
+    'work.wip_cap': 'at most 3 accepted orders may be open at once',
+    'work.verification_timeout_seconds': 'a criterion\'s check command may run for 30 minutes; for another limit, have the criterion check a [testing] gate, whose stages set timeout_seconds',
+    'work.evaluator_timeout_seconds': 'one grading run may take 15 minutes',
+    'work.evaluators': 'the tools [surfaces] tools lists grade, one other than the tool doing the work first; --evaluator <tool> names one for a run',
     'work.gates': 'work-order steps are the agent\'s, except the few fixed ones that would let it lower the bar its own work is held to',
     unconfirmed: 'a person reviews the answers init wrote in the cockpit.toml diff',
     'environment.posture_requirements': 'addressing and authentication say how the product is reached and signed in to',
@@ -365,7 +359,8 @@ export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
 // keeps the record readable and comparable. A cockpit.toml that still names one is refused with the line to delete.
 const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements',
     'environment.install_policies.*.build', 'environment.install_policies.*.test',
-    'sibling.*.derives.mcp_sources.*.provenance']
+    'sibling.*.derives.mcp_sources.*.provenance',
+    'work.attempt_cap', 'work.wip_cap', 'work.verification_timeout_seconds', 'work.evaluator_timeout_seconds', 'work.evaluators']
 
 function dropRemovedSettings(parsed: unknown): void {
     const drop = (node: unknown, [segment, ...rest]: readonly string[]): void => {
@@ -375,6 +370,8 @@ function dropRemovedSettings(parsed: unknown): void {
         else for (const child of segment === '*' ? Object.values(record) : [record[segment]]) drop(child, rest)
     }
     for (const path of REMOVED_FROM_RECORDS) drop(parsed, path.split('.'))
+    // Without its removed grading mode the record reads as the default, which is the strictest one.
+    if (isRetiredGradeMode((parsed as { work?: { grading?: unknown } }).work?.grading)) drop(parsed, ['work', 'grading'])
 }
 
 function parseConfigBytes(bytes: Uint8Array, recorded = false): Readonly<{ parsed: unknown; config: CockpitConfig }> | undefined {
@@ -496,9 +493,9 @@ export async function loadCockpitConfig(
 }
 
 /**
- * The evaluators work grade and cockpit grade try, in order. Left unset, they are the listed agent
- * tools that can evaluate, so a team on one tool is never told to install another to grade.
+ * The evaluators work grade and cockpit grade may try: the listed agent tools that can evaluate, so a
+ * team on one tool is never told to install another to grade.
  */
-export function evaluatorTools(config: Pick<CockpitConfig, 'work' | 'surfaces'>): readonly EvaluatorTool[] {
-    return config.work.evaluators ?? config.surfaces.tools.filter((tool): tool is EvaluatorTool => Object.hasOwn(EVALUATOR_COMMANDS, tool))
+export function evaluatorTools(config: Pick<CockpitConfig, 'surfaces'>): readonly EvaluatorTool[] {
+    return config.surfaces.tools.filter((tool): tool is EvaluatorTool => Object.hasOwn(EVALUATOR_COMMANDS, tool))
 }

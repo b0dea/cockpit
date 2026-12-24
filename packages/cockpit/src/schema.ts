@@ -463,11 +463,9 @@ const Mcp = z
     .strict()
 
 // A whole product suite under a build tool runs for minutes, not seconds; the ceiling still bounds
-// a hung stage so a gate always returns a verdict. Work-order verification runs the same suites.
+// a hung stage so a gate always returns a verdict.
 const TESTING_STAGE_TIMEOUT_DEFAULT_SECONDS = 1_800
 export const TESTING_STAGE_TIMEOUT_MAX_SECONDS = 7_200
-// One independent grading run of the evaluator reads the change and its check output; minutes are normal.
-const EVALUATOR_TIMEOUT_DEFAULT_SECONDS = 900
 // The agent tools that can run headless with a read-only mechanism of their own and return output a
 // schema constrains, named as the harness registry names them, each with the command it runs as.
 export const EVALUATOR_COMMANDS = Object.freeze({ codexcli: 'codex', claudecode: 'claude', opencode: 'opencode' } as const)
@@ -479,54 +477,37 @@ export function runningEvaluatorTool(env: Readonly<Record<string, string | undef
 }
 
 /** The modes a grade is recorded under; off never grades. */
-export const GRADE_MODES = ['independent', 'subagent', 'checks', 'self'] as const
+export const GRADE_MODES = ['independent', 'checks'] as const
 export type GradeMode = typeof GRADE_MODES[number]
 export const WORK_GRADING = [...GRADE_MODES, 'off'] as const
 export type WorkGrading = typeof WORK_GRADING[number]
 /** Whether work grade grades at all; under off nothing does and nothing blocks on it. */
 export const isGradeMode = (grading: WorkGrading): grading is GradeMode => grading !== 'off'
 
+/** Modes an earlier release graded under, each with how an order it graded closed; a record may still hold one. */
+export const RETIRED_GRADE_MODES = Object.freeze({ subagent: 'subagent-reported', self: 'self-reported' } as const)
+export type RetiredGradeMode = keyof typeof RETIRED_GRADE_MODES
+export const isRetiredGradeMode = (mode: unknown): mode is RetiredGradeMode => typeof mode === 'string' && Object.hasOwn(RETIRED_GRADE_MODES, mode)
+
 interface GradingProperties {
-    /** Moving to a lower rank weakens the policy. A subagent's verdict reaches cockpit through the agent
-     * being graded, so it ranks with that agent's own; off ranks below both, since under self a failed check still fails the grade. */
+    /** Moving to a lower rank weakens the policy. */
     readonly rank: number
     /** How an order closes on a passing grade recorded under this mode, or with none under off. */
-    readonly closure: 'graded' | 'subagent-reported' | 'checks-passed' | 'self-reported' | 'ungraded'
-    /** A model reads the change and judges each criterion, cockpit's standing criteria and amendments included. */
+    readonly closure: 'graded' | 'checks-passed' | 'ungraded'
+    /** An evaluator reads the change and judges each criterion, cockpit's standing criteria and amendments included. */
     readonly judged: boolean
-    /** work grade may run a separate evaluator process from work.evaluators. */
-    readonly evaluator: boolean
-    /** What work grade takes on its command line: nothing, a verdict and note, or a relayed verdict and note or nothing. */
-    readonly submission: 'none' | 'verdict' | 'relayed-or-none'
-    /** What a grade says answered it under this mode, given the evaluator tool that ran, if any. */
-    readonly answeredBy?: (evaluatorTool: string | undefined) => string
 }
 export const GRADING: Readonly<Record<WorkGrading, GradingProperties>> = Object.freeze({
-    independent: { rank: 3, closure: 'graded', judged: true, evaluator: true, submission: 'none' },
-    subagent: { rank: 1, closure: 'subagent-reported', judged: true, evaluator: true, submission: 'relayed-or-none',
-        answeredBy: tool => tool ? `a separate ${tool} process, read directly, in place of the relayed verdict [work] grading = "subagent" names; this is the stronger of the two`
-            : 'the working agent relayed this verdict as its subagent\'s; cockpit did not see a subagent run and cannot verify that one did, and read-only is instructed there, not enforced' },
-    checks: { rank: 2, closure: 'checks-passed', judged: false, evaluator: false, submission: 'none' },
-    self: { rank: 1, closure: 'self-reported', judged: true, evaluator: false, submission: 'verdict' },
-    off: { rank: 0, closure: 'ungraded', judged: false, evaluator: false, submission: 'none' },
+    independent: { rank: 2, closure: 'graded', judged: true },
+    checks: { rank: 1, closure: 'checks-passed', judged: false },
+    off: { rank: 0, closure: 'ungraded', judged: false },
 })
 
 export const Work = z
     .object({
-        grading: z.enum(WORK_GRADING).default('independent')
-            .describe("How an order earns done: independent (a separate agent tool process grades it and cockpit reads that process directly), subagent (the working agent relays the verdict of a read-only subagent it spawned, which cockpit cannot verify), checks (cockpit ran every criterion's check and all passed), self (the agent reports met or unmet with a note) or off (the grader is optional: nothing judges and nothing blocks on grading, and the order closes as ungraded)."),
-        // An ordered fallback list: the first that runs answers, and one that is missing, signed out or
-        // rate-limited is recorded and passed over. It never falls back to the agent grading itself.
-        evaluators: z.array(z.enum(['codexcli', 'claudecode', 'opencode'] as const satisfies readonly EvaluatorTool[])).min(1).max(3)
-            .refine(tools => new Set(tools).size === tools.length, 'list each evaluator once').optional()
-            .describe('Agent tools that run the independent grader for work grade and cockpit grade, tried in order: codexcli, claudecode, opencode. Defaults to the tools surfaces.tools lists that can evaluate, in that order, with the tool running the command moved last when it is detected (Claude Code or Codex), so another tool grades first. A list given here is used exactly as written.'),
-        // Consumers may lower these framework maxima, but cannot raise them.
-        attempt_cap: z.number().int().min(1).max(2).default(2).describe('Grades with an unmet verdict before an order is blocked; failed checks do not count, and grading modes that judge nothing have no cap. May be lowered but not raised.'),
-        wip_cap: z.number().int().min(1).max(3).default(3).describe('Accepted orders that may be unfinished at once; may be lowered but not raised.'),
-        verification_timeout_seconds: z.number().int().min(1).max(TESTING_STAGE_TIMEOUT_MAX_SECONDS).default(TESTING_STAGE_TIMEOUT_DEFAULT_SECONDS)
-            .describe("Seconds one criterion's check command may run before it is stopped and reported as not run."),
-        evaluator_timeout_seconds: z.number().int().min(1).max(TESTING_STAGE_TIMEOUT_MAX_SECONDS).default(EVALUATOR_TIMEOUT_DEFAULT_SECONDS)
-            .describe('Seconds one independent grading run may take before it is stopped.'),
+        grading: z.enum(WORK_GRADING, { error: ({ input }) => isRetiredGradeMode(input)
+            ? `"${input}" was removed; use one of ${WORK_GRADING.map(mode => `"${mode}"`).join(', ')}` : undefined }).default('independent')
+            .describe("How an order earns done: independent (a separate agent tool process grades it and cockpit reads that process directly), checks (cockpit ran every criterion's check and all passed) or off (the grader is optional: nothing judges and nothing blocks on grading, and the order closes as ungraded)."),
     })
     .strict()
 

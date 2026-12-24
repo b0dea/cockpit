@@ -714,7 +714,7 @@ describe('production health adapter composition', { timeout: 180_000 }, () => {
             message: expect.stringContaining('an empty entry is the working directory') }))
     })
 
-    it('warns from doctor once the cockpit has work orders or chose its grading, when no evaluator work.evaluators lists is on PATH, and says how each order closed', async () => {
+    it('warns from doctor once the cockpit has work orders or chose its grading, when no listed tool that can evaluate is on PATH, and says how each order closed', async () => {
         const candidate = await fixture({ configuredRuntime: true, unseeded: true })
         const doctor = async () => runDoctor({ configPath: candidate.configPath }, createHealthCommandAdapters({
             configPath: candidate.configPath, env: { PATH: `${candidate.root}:/usr/bin:/bin`, HOME: candidate.home }, timeoutMs: 5_000,
@@ -727,14 +727,14 @@ describe('production health adapter composition', { timeout: 180_000 }, () => {
         expect((await doctor()).diagnostics).toContainEqual(warning)
         await writeFile(join(candidate.root, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
         expect((await doctor()).diagnostics).not.toContainEqual(warning)
-        // Codex on PATH says nothing about a cockpit whose list names only Claude Code and OpenCode.
-        await writeFile(candidate.configPath, `${await readFile(candidate.configPath, 'utf8')}\n[work]\nevaluators = ["claudecode", "opencode"]\n`)
+        // Codex on PATH says nothing about a cockpit whose tools are only Claude Code and OpenCode.
+        await writeFile(candidate.configPath, `${await readFile(candidate.configPath, 'utf8')}\n[surfaces]\ntools = ["claudecode", "opencode"]\n`)
         expect((await doctor()).diagnostics).toContainEqual(expect.objectContaining({ code: 'EVALUATOR_UNAVAILABLE',
             message: expect.stringMatching(/Claude Code \(claude\) is not on PATH; install it with .*; OpenCode \(opencode\) is not on PATH; install it/) }))
         await writeFile(join(candidate.root, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
         expect((await doctor()).diagnostics).not.toContainEqual(warning)
 
-        // Left unset, the evaluators are the listed tools: a Claude Code team is not sent to install Codex.
+        // A Claude Code team is not sent to install Codex.
         const claudeTeam = await fixture({ configuredRuntime: true, unseeded: true })
         await mkdir(join(claudeTeam.checkout, 'workorders'))
         await writeFile(join(claudeTeam.root, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
@@ -756,21 +756,16 @@ describe('production health adapter composition', { timeout: 180_000 }, () => {
             target: 'workorders/WO-1.md', message: 'WO-1 closed as checks-passed, signed off by agent' }))
     })
 
-    it('reports whether the configured grading can run here, and says what it could not observe', async () => {
-        const doctorWith = async (work: string, onPath: boolean) => {
+    it('reports whether the configured grading can run here', async () => {
+        const doctorWith = async (work: string) => {
             const candidate = await fixture({ configuredRuntime: true, unseeded: true })
             await writeFile(candidate.configPath, `${await readFile(candidate.configPath, 'utf8')}\n${work}\n`)
-            if (onPath) await writeFile(join(candidate.root, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
             const report = await runDoctor({ configPath: candidate.configPath }, createHealthCommandAdapters({
                 configPath: candidate.configPath, env: { PATH: `${candidate.root}:/usr/bin:/bin`, HOME: candidate.home }, timeoutMs: 5_000 }, executeProbe))
             return report.diagnostics.filter(row => row.target === 'work.grading')
         }
-        for (const grading of ['checks', 'self', 'off']) expect(await doctorWith(`[work]\ngrading = "${grading}"`, false), grading).toEqual([])
-        const subagent = '[work]\ngrading = "subagent"\nevaluators = ["claudecode"]'
-        expect(await doctorWith(subagent, true)).toEqual([expect.objectContaining({ severity: 'info', code: 'SUBAGENT_AVAILABILITY_UNOBSERVED',
-            message: expect.stringContaining('cannot observe ahead of time whether the working agent can spawn a subagent, so this was not checked') })])
-        expect(await doctorWith(subagent, false)).toEqual([expect.objectContaining({ severity: 'warning', code: 'EVALUATOR_UNAVAILABLE',
-            message: expect.stringMatching(/no stronger path if the working agent cannot spawn a subagent, which cockpit cannot observe ahead of time, because .*Claude Code \(claude\) is not on PATH/) })])
+        for (const grading of ['checks', 'off']) expect(await doctorWith(`[work]\ngrading = "${grading}"`), grading).toEqual([])
+        expect(await doctorWith('[work]\ngrading = "independent"')).toEqual([expect.objectContaining({ severity: 'warning', code: 'EVALUATOR_UNAVAILABLE' })])
     })
 
     it('preserves a lifecycle owner refusal before observing Docker', async () => {

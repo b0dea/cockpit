@@ -82,11 +82,9 @@ function renderAttributions(attributions: readonly Attribution[]): string {
 function draftConfig(model: DocumentModel): Record<string, unknown> {
     // Written, the guard hosts read as a decision that none exists, even as the schema default [].
     const { hosted_db_hosts: _hosted, vendor_endpoint_hosts: _vendors, ...guards } = model.defaults.guards
-    // No source records the work-order time budgets, grading or evaluator tools, so a draft that
-    // wrote the schema's values would present them as this product's decisions; left out, the
-    // loader applies the same defaults.
-    const defaults = model.defaults
-    const work = { attempt_cap: model.defaults.work.attempt_cap, wip_cap: model.defaults.work.wip_cap }
+    // No source records how work is graded, so a draft that wrote the schema's value would present it
+    // as this product's decision; left out, the loader applies the same default.
+    const { work: _work, ...defaults } = model.defaults
     const bases = model.inferred?.['ports.bases']
     const composeFiles = model.inferred?.['environment.compose_files']
     return {
@@ -101,7 +99,6 @@ function draftConfig(model: DocumentModel): Record<string, unknown> {
         })),
         ports: { ...model.defaults.ports, ...(bases === undefined ? {} : { bases }) },
         guards,
-        work,
         environment: { ...model.defaults.environment, ...(composeFiles === undefined ? {} : { compose_files: composeFiles }) },
     }
 }

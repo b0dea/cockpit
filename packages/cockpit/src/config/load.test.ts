@@ -48,8 +48,6 @@ const workEnvironmentConfig = `${validConfig.replace(
     'purpose = "Synthetic API"\nenvironment_files = [{ template = ".env.example", instance = ".env" }]',
 )}
 [work]
-attempt_cap = 1
-wip_cap = 2
 grading = "checks"
 
 [environment]
@@ -290,7 +288,6 @@ cold_start_seconds = 30
             siblingsRoot: 'siblings',
             source: loaded.result.source,
             siblings: [{ slug: 'api', dir: 'api-service', environmentFiles: [{ template: '.env.example', instance: '.env' }] }],
-            wipCap: 2, attemptCap: 1,
             grading: 'checks',
             generatedHostPaths: browserArtifactPaths,
             browser: {
@@ -403,19 +400,21 @@ install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]
     })
 
     it('names every key a release removed, says to delete it and what replaced it', async () => {
-        const outcome = await loadCockpitConfig(fixture(`unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work.gates]\naccept = "person"\n
+        const outcome = await loadCockpitConfig(fixture(`unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work]\ngrading = "self"\nattempt_cap = 1\nwip_cap = 2\nverification_timeout_seconds = 900\nevaluator_timeout_seconds = 900\nevaluators = ["codexcli"]\n[work.gates]\naccept = "person"\n
 [environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]
 install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], test = ["b"] }, { toolchain = "node", lockfile = "b.lock", test = ["b"] }]\n`
             .replace('purpose = "Synthetic API"', 'purpose = "Synthetic API"\nderives = { mcp_sources = [{ path = ".mcp.json", provenance = { source = "docs/mcp.md", reason = "Written there" } }] }')))
         expect(outcome).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID' }] })
         const message = outcome.diagnostics[0]!.message
-        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements'])
+        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements',
+            'work.attempt_cap', 'work.wip_cap', 'work.verification_timeout_seconds', 'work.evaluator_timeout_seconds', 'work.evaluators'])
             expect(message, key).toContain(`${key} was removed; delete it: `)
         // Once per key, however many rows hold it.
         for (const key of ['environment.install_policies[].build', 'environment.install_policies[].test', 'sibling[].derives.mcp_sources[].provenance']) {
             expect(message.split(`${key} was removed; delete it from every row: `), key).toHaveLength(2)
         }
         expect(message).toContain('declare [environment] seed to let an agent reset')
+        expect(message).toContain('work.grading: "self" was removed; use one of "independent", "checks", "off"')
     })
 
     it('names port families whose bases overlap across stacks and the step that separates them', async () => {

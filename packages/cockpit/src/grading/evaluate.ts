@@ -27,7 +27,6 @@ export type EvaluationRequest = Readonly<{
     schema: Readonly<Record<string, unknown>>
     repository: string
     timeoutMs: number
-    timeoutField: string
     executableDirectories: readonly string[]
     environment: Readonly<Record<string, string | undefined>>
 }>
@@ -243,13 +242,13 @@ export function evaluatorUnavailable(message: string) {
     return {
         code: 'EVALUATOR_UNAVAILABLE' as const satisfies typeof ENVIRONMENT_CODES.EVALUATOR_UNAVAILABLE,
         message,
-        fix: 'install and sign in to an agent tool work.evaluators lists (codexcli: npm install -g @openai/codex, then codex login; claudecode: npm install -g @anthropic-ai/claude-code, then claude auth login; opencode: npm install -g opencode-ai, then opencode auth login), or list one you have in work.evaluators; or have a person move [work] grading to checks, self or off, and approve it with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config <your cockpit.toml>',
+        fix: 'install and sign in to an agent tool [surfaces] tools lists (codexcli: npm install -g @openai/codex, then codex login; claudecode: npm install -g @anthropic-ai/claude-code, then claude auth login; opencode: npm install -g opencode-ai, then opencode auth login), or grade with one you have through --evaluator <tool>; or have a person move [work] grading to checks or off, and approve it with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config <your cockpit.toml>',
     }
 }
 
 /** Why no tool in the chain can run, found without running one; undefined when one can. */
 export function chainUnavailable(chain: EvaluatorChain) {
-    return chain.located.length ? undefined : evaluatorUnavailable(chain.skipped.map(row => row.message).join('; then ') || 'work.evaluators lists no evaluator')
+    return chain.located.length ? undefined : evaluatorUnavailable(chain.skipped.map(row => row.message).join('; then ') || '[surfaces] tools lists no tool that can evaluate')
 }
 
 type StepOutcome = Readonly<{ kind: 'complete'; stdout: string; stderr: string }>
@@ -362,7 +361,7 @@ async function attempt(tool: EvaluatorTool, executable: Executable, request: Eva
             const reported = spec.cause(outcome.stdout, outcome.stderr)
             if (outcome.code === ENVIRONMENT_CODES.EXECUTION_TIMEOUT) {
                 // OpenCode keeps retrying a rejected request (a free model's usage limit among them) until stopped.
-                return { kind: 'unavailable', message: `${spec.name} timed out after ${request.timeoutMs / 1_000} seconds${reported ? ` after reporting: ${reported.slice(-CAUSE_CHARACTERS)}` : ''}; raise ${request.timeoutField}` }
+                return { kind: 'unavailable', message: `${spec.name} timed out after ${request.timeoutMs / 1_000} seconds${reported ? ` after reporting: ${reported.slice(-CAUSE_CHARACTERS)}` : ''}` }
             }
             if (outcome.code === ENVIRONMENT_CODES.EXECUTION_STDOUT_LIMIT || outcome.code === ENVIRONMENT_CODES.EXECUTION_STDERR_LIMIT) {
                 return { kind: 'invalid', message: `${spec.name} output exceeded its ${outcome.code === ENVIRONMENT_CODES.EXECUTION_STDOUT_LIMIT ? STDOUT_LIMIT_BYTES : STDERR_LIMIT_BYTES}-byte capture` }
@@ -398,13 +397,13 @@ export async function evaluate(request: EvaluationRequest): Promise<EvaluationRe
         if (result.kind === 'invalid') {
             return { kind: 'refusal', attempts: [...attempts, { tool, code: ENVIRONMENT_CODES.EVALUATOR_ANSWER_INVALID, message: result.message }],
                 code: 'EVALUATOR_ANSWER_INVALID' as const satisfies typeof ENVIRONMENT_CODES.EVALUATOR_ANSWER_INVALID, message: result.message,
-                fix: 'rerun the command; if the answer is refused again, list another evaluator first in work.evaluators' }
+                fix: 'rerun the command; if the answer is refused again, grade with another tool through --evaluator <tool>' }
         }
         attempts.push({ tool, code: ENVIRONMENT_CODES.EVALUATOR_RUN_FAILED, message: result.message })
     }
-    const message = attempts.map(row => row.message).join('; then ') || 'work.evaluators lists no evaluator'
+    const message = attempts.map(row => row.message).join('; then ') || '[surfaces] tools lists no tool that can evaluate'
     if (attempts.every(row => row.code === ENVIRONMENT_CODES.EVALUATOR_UNAVAILABLE)) return { kind: 'refusal', attempts, ...evaluatorUnavailable(message) }
     return { kind: 'refusal', attempts, message,
         code: 'EVALUATOR_RUN_FAILED' as const satisfies typeof ENVIRONMENT_CODES.EVALUATOR_RUN_FAILED,
-        fix: 'read the message for the cause each evaluator reported: sign in to it, wait out its usage limit, raise work.evaluator_timeout_seconds, run it where its sandbox or network allows, or list another tool in work.evaluators, then rerun the command; or have a person move [work] grading to checks, self or off, and approve it with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent' }
+        fix: 'read the message for the cause each evaluator reported: sign in to it, wait out its usage limit, run it where its sandbox or network allows, or grade with another tool through --evaluator <tool>, then rerun the command; or have a person move [work] grading to checks or off, and approve it with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent' }
 }

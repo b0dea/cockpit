@@ -19,17 +19,11 @@ const Request = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('work-status'), workOrderId: id.optional() }).strict(),
     z.object({ operation: z.literal('work-accept'), workOrderId: id }).strict(),
     z.object({ operation: z.literal('work-check'), workOrderId: id }).strict(),
-    z.object({ operation: z.literal('work-note'), workOrderId: id, text: note, kind: z.enum(['note', 'question', 'decision']) }).strict(),
-    z.object({ operation: z.literal('work-decide'), workOrderId: id, decision: z.number().int().min(1), resolution: z.discriminatedUnion('kind', [
-        z.object({ kind: z.literal('record'), path: docsReference.optional(), supersedes: z.string().regex(/^\d{1,9}$/).optional() }).strict(),
-        z.object({ kind: z.literal('none'), reason: note }).strict(),
-    ]) }).strict(),
-    z.object({ operation: z.literal('work-answer'), workOrderId: id, question: z.number().int().min(1), text: note }).strict(),
-    z.object({ operation: z.literal('work-grade'), workOrderId: id, verdict: z.enum(['met', 'unmet']).optional(), note: note.optional(), fromSubagent: z.literal(true).optional() }).strict(),
+    z.object({ operation: z.literal('work-note'), workOrderId: id, text: note }).strict(),
+    z.object({ operation: z.literal('work-decide'), workOrderId: id, text: note, recordFile: docsReference.optional(), supersedes: z.string().regex(/^\d{1,9}$/).optional() }).strict(),
+    z.object({ operation: z.literal('work-grade'), workOrderId: id }).strict(),
     z.object({ operation: z.literal('work-signoff'), workOrderId: id, close: z.enum(['done', 'partial', 'abandoned']), note: note.optional() }).strict(),
     z.object({ operation: z.literal('work-acknowledge'), workOrderId: id, note }).strict(),
-    z.object({ operation: z.literal('work-retry'), workOrderId: id, note }).strict(),
-    z.object({ operation: z.literal('work-recover'), workOrderId: id, apply: z.boolean() }).strict(),
     z.object({ operation: z.literal('work-verify') }).strict(),
     z.object({ operation: z.literal('grade-criteria'), criteriaFile: relativeFile }).strict(),
     z.object({ operation: z.enum(['browser-drive', 'browser-screenshot']), role: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/).optional(),
@@ -65,20 +59,21 @@ export const complete = (operation: Operation, value: unknown): WorkApplicationO
 export const unsatisfied = (operation: Operation, value: unknown, reason: string, weakening?: string): WorkApplicationOutcome =>
     ({ kind: 'unsatisfied', operation, value, reason, ...weakening ? { weakening } : {} })
 export const now = () => new Date().toISOString()
+/** How many grades may find an order unmet before it only closes: enough to iterate, and an end to an agent that never gets there. */
+export const ATTEMPT_CAP = 8
+/** How many accepted orders may be open at once. */
+export const WIP_CAP = 3
 export const TERMINAL = new Set<WorkRecord['state']>(['done', 'partial', 'abandoned'])
 
 // The state a person or agent reads: the record's, unless the file changed since acceptance (stale),
-// an open question or the attempt cap holds it (blocked), or no acceptance exists yet (draft).
+// the attempt cap holds it (blocked), or no acceptance exists yet (draft).
 export type Observed = Readonly<{ id: string; order?: WorkOrder; problems: readonly string[]; record?: WorkRecord; digest?: string }>
 export function displayState(row: Observed, attemptCap: number): string {
     if (!row.record) return row.order ? 'draft' : 'invalid'
     if (TERMINAL.has(row.record.state)) return row.record.state
     if (!row.order || row.digest !== row.record.accepted.digest) return 'stale'
-    if (openQuestions(row.record).length || row.record.attempts >= attemptCap) return 'blocked'
+    if (row.record.attempts >= attemptCap) return 'blocked'
     return row.record.state
-}
-export function openQuestions(record: WorkRecord): readonly number[] {
-    return record.notes.flatMap((row, index) => row.kind === 'question' && !record.notes.some(answer => answer.answers === index + 1) ? [index + 1] : [])
 }
 // The id each check an order declares is recorded under: its criterion's, or its gate's with a prefix.
 const gateCheckId = (gate: string) => `gate:${gate}`
@@ -108,11 +103,11 @@ export interface WorkContext {
     readonly observe: (orderId: string) => Promise<Observed>
     /** How many accepted orders are not closed. */
     readonly wip: () => Promise<number>
-    /** Failed checks and grades before an order reads as blocked. */
+    /** Unmet grades before an order reads as blocked: ATTEMPT_CAP, or no limit where nothing judges. */
     readonly attemptCap: number
     /** The records under [docs] decisions, read once per command. */
     readonly decisionRecords: () => Promise<ReadonlyMap<string, string>>
-    /** What clears an order at the attempt cap. */
+    /** What is left for an order at the attempt cap. */
     readonly capRemedy: (orderId: string) => string
     /** Applies a step the agent may take, or hands a person's step to the CLI to ask them. */
     readonly gated: (decider: Decider, approval: Approval, apply: (by: Decider) => Promise<WorkApplicationOutcome>) => Promise<WorkApplicationOutcome>
@@ -136,9 +131,8 @@ export function workContext(composition: WorkApplicationComposition, operation: 
         const base = record?.accepted.base ?? await composition.heads()
         return { id: orderId, order: parsed.value, problems: [], ...(record ? { record } : {}), digest: workOrderDigest(parsed.value, sources, base) }
     }
-    // The cap counts failed checks and grades. Off counts none and lifts the cap, so an order an earlier mode capped can still close.
-    // Only a judged grade spends attempts, so a mode where nothing judges has no cap.
-    const attemptCap = GRADING[policy.grading].judged ? composition.caps.attempts : Infinity
+    // Only a judged grade spends attempts, so a mode where nothing judges has no cap, and an order an earlier mode capped can still close.
+    const attemptCap = GRADING[policy.grading].judged ? ATTEMPT_CAP : Infinity
     const wip = async () => (await store.list()).filter(record => !TERMINAL.has(record.state)).length
     let records: Promise<ReadonlyMap<string, string>> | undefined
     const decisionRecords = () => records ??= composition.decisionRecords()
@@ -154,10 +148,8 @@ export function workContext(composition: WorkApplicationComposition, operation: 
             return apply('person')
         } } }
     }
-    // An amendment the agent accepts keeps the count, so only a retry, which is bounded and records its cause, gives fresh attempts.
-    const capRemedy = (orderId: string) => [
-        `fix the root cause and take fresh attempts with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work retry --config <your cockpit.toml> --work-order ${orderId} --note <the root cause>`,
-        `close it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config <your cockpit.toml> --work-order ${orderId} --partial|--abandon --note <why>`].join(', or ')
+    const capRemedy = (orderId: string) =>
+        `close it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config <your cockpit.toml> --work-order ${orderId} --partial|--abandon --note <why> and report what keeps failing`
     const current = async (orderId: string): Promise<Readonly<{ row: Observed; record: WorkRecord; order: WorkOrder }>> => {
         const row = await observe(orderId)
         if (!row.record) throw new RefusalError(`${orderId} is not accepted yet; run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work accept --config <your cockpit.toml> --work-order ${orderId}`)
@@ -165,9 +157,7 @@ export function workContext(composition: WorkApplicationComposition, operation: 
         if (TERMINAL.has(row.record.state)) throw new RefusalError(`${orderId} is closed (${row.record.state})`)
         if (state === 'stale') throw new RefusalError(`${orderId} changed since it was accepted${row.problems.length ? ` and does not parse: ${row.problems.join('; ')}` : ''}; `
             + `run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work accept --config <your cockpit.toml> --work-order ${orderId} to accept the change`)
-        if (state === 'blocked') throw new RefusalError(openQuestions(row.record).length
-            ? `${orderId} has open question ${openQuestions(row.record).join(', ')}; it is answered with work answer`
-            : `${orderId} reached the attempt cap (${composition.caps.attempts}); ${capRemedy(orderId)}`)
+        if (state === 'blocked') throw new RefusalError(`${orderId} reached the attempt cap (${attemptCap}); ${capRemedy(orderId)}`)
         return { row, record: row.record, order: row.order! }
     }
     const runChecks = async (order: Pick<WorkOrder, 'criteria' | 'gates'>): Promise<readonly CheckResult[]> => {

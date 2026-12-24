@@ -2,19 +2,16 @@
 // accepted and by whom, the checks cockpit ran, the grade, notes and questions, and how the order
 // closed. Records are committed so the `work verify` CI job can read them, and only cockpit writes
 // them: the guard denies an agent's write below `.cockpit/work-orders/`, because an unkeyed record
-// an agent wrote there would read as cockpit's own. A write holds the order's lock file, which a
-// crashed writer leaves behind until `work recover --apply` removes it.
+// an agent wrote there would read as cockpit's own. A write holds the order's lock file; one a crashed
+// writer left is taken over by the next write once its holder is shown gone.
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { link, lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 
-import { isProcessGone, observeProcessStart, processHost } from '../environment/claims.js'
 import { hasErrorCode, RefusalError } from '../environment/contract.js'
-import { executeProbe } from '../environment-exec/execute.js'
-import { GRADE_MODES } from '../schema.js'
+import { judgeLockHolder, lockIdentity } from '../environment/state.js'
+import { GRADE_MODES, RETIRED_GRADE_MODES, type RetiredGradeMode } from '../schema.js'
 import { DECIDERS, WORK_ORDER_ID, WorkOrderFrontMatter } from './contract.js'
 
 export const WORK_RECORD_DIRECTORY = '.cockpit/work-orders'
@@ -42,20 +39,15 @@ const FailedBeforePass = z.object({ criterion: z.string().max(64), at, output: C
 // The record lists this many paths outside scope; a large migration's full list would not fit its 1 MiB.
 export const MAX_RECORDED_OUT_OF_SCOPE = 512
 export const MAX_RECORDED_HELD_PATHS = 32
-/** How often an order at its attempt cap gets fresh attempts, so an agent's retries end. */
-export const MAX_RETRIES = 3
-// The most a record holds: an earlier release granted this many.
-const MAX_RECORDED_RETRIES = 16
-export const MAX_RETRY_FAILURES = 64
-export const MAX_RETRY_FAILURE_TEXT = 300
 const Verdict = z.object({ id: z.string().max(64), verdict: z.enum(['met', 'unmet', 'unclear']), note: z.string().max(4_096), unquoted: z.literal(true).optional() }).strict()
 const Grade = z.object({
-    at, digest: z.string().length(64), mode: z.enum(GRADE_MODES), passed: z.boolean(),
+    at, digest: z.string().length(64), mode: z.enum([...GRADE_MODES, ...Object.keys(RETIRED_GRADE_MODES) as RetiredGradeMode[]]), passed: z.boolean(),
     criteria: z.array(Verdict).max(64), outOfScope: z.array(z.string().max(1_100)).max(MAX_RECORDED_OUT_OF_SCOPE),
     // How many paths were outside scope, when there were more than the record lists.
     outOfScopeTotal: z.number().int().min(MAX_RECORDED_OUT_OF_SCOPE + 1).optional(),
     // Which evaluator answered and those passed over on the way; absent when no evaluator ran.
     evaluator: z.object({ tool: z.string().max(64), fallbacks: z.array(z.object({ tool: z.string().max(64), code: z.string().max(64), message: z.string().max(8_192) }).strict()).max(8) }).strict().optional(),
+    // What accompanied a verdict the agent submitted under a mode an earlier release had.
     note: note.optional(),
     // The open orders whose scope held changes this grade left to them, each with the first paths it left.
     otherOrders: z.record(z.string().regex(WORK_ORDER_ID), z.array(z.string().max(1_100)).min(1).max(MAX_RECORDED_HELD_PATHS)).optional(),
@@ -90,25 +82,18 @@ export const WorkRecord = z.object({
     // A grade found the agent's amendments lowered the bar. It outlives the grade a later check or grade
     // replaces, and only an amendment a person or CI accepts clears it, so the next amendment stays theirs.
     amendmentsFailedReview: z.object({ at, note: z.string().max(4_096) }).strict().optional(),
-    // A separate evaluator found the work unmet. Under subagent grading a relayed verdict must not replace
-    // it, or an agent could ask the evaluator first and relay a pass after. An amendment the agent accepts
-    // keeps it, or rewording a criterion would let its own relayed pass through; like amendmentsFailedReview,
-    // only an amendment a person or CI accepts clears it.
-    evaluatorFailed: z.object({ at }).strict().optional(),
     // The last grade, when a cockpit or machine error ended it before it reached a verdict on the product. It spent no
     // attempt; the next grade that reaches a verdict clears it.
     interrupted: z.object({ at, code: z.string().max(64), message: z.string().max(4_096) }).strict().optional(),
-    // A decision is resolved by a later `resolution` note naming it in `resolves`: with `record`, the decision
-    // record it is written in; without, `text` says why it made no lasting decision. The latest resolution counts.
+    // A decision names the record it is written in. Earlier releases recorded that in a later `resolution` note naming the
+    // decision in `resolves`, and recorded questions and answers; nothing writes those kinds now.
     notes: z.array(z.object({ at, by, kind: z.enum(['note', 'question', 'answer', 'decision', 'resolution']), text: note,
         answers: z.number().int().min(1).optional(), resolves: z.number().int().min(1).optional(), record: z.string().max(1_100).optional() }).strict()).max(1_024),
-    closure: z.object({ at, by, how: z.enum(['graded', 'subagent-reported', 'checks-passed', 'self-reported', 'ungraded', 'partial', 'abandoned']), note: note.optional() }).strict().optional(),
-    // Each time an order at its attempt cap was given fresh attempts: by whom, how many had failed, why, and in brief what failed last,
-    // which the next grade or check replaces. Bounded so repeated retries keep the record within its size.
-    retries: z.array(z.object({ at, by, attempts: z.number().int().min(1), note,
-        failed: z.array(z.object({ id: z.string().max(128), text: z.string().max(MAX_RETRY_FAILURE_TEXT) }).strict()).max(MAX_RETRY_FAILURES) }).strict()).max(MAX_RECORDED_RETRIES).optional(),
-    // Each lock `work recover --apply` removed: the holder it named and what was checked to call it gone.
-    recoveries: z.array(z.object({ at, holder: z.string().max(1_024), checked: z.array(z.string().max(1_024)).max(16) }).strict()).max(256).optional(),
+    closure: z.object({ at, by, how: z.enum(['graded', 'checks-passed', 'ungraded', 'partial', 'abandoned', ...Object.values(RETIRED_GRADE_MODES)]), note: note.optional() }).strict().optional(),
+    // Earlier releases wrote these. Nothing reads them; a record that holds one keeps it.
+    retries: z.unknown().optional(),
+    recoveries: z.unknown().optional(),
+    evaluatorFailed: z.unknown().optional(),
 }).strict()
 export type WorkRecord = z.infer<typeof WorkRecord>
 
@@ -139,47 +124,12 @@ export interface WorkStore {
     readonly list: () => Promise<readonly WorkRecord[]>
     /** Runs `change` holding the order's lock; it returns the next record, or undefined to write nothing. */
     readonly update: <T>(id: string, change: (current: WorkRecord | undefined) => Promise<{ record?: WorkRecord; value: T }>) => Promise<T>
-    /** Names a lock's holder and, with `apply`, removes the lock once the holder is shown gone, recording what was checked. */
-    readonly recover: (id: string, apply: boolean, containers: () => Promise<ContainerEvidence>) => Promise<LockRecovery>
 }
 
-/** The containers cockpit labels on this machine's Docker daemon, which a process probe cannot look inside. */
-export type ContainerEvidence =
-    | Readonly<{ state: 'listed'; context: string; containers: readonly Readonly<{ id: string; name: string; running: boolean }>[] }>
-    | Readonly<{ state: 'no-docker'; reason: string }>
-    | Readonly<{ state: 'unavailable'; reason: string }>
-type LockRecovery = Readonly<{ id: string; lock: 'none' | 'live' | 'unknown' | 'dead' | 'removed'; holder?: string; checked?: readonly string[]; recorded?: boolean }>
-
-// A lock names its writer: pid and start, so a reused pid never keeps a dead writer's lock alive, and
-// the host and whether it ran in a container, because a pid means nothing outside the process table
-// it came from. Docker names a container's host after the container, unless it shares the machine's network.
-const LockHolder = z.object({ pid: z.number().int().min(1), start: z.string().max(256).optional(), host: z.string().min(1).max(255), container: z.boolean() }).strict()
-type LockHolder = z.infer<typeof LockHolder>
-const inContainer = () => existsSync('/.dockerenv') || existsSync('/run/.containerenv')
-const holder = async (): Promise<LockHolder> => {
-    const observed = await observeProcessStart(process.pid, processHost(executeProbe))
-    return { pid: process.pid, ...observed.state === 'present' ? { start: observed.start } : {}, host: hostname(), container: inContainer() }
-}
-
-// Whether the holder is shown running or gone, looking first where a pid probe cannot; anything unproven is unknown.
-async function judgeHolder(found: LockHolder, containers: ContainerEvidence): Promise<Readonly<{ lock: 'live' | 'unknown' | 'dead'; checked: readonly string[] }>> {
-    const here = hostname()
-    const listed = containers.state === 'listed' ? containers.containers : []
-    const checked = [`the lock was written by process ${found.pid} on host ${found.host}${found.container ? ' inside a container' : ''}`, `this machine is host ${here}`,
-        (containers.state === 'listed' ? `Docker context ${containers.context} lists ${listed.length} cockpit-labelled container(s)${listed.length
-            ? `: ${listed.map(row => `${row.name} (${row.running ? 'running' : 'stopped'})`).join(', ')}` : ''}`
-            : containers.state === 'no-docker' ? `no Docker client is installed (${containers.reason}), so no container on this machine runs cockpit`
-                : `Docker could not be read: ${containers.reason}`).slice(0, 1_024)]
-    if (containers.state === 'unavailable') return { lock: 'unknown', checked }
-    if (found.host !== here || found.container) {
-        const writer = /^[a-f0-9]{12}$/.test(found.host) ? listed.find(row => row.id.startsWith(found.host)) : undefined
-        if (!writer) return { lock: 'unknown', checked: [...checked, 'the writer ran on another host or in a container this machine does not list, whose processes this machine cannot see'] }
-        return { lock: writer.running ? 'live' : 'dead', checked: [...checked, `container ${writer.name}, which wrote it, is ${writer.running ? 'running' : 'stopped, so none of its processes runs'}`] }
-    }
-    const observed = await observeProcessStart(found.pid, processHost(executeProbe))
-    const lock = isProcessGone(found.start, observed) ? 'dead' : observed.state === 'unknown' ? 'unknown' : 'live'
-    return { lock, checked: [...checked, `process ${found.pid} on this machine is ${lock === 'dead' ? 'gone' : observed.state === 'unknown' ? `not observable (${observed.reason})` : 'running'}`] }
-}
+// What a lock says of its writer. `container: false` is what an earlier release wrote beside the host; a lock written
+// in a container under that spelling does not name the pid namespace that would let its holder be judged, so it does not parse.
+const LockHolder = z.object({ pid: z.number().int().min(1), start: z.string().max(256).optional(), host: z.string().min(1).max(255),
+    pidNamespace: z.string().min(1).max(64).optional(), container: z.literal(false).optional() }).strict()
 
 export function createWorkStore(root: string): WorkStore {
     const directory = join(root, WORK_RECORD_DIRECTORY)
@@ -207,19 +157,42 @@ export function createWorkStore(root: string): WorkStore {
         }
         return parsed.data
     }
+    const linked = async (staged: string, path: string): Promise<boolean> => {
+        try { await link(staged, path); return true }
+        catch (error) { if (hasErrorCode(error, 'EEXIST')) return false; throw error }
+    }
     const lock = async (id: string) => {
         await mkdir(directory, { recursive: true })
         const path = pathOf(id, '.lock')
         // The holder is written before the lock appears, by linking a finished file into place, so a
         // crash never leaves a lock that names nobody and so could never be shown gone.
         const staged = `${path}.${randomUUID()}.tmp`
-        await writeFile(staged, `${JSON.stringify(await holder())}\n`, { flag: 'wx', mode: 0o644 })
-        try { await link(staged, path) }
-        catch (error) {
-            if (!hasErrorCode(error, 'EEXIST')) throw error
-            throw new WorkOrderLockedError(`work order ${id} is locked by another cockpit command (${WORK_RECORD_DIRECTORY}/${id}.lock); wait for it, or if it crashed run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work recover --config <your cockpit.toml> --work-order ${id} --apply`)
-        } finally { await rm(staged, { force: true }) }
+        const { host, pidNamespace, start } = await lockIdentity()
+        await writeFile(staged, `${JSON.stringify({ pid: process.pid, host, pidNamespace, start })}\n`, { flag: 'wx', mode: 0o644 })
+        try { if (!await linked(staged, path)) await takeOver(id, path, staged) } finally { await rm(staged, { force: true }) }
         return async () => { await rm(path, { force: true }) }
+    }
+    // Replaces a lock whose holder is shown gone. It is replaced rather than deleted, so no other writer slips in between, and
+    // two commands that both judged it gone must not both replace it: each links its holder at the takeover name, which only
+    // one can create, and that one replaces the lock only while it still holds what was judged.
+    const takeOver = async (id: string, path: string, staged: string): Promise<void> => {
+        const name = `${WORK_RECORD_DIRECTORY}/${id}.lock`
+        const locked = (why: string) => new WorkOrderLockedError(`work order ${id} is locked by another cockpit command (${name}); ${why}`)
+        const current = async () => { try { return await readFile(path, 'utf8') } catch (error) { if (hasErrorCode(error, 'ENOENT')) return undefined; throw error } }
+        const judgedText = await current()
+        if (judgedText === undefined) throw locked('it has just released the lock, so rerun this command')
+        let parsed: unknown
+        try { parsed = JSON.parse(judgedText) } catch (error) { if (!(error instanceof SyntaxError)) throw error }
+        const holder = LockHolder.safeParse(parsed)
+        const { state, reason } = holder.success ? await judgeLockHolder(holder.data) : { state: 'unknown', reason: 'the lock does not name a holder cockpit can check' }
+        if (state === 'live') throw locked(`${reason}, so wait for it and rerun this command`)
+        if (state !== 'dead') throw locked(`${reason}; once no cockpit command is running on this order, a person removes that file`)
+        const takeover = `${path}.takeover`
+        if (!await linked(staged, takeover)) throw locked(`its holder is gone and another command is taking the lock over, so rerun this command; if none is running, a person removes ${name}.takeover`)
+        try {
+            if (await current() !== judgedText) throw locked('another command took the lock over, so rerun this command')
+            await rename(takeover, path)
+        } catch (error) { await rm(takeover, { force: true }); throw error }
     }
     const write = async (record: WorkRecord) => {
         const checked = WorkRecord.parse(record)
@@ -246,46 +219,6 @@ export function createWorkStore(root: string): WorkStore {
                 if (result.record) await write(result.record)
                 return result.value
             } finally { await release() }
-        },
-        recover: async (id, apply, containers) => {
-            const path = pathOf(id, '.lock')
-            let text: string
-            try { text = await readFile(path, 'utf8') } catch (error) { if (hasErrorCode(error, 'ENOENT')) return { id, lock: 'none' as const }; throw error }
-            let parsed: unknown
-            try { parsed = JSON.parse(text) } catch (error) { if (!(error instanceof SyntaxError)) throw error }
-            const found = LockHolder.safeParse(parsed)
-            const shown = text.trim().slice(0, 1_024)
-            if (!found.success) return { id, lock: 'unknown' as const, holder: shown, checked: ['the lock does not name its holder the way cockpit writes one'] }
-            // A lock whose writer is still running, or cannot be shown gone, is never removed: the write it guards may be in progress.
-            const judged = await judgeHolder(found.data, await containers())
-            if (judged.lock !== 'dead' || !apply) return { id, lock: judged.lock, holder: shown, checked: judged.checked }
-            // The lock is taken over rather than deleted, so no other writer slips in before the recovery is recorded.
-            // Two recoveries that both judged it dead must not both replace it and then each delete the other's: each
-            // links its holder at the takeover name, which only one can create, and only that one replaces the lock.
-            const ours = `${path}.${randomUUID()}.tmp`
-            const takeover = `${path}.takeover`
-            await writeFile(ours, `${JSON.stringify(await holder())}\n`, { flag: 'wx', mode: 0o644 })
-            try {
-                try { await link(ours, takeover) }
-                catch (error) {
-                    if (!hasErrorCode(error, 'EEXIST')) throw error
-                    throw new RefusalError(`another work recover is taking over the lock on ${id}; rerun work recover once it finishes, `
-                        + `or if none is running, a person removes ${WORK_RECORD_DIRECTORY}/${id}.lock.takeover, which a crashed recovery left`)
-                }
-                let replaced = false
-                try {
-                    let current: string | undefined
-                    try { current = await readFile(path, 'utf8') } catch (error) { if (!hasErrorCode(error, 'ENOENT')) throw error }
-                    if (current !== text) throw new RefusalError(`the lock on ${id} changed while it was being recovered; rerun work recover`)
-                    await rename(takeover, path)
-                    replaced = true
-                } finally { if (!replaced) await rm(takeover, { force: true }) }
-            } finally { await rm(ours, { force: true }) }
-            try {
-                const record = await read(id)
-                if (record) await write({ ...record, recoveries: [...record.recoveries ?? [], { at: new Date().toISOString(), holder: shown, checked: [...judged.checked] }] })
-                return { id, lock: 'removed' as const, holder: shown, checked: judged.checked, recorded: record !== undefined }
-            } finally { await rm(path, { force: true }) }
         },
     }
     return store

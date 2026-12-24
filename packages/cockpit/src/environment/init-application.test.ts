@@ -536,7 +536,7 @@ describe('init application', () => {
         expect(await first.run({ ...answers, work: { grading: 'independent' }, provenance: { 'work.grading': 'derived' } })).toMatchObject({ kind: 'refusal', diagnostics: [
             { code: 'GREENFIELD_ANSWER_INVALID' }, { code: 'DOCUMENT_CONFIGURATION_ANSWER_NOT_DERIVED', message: expect.stringContaining('work.grading') }] })
         expect(await first.run({ ...answers, work: { grading: 'lenient' } })).toMatchObject({ kind: 'refusal', diagnostics: [
-            { code: 'GREENFIELD_ANSWER_INVALID' }, { code: 'DOCUMENT_CONFIGURATION_ANSWER_INVALID', message: expect.stringContaining('"subagent"') }] })
+            { code: 'GREENFIELD_ANSWER_INVALID' }, { code: 'DOCUMENT_CONFIGURATION_ANSWER_INVALID', message: expect.stringContaining('one of "independent", "checks", "off"') }] })
 
         const chosen = interview()
         const byAgent = await complete(chosen.run, { ...answers, work: { grading: 'independent' }, provenance: { 'work.grading': 'agent-default' } })

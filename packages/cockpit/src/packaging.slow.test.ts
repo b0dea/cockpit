@@ -399,7 +399,7 @@ describe('the published tarball carries only the consumer surface', { timeout: 4
             `${metadata.name} ${metadata.version} (Node ${metadata.engines.node}; source ${metadata.cockpitSourceRevision})\n`,
         )
 
-        for (const command of ['sync', 'check', 'work status', 'work accept', 'work check', 'work note', 'work answer', 'work grade', 'work signoff', 'work recover', 'work verify', 'grade', 'browser drive', 'browser screenshot', 'test-run']) {
+        for (const command of ['sync', 'check', 'work status', 'work accept', 'work check', 'work note', 'work grade', 'work signoff', 'work verify', 'grade', 'browser drive', 'browser screenshot', 'test-run']) {
             const invalid = spawnSync(process.execPath, [launcher, ...command.split(' '), '--json'], options)
             expect(invalid.status).toBe(2)
             expect(invalid.stderr).toBe('')

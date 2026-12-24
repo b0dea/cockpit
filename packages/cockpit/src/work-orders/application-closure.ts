@@ -1,12 +1,15 @@
 // How an order closes: `work signoff` closes it as done, partial or abandoned, and `work verify`, the CI
 // job, checks every closure.
 import { RefusalError } from '../environment/contract.js'
-import { GRADING, isGradeMode, type GradeMode, type WorkGrading } from '../schema.js'
+import { GRADING, isGradeMode, isRetiredGradeMode, RETIRED_GRADE_MODES, type WorkGrading } from '../schema.js'
 import type { WorkRecord } from './store.js'
 import { complete, now, refusal, TERMINAL, unsatisfied, type WorkApplicationOutcome, type WorkContext, type WorkRequest } from './application-context.js'
-import { decisions, recordProblem, unresolvedDecisions } from './application-decisions.js'
+import { decisions, openDecisions, recordProblem } from './application-decisions.js'
 
-const weakerThanPolicy = (mode: GradeMode, grading: WorkGrading) => GRADING[mode].rank < GRADING[grading].rank
+type RecordedMode = NonNullable<WorkRecord['grade']>['mode']
+// The agent being graded answered under the modes an earlier release had, so each ranks below every mode that grades now.
+const weakerThanPolicy = (mode: RecordedMode, grading: WorkGrading) => (isRetiredGradeMode(mode) ? 0 : GRADING[mode].rank) < GRADING[grading].rank
+const closureOf = (mode: RecordedMode) => isRetiredGradeMode(mode) ? RETIRED_GRADE_MODES[mode] : GRADING[mode].closure
 
 export async function signoff(request: Extract<WorkRequest, { operation: 'work-signoff' }>, context: WorkContext): Promise<WorkApplicationOutcome> {
     const { composition, operation, policy, store, current, gated } = context
@@ -31,13 +34,13 @@ export async function signoff(request: Extract<WorkRequest, { operation: 'work-s
             if (holder?.state !== 'done' && (!holder || TERMINAL.has(holder.state))) return refusal(operation, `${order.id}'s grade left ${paths.join(', ')} to ${id}, `
                 + `which closed ${holder?.state ?? 'without a record'} without judging it; grade ${order.id} again with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work grade --config <your cockpit.toml> --work-order ${order.id}`)
         }
-        how = GRADING[grade?.mode ?? policy.grading].closure
+        how = grade ? closureOf(grade.mode) : GRADING[policy.grading].closure
     } else {
         if (!request.note) return refusal(operation, `closing ${request.workOrderId} as ${request.close} needs --note saying what was and was not done`)
         how = request.close
     }
     // Every closure, partial and abandoned too, settles the order's decisions: work that stops still made them.
-    const open = await unresolvedDecisions(record, composition)
+    const open = await openDecisions(record, composition)
     if (open.length) return refusal(operation, `${request.workOrderId} cannot close while ${open.join('; ')}`)
     // A grade found the agent's own amendments lowered the bar; a re-grade must not let it close the order unseen.
     const failedReview = record.amendmentsFailedReview
@@ -51,7 +54,7 @@ export async function signoff(request: Extract<WorkRequest, { operation: 'work-s
         why: failedReview ? `a grade found the agent's amendments lower the bar: ${failedReview.note}` : 'closing it leaves another order\'s changes ungraded',
         details: leftHere, notes: [...request.note ? [`Note: ${request.note}`] : [],
             ...record.grade ? record.grade.criteria.map(row => `${row.id}: ${row.verdict} — ${row.note}`) : [],
-            ...decisions(record).map(row => `Decision ${row.decision} (${row.title}): ${row.resolution!.record ? `recorded in ${row.resolution!.record}` : `no lasting decision — ${row.resolution!.text}`}`)] },
+            ...decisions(record).map(row => `Decision "${row.title}"${row.reference ? `: recorded in ${row.reference}` : ''}`)] },
     async by => store.update(request.workOrderId, async existing => {
         if (!existing || existing.state !== record.state || existing.accepted.digest !== record.accepted.digest || existing.notes.length !== record.notes.length) {
             throw new RefusalError(`${request.workOrderId} changed while this step waited`)
@@ -70,13 +73,13 @@ export async function verify(context: WorkContext): Promise<WorkApplicationOutco
         if (!TERMINAL.has(record.state) && row.digest !== record.accepted.digest) problems.push(`${record.id} changed since it was accepted; accept the change or revert it`)
         // An ungraded closure has no grade to check by design; everything else that is done must have passed one.
         if (record.state === 'done' && (!record.closure || record.closure.how !== 'ungraded' && (!record.grade?.passed || record.grade.digest !== record.accepted.digest))) problems.push(`${record.id} is done without a passing grade of its accepted contract`)
-        else if (record.state === 'done' && record.closure?.how !== 'ungraded' && record.grade && weakerThanPolicy(record.grade.mode, policy.grading)) {
+        // A closed order cannot be graded again, so a grade under a mode since removed stands as its record says.
+        else if (record.state === 'done' && record.closure?.how !== 'ungraded' && record.grade && !isRetiredGradeMode(record.grade.mode) && weakerThanPolicy(record.grade.mode, policy.grading)) {
             problems.push(`${record.id} is done on a ${record.grade.mode} grade, weaker than the current [work] grading = "${policy.grading}"`)
         }
         for (const row of decisions(record)) {
-            const cited = row.resolution?.record
-            const problem = cited && recordProblem(await composition.readDocsFile(cited), cited, record.id, false)
-            if (problem) problems.push(`${record.id} decision ${row.decision}: ${problem}`)
+            const problem = row.reference && recordProblem(await composition.readDocsFile(row.reference), row.reference, record.id, false)
+            if (problem) problems.push(`${record.id} decision "${row.title}": ${problem}`)
         }
     }
     const value = { problems }
