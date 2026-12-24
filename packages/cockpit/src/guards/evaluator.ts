@@ -41,11 +41,6 @@ export interface GuardProtectedIdentity {
     readonly identity: string | null
     readonly ancestors: readonly string[]
 }
-interface GuardDeclaredAllow {
-    readonly argv: readonly string[]
-    readonly reason: string
-    readonly cwd?: string
-}
 interface GuardDeclaredDeny {
     readonly match: 'prefix' | 'contains'
     readonly argv: readonly string[]
@@ -69,7 +64,6 @@ export interface GuardEvaluationPolicy {
     readonly protectedBranches: readonly string[]
     readonly hostedDatabaseHosts: readonly string[]
     readonly vendorHosts: readonly string[]
-    readonly declaredAllows: readonly GuardDeclaredAllow[]
     readonly declaredDenies: readonly GuardDeclaredDeny[]
     /** `[[guards.approve]]`: commands left to the agent tool's own approval unless a denial also matches. */
     readonly declaredApprovals?: readonly GuardDeclaredApproval[]
@@ -370,7 +364,7 @@ function agentAreas(p: JsonSnapshotObject): boolean {
 }
 function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
     const p = snapshotJson(value)
-    if (!record(p) || !keys(p, ['canonicalRoot', 'configPath', 'allowedRoots', 'instances', 'templates', 'protectedIdentities', 'protectedBranches', 'hostedDatabaseHosts', 'vendorHosts', 'declaredAllows', 'declaredDenies', 'ripgrepConfigActive', 'executionDirectories', 'searchDirectories', 'secretFileIdentities', 'protectedFilesLinked', 'cockpitInvocations', ...p.mcpAllowedTools === undefined ? [] : ['mcpAllowedTools'], ...p.homeDirectory === undefined ? [] : ['homeDirectory'], ...p.cockpitPackageDirectories === undefined ? [] : ['cockpitPackageDirectories'],
+    if (!record(p) || !keys(p, ['canonicalRoot', 'configPath', 'allowedRoots', 'instances', 'templates', 'protectedIdentities', 'protectedBranches', 'hostedDatabaseHosts', 'vendorHosts', 'declaredDenies', 'ripgrepConfigActive', 'executionDirectories', 'searchDirectories', 'secretFileIdentities', 'protectedFilesLinked', 'cockpitInvocations', ...p.mcpAllowedTools === undefined ? [] : ['mcpAllowedTools'], ...p.homeDirectory === undefined ? [] : ['homeDirectory'], ...p.cockpitPackageDirectories === undefined ? [] : ['cockpitPackageDirectories'],
         ...['secretPaths', 'writePaths', 'externalSearchDirectories', 'guardRuntime',
             'agentHomes', 'agentMemoryKeys', 'agentType', 'agentWorkspaces', 'agentReadAreas', 'recordedGuardScript', 'checkoutGroups',
             'declaredApprovals', 'rules', 'personInvocations'].filter(key => p[key] !== undefined)])
@@ -391,7 +385,7 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
         || p.mcpAllowedTools !== undefined && !McpAllowedTools.safeParse(p.mcpAllowedTools).success
         || !canonical(p.canonicalRoot) || !canonical(p.configPath) || posix.dirname(p.configPath) !== p.canonicalRoot || !strings(p.allowedRoots) || !p.allowedRoots.includes(p.canonicalRoot) || !p.allowedRoots.every(canonical)
         || !strings(p.protectedBranches) || !strings(p.hostedDatabaseHosts) || !strings(p.vendorHosts)
-        || !Array.isArray(p.instances) || !strings(p.templates) || p.templates.length > GUARD_LOCATION_LIMITS.templates || !Array.isArray(p.protectedIdentities) || !Array.isArray(p.declaredAllows) || !Array.isArray(p.declaredDenies)
+        || !Array.isArray(p.instances) || !strings(p.templates) || p.templates.length > GUARD_LOCATION_LIMITS.templates || !Array.isArray(p.protectedIdentities) || !Array.isArray(p.declaredDenies)
         || typeof p.ripgrepConfigActive !== 'boolean' || typeof p.protectedFilesLinked !== 'boolean' || !Array.isArray(p.cockpitInvocations)
         || !strings(p.executionDirectories) || p.executionDirectories.length > GUARD_LOCATION_LIMITS.packageDirectories
         || !strings(p.searchDirectories) || p.searchDirectories.length > GUARD_LOCATION_LIMITS.searchPathDirectories
@@ -407,9 +401,6 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
         || p.checkoutGroups !== undefined && (!Array.isArray(p.checkoutGroups) || p.checkoutGroups.length > 256
             || p.checkoutGroups.some(group => !strings(group) || group.length < 2 || new Set(group).size !== group.length || !group.every(top => canonical(top) && roots.includes(top))))
         || !p.templates.every(confined)
-        || p.declaredAllows.length > 64 || p.declaredAllows.some((item) => !record(item)
-            || !keys(item, item.cwd === undefined ? ['argv', 'reason'] : ['argv', 'reason', 'cwd'])
-            || !ruleArgv(item.argv) || !scalar(item.reason) || item.cwd !== undefined && !confined(item.cwd))
         || p.declaredDenies.length > 64 || p.declaredDenies.some((item) => !record(item)
             || !keys(item, item.fix === undefined ? ['match', 'argv', 'reason'] : ['match', 'argv', 'reason', 'fix'])
             || !['prefix', 'contains'].includes(String(item.match)) || !ruleArgv(item.argv) || !scalar(item.reason)
@@ -520,31 +511,20 @@ function installsFromRegistry(invocation: ParsedInvocation): boolean {
         && packages.every(word => { const name = /^(?:@[a-z0-9][a-z0-9_-]*\/)?[a-z0-9][a-z0-9._-]*/i.exec(word!)?.[0]; return name !== undefined && !ARCHIVE_NAME.test(word!) && fold(name) !== '@b00dea/cockpit' && (word === name || installer[1].test(word!.slice(name.length))) })
 }
 
-function ruleMatches(invocation: ParsedInvocation, rule: GuardDeclaredAllow | GuardDeclaredDeny | GuardDeclaredApproval): boolean {
+function ruleMatches(invocation: ParsedInvocation, rule: GuardDeclaredDeny | GuardDeclaredApproval): boolean {
     if (invocation.executable === null) return false
     const words = [invocation.executable, ...invocation.argv]
-    if ('cwd' in rule && rule.cwd !== undefined && rule.cwd !== invocation.cwd) return false
-    const deny = 'match' in rule
-    if (!deny || rule.match === 'prefix') return rule.argv.every((_, index) => ruleWordMatches(rule.argv, index, words[index], deny))
-    return words.some((_, start) => rule.argv.every((_, index) => ruleWordMatches(rule.argv, index, words[start + index], deny)))
+    if (rule.match === 'prefix') return rule.argv.every((_, index) => ruleWordMatches(rule.argv, index, words[index]))
+    return words.some((_, start) => rule.argv.every((_, index) => ruleWordMatches(rule.argv, index, words[start + index])))
 }
 
 // A rule's first word names a program, and the parser reads a program's name folded, so the rule's is folded too.
-// A deny naming a bare program also refuses it run by path, `/usr/bin/make` for `make`, and one naming a path refuses it under
-// any case; an allow admits only the spelling it names.
-function ruleWordMatches(argv: readonly string[], index: number, word: string | undefined, deny: boolean): boolean {
+// One naming a bare program also matches it run by path, `/usr/bin/make` for `make`, and one naming a path matches it under any case.
+function ruleWordMatches(argv: readonly string[], index: number, word: string | undefined): boolean {
     if (word === undefined) return false
     if (index > 0) return argv[index] === word
     const program = foldGuardProgram(argv[0]!), spelled = foldGuardProgram(word)
-    return program === spelled || deny && (program.includes('/') ? fold(program) === fold(spelled) : posix.basename(spelled) === program)
-}
-
-
-/** A complete cwd-bound command approval supplies the paths this invocation may inspect. */
-export function approvedReadOnlyInvocation(invocation: ParsedInvocation, policy: Pick<GuardEvaluationPolicy, 'declaredAllows' | 'ripgrepConfigActive'>): ReadOnlyAccess | undefined {
-    if (invocation.redirects.length || !policy.declaredAllows.some(rule => rule.cwd === invocation.cwd && rule.argv.length === invocation.argv.length + 1
-        && ruleWordMatches(rule.argv, 0, invocation.executable ?? undefined, false) && invocation.argv.every((word, index) => word === rule.argv[index + 1]))) return undefined
-    return classifyReadOnlyInvocation(invocation, policy)
+    return program === spelled || (program.includes('/') ? fold(program) === fold(spelled) : posix.basename(spelled) === program)
 }
 
 /**
@@ -2902,10 +2882,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     // Each command's first refusal of a form the guard cannot judge safe, as a push whose branch it cannot tell, reported
     // after every hard denial, which names the stronger boundary.
     const refusals = new Map<ParsedInvocation, GuardDecision>()
-    // A person's [[guards.allow]] rule for the command as spelled. Admitting a listing of Git configuration or a clean, it
-    // names the whole command: a rule for `git config --get-regexp user` matched as a prefix also admitted `… remote`.
-    const declaredAllow = (invocation: ParsedInvocation, whole = false) => !invocation.wrapped && !invocation.words.some((word) => word.role === 'environment-assignment-value')
-        && resolved.declaredAllows.some(rule => ruleMatches(invocation, rule) && (!whole || rule.argv.length === invocation.argv.length + 1))
     // Holds a denial and says whether it still refuses: one a person moved off deny must not skip the checks after it.
     const stops = (decision: GuardDecision) => { hold(decision); return actionOf(decision) === 'deny' }
     const holdRefusal = (invocation: ParsedInvocation, decision: GuardDecision) => {
@@ -3022,7 +2998,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     }
     // `[[guards.approve]]` and `[[guards.deny]]` matched against words the guard does not read as commands.
     const declaredInWords = <Rule extends { readonly argv: readonly string[] }>(rules: readonly Rule[], words: readonly string[]) =>
-        rules.find(rule => words.some((_, at) => rule.argv.every((_, offset) => ruleWordMatches(rule.argv, offset, words[at + offset], true))))
+        rules.find(rule => words.some((_, at) => rule.argv.every((_, offset) => ruleWordMatches(rule.argv, offset, words[at + offset]))))
     // Shell the parser does not read is judged by the words its text spells: a refused name, host or push, or a person's
     // declared deny, and by the commands inside it the guard can read. Nothing else about it is known, so the rest is
     // left to the agent tool's own permissions, except text that may dump the environment or substitute a download,
@@ -4432,7 +4408,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // repository's configured helpers run with it, so nothing else in the call may write and change what it prints.
         const outsideGit = externalGit(invocation, access)
         const restReadOnly = invocations.every(other => other === invocation || accesses.get(other) !== undefined || other.executable === null && !other.redirects.some(redirect => redirect.write))
-        const approvedExternalRead = outsideGit && restReadOnly || !!approvedReadOnlyInvocation(invocation, resolved) && chainReadOnly
         // A loop body reading `"$f"` is read-only when it is for each item the loop hands it.
         const loopAccesses = loopRead && invocation.dynamic ? (() => {
             const variable = references(invocation.words.find(word => word.dynamic)!.value)[0]!
@@ -4502,7 +4477,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         }
         // Git changes directory as the system does, resolving `..` from where a link leads, so each
         // directory is inspected as spelled rather than by the path `cwd` names.
-        for (const directory of git.directories) inspectPath({ ...directory, operation: 'cwd' }, false, outsideGit && restReadOnly || approvedExternalRead && readOnly.has(invocation))
+        for (const directory of git.directories) inspectPath({ ...directory, operation: 'cwd' }, false, outsideGit && restReadOnly)
         const globals = gitGlobalOptions(invocation.argv)
         // A worktree another repository makes outside the roots is no checkout of this cockpit.
         const elsewhere = (!inRoots(git.cwd) || git.uncertain) && !(created?.paths ?? []).some(path => inRoots(posix.resolve(git.cwd, path)))
@@ -4676,12 +4651,12 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it writes indexed files below a prefix, where no path the guard reads names them. Check out the files in place.`, 'guard-integrity'))
         }
         if (git.verb === 'config' && !gitConfigReads(git.args) && !gitConfigPlainWrite(git.args)) hold(gitMetadataDenial)
-        else if (git.verb === 'config' && gitConfigReads(git.args) && !externalAccess && !readsRemoteUrlKey(git) && !declaredAllow(invocation, true)) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: a listing, a pattern, another file or a key outside a few sections can print a remote URL, an http header or a credential helper that holds a credential. Read one key with \`git config --get <key>\` from a section such as user, core or init.`, 'credential-stores'))
+        else if (git.verb === 'config' && gitConfigReads(git.args) && !externalAccess && !readsRemoteUrlKey(git)) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: a listing, a pattern, another file or a key outside a few sections can print a remote URL, an http header or a credential helper that holds a credential. Read one key with \`git config --get <key>\` from a section such as user, core or init.`, 'credential-stores'))
         // Git metadata decides what read-only Git commands show and run, so agents do not write it.
         // `git clean -x` also deletes what Git ignores: environment files, machine-local guard state and installed packages.
         if (git.verb === 'clean' && !git.args.some(arg => /^-[^-]*n/.test(arg) || abbreviates(arg, '--dry-run', 3))) {
             if (git.args.some(arg => /^-[^-]*[xX]/.test(arg))) hold(deny('Refusing `git clean -x`: it deletes ignored files too, environment files, machine-local guard state and installed packages among them. Clean named paths, or preview with `git clean -n`.', 'git-clean'))
-            else if (git.args.some(arg => /^-[^-]*[fd]/.test(arg) || abbreviates(arg, '--force', 3)) && !declaredAllow(invocation, true)) holdRefusal(invocation, deny('Refusing `git clean`: it deletes untracked files, which may be work nobody committed. Remove the paths you mean by name.', 'git-clean'))
+            else if (git.args.some(arg => /^-[^-]*[fd]/.test(arg) || abbreviates(arg, '--force', 3))) holdRefusal(invocation, deny('Refusing `git clean`: it deletes untracked files, which may be work nobody committed. Remove the paths you mean by name.', 'git-clean'))
         }
         const stashVerb = git.args.find(arg => !arg.startsWith('-'))
         // Work nobody pushed or committed is lost to a forced branch deletion, a hard reset or a checkout over local changes,
@@ -4813,7 +4788,6 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (declared) return declaredDenial(declared)
     }
     if (authorityUnavailable) return authorityUnavailable
-    // A rule admits a command, never a read the guard found would reach a secret.
     for (const invocation of invocations) { const refusal = refusals.get(invocation); if (refusal) return refusal }
     // What the guard leaves to the agent tool by default, as a person's rules settle it: one that still refuses comes
     // first, since a refusal outranks every approval.
@@ -4826,8 +4800,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     if (approved) return declaredApproval(approved)
     const deferred = leftToTool.find(item => item?.decision === 'defer')
     if (deferred) return deferred
-    const declaredReasons = invocations.flatMap(invocation => declaredAllow(invocation) ? resolved.declaredAllows.find(rule => ruleMatches(invocation, rule))!.reason : [])
     if (mergeDeferred) return ruleAllowed('gh-merge-admin', 'The call merges past branch protection')
     if (outside) return ruleAllowed('outside-reach', 'The call reaches outside the configured roots')
-    return declaredReasons.length === 1 ? { decision: 'allow', reason: declaredReasons[0]! } : allowed
+    return allowed
 }

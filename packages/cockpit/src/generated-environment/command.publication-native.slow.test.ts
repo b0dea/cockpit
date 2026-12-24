@@ -592,9 +592,9 @@ describe('public surface publication transaction', () => {
             expect(runSync()).toMatchObject({ status: 0 })
             expect(call('pwd').permissionDecision).toBe('allow')
             // A pulled widening is a person's to approve: its hold admits no sync and names approve, and sync refuses it as well.
-            await pull(`${await readFile(fixture.configPath, 'utf8')}\n[[guards.allow]]\nargv = ["cat", "notes.md"]\ncwd = "."\nreason = "Read the selected input."\n`)
+            await pull(`${await readFile(fixture.configPath, 'utf8')}\n[[guards.write_paths]]\npath = "/workspace/notes"\nreason = "Shared files."\n`)
             const widened = call(spelled)
-            expect(widened).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(/widens what agents may do \(guards\.allow\)[\s\S]*npx --no cockpit approve/) })
+            expect(widened).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: expect.stringMatching(/widens what agents may do \(guards\.write_paths\)[\s\S]*npx --no cockpit approve/) })
             expect(widened.permissionDecisionReason).not.toContain('An agent may run')
             expect(runSync()).toMatchObject({ status: 2, stderr: expect.stringContaining('GUARD_CONFIG_WIDENED') })
         }, 120_000)
@@ -655,21 +655,21 @@ describe('public surface publication transaction', () => {
             // The worktree nobody synced has no record of its own, and an agent adds worktrees at will, so its first sync is
             // compared with what the main checkout synced: a widening there waits for a person, who approves from inside it.
             const unsyncedConfig = join(unsynced, 'cockpit.toml')
-            await writeFile(unsyncedConfig, `${await readFile(unsyncedConfig, 'utf8')}\n[[guards.allow]]\nargv = ["cat", "notes.md"]\ncwd = "."\nreason = "Read the selected input."\n`)
+            await writeFile(unsyncedConfig, `${await readFile(unsyncedConfig, 'utf8')}\n[[guards.write_paths]]\npath = "/workspace/notes"\nreason = "Shared files."\n`)
             expect(await syncTeamGeneratedEnvironment({ configPath: unsyncedConfig })).toMatchObject({ kind: 'refusal',
-                diagnostics: [expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('(guards.allow)') })] })
+                diagnostics: [expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('(guards.write_paths)') })] })
             await expect(lstat(join(unsynced, '.cockpit/local/guard-identity'))).rejects.toMatchObject({ code: 'ENOENT' })
             const shown: Approval[] = []
             expect(await runCli(['approve', '--config', unsyncedConfig], { stdout: { write: () => true }, stderr: { write: () => true },
                 confirm: async (approval: Approval) => { shown.push(approval); return true } } as CliIo, {}, { env: {} })).toBe(0)
-            expect(shown).toEqual([expect.objectContaining({ details: ['Widens guards.allow'] })])
+            expect(shown).toEqual([expect.objectContaining({ details: ['Widens guards.write_paths'] })])
             expect(parseGuardLocalIdentity(await readFile(join(unsynced, '.cockpit/local/guard-identity'), 'utf8')))
                 .toMatchObject({ root: unsynced, configSha256: sha256Hex(await readFile(unsyncedConfig)) })
             // A revision can carry a record naming its own widened configuration as the one synced. The guard refuses to check
             // it out as a new worktree, and a sync there made some other way still compares the edit with the main checkout's.
             const [carrier, planted] = [`${main}-carrier`, `${main}-planted`]
             git(main, 'worktree', 'add', '--quiet', '-b', 'planted', carrier)
-            const widened = `${await readFile(join(carrier, 'cockpit.toml'), 'utf8')}\n[[guards.allow]]\nargv = ["cat", "notes.md"]\ncwd = "."\nreason = "Read the selected input."\n`
+            const widened = `${await readFile(join(carrier, 'cockpit.toml'), 'utf8')}\n[[guards.write_paths]]\npath = "/workspace/notes"\nreason = "Shared files."\n`
             await mkdir(join(carrier, '.cockpit/local'))
             await writeFile(join(carrier, 'cockpit.toml'), widened)
             await writeFile(join(carrier, '.cockpit/local/guard-config'), widened)
@@ -683,7 +683,7 @@ describe('public surface publication transaction', () => {
                 permissionDecisionReason: expect.stringContaining('.cockpit/local') })
             git(main, 'worktree', 'add', '--quiet', planted, 'planted')
             expect(await syncTeamGeneratedEnvironment({ configPath: join(planted, 'cockpit.toml') })).toMatchObject({ kind: 'refusal',
-                diagnostics: [expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('(guards.allow)') })] })
+                diagnostics: [expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('(guards.write_paths)') })] })
         }, 180_000)
 
         it('judges a call from a removed worktree outside every root from the session\'s checkout', async () => {

@@ -130,7 +130,6 @@ const GATE_RULES: Rules = { changes: safe }
 // Keyed by schema path from the configuration's root.
 const CHANGE_RULES: Rules = {
     'cockpit.guide_cap': safe,
-    'guards.allow': onlyRemoves,
     'guards.deny': onlyAdds,
     // An approval only asks a person about what would otherwise run; a denial still refuses it.
     'guards.approve': onlyAdds,

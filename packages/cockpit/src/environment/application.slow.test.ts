@@ -165,7 +165,6 @@ describe('guard policy construction', () => {
         mkdirSync(join(root, 'app/config'), { recursive: true })
         writeFileSync(join(root, 'app/package-lock.json'), '{}')
         writeFileSync(configPath, stringify({ ...source, guards: { hosted_db_hosts: ['db.example.test'],
-            allow: [{ argv: ['make', 'verify'], reason: 'Repository verification is safe.', cwd: '.' }],
             deny: [{ contains: ['--environment', 'shared'], reason: 'Shared environments are human-operated.', fix: 'Use a local environment.' }],
             ...(declared ? { vendor_endpoint_hosts: ['api.vendor.example.test'] } : {}) } }))
         const loaded = await loadCockpitConfig(configPath)
@@ -217,7 +216,7 @@ describe('guard policy construction', () => {
     }
 
     // One estate and one sync per configuration serve every harness: only the harness each call is judged under differs.
-    it('keeps reviewed external reads bounded through every harness application', async () => {
+    it('leaves external reads to every harness\'s own permissions, and refuses secrets and writes there', async () => {
         const harnesses = ['claudecode', 'codexcli', 'opencode'] as const
         const { root, configPath } = await observedPolicy()
         const external = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-selected-input-')))
@@ -227,57 +226,27 @@ describe('guard policy construction', () => {
         execFileSync('git', ['init', '--quiet', external])
         const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
         config.surfaces.tools = [...harnesses]
-        const commands = [['cat', input], ['git', '-C', external, 'status', '--short'],
-            ['rg', '-n', 'synthetic', input], ['cat', join(external, 'missing.md')], ['cat', join(external, 'alias.md')],
-            ['cat', join(external, '.env')], ['node', '--test', '--test-concurrency=1', 'verify.mjs'], ['rg', '-n', 'synthetic', external]]
-        config.guards.allow.push(...commands.map(argv => ({ argv, cwd: '.', reason: 'Read the selected input or run the reviewed verifier.' })))
         writeFileSync(configPath, stringify(config))
         expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
         const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
         const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
-        const decideUnder = async (synced: typeof identity, harness: typeof harnesses[number], command: string) => (await runGuardEvaluationApplication({
-            identity: synced, guardRoot: root, harness, cwd: root, payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
-        const spell = (argv: string[]) => argv.map(word => `'${word}'`).join(' ')
-        for (const harness of harnesses) {
-            const decide = (command: string) => decideUnder(identity, harness, command)
-            // ACK: a read outside the roots, granted or not, is left to the agent tool's own permissions, and so is a working
-            // directory outside every root, a branch change there included: the guard no longer asks.
-            for (const command of [...commands.slice(0, 3).map(spell), `git -C '${external}' checkout -b other`, `cat '${input}' '${join(external, 'other.md')}'`,
-                `cat '${input}' > copied.md`, spell(commands[3]!)]) {
-                expect(verdict(await decide(command)), `${harness}: ${command}`).toBe('deferred')
-            }
-            // The guard walks no tree outside the roots, so a granted search there is left to the agent tool too.
-            expect(verdict(await decide(spell(commands[7]!))), harness).toBe('deferred')
-            expect(await decide(spell(commands[6]!)), harness).toMatchObject({ decision: 'allow' })
-            expect(await decide(`cat '${input}' > '${join(external, 'copy.md')}'`), harness).toMatchObject({ decision: 'deny' })
-        }
         symlinkSync(input, join(external, 'alias.md'))
         for (const harness of harnesses) {
-            const decide = (command: string) => decideUnder(identity, harness, command)
-            // A link is judged by where it leads, here to another file outside the roots.
-            expect(verdict(await decide(spell(commands[4]!))), harness).toBe('deferred')
-            const secretDecision = await decide(spell(commands[5]!))
-            expect(secretDecision, `${harness}: ${secretDecision.reason}`).toMatchObject({ decision: 'deny' })
-            expect(await decide('git push origin HEAD:main'), harness).toMatchObject({ decision: 'deny' })
-            expect(await decide('curl https://db.example.test'), harness).toMatchObject({ decision: 'deny' })
+            const decide = async (command: string) => (await runGuardEvaluationApplication({ identity, guardRoot: root, harness, cwd: root,
+                payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
+            // So is a working directory outside every root, a branch change there included, a search, which the guard does not
+            // walk, and a link, judged by where it leads.
+            for (const command of [`cat '${input}'`, `git -C '${external}' status --short`, `rg -n synthetic '${input}'`, `git -C '${external}' checkout -b other`,
+                `cat '${input}' '${join(external, 'other.md')}'`, `cat '${input}' > copied.md`, `cat '${join(external, 'missing.md')}'`,
+                `rg -n synthetic '${external}'`, `cat '${join(external, 'alias.md')}'`]) {
+                expect(verdict(await decide(command)), `${harness}: ${command}`).toBe('deferred')
+            }
+            expect(await decide('node --test --test-concurrency=1 verify.mjs'), harness).toMatchObject({ decision: 'allow' })
+            for (const command of [`cat '${input}' > '${join(external, 'copy.md')}'`, `cat '${join(external, '.env')}'`, 'git push origin HEAD:main', 'curl https://db.example.test']) {
+                expect(await decide(command), `${harness}: ${command}`).toMatchObject({ decision: 'deny' })
+            }
         }
-        // A repository edit cannot activate another grant: it is not in force until a person syncs it, so the read stays
-        // the agent tool's, before sync as after it and once every grant is gone.
-        const other = join(external, 'other.md')
-        writeFileSync(other, 'other synthetic notes\n')
-        config.guards.allow.push({ argv: ['cat', other], cwd: '.', reason: 'Another selected file.' })
-        writeFileSync(configPath, stringify(config))
-        for (const harness of harnesses) expect(verdict(await decideUnder(identity, harness, `cat '${other}'`)), harness).toBe('deferred')
-        expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
-        const reloaded = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
-        for (const harness of harnesses) expect(verdict(await decideUnder(reloaded, harness, `cat '${other}'`)), harness).toBe('deferred')
-        config.guards.allow = []
-        writeFileSync(configPath, stringify(config))
-        for (const harness of harnesses) expect(verdict(await decideUnder(reloaded, harness, `cat '${input}'`)), harness).toBe('deferred')
-        expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
-        const narrowed = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
-        for (const harness of harnesses) expect(verdict(await decideUnder(narrowed, harness, `cat '${input}'`)), harness).toBe('deferred')
     }, 180_000)
 
     it('leaves reads of a folder outside the roots to the agent tool, without writes or secrets there', async () => {
@@ -670,7 +639,6 @@ describe('guard policy construction', () => {
         writeFileSync(join(leaky, '.env'), 'SYNTHETIC_KEY=changed\n')
         const plain = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-not-a-repository-')))
         scratch.push(plain)
-        const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
         const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => {
@@ -678,22 +646,12 @@ describe('guard policy construction', () => {
             return (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
                 payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
         }
-        const configure = async (allow: string[][] = []) => {
-            config.guards.allow = allow.map(argv => ({ argv, cwd: '.', reason: 'Inspect the related checkout.' }))
-            writeFileSync(configPath, stringify(config))
-            expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
-        }
+        expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
         const inventory = `git -C ${product} worktree list --porcelain`
-        await configure()
-        // ACK: a working directory outside every root is the agent tool's to permit, so an ungranted read there is deferred, not asked.
-        expect(verdict(await decide(inventory))).toBe('deferred')
         // A command there that prints a secret is refused in any call, never left to the agent tool.
         const leaks = [`git -C ${leaky} show HEAD`, `git -C ${leaky} cat-file -p HEAD:.env`, `git -C ${leaky} diff main`, `git -C ${leaky} log -p`,
             `git -C ${leaky} show HEAD | head -n 5`]
         for (const command of leaks) expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('.env') })
-        await configure([inventory.split(' ')])
-        expect(await decide(inventory)).toMatchObject({ decision: 'defer' })
-        await configure()
         for (const command of [inventory, `git -C ${product} status --short`, `git -C ${product} log --oneline -5`, `git -C ${product} show HEAD`,
             `git -C ${product} diff main --stat`, `git -C ${product} branch -l`, `git -C ${product} ls-files -z`, `git -C ${product} cat-file -p HEAD`]) {
             const decision = await decide(command)
@@ -710,7 +668,6 @@ describe('guard policy construction', () => {
         // A new worktree outside every write path, and a hooks directory chosen on the command line, stay refused.
         expect(await decide(`git -C ${product} worktree add ../copy`)).toMatchObject({ decision: 'deny' })
         expect(await decide(`git -C ${product} -c core.hooksPath=hooks log`)).toMatchObject({ decision: 'deny' })
-        for (const command of leaks) expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('.env') })
         // Inventories that print no file content stay readable beside a tracked secret.
         expect(await decide(`git -C ${leaky} log --oneline`)).toMatchObject({ decision: 'defer' })
     }, 120_000)
@@ -1596,7 +1553,6 @@ describe('guard policy construction', () => {
             templates: [join(root, 'app/.env.example'), join(root, 'app/config/template.example')],
             protectedIdentities: expect.any(Array),
             protectedBranches: ['main', 'master'], hostedDatabaseHosts: ['db.example.test'], vendorHosts: ['api.vendor.example.test'],
-            declaredAllows: [{ argv: ['make', 'verify'], reason: 'Repository verification is safe.', cwd: root }],
             declaredDenies: [{ match: 'contains', argv: ['--environment', 'shared'], reason: 'Shared environments are human-operated.', fix: 'Use a local environment.' }],
             declaredApprovals: [], rules: {},
             ripgrepConfigActive: false, homeDirectory: realpathSync(homedir()),

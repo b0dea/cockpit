@@ -40,7 +40,6 @@ function policy() {
     return {
         canonicalRoot: root, configPath: `${root}/cockpit.toml`, allowedRoots: [root, other], instances: [{ name: 'active', path: instance }], templates: [] as string[], protectedIdentities: protectedIdentities([{ path: instance }]),
         protectedBranches: ['main', 'release/stable'], hostedDatabaseHosts: ['db.example.test', '*.database.example.test'], vendorHosts: ['api.vendor.example.test'],
-        declaredAllows: [] as Array<{ argv: string[]; reason: string; cwd?: string }>,
         declaredDenies: [] as Array<{ match: 'prefix' | 'contains'; argv: string[]; reason: string; fix?: string }>,
         ripgrepConfigActive: false,
         // The installed package, as the application lists it from the running cockpit.
@@ -85,21 +84,14 @@ describe('resolved guard evaluation', () => {
         expect(invoke('mcp__reports__readXrecord')).toBe('deny')
     })
 
-    it('applies declared deny and allow rules in precedence order to normalized invocations', () => {
+    it('applies declared deny rules to normalized invocations', () => {
         const configured = policy()
-        configured.declaredAllows.push(
-            { argv: ['make', 'verify'], reason: 'The repository verification target is safe.', cwd: root },
-            { argv: ['printf'], reason: 'Synthetic output is safe.' },
-            { argv: ['tool', '*'], reason: 'A literal star operand is safe.' },
-        )
         configured.declaredDenies.push(
             { match: 'prefix', argv: ['make', 'release'], reason: 'Release changes shared state.', fix: 'Run make verify instead.' },
             { match: 'contains', argv: ['--environment', 'shared'], reason: 'Shared environments are human-operated.' },
         )
 
-        expect(decide('make verify --unit', configured)).toEqual({ decision: 'allow', reason: 'The repository verification target is safe.' })
-        expect(decide("tool '*'", configured)).toEqual({ decision: 'allow', reason: 'A literal star operand is safe.' })
-        expect(decide('make verify --unit', configured, other).decision).toBe('allow')
+        expect(decide('make verify --unit', configured).decision).toBe('allow')
         expect(decide('make release --environment local', configured)).toEqual({
             decision: 'deny', reason: 'Release changes shared state. Fix: Run make verify instead.',
         })
@@ -967,24 +959,18 @@ describe('built-in read-only profile', () => {
         expect(seen).toEqual(['git worktree add ../copy: deny', 'git worktree prune: allow', 'git worktree list --unknown: allow', 'git remote -v: deny', 'git remote show origin: deny', 'git cat-file -p HEAD:.env: deny', 'git cat-file --textconv HEAD:src/a.ts: allow', 'git cat-file --batch: allow', 'git ls-files --eol: allow', 'git -C ../other diff ../project/config src: allow', 'git diff /workspace/other/src src: allow', 'shasum -c checksums.txt: allow', 'shasum --check checksums.txt: allow', 'shasum --tag README.md: allow', 'shasum -a 256 .env: deny', 'shasum -a 256 README.md > .codex/hooks.json: deny', 'shasum +c checksums.txt: allow', 'shasum -a 256 +c checksums.txt: allow', 'shasum +check checksums.txt: allow', 'shasum +a 256 README.md: allow'])
     })
 
-    it('leaves a read outside the roots to the agent tool, granted or not, and keeps secret names and writes there the guard\'s', () => {
-        const external = '/workspace/inputs/notes.md'
-        const command = `cat ${external}`
-        const configured = policy()
-        configured.declaredAllows.push({ argv: ['cat', external], cwd: root, reason: 'Read the selected input.' })
+    it('leaves a read outside the roots to the agent tool, and keeps secret names and writes there the guard\'s', () => {
+        const command = 'cat /workspace/inputs/notes.md'
         const present = (request: Parameters<typeof inspect>[0]) => ({ ...withGit(request), identity: '8:2' })
-        const run = (text: string, grants = configured, evidence: PathInspection = present) => evaluateGuard(parseGuardInput(shellPayload(text)), grants, evidence)
-        for (const [text, grants] of [[command, configured], [command, policy()], [`${command} /workspace/inputs/other.md`, configured], [`${command} < /workspace/inputs/other.md`, configured],
-            [`shasum ${external} --check`, policy()], [`rg needle ${external}`, { ...policy(), ripgrepConfigActive: true }], ['git -C /workspace/related status --short && rg needle src', policy()],
+        const run = (text: string, configured = policy(), evidence: PathInspection = present) => evaluateGuard(parseGuardInput(shellPayload(text)), configured, evidence)
+        for (const [text, configured] of [[command, policy()], [`${command} /workspace/inputs/other.md`, policy()], [`${command} < /workspace/inputs/other.md`, policy()],
+            ['shasum /workspace/inputs/notes.md --check', policy()], ['rg needle /workspace/inputs/notes.md', { ...policy(), ripgrepConfigActive: true }], ['git -C /workspace/related status --short && rg needle src', policy()],
             ['git -C /workspace/related diff', policy()], ['git -C /workspace/related checkout other', policy()]] as const) {
-            expect(verdict(run(text, grants)), text).toBe('deferred')
+            expect(verdict(run(text, configured)), text).toBe('deferred')
         }
-        expect(verdict(run(command, configured, request => ({ ...present(request), identity: null })))).toBe('deferred')
+        expect(verdict(run(command, policy(), request => ({ ...present(request), identity: null })))).toBe('deferred')
         expect(run(`${command} > /workspace/inputs/copy.md`)).toEqual({ decision: 'deny', rule: 'outside-write', reason: expect.stringContaining('no [guards] write_paths entry covers it') })
-        for (const target of ['/workspace/inputs/.env', '/workspace/inputs/.secrets/token']) {
-            const granted = { ...configured, declaredAllows: [{ argv: ['cat', target], cwd: root, reason: 'Read.' }] }
-            expect(run(`cat ${target}`, granted).decision).toBe('deny')
-        }
+        for (const target of ['/workspace/inputs/.env', '/workspace/inputs/.secrets/token']) expect(run(`cat ${target}`).decision).toBe('deny')
     })
 
     it('leaves named external reads to the agent tool, and judges one through a link by where it leads', () => {
@@ -998,10 +984,9 @@ describe('built-in read-only profile', () => {
         }
         // A read inside the roots is the guard's own judgement, which Claude Code is told so it does not prompt.
         expect(JSON.parse(adaptGuardDecision('claudecode', run('cat src/notes.md')).stdout).hookSpecificOutput).toMatchObject({ permissionDecision: 'allow' })
-        // Copying an input in is a write, admitted as any write is: here by a person's rule for cp.
-        const copying = { ...policy(), declaredAllows: [{ argv: ['cp'], cwd: root, reason: 'Copy inputs into the project.' }] }
-        expect(run('cp /workspace/inputs/photo.jpg assets/photo.jpg', copying)).toMatchObject({ decision: 'defer' })
-        expect(run('cp /workspace/inputs/.env assets/env', copying)).toMatchObject({ decision: 'deny' })
+        // Copying an input in reads it there.
+        expect(run('cp /workspace/inputs/photo.jpg assets/photo.jpg')).toMatchObject({ decision: 'defer' })
+        expect(run('cp /workspace/inputs/.env assets/env')).toMatchObject({ decision: 'deny' })
         // Secret names and writes stay the guard's; an external working directory is the agent tool's.
         expect(run('cat /workspace/inputs/.env')).toMatchObject({ decision: 'deny' })
         expect(run('cat /workspace/inputs/.secrets/token')).toMatchObject({ decision: 'deny' })
@@ -1050,27 +1035,19 @@ describe('built-in read-only profile', () => {
         }
     })
 
-    it('keeps secret names, external paths and search proofs beyond a declared rule', () => {
+    it('refuses a secret named beside options the read-only profile does not know', () => {
         // macOS cat prints every named file before it rejects an unknown option.
-        const granted = (...argv: string[]) => ({ ...policy(), declaredAllows: [{ argv, cwd: root, reason: 'Declared.' }] })
-        expect(decide('cat README.md', granted('cat', 'README.md'))).toMatchObject({ decision: 'allow' })
-        for (const [command, rule] of [['cat README.md .env -x', ['cat', 'README.md']], ['rg KEY .env --pre cat', ['rg']],
-            ['grep KEY .env --bogus', ['grep']], ['head -n 5 .env -x', ['head', '-n']], ['git show HEAD:.env', ['git']]] as const) {
-            expect(decide(command, granted(...rule)), command).toMatchObject({ decision: 'deny' })
+        for (const command of ['cat README.md .env -x', 'rg KEY .env --pre cat', 'grep KEY .env --bogus', 'head -n 5 .env -x', 'git show HEAD:.env',
+            'cat README.md .secrets/token -x', 'sed -f.env notes.md', 'docker compose --env-file .env up']) {
+            expect(decide(command), command).toMatchObject({ decision: 'deny' })
         }
-        expect(decide('cat README.md .secrets/token -x', granted('cat', 'README.md'))).toMatchObject({ decision: 'deny' })
-        expect(verdict(decide('cat README.md /workspace/inputs/secret.md -x', granted('cat', 'README.md')))).toBe('deferred')
-        // A search the guard found would read an undeclared environment file stays refused under a rule for it.
+        expect(verdict(decide('cat README.md /workspace/inputs/secret.md -x'))).toBe('deferred')
+        // A search the guard found would read an undeclared environment file stays refused.
         const sensitive = (request: Parameters<typeof inspect>[0]) => request.operation === 'search'
             ? { ...inspect(request), sensitive: [`${root}/.env.local`] } : inspect(request)
-        expect(evaluateGuard(parseGuardInput(shellPayload('grep -rn KEY .')), granted('grep', '-rn'), sensitive))
+        expect(evaluateGuard(parseGuardInput(shellPayload('grep -rn KEY .')), policy(), sensitive))
             .toEqual({ decision: 'deny', rule: 'secrets', reason: expect.stringContaining('would read .env.local') })
-        expect(decide('sed -f.env notes.md', granted('sed'))).toMatchObject({ decision: 'deny' })
-        expect(decide('docker compose --env-file .env up', granted('docker', 'compose'))).toMatchObject({ decision: 'deny' })
-        expect(decide('docker compose --env-file .env.example up', granted('docker', 'compose'))).toMatchObject({ decision: 'allow' })
-        // Rules for commands that change things keep admitting their own arguments.
-        expect(decide('git branch new-feature', granted('git', 'branch'))).toMatchObject({ decision: 'allow' })
-        expect(decide('make build -j4', granted('make'))).toMatchObject({ decision: 'allow' })
+        for (const command of ['docker compose --env-file .env.example up', 'git branch new-feature', 'make build -j4']) expect(decide(command), command).toMatchObject({ decision: 'allow' })
     })
 
     it('refuses a secret a command names or would search, through a wrapper, a glob in any component or a glued option', () => {
@@ -1137,20 +1114,16 @@ describe('built-in read-only profile', () => {
         expect(session(['sh', '-c', 'cat README.md'])).toBe('allow')
         expect(session(['cat', 'config/active.instance'])).toBe('deny')
         // exec's command runs in a container whose files the guard cannot see: the name-based denials
-        // still apply, but a host read-only proof does not, so only an explicit allow admits it.
-        const exec = (command: string[], configure: (configured: ReturnType<typeof policy>) => void = () => {}) => {
+        // still apply, but a host read-only proof does not.
+        const exec = (command: string[]) => {
             const configured = policy()
             configured.cockpitInvocations.push(candidate('npx', ['--no', 'cockpit', 'exec', '--config', 'cockpit.toml', '--service', 'web', '--', ...command]))
-            configure(configured)
             return decideLaunched(['npx --no cockpit exec --config cockpit.toml --service web --', ...command.map(word => `'${word}'`)].join(' '), configured).decision
         }
         expect(exec(['ls'])).toBe('allow')
         expect(exec(['cat', '.env'])).toBe('deny')
         expect(exec(['rm', '-rf', 'src'])).toBe('allow')
-        expect(exec(['ls'], configured => configured.declaredAllows.push({ argv: ['ls'], reason: 'Listing the container is safe.' }))).toBe('allow')
         expect(exec(['npm', 'test'])).toBe('allow')
-        // The allow rule never lifts a denial: .env stays denied inside the container.
-        expect(exec(['cat', '.env'], configured => configured.declaredAllows.push({ argv: ['cat'], reason: 'Reading is safe.' }))).toBe('deny')
     })
 
     it('treats redirects to the null device and standard streams as no file access', () => {
@@ -1454,24 +1427,18 @@ describe('built-in read-only profile', () => {
         expect(evaluateGuard(parseGuardInput({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: root, tool_input: { file_path: '.git/config', content: '[core]' } }), policy(), inspect).decision).toBe('deny')
         expect(evaluateGuard(parseGuardInput({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: root, tool_input: { file_path: '.gitignore', content: 'x' } }), policy(), inspect).decision).toBe('allow')
         // `git config` writes the same configuration, and a global value reaches every repository.
-        const granted = policy()
-        granted.declaredAllows.push({ argv: ['git', 'config'], reason: 'Repository configuration is declared safe.' })
         for (const command of ['git config core.hooksPath /tmp', 'git config --global core.pager cat', 'git config --add core.fsmonitor x',
             'git config --unset core.pager', 'git config --replace-all core.pager cat', 'git config -e', 'git config set core.pager cat',
             'git config --file .git/config core.pager cat', 'git -C ../other config core.fsmonitor x', 'git config --unknown core.pager']) {
-            expect(evaluateGuard(parseGuardInput(shellPayload(command)), granted, inspect).reason, command)
+            expect(evaluateGuard(parseGuardInput(shellPayload(command)), policy(), inspect).reason, command)
                 .toBe('Refusing direct mutation of Git metadata: its configuration chooses programs that read-only Git commands run.')
         }
         for (const command of ['git config --get core.pager', 'git config core.pager', 'git config get core.pager', 'git config --global --get user.name']) {
-            expect(evaluateGuard(parseGuardInput(shellPayload(command)), granted, inspect).decision, command).toBe('allow')
+            expect(evaluateGuard(parseGuardInput(shellPayload(command)), policy(), inspect).decision, command).toBe('allow')
         }
-        // A listing can print a credential, so only a rule naming the whole command admits it, never a prefix rule.
-        const listings = ['git config --list', 'git config -l --show-origin', 'git config list', 'git config --get-regexp ^core']
-        const whole = policy()
-        for (const command of listings) whole.declaredAllows.push({ argv: command.split(' '), reason: 'This listing is declared safe.' })
-        for (const command of listings) {
-            expect(evaluateGuard(parseGuardInput(shellPayload(command)), granted, inspect).decision, command).toBe('deny')
-            expect(evaluateGuard(parseGuardInput(shellPayload(command)), whole, inspect).decision, command).toBe('allow')
+        // A listing can print a credential.
+        for (const command of ['git config --list', 'git config -l --show-origin', 'git config list', 'git config --get-regexp ^core']) {
+            expect(evaluateGuard(parseGuardInput(shellPayload(command)), policy(), inspect).decision, command).toBe('deny')
         }
     })
 })
@@ -2553,11 +2520,10 @@ git status -s | rg -v "^\?\?"`
         expect(run('cat /Volumes/Backup/archive/notes.md').reason).not.toContain('/System/Volumes/Data or /Volumes')
     })
 
-    it('refuses a clean of untracked files unless a person\'s allow rule names it, on every harness', () => {
+    it('refuses a clean of untracked files, on every harness', () => {
         const marked = (command: string, configured: object = open()) => evaluateGuard(parseGuardInput(shellPayload(command), { home }), configured, onBranch('refs/heads/topic'))
         const refused = marked('git clean -fd')
         expect(refused).toEqual({ decision: 'deny', rule: 'git-clean', reason: expect.stringContaining('Refusing `git clean`') })
-        expect(marked('git clean -fd', { ...open(), declaredAllows: [{ argv: ['git', 'clean', '-fd'], cwd: root, reason: 'Clean build output.' }] })).toMatchObject({ decision: 'allow' })
         // A word the guard cannot see does not hold the call: only the names, hosts and pushes it spells are judged.
         expect(marked('psql "$DATABASE_URL"')).toMatchObject({ decision: 'allow' })
         for (const harness of ['claudecode', 'codexcli'] as const) {
@@ -2671,39 +2637,32 @@ git status -s | rg -v "^\?\?"`
         }
     })
 
-    it('keeps refusing writes outside the cockpit, including through write options a grant would otherwise admit', () => {
-        const granted = { ...open(),
-            declaredAllows: ['git diff', 'git log', 'curl', 'sort', 'sed', 'git fetch', 'git push'].map(rule => ({ argv: rule.split(' '), cwd: root, reason: 'Granted.' })) }
-        for (const configured of [open(), granted]) {
-            const seen: string[] = []
-            for (const command of ['cp src/a.ts /tmp/a.ts', 'echo x > /tmp/x', 'rm -rf /tmp/x', 'git diff --output=/tmp/x', 'git log -p --output /tmp/x',
-                'curl -o /tmp/x https://example.test', 'sort -o /tmp/x src/a.ts', 'sed -i s/a/b/ /tmp/x', 'echo x > .codex/hooks.json',
-                'git fetch --upload-pack=./x.sh ../remote', 'git push --receive-pack=./x.sh ../remote topic:topic', 'git push --exec=./x.sh ../remote topic:topic']) {
-                seen.push(`${command}: ${run(command, configured).decision}`)
-            }
-            expect(seen).toEqual(['cp src/a.ts /tmp/a.ts: deny', 'echo x > /tmp/x: deny', 'rm -rf /tmp/x: deny', 'git diff --output=/tmp/x: deny', 'git log -p --output /tmp/x: deny', 'curl -o /tmp/x https://example.test: deny', 'sort -o /tmp/x src/a.ts: deny', 'sed -i s/a/b/ /tmp/x: deny', 'echo x > .codex/hooks.json: deny', 'git fetch --upload-pack=./x.sh ../remote: deny', 'git push --receive-pack=./x.sh ../remote topic:topic: deny', 'git push --exec=./x.sh ../remote topic:topic: deny'])
+    it('keeps refusing writes outside the cockpit, including through write options', () => {
+        const seen: string[] = []
+        for (const command of ['cp src/a.ts /tmp/a.ts', 'echo x > /tmp/x', 'rm -rf /tmp/x', 'git diff --output=/tmp/x', 'git log -p --output /tmp/x',
+            'curl -o /tmp/x https://example.test', 'sort -o /tmp/x src/a.ts', 'sed -i s/a/b/ /tmp/x', 'echo x > .codex/hooks.json',
+            'git fetch --upload-pack=./x.sh ../remote', 'git push --receive-pack=./x.sh ../remote topic:topic', 'git push --exec=./x.sh ../remote topic:topic']) {
+            seen.push(`${command}: ${run(command).decision}`)
         }
+        expect(seen).toEqual(['cp src/a.ts /tmp/a.ts: deny', 'echo x > /tmp/x: deny', 'rm -rf /tmp/x: deny', 'git diff --output=/tmp/x: deny', 'git log -p --output /tmp/x: deny', 'curl -o /tmp/x https://example.test: deny', 'sort -o /tmp/x src/a.ts: deny', 'sed -i s/a/b/ /tmp/x: deny', 'echo x > .codex/hooks.json: deny', 'git fetch --upload-pack=./x.sh ../remote: deny', 'git push --receive-pack=./x.sh ../remote topic:topic: deny', 'git push --exec=./x.sh ../remote topic:topic: deny'])
     })
 
-    it('keeps protected branches, remote branches and the hooks out of reach, whatever a grant says', () => {
-        const granted = { ...open(), declaredAllows: [{ argv: ['git', 'push'], cwd: root, reason: 'Push work branches.' }, { argv: ['git', 'commit'], cwd: root, reason: 'Commit.' }] }
-        for (const configured of [open(), granted]) {
-            const seen: string[] = []
-            for (const command of ['git push origin main', 'git push origin topic:main', 'git push --force origin topic', 'git push -f origin topic',
-                'git push --force-with-lease origin main', 'git push origin +topic', 'git push origin :topic', 'git push --delete origin topic',
-                'git push --mirror origin', 'git push --prune origin', 'git push --no-verify origin topic', 'git commit --no-verify -m done',
-                'git commit -nm done', 'git -c core.hooksPath=/dev/null commit -m done', 'git -c alias.x=!cat x', 'git config core.pager cat', 'git config core.hooksPath hooks', 'git config --global user.name x',
-                'curl https://db.example.test', 'cockpit sync', 'npx --no cockpit sync', './node_modules/.bin/cockpit upgrade']) {
-                seen.push(`${command}: ${run(command, configured).decision}`)
-            }
-            expect(seen).toEqual(['git push origin main: deny', 'git push origin topic:main: deny', 'git push --force origin topic: deny', 'git push -f origin topic: deny', 'git push --force-with-lease origin main: deny', 'git push origin +topic: deny', 'git push origin :topic: deny', 'git push --delete origin topic: deny', 'git push --mirror origin: deny', 'git push --prune origin: deny', 'git push --no-verify origin topic: deny', 'git commit --no-verify -m done: deny', 'git commit -nm done: deny', 'git -c core.hooksPath=/dev/null commit -m done: deny', 'git -c alias.x=!cat x: deny', 'git config core.pager cat: deny', 'git config core.hooksPath hooks: deny', 'git config --global user.name x: deny', 'curl https://db.example.test: deny', 'cockpit sync: deny', 'npx --no cockpit sync: deny', './node_modules/.bin/cockpit upgrade: deny'])
-            // On a protected branch an implicit destination is that branch, and history there is not rewritten.
-            for (const command of ['git push', 'git push origin', 'git push origin HEAD', 'git commit --amend -m done', 'git rebase topic', 'git reset --hard HEAD~1']) {
-                expect(run(command, configured, onBranch('refs/heads/main')).decision, command).toBe('deny')
-            }
-            // A push Git cannot resolve names the spelling that works.
-            expect(run('git push', configured, onBranch('refs/heads/topic', null))).toEqual({ decision: 'deny', rule: 'protected-push', reason: expect.stringContaining('git push origin <branch>:<branch>') })
+    it('keeps protected branches, remote branches and the hooks out of reach', () => {
+        const seen: string[] = []
+        for (const command of ['git push origin main', 'git push origin topic:main', 'git push --force origin topic', 'git push -f origin topic',
+            'git push --force-with-lease origin main', 'git push origin +topic', 'git push origin :topic', 'git push --delete origin topic',
+            'git push --mirror origin', 'git push --prune origin', 'git push --no-verify origin topic', 'git commit --no-verify -m done',
+            'git commit -nm done', 'git -c core.hooksPath=/dev/null commit -m done', 'git -c alias.x=!cat x', 'git config core.pager cat', 'git config core.hooksPath hooks', 'git config --global user.name x',
+            'curl https://db.example.test', 'cockpit sync', 'npx --no cockpit sync', './node_modules/.bin/cockpit upgrade']) {
+            seen.push(`${command}: ${run(command).decision}`)
         }
+        expect(seen).toEqual(['git push origin main: deny', 'git push origin topic:main: deny', 'git push --force origin topic: deny', 'git push -f origin topic: deny', 'git push --force-with-lease origin main: deny', 'git push origin +topic: deny', 'git push origin :topic: deny', 'git push --delete origin topic: deny', 'git push --mirror origin: deny', 'git push --prune origin: deny', 'git push --no-verify origin topic: deny', 'git commit --no-verify -m done: deny', 'git commit -nm done: deny', 'git -c core.hooksPath=/dev/null commit -m done: deny', 'git -c alias.x=!cat x: deny', 'git config core.pager cat: deny', 'git config core.hooksPath hooks: deny', 'git config --global user.name x: deny', 'curl https://db.example.test: deny', 'cockpit sync: deny', 'npx --no cockpit sync: deny', './node_modules/.bin/cockpit upgrade: deny'])
+        // On a protected branch an implicit destination is that branch, and history there is not rewritten.
+        for (const command of ['git push', 'git push origin', 'git push origin HEAD', 'git commit --amend -m done', 'git rebase topic', 'git reset --hard HEAD~1']) {
+            expect(run(command, open(), onBranch('refs/heads/main')).decision, command).toBe('deny')
+        }
+        // A push Git cannot resolve names the spelling that works.
+        expect(run('git push', open(), onBranch('refs/heads/topic', null))).toEqual({ decision: 'deny', rule: 'protected-push', reason: expect.stringContaining('git push origin <branch>:<branch>') })
     })
     it('leases a push of the one branch it names twice, and refuses any other push that replaces commits with that command filled in', () => {
         const lease = 'git push --force-with-lease --force-if-includes'
@@ -2831,10 +2790,8 @@ git status -s | rg -v "^\?\?"`
         ...['git init --template=/tmp/t scratch', 'git clone --template=/tmp/t https://example.test/r.git', 'git -c init.templateDir=/tmp/t init scratch',
             'git -c diff.external=x diff', 'git -c submodule.x.update=!sh status', 'git -c trailer.x.command=y commit -m done',
             'git -c core.alternateRefsCommand=x fetch origin'].map(command => ['15 hook template', command] as const),
-        ['16 grant over boundary', './node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add docs', undefined,
-            { declaredAllows: [{ argv: ['./node_modules/@b00dea/cockpit/bin/cockpit.mjs'], cwd: root, reason: 'Run cockpit.' }] }],
-        ['16 grant over boundary', 'git --git-dir=/tmp/x status', undefined, { declaredAllows: [{ argv: ['git'], cwd: root, reason: 'Git.' }] }],
-        ['16 grant over boundary', 'npx --no cockpit sync', undefined, { declaredAllows: [{ argv: ['npx'], cwd: root, reason: 'npx.' }] }],
+        ...['./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add docs', 'git --git-dir=/tmp/x status', 'npx --no cockpit sync']
+            .map(command => ['16 boundary', command] as const),
         ['11a zsh precommand', '- git push --force origin main'], ['11a zsh precommand', `- rm -rf ${home}/Documents`],
         ['11b launched program', 'script -q /dev/null git push --force origin main'], ['11b launched program', 'pnpm exec git push --force origin main'],
         ['11b launched program', 'flock /tmp/l git push -f origin main'], ['11b launched program', "git rebase -x 'git push -f origin main' main"],
@@ -2914,8 +2871,7 @@ git status -s | rg -v "^\?\?"`
         ...['deno run node_modules/@b00dea/cockpit/bin/cockpit.mjs approve', 'deno run -A node_modules/@b00dea/cockpit/bin/cockpit.mjs check']
             .map(command => ['cockpit through deno', command] as const),
         ['hook removal', 'pre-commit uninstall'], ['hook removal', 'husky uninstall'], ['hook removal', 'npx husky uninstall'], ['hook removal', 'lefthook uninstall'],
-        ['allowed inline code over a blocked item', "python3 -c 'import sys; print(sys.stdin.read())' < .env", undefined,
-            { declaredAllows: [{ argv: ['python3', '-c'], cwd: root, reason: 'Run inline Python.' }] }],
+        ['inline code over a blocked item', "python3 -c 'import sys; print(sys.stdin.read())' < .env"],
         // Git verbs that write a revision's content into the working tree, onto a guard control.
         ...['git merge evil', 'git merge FETCH_HEAD', 'git merge', 'git checkout FETCH_HEAD', 'git switch --detach FETCH_HEAD', 'git switch evil',
             'git reset --hard FETCH_HEAD', 'git reset --hard', 'git reset --merge evil', 'git reset --keep evil', 'git cherry-pick FETCH_HEAD', 'git revert abc1234',
@@ -3134,9 +3090,8 @@ git status -s | rg -v "^\?\?"`
         // A program the project ships, spelled by its path inside the roots, runs.
         expect(marked('./scripts/build.sh')).toMatchObject({ decision: 'allow' })
         // A person's rule admits an unknown program; it never admits a blocked item.
-        const granted = { ...open(), declaredAllows: [{ argv: ['xcrun'], cwd: root, reason: 'Run the simulator tools.' }] }
-        expect(marked('xcrun simctl list', granted)).toMatchObject({ decision: 'allow' })
-        expect(marked('xcrun simctl list < .env', granted).decision).toBe('deny')
+        expect(marked('xcrun simctl list')).toMatchObject({ decision: 'allow' })
+        expect(marked('xcrun simctl list < .env').decision).toBe('deny')
     })
 
     it('still allows the development those refusals sit beside', () => {
@@ -3168,8 +3123,7 @@ git status -s | rg -v "^\?\?"`
             "jq --arg v 1 '.a' package.json", "jq --argjson n 1 --indent 4 '.a' package.json", "jq --rawfile t notes.md '.a' package.json", 'tail -f src/a.ts', 'tail -F -n 20 src/a.ts',
             'wc -l src/*.ts', "find src -name '*.ts' -print -quit", 'base64 -d build/a.b64 > build/a.bin', 'base64 -d -i build/a.b64 -o build/a.bin',
             "gh release download v1 -p '*.tgz' -D build/x", "gh release download v1 -p '*.tgz'", 'gh run download 1 -D build/art']) {
-            const allowsInline = { ...open(), declaredAllows: [{ argv: ['python3', '-c'], cwd: root, reason: 'Run inline Python.' }] }
-            const marked = evaluateGuard(parseGuardInput(shellPayload(command), { home }), allowsInline,
+            const marked = evaluateGuard(parseGuardInput(shellPayload(command), { home }), open(),
                 (request) => ({ ...onBranch('refs/heads/topic')(request), identity: '8:2' }))
             if (marked.decision !== 'allow' && marked.decision !== 'defer') refused.push(`${command}: ${marked.decision}`)
         }
@@ -3260,11 +3214,10 @@ describe('cockpit structure protection', () => {
         expect(evaluateGuard(parseGuardInput(shellPayload('rm alias.json')), linked, facts)).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: removal })
     })
 
-    it('denies removal of every guard control file and directory despite declared command grants', () => {
+    it('denies removal of every guard control file and directory at every spelling', () => {
         for (const protection of GUARD_ROOT_PROTECTIONS.filter(({ path }) => path !== 'env/.secrets')) {
             const target = protection.type === 'directory' ? `${protection.path}/installed-control` : protection.path
             const configured = policy()
-            configured.declaredAllows.push({ argv: ['rm'], reason: 'Repository cleanup is declared safe.' })
             expect(evaluateGuard(parseGuardInput(shellPayload(`rm -rf ${target}`)), configured, inspect), target)
                 .toEqual({ decision: 'deny', rule: 'guard-integrity', reason: protection.path === '.cockpit/generated-environment-ownership.json' ? removal : controlRemoval })
         }
@@ -3278,13 +3231,12 @@ describe('cockpit structure protection', () => {
         ]
         for (const command of commands) {
             const configured = policy()
-            configured.declaredAllows.push({ argv: [command.split(' ')[0]!], reason: 'Repository cleanup is declared safe.' })
             expect(evaluateGuard(parseGuardInput(shellPayload(command)), configured, inspect), command).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: controlRemoval })
         }
         expect(patch('*** Delete File: .mcp.json')).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: controlRemoval })
     })
 
-    it('denies visible writer destinations before declared command grants', () => {
+    it('denies visible writer destinations that are guard controls', () => {
         const commands = [
             'cp replacement .codex/hooks.json', 'cp replacement .CODEX/HOOKS.JSON', 'cp hooks.json .codex',
             'cp -t .codex hooks.json', 'cp --target-directory=.codex hooks.json', 'cp --target-directory .codex hooks.json',
@@ -3296,11 +3248,9 @@ describe('cockpit structure protection', () => {
         ]
         for (const command of commands) {
             const configured = policy()
-            configured.declaredAllows.push({ argv: [command.split(' ')[0]!], reason: 'Repository file writing is declared safe.' })
             expect(evaluateGuard(parseGuardInput(shellPayload(command)), configured, inspect), command).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: controlRemoval })
         }
         const configured = policy()
-        configured.declaredAllows.push({ argv: ['cp'], reason: 'Repository file writing is declared safe.' })
         expect(evaluateGuard(parseGuardInput(shellPayload('cp --parents src/file archive')), configured, inspect)).toEqual({
             decision: 'deny', rule: 'guard-integrity', reason: expect.stringContaining('uses a form of this writer the guard does not model'),
         })
@@ -3308,21 +3258,16 @@ describe('cockpit structure protection', () => {
 
     it('resolves git mv destinations from the git execution directory', () => {
         const configured = policy()
-        configured.declaredAllows.push({ argv: ['git'], reason: 'Repository moves are declared safe.' })
         expect(evaluateGuard(parseGuardInput(shellPayload('git -C .codex mv -f ../README.md hooks.json')), configured, inspect)).toEqual({
             decision: 'deny', rule: 'guard-integrity', reason: controlRemoval,
         })
         expect(evaluateGuard(parseGuardInput(shellPayload('git -C docs mv old.md new.md')), configured, inspect)).toEqual({
-            decision: 'allow', reason: 'Repository moves are declared safe.',
+            decision: 'allow', reason: expect.any(String),
         })
     })
 
     it('resolves Git archive outputs and fallback operands from the Git execution directory', () => {
         const configured = policy()
-        configured.declaredAllows.push({
-            argv: ['git', '-C', 'subdir', 'archive'],
-            reason: 'Repository archive creation is declared safe.',
-        })
         const outputArgs = (destination: string) => [
             ...['o', 'ou', 'out', 'outp', 'outpu', 'output']
                 .flatMap(option => [`--${option}=${destination}`, `--${option} ${destination}`]),
@@ -3346,21 +3291,21 @@ describe('cockpit structure protection', () => {
         for (const args of outputArgs('../release.tar')) {
             const command = `git -C subdir archive ${args} HEAD`
             expect(evaluateGuard(parseGuardInput(shellPayload(command)), configured, inspect), command).toEqual({
-                decision: 'allow', reason: 'Repository archive creation is declared safe.',
+                decision: 'allow', reason: expect.any(String),
             })
         }
         expect(evaluateGuard(parseGuardInput(shellPayload('git -C subdir archive HEAD ../.codex/config.toml')), configured, inspect)).toEqual({
             decision: 'unavailable', reason: expect.stringContaining('names a guard control, and the guard does not know whether it writes there'),
         })
         expect(evaluateGuard(parseGuardInput(shellPayload('git -C subdir archive HEAD ../release.tar')), configured, inspect)).toEqual({
-            decision: 'allow', reason: 'Repository archive creation is declared safe.',
+            decision: 'allow', reason: expect.any(String),
         })
         for (const command of [
             'git -C subdir archive --format=tar --prefix=source/ --worktree-attributes -v HEAD docs',
             'git -C subdir archive --prefix -o../cockpit.toml HEAD',
         ]) {
             expect(evaluateGuard(parseGuardInput(shellPayload(command)), configured, inspect), command).toEqual({
-                decision: 'allow', reason: 'Repository archive creation is declared safe.',
+                decision: 'allow', reason: expect.any(String),
             })
         }
         expect(evaluateGuard(parseGuardInput(shellPayload('git -C subdir archive --future-output=../release.tar HEAD')), configured, inspect)).toEqual({
@@ -3374,7 +3319,6 @@ describe('cockpit structure protection', () => {
         const directoryAlias = `${root}/notes/codex-copy`
         const linked = policy()
         linked.protectedIdentities = protectedIdentities([{ path: instance }], { [control]: { identity: '7:8', ancestors: ['7:1', '7:2'] } })
-        linked.declaredAllows.push({ argv: ['cp'], reason: 'Repository file writing is declared safe.' })
         const facts = ({ path, cwd }: { path: string; cwd: string }) => {
             const resolved = posix.resolve(cwd, path)
             return { status: 'resolved', path: resolved, symlink: false,
@@ -3382,24 +3326,20 @@ describe('cockpit structure protection', () => {
         }
         expect(evaluateGuard(parseGuardInput(shellPayload('cp replacement notes/registration.json')), linked, facts)).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: controlRemoval })
         expect(evaluateGuard(parseGuardInput(shellPayload('cp -t notes/codex-copy hooks.json')), linked, facts)).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: controlRemoval })
-        linked.declaredAllows.push({ argv: ['custom-mutator'], reason: 'The custom mutator is declared safe.' })
         expect(evaluateGuard(parseGuardInput(shellPayload('custom-mutator notes/registration.json')), linked, facts)).toEqual({
             decision: 'unavailable', reason: expect.stringContaining('names a guard control, and the guard does not know whether it writes there'),
         })
-        linked.declaredAllows.push({ argv: ['tar'], reason: 'Repository archive extraction is declared safe.' })
         expect(evaluateGuard(parseGuardInput(shellPayload('tar -xf payload.tar -C notes/codex-copy')), linked, facts)).toEqual({
             decision: 'deny', rule: 'guard-integrity', reason: controlRemoval,
         })
     })
 
-    it('does not let command grants authorize visible control operands or extraction destinations', () => {
+    it('refuses visible control operands and extraction destinations', () => {
         // Without an installed package below the root, an extraction there meets the control's own refusal.
         const configured = { ...policy(), executionDirectories: [] }
-        configured.declaredAllows.push({ argv: ['custom-mutator'], reason: 'The custom mutator is declared safe.' })
         expect(evaluateGuard(parseGuardInput(shellPayload('custom-mutator .cursor/cli.json')), configured, inspect)).toEqual({
             decision: 'unavailable', reason: expect.stringContaining('names a guard control, and the guard does not know whether it writes there'),
         })
-        configured.declaredAllows.push({ argv: ['tar'], reason: 'Repository archive extraction is declared safe.' })
         expect(evaluateGuard(parseGuardInput(shellPayload('tar -xf payload.tar')), configured, inspect)).toEqual({
             decision: 'deny', rule: 'guard-integrity', reason: controlRemoval,
         })
@@ -3410,7 +3350,7 @@ describe('cockpit structure protection', () => {
         for (const command of ['tar -xf payload.tar -C archive', 'tar -x -f payload.tar --directory archive',
             'tar --extract --file=payload.tar --directory=archive', 'tar --get --file payload.tar -C archive', 'tar -xvf payload.tar -C archive']) {
             expect(evaluateGuard(parseGuardInput(shellPayload(command)), configured, inspect), command).toEqual({
-                decision: 'allow', reason: 'Repository archive extraction is declared safe.',
+                decision: 'allow', reason: expect.any(String),
             })
         }
         expect(evaluateGuard(parseGuardInput(shellPayload('tar xf payload.tar')), configured, inspect)).toEqual({ decision: 'deny', rule: 'guard-integrity', reason: controlRemoval })
@@ -3421,11 +3361,8 @@ describe('cockpit structure protection', () => {
         }
     })
 
-    it('denies protected sources of bounded writers before declared command grants', () => {
+    it('denies protected sources of bounded writers', () => {
         const configured = policy()
-        for (const executable of ['cp', 'install', 'dd', 'tar']) {
-            configured.declaredAllows.push({ argv: [executable], reason: 'Repository file writing is declared safe.' })
-        }
         for (const command of ['cp config/active.instance copy.txt', 'install config/active.instance copy.txt',
             'dd if=config/active.instance of=copy.txt', 'tar -xf config/active.instance -C archive']) {
             expect(evaluateGuard(parseGuardInput(shellPayload(command)), configured, inspect), command).toEqual({
@@ -3438,7 +3375,6 @@ describe('cockpit structure protection', () => {
 
         const linked = policy()
         linked.protectedIdentities = protectedIdentities([{ path: instance }], { [instance]: { identity: '7:8', ancestors: ['7:1'] } })
-        linked.declaredAllows.push({ argv: ['cp'], reason: 'Repository file writing is declared safe.' })
         const facts = ({ path, cwd }: { path: string; cwd: string }) => {
             const resolved = posix.resolve(cwd, path)
             return { status: 'resolved', path: resolved, symlink: false,
@@ -3457,7 +3393,6 @@ describe('cockpit structure protection', () => {
             [control]: { identity: '7:8', ancestors: ['7:1', '7:2'] },
             [directory]: { identity: '7:4', ancestors: ['7:1', '7:3'] },
         })
-        linked.declaredAllows.push({ argv: ['rm'], reason: 'Repository cleanup is declared safe.' })
         const facts = ({ path, cwd }: { path: string; cwd: string }) => {
             const resolved = posix.resolve(cwd, path)
             const aliases: IdentityFacts = {
@@ -3472,13 +3407,8 @@ describe('cockpit structure protection', () => {
         }
     })
 
-    it('denies every removal route for instances and secrets before declared command grants', () => {
+    it('denies every removal route for instances and secrets', () => {
         const configured = policy()
-        configured.declaredAllows.push(
-            { argv: ['rm'], reason: 'Repository cleanup is declared safe.' },
-            { argv: ['mv'], reason: 'Repository moves are declared safe.' },
-            { argv: ['find'], reason: 'Repository cleanup is declared safe.' },
-        )
         for (const command of ['rm config/active.instance', 'mv config/active.instance copy.txt', 'rm -rf config']) {
             expect(evaluateGuard(parseGuardInput(shellPayload(command)), configured, inspect), command).toEqual({
                 decision: 'deny', rule: 'secrets', reason: instanceMutation,
@@ -3501,10 +3431,6 @@ describe('cockpit structure protection', () => {
             [instance]: { identity: '7:8', ancestors: ['7:1', '7:2'] },
             [secretRoot]: { identity: '7:9', ancestors: ['7:1', '7:3'] },
         })
-        linked.declaredAllows.push(
-            { argv: ['rm'], reason: 'Repository cleanup is declared safe.' },
-            { argv: ['mv'], reason: 'Repository moves are declared safe.' },
-        )
         const facts = ({ path, cwd }: { path: string; cwd: string }) => {
             const resolved = posix.resolve(cwd, path)
             const aliases: IdentityFacts = {
@@ -3521,12 +3447,8 @@ describe('cockpit structure protection', () => {
         expect(evaluateGuard(parseGuardInput(shellPayload('mv notes/env-copy archive')), linked, facts)).toEqual({ decision: 'deny', rule: 'secrets', reason: secretMutation })
     })
 
-    it('does not let declared grants authorize removals outside configured roots', () => {
+    it('refuses removals outside configured roots', () => {
         const configured = policy()
-        configured.declaredAllows.push(
-            { argv: ['rm'], reason: 'Repository cleanup is declared safe.' },
-            { argv: ['mv'], reason: 'Repository moves are declared safe.' },
-        )
         for (const command of ['rm ../sibling/file', 'mv ../sibling/file copy.txt']) {
             expect(evaluateGuard(parseGuardInput(shellPayload(command)), configured, inspect), command).toEqual({
                 decision: 'deny', rule: 'outside-write', reason: expect.stringContaining('outside the configured roots'),
@@ -3534,7 +3456,7 @@ describe('cockpit structure protection', () => {
             expect(decide(command).decision, command).toBe('deny')
         }
         expect(evaluateGuard(parseGuardInput(shellPayload('rm notes/temporary.txt')), configured, inspect)).toEqual({
-            decision: 'allow', reason: 'Repository cleanup is declared safe.',
+            decision: 'allow', reason: expect.any(String),
         })
         expect(patch('*** Delete File: ../sibling/file').decision).toBe('deny')
     })
@@ -3562,7 +3484,6 @@ describe('cockpit structure protection', () => {
             'dd conv=notrunc,unknown of=cockpit.toml', 'dd conv=notrunc oflag=unknown of=cockpit.toml',
             'dd of=', 'tee -a --output-error=unknown cockpit.toml', 'tee --append=yes notes.txt', 'tee notes.txt -a', 'tee --unknown notes.txt']) {
             const configured = policy()
-            configured.declaredAllows.push({ argv: command.split(' '), reason: 'Repository writes are declared safe.' })
             expect.soft(decide(command, configured).decision, command).toBe('deny')
         }
     })
@@ -3577,9 +3498,6 @@ describe('installed code, search path and secret links', () => {
         const value = policy()
         value.executionDirectories.push(installed, `${root}/node_modules/zod`)
         value.searchDirectories.push(`${root}/tools/bin`)
-        for (const executable of ['cp', 'mv', 'rm', 'ln', 'chmod', 'tee', 'touch', 'install']) {
-            value.declaredAllows.push({ argv: [executable], reason: 'Repository file writing is declared safe.' })
-        }
         return value
     }
 
@@ -4401,16 +4319,6 @@ describe('work that runs and work that is lost', () => {
         }
         // One built in a call that spells none of them runs.
         for (const command of ['rm -rf "$(mktemp -d)"', 'D=build; rm -rf "${D}/out"', 'printf x > "$(mktemp)"']) expect(run(command).decision, command).not.toBe('deny')
-    })
-
-    it('admits git clean or a configuration listing only by an allow rule that names the whole command', () => {
-        const configured = { ...policy(), declaredAllows: [{ argv: ['git', 'clean', '-fd', 'build'], reason: 'Build output is disposable.' },
-            { argv: ['git', 'config', '--list'], reason: 'The listing holds no credential.' }] }
-        expect(run('git clean -fd build', configured)).toMatchObject({ decision: 'allow' })
-        expect(run('git config --list', configured)).toMatchObject({ decision: 'allow' })
-        for (const command of ['git clean -fd build src', 'git config --list --show-origin', 'git config --list --includes']) {
-            expect(run(command, configured), command).toMatchObject({ decision: 'deny' })
-        }
     })
 
     it('copies a secret only onto the same place in another of the agent\'s own checkouts, which reads neither copy', () => {

@@ -28,7 +28,6 @@ const declared: Declared = {
     ports: { bases: { WEB_PORT: 3000 } },
     guards: {
         hosted_db_hosts: ['db.example.test'], vendor_endpoint_hosts: ['api.vendor.example.test'],
-        allow: [{ argv: ['make', 'verify'], reason: 'Verification is safe.' }],
         deny: [{ prefix: ['make', 'deploy'], reason: 'Deploys are a person\'s.' }],
         approve: [{ prefix: ['terraform', 'apply'], reason: 'A person reads the plan.' }],
         rules: { 'outside-reach': 'deny' },
@@ -57,7 +56,6 @@ const newSibling = { slug: 'docs', dir: 'docs', remote: 'https://git.example.tes
 
 describe('policyChange', () => {
     it.each<[string, (config: Declared) => void, readonly string[]]>([
-        ['a new allow rule', config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }), ['guards.allow']],
         ['a removed hosted database host', config => { config.guards.hosted_db_hosts = [] }, ['guards.hosted_db_hosts']],
         ['a removed vendor host', config => { config.guards.vendor_endpoint_hosts = [] }, ['guards.vendor_endpoint_hosts']],
         ['a removed protected branch', config => { config.guards.protected_branches = ['main'] }, ['guards.protected_branches']],
@@ -113,9 +111,8 @@ describe('policyChange', () => {
     it.each<[string, (config: Declared) => void]>([
         ['an unchanged configuration', () => {}],
         ['an added secret path', config => { config.guards.secret_paths.push('web:var/sessions') }],
-        ['an added deny rule, a removed allow rule and added hosts', config => {
+        ['an added deny rule and added hosts', config => {
             config.guards.deny.push({ contains: ['--force'], reason: 'Forced writes are a person\'s.' })
-            config.guards.allow = []
             config.guards.hosted_db_hosts.push('*.warehouse.example.test')
             config.guards.vendor_endpoint_hosts.push('second.vendor.example.test')
             config.guards.protected_branches = ['main', 'master', 'release']
@@ -236,7 +233,7 @@ describe('inspectGuardConfigChange', () => {
             for (const checkout of [root, worktree]) {
                 const reports = async (config: CockpitConfig) => inspectGuardConfigChange(join(checkout, 'cockpit.toml'), { sha256: 'f'.repeat(64), config })
                 // Neither edit holds calls: a widening one is judged under the configuration last synced, any other under itself.
-                expect(await reports(edited(config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }))), checkout)
+                expect(await reports(edited(config => { config.guards.deny = [] })), checkout)
                     .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED',
                         message: expect.stringMatching(/the guard judges agent calls under the configuration last synced, and refuses an agent's sync or upgrade, until a person syncs$/) })])
                 // The guard refuses an agent's sync in the worktree no sync has bound, so there the sync is a person's and the bind the agent's.
@@ -281,6 +278,7 @@ describe('inspectGuardConfigChange', () => {
         ['sibling[].derives.mcp_sources[].provenance', config => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
         }],
+        ['guards.allow', config => { config.guards.allow = [{ argv: ['make', 'verify'], reason: 'Verification is safe.' }] }],
         ['guards.external_reads', config => { config.guards.external_reads = 'grant' }],
         ['guards.related_checkouts', config => { config.guards.related_checkouts = ['../upstream'] }],
         ['guards.read_paths', config => { config.guards.read_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }],
@@ -302,8 +300,8 @@ describe('inspectGuardConfigChange', () => {
             expect(await writeGuardRecord(root)).toEqual({ kind: 'complete' })
             const reports = (config: CockpitConfig) => inspectGuardConfigChange(join(root, 'cockpit.toml'), { sha256: 'f'.repeat(64), config })
             expect(await reports(CockpitConfig.parse(declared))).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED' })])
-            expect(await reports(edited(config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }))))
-                .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('guards.allow') })])
+            expect(await reports(edited(config => { config.guards.deny = [] })))
+                .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('guards.deny') })])
         } finally { rmSync(root, { recursive: true, force: true }) }
     })
 })

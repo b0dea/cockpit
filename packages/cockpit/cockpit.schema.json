@@ -362,64 +362,6 @@
             "type": "string"
           }
         },
-        "allow": {
-          "default": [],
-          "description": "Exact commands to admit that the guard otherwise refuses: git clean of untracked files, a git config read that can print a credential. Every other built-in refusal stands whatever an entry says.",
-          "maxItems": 64,
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "argv": {
-                "minItems": 1,
-                "maxItems": 32,
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\uD800-\\uDFFF]{1,128}(?![\\s\\S])"
-                },
-                "description": "Command prefix, as an argument list, that is allowed."
-              },
-              "reason": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512,
-                "allOf": [
-                  {
-                    "type": "string",
-                    "pattern": "\\S"
-                  },
-                  {
-                    "type": "string",
-                    "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
-                  }
-                ],
-                "description": "Why the command is allowed."
-              },
-              "cwd": {
-                "description": "Allow only when run from this directory, relative to the cockpit.",
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "."
-                    ]
-                  },
-                  {
-                    "type": "string",
-                    "maxLength": 4096,
-                    "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "argv",
-              "reason"
-            ],
-            "additionalProperties": false
-          }
-        },
         "deny": {
           "default": [],
           "description": "Commands refused in addition to the built-in rules, whatever [guards.rules] says.",

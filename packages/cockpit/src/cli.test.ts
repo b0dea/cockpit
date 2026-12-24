@@ -427,7 +427,7 @@ describe('CLI help', () => {
 
 // What sync decides by, in place of a cockpit.toml on disk and this machine's guard record.
 const quietPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
-const widenedPolicy = async (): Promise<OperatorPolicy> => ({ ...await quietPolicy(), widened: ['guards.allow'] })
+const widenedPolicy = async (): Promise<OperatorPolicy> => ({ ...await quietPolicy(), widened: ['guards.write_paths'] })
 
 describe('generated environment process contract', () => {
     function captureIo(
@@ -747,7 +747,7 @@ describe('generated environment process contract', () => {
         expect(await runCli(['sync', '--config', 'cockpit.toml'], captureIo(async approval => { shown.push(approval); return false }).io,
             { sync, loadPolicy: widenedPolicy }, person)).toBe(130)
         expect(calls).toEqual([{ configPath: 'cockpit.toml', dryRun: true, approveDeclaredMcp: true }])
-        expect(shown).toEqual([expect.objectContaining({ why: 'these changes widen what agents may do: guards.allow', details: ['Widens guards.allow'] })])
+        expect(shown).toEqual([expect.objectContaining({ why: 'these changes widen what agents may do: guards.write_paths', details: ['Widens guards.write_paths'] })])
     })
 
     it('applies a person\'s sync without asking when nothing widens', async () => {

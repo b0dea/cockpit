@@ -35,7 +35,6 @@ The values cockpit uses for a key the configuration leaves out.
       "main",
       "master"
     ],
-    "allow": [],
     "deny": [],
     "approve": [],
     "rules": {},
@@ -159,21 +158,12 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `hosted_db_hosts` | Hosted database host names the guards keep agents away from. | array of string | `[]` | at most 128 items; each item: pattern [P2](#patterns) |
 | `vendor_endpoint_hosts` | Real vendor endpoint host names the guards keep agents away from. | array of string | `[]` | at most 128 items; each item: pattern [P2](#patterns) |
 | `protected_branches` | Branches the guards keep agents from pushing to or rewriting. | array of string | `["main","master"]` |  |
-| `allow` | Exact commands to admit that the guard otherwise refuses: git clean of untracked files, a git config read that can print a credential. Every other built-in refusal stands whatever an entry says. | array of table: [`[[guards.allow]]`](#guardsallow) | `[]` | at most 64 items |
 | `deny` | Commands refused in addition to the built-in rules, whatever [guards.rules] says. | array of table, one of: [`[[guards.deny]]` form 1](#guardsdeny-form-1), [`[[guards.deny]]` form 2](#guardsdeny-form-2) | `[]` | at most 64 items |
 | `approve` | Commands the guard leaves to the agent tool's own approval, so Claude Code prompts and Codex asks through its approval policy; a built-in or declared denial still refuses them. | array of table, one of: [`[[guards.approve]]` form 1](#guardsapprove-form-1), [`[[guards.approve]]` form 2](#guardsapprove-form-2) | `[]` | at most 64 items |
 | `rules` | The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are secrets, credential-stores, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, mcp-tools, cockpit-person-commands, guard-integrity; secrets and guard-integrity are fixed at "deny". Moving a rule toward allow waits for a person at approve. | table of string |  | each key: pattern `^(?:secrets\|credential-stores\|env-dump\|prod-hosts\|vendor-hosts\|protected-push\|force-push\|remote-branch-delete\|protected-rewrite\|git-clean\|work-loss\|history-expiry\|hook-bypass\|privilege-escalation\|fetched-code\|gh-publish\|gh-merge-admin\|outside-write\|outside-reach\|git-environment\|unread-shell\|mcp-tools\|cockpit-person-commands\|guard-integrity)$`; each value: one of `"allow"`, `"approve"`, `"deny"` |
 | `secret_paths` | Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code's own file tools are denied them too. | array of string | `[]` | at most 64 items; each item: pattern [P4](#patterns), at most 1024 characters |
 | `write_paths` | Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool's or the shell's configuration, or a secret name. | array of table: [`[[guards.write_paths]]`](#guardswrite_paths) | `[]` | at most 64 items |
 | `cases` | A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow or refuse and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do. | string |  | pattern `^[^\x00-\x1f\x7f]+$`; 1–4096 characters |
-
-### `[[guards.allow]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `argv` | Command prefix, as an argument list, that is allowed. | array of string |  | required; 1–32 items; each item: pattern [P3](#patterns) |
-| `reason` | Why the command is allowed. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
-| `cwd` | Allow only when run from this directory, relative to the cockpit. | string |  | either (exactly `"."`) or (pattern [P1](#patterns), at most 4096 characters) |
 
 ### `[[guards.deny]]` form 1
 

@@ -365,11 +365,6 @@ const GuardHosts = z.array(z.string().regex(GUARD_HOST_PATTERN)).max(GUARD_HOST_
     .describe('Declared guard hosts; uniqueness after removing one leading wildcard is enforced at runtime.')
 
 const GuardRuleText = z.string().min(1).max(512).regex(/\S/).regex(/^[^\x00-\x1f\x7f-\x9f]+$/u)
-const GuardAllow = z.object({
-    argv: GuardCommandArgv.describe('Command prefix, as an argument list, that is allowed.'),
-    reason: GuardRuleText.describe('Why the command is allowed.'),
-    cwd: z.union([z.literal('.'), SafeRelativePath.max(4096)]).optional().describe('Allow only when run from this directory, relative to the cockpit.'),
-}).strict()
 const GuardOutsidePath = z.string().max(4096).regex(/^(?:\/|~\/)[^\x00-\x1f\x7f]+$/u)
     .refine(path => !path.endsWith('/') && !path.split('/').slice(1).some(part => ['', '.', '..'].includes(part)), 'write the path without empty, . or .. segments or a trailing slash')
     .describe('File or directory outside the cockpit, absolute or starting with ~/ for the home directory of whoever runs the agent.')
@@ -416,7 +411,6 @@ export const Guards = z
         hosted_db_hosts: GuardHosts.default([]).describe('Hosted database host names the guards keep agents away from.'),
         vendor_endpoint_hosts: GuardHosts.default([]).describe('Real vendor endpoint host names the guards keep agents away from.'),
         protected_branches: z.array(z.string()).default(['main', 'master']).describe('Branches the guards keep agents from pushing to or rewriting.'),
-        allow: z.array(GuardAllow).max(64).default([]).describe('Exact commands to admit that the guard otherwise refuses: git clean of untracked files, a git config read that can print a credential. Every other built-in refusal stands whatever an entry says.'),
         deny: z.array(GuardDeny).max(64).default([]).describe('Commands refused in addition to the built-in rules, whatever [guards.rules] says.'),
         approve: z.array(GuardApprove).max(64).default([]).describe('Commands the guard leaves to the agent tool\'s own approval, so Claude Code prompts and Codex asks through its approval policy; a built-in or declared denial still refuses them.'),
         rules: GuardRules.default({}).describe(`The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are ${GUARD_RULE_NAMES.join(', ')}; ${GUARD_RULE_NAMES.filter(name => guardRuleActions(name).length === 1).join(' and ')} are fixed at "deny". Moving a rule toward allow waits for a person at approve.`),

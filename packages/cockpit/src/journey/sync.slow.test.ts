@@ -21,9 +21,9 @@ it('applies a narrowing edit to cockpit.toml on an agent\'s sync, and a widening
 
     const settings = shop.read('.claude/settings.json')
     shop.write('cockpit.toml', `${shop.read('cockpit.toml')}
-[[guards.allow]]
-argv = ["make", "deploy-preview"]
-reason = "Deploys a throwaway preview"
+[[guards.write_paths]]
+path = "/workspace/previews"
+reason = "Throwaway previews land there"
 `)
     const check = shop.cockpit(['check'])
     expect(check.status).toBe(2)
@@ -36,7 +36,7 @@ reason = "Deploys a throwaway preview"
     // A person runs approve in a terminal of their own, reads what widens and answers y; no digest is typed.
     const confirmed = shop.cockpit(['approve'], { json: false, answer: 'y' })
     expect(confirmed.status, confirmed.stdout).toBe(0)
-    expect(confirmed.stdout).toContain('guards.allow')
+    expect(confirmed.stdout).toContain('guards.write_paths')
     expect(confirmed.stdout.match(/Approve\? \[y\/N/g)).toHaveLength(1)
     // check failed with GUARD_CONFIG_WIDENED before the yes; it passes once the edit is applied.
     ok(shop, ['check'])

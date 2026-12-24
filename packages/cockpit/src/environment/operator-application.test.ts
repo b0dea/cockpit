@@ -149,8 +149,8 @@ describe('operator application admission', () => {
         const person = { person: true }
         const run = async (yes: boolean) => {
             const approveMcp = vi.fn(async () => 'e'.repeat(64))
-            const before = policyOf({ widened: ['guards.allow'], approveMcp })
-            const after = policyOf({ configSha256: 'e'.repeat(64), widened: ['guards.allow', 'mcp.approved.docs'] })
+            const before = policyOf({ widened: ['guards.write_paths'], approveMcp })
+            const after = policyOf({ configSha256: 'e'.repeat(64), widened: ['guards.write_paths', 'mcp.approved.docs'] })
             const policy = vi.fn().mockResolvedValueOnce(before).mockResolvedValue(after)
             const writes: GeneratedEnvironmentSyncHandlerInput[] = []
             const synchronize = vi.fn(async (input: GeneratedEnvironmentSyncHandlerInput) => {
@@ -165,7 +165,7 @@ describe('operator application admission', () => {
         }
         const approved = await run(true)
         expect(approved.outcome.status).toBe(0)
-        expect(approved.confirmWidening).toHaveBeenCalledExactlyOnceWith({ widens: ['guards.allow'], unrecorded: false, mcpServers: [server] })
+        expect(approved.confirmWidening).toHaveBeenCalledExactlyOnceWith({ widens: ['guards.write_paths'], unrecorded: false, mcpServers: [server] })
         expect(approved.approveMcp).toHaveBeenCalledExactlyOnceWith([server])
         expect(approved.writes).toEqual([expect.objectContaining({ guardWidening: { configSha256: 'e'.repeat(64) } })])
         const declined = await run(false)
@@ -197,7 +197,7 @@ describe('operator application admission', () => {
     it('leaves an agent\'s sync to the team sync, which refuses a widening, and asks nothing', async () => {
         const synchronize = vi.fn(async (_input: GeneratedEnvironmentSyncHandlerInput) => ({ status: 0, diagnostics: [], result: null }))
         const confirmWidening = vi.fn()
-        const policy = policyAdapter(policyOf({ widened: ['guards.allow'] }))
+        const policy = policyAdapter(policyOf({ widened: ['guards.write_paths'] }))
         await runSyncOperatorApplication({ configPath: 'cockpit.toml' }, { person: false },
             { synchronize, policy: policy.load, confirmWidening })
         expect(synchronize).toHaveBeenCalledOnce()

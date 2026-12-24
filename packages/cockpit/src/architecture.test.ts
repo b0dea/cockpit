@@ -68,7 +68,7 @@ const CONFINED: readonly (readonly [capability: string, pattern: RegExp, allowed
     ['agent invocations are admitted through the command table', /\bagentMayRun\b/,
         [`${SRC}command-table.ts`, `${ENV}application/guard.ts`]],
     ['runtime guard policy is assembled once',
-        /\b(?:protectedBranches|hostedDatabaseHosts|vendorHosts|declaredAllows|declaredDenies|cockpitInvocations)\b/,
+        /\b(?:protectedBranches|hostedDatabaseHosts|vendorHosts|declaredDenies|cockpitInvocations)\b/,
         [`${SRC}guards/evaluator.ts`, `${ENV}application/guard.ts`]],
     ['guard policy is captured where it is evaluated or rendered', /\bcapturePolicy\b/, [`${SRC}guards/evaluator.ts`, `${SRC}surfaces/restrictions.ts`]],
     ['one entrypoint-kind vocabulary', /\b(?:callback_url|advertised_listener|cors_origin|public_base_url)\b/, [`${SRC}entrypoint-kinds.ts`]],
