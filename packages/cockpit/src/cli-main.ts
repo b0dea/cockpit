@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { createInvocationRecord, EXIT_CODES } from './invocation.js'
-import { commandGroups, commandSpelling, commandStages, commands, describePublicOption, internalCommands, isWorkHandler, isRecordedAnswerField, schemaFileReference, type CommandDefinition, type HandlerIdentifier, type WorkHandlerIdentifier } from './command-table.js'
+import { commandGroups, commandSpelling, commandStages, commands, describePublicOption, internalCommands, isWorkHandler, schemaFileReference, type CommandDefinition, type HandlerIdentifier, type WorkHandlerIdentifier } from './command-table.js'
 import { SURFACE_TARGETS, type SurfaceTarget } from './surfaces/contract.js'
 import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS, isGuardSurfaceTarget } from './surfaces/harness-registry.js'
 import { bindConfigPath, cockpitCommand, formatShellCommand, initCommand, oneCommandLine, type FixContext } from './fix-catalogue.js'
@@ -1056,22 +1056,6 @@ async function decodeRequest(
         } catch (error) { return usageOutcome('CLI_USAGE_INVALID', `init root must be an existing canonical directory: ${errorCause(error)}`) }
         if (process.platform !== 'darwin' && process.platform !== 'linux') {
             return usageOutcome('CLI_USAGE_INVALID', 'init supports macOS and Linux state ownership')
-        }
-        const resetField = parsed.values['reset-answer']
-        const acceptedReset = parsed.values['accept-reset']
-        if (resetField !== undefined || acceptedReset !== undefined) {
-            if (typeof resetField !== 'string' || !isRecordedAnswerField(resetField) || acceptedReset !== undefined
-                    && (typeof acceptedReset !== 'string' || !/^[a-f0-9]{64}$/.test(acceptedReset))) {
-                return usageOutcome('CLI_USAGE_INVALID', '--reset-answer requires one recorded field; --accept-reset requires its printed sha256 digest')
-            }
-            if (parsed.values.interactive || parsed.values.answers !== undefined) {
-                return usageOutcome('CLI_USAGE_INVALID', '--reset-answer is a standalone preview or exact acceptance operation')
-            }
-            return { handler, input: { root: absoluteRoot, ...named,
-                accepted: false, sessionId: randomUUID(), platform: process.platform, home: runtimeEnv.HOME,
-                ...(runtimeEnv.XDG_STATE_HOME ? { xdgStateHome: runtimeEnv.XDG_STATE_HOME } : {}),
-                resetAnswer: { field: resetField, ...(typeof acceptedReset === 'string'
-                    ? { acceptedPreviewSha256: acceptedReset } : {}) } } }
         }
         const unattended = await decodeUnattendedInit(parsed.values as { interactive?: boolean; answers?: string })
         if ('status' in unattended) return unattended

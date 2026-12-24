@@ -121,9 +121,8 @@ The agent follows these rules for the whole setup:
    never values; each host comes from the human.
 6. **Defaults never reach into a product repository.** "Use sensible defaults" covers `init` answers
    only. A pointer in a sibling's **AGENTS.md** or a change to its `package.json` still needs an
-   explicit yes to that exact change, and a product file goes on a branch as rule 1 says. Every
-   answer the agent chose itself is marked `"agent-default"` (below), and its report ends with each
-   default, its field and its value.
+   explicit yes to that exact change, and a product file goes on a branch as rule 1 says. The
+   agent's report ends with each default it chose, its field and its value.
 7. **A person reviews the diff before the commit.** Then the agent stages and commits the cockpit
    itself. `init` writes only inside the cockpit root. A widening of what agents may do waits for the
    person's `npx --no cockpit approve` yes ([Safety and autonomy](safety-and-autonomy.md#who-decides)).
@@ -146,28 +145,10 @@ commands; see [Safety and autonomy](safety-and-autonomy.md).
   its generated files are checked, and nothing verified a running environment. `doctor` reports its
   schema status.
 
-### Mark the answers you chose
+### Accept what init read
 
-When the human delegates a decision ("pick sensible defaults"), say so per field in the answers file
-so the value is never recorded as theirs:
-
-```toml
-[provenance]
-"environment.machine" = "agent-default"
-guards = "agent-default"
-```
-
-Each such field is named in a `# Not stated by a person: …; review it in this diff.` comment in
-`cockpit.toml`, so the person who reviews the diff sees which values nobody chose. An
-`environment.machine` floor the file does not attribute is recorded as unattributed, because no
-file records its free disk or cold start time.
-
-An agent can write an answers file, so the file cannot show that a person made a trust decision. Every
-trust answer it supplies (`sibling`, `environment.install_policies`, `environment.posture`,
-`testing`, `guards`, `outside_write`, `work.grading`) is named in the same comment whatever its `[provenance]` says.
-
-A field whose `interview.outstanding` entry says `confirmedBy = "agent"` can instead be marked
-`"derived"`, with or without a value: `init` answers it with the value it read, refuses
+A field whose `interview.outstanding` entry says `confirmedBy = "agent"` can be marked `"derived"` in
+the answers file, with or without a value. `init` answers it with the value it read, refuses
 (`DOCUMENT_CONFIGURATION_ANSWER_NOT_DERIVED`) a value that differs or a field it read no complete
 value for, and writes a `# Derived:` comment naming the source:
 
@@ -177,6 +158,8 @@ value for, and writes a `# Derived:` comment naming the source:
 "ports.bases" = "derived"
 "environment.compose_files" = "derived"
 ```
+
+Every other answer is the file's own, and the person reviews it in the `cockpit.toml` diff.
 
 ### Walk through readiness
 
@@ -273,8 +256,7 @@ the answers as a file instead.
 ./node_modules/@b00dea/cockpit/bin/cockpit.mjs init "$(pwd)" --target <tool> --answers ./answers.toml --json
 ```
 
-The person reviews the written diff before committing; answers no person stated are named in
-`# Not stated by a person: …` comments in it.
+The person reviews the written diff before committing.
 
 For a directory with one library and nothing runnable, the whole answers file is:
 
@@ -306,7 +288,7 @@ grading = "independent"
 | Field | Answer |
 |---|---|
 | `cockpit.root` | `"dedicated"` or `"in-repo"`; asked only where both are possible, and an answers file without it takes `"in-repo"` |
-| `surfaces.tools` | the agent tools to set up, such as `["codexcli"]`; proposed only without `--target`, which wins over it. Left out, `init` takes the ones it proposed; `[provenance]` accepts only `"derived"` for it |
+| `surfaces.tools` | the agent tools to set up, such as `["codexcli"]`; proposed only without `--target`, which wins over it. Left out, `init` takes the ones it proposed |
 | `cockpit.name` | always asked; the root directory's name is proposed. It scopes Compose projects, state and generated files ([Rename a cockpit](#rename-a-cockpit)) |
 | `sibling` | one `[[sibling]]` table per repository |
 | `estate.runnable` | one table per repository whose run command was unknown, keyed by its slug |
@@ -320,14 +302,13 @@ grading = "independent"
 | `guards` | `hosted_db_hosts` and `vendor_endpoint_hosts` of every non-local environment; `[]` for both records that none exists |
 | `outside_write` | always asked; may agents write outside this cockpit, such as in another repository, `true` or `false`? `true` writes `outside-write = "allow"` under [`[guards.rules]`](safety-and-autonomy.md#writes-outside-the-roots); `false` writes nothing, and those writes stay refused. Reads are not asked about: the agent tool's own permissions already decide them |
 | `work.grading` | always asked; how an order earns done ([the choices](work-and-browser.md#how-grading-can-run)). Init proposes `independent` when a listed tool is on `PATH` (with only one, a separate run of it, warned where the running tool is detected) and `checks`, which needs no agent tool, when none is. A person's decision: `off` is reasonable when tracking matters but grading is not wanted. An existing cockpit keeps its value |
-| `provenance` | optional; `"human"` (the default), `"agent-default"` or `"derived"` per field ([Mark the answers you chose](#mark-the-answers-you-chose)) |
+| `provenance` | optional; `"derived"` per field the agent accepts as read ([Accept what init read](#accept-what-init-read)) |
 
 A key that names no field is refused. Recorded answers are kept, so the same file can be passed on
-every run; a different value for a recorded field is refused (`INIT_ANSWER_CONFLICT`) before
-anything is published. Preview resetting one, and every later dependent answer, with
-`cockpit init <root> --target <tool> --reset-answer <field> --json`, then repeat with
-`--accept-reset <previewSha256>`. Once `cockpit.toml` is written, recorded answers can no longer be
-reset: edit the value in `cockpit.toml` and rerun `init` with the same answers file.
+every run. Until `cockpit.toml` is written, a changed value in the file replaces the recorded one; the
+answers after it are dropped too and taken from the file again. Once `cockpit.toml` is written, a
+changed value is refused (`INIT_ANSWER_CONFLICT`): edit the value in `cockpit.toml` and rerun `init`
+with the same answers file.
 
 ## Chapter 2: several repositories and a Compose stack
 

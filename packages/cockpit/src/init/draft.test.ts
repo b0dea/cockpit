@@ -376,7 +376,7 @@ describe('public estate observation', () => {
         const answerQuestion = (question: NonNullable<Awaited<ReturnType<typeof draftFromEstate>>['question']>, value: unknown) => {
             const bytes = JSON.stringify(value)
             return { questionId: question.id, bytes, sha256: createHash('sha256').update(bytes).digest('hex'),
-                provenance: 'operator-confirmed' as const }
+                provenance: 'answered' as const }
         }
         let pending = await draftFromEstate({ root: canonical, configuration })
         configuration.answers.push(answerQuestion(pending.question!, 'unknown-estate'))
@@ -444,7 +444,7 @@ describe('operator-confirmed document completion', () => {
     const answer = (question: NonNullable<Awaited<ReturnType<typeof draftConfiguration>>['question']>, value: unknown) => {
         const bytes = JSON.stringify(value)
         return { questionId: question.id, bytes,
-            sha256: createHash('sha256').update(bytes).digest('hex'), provenance: 'operator-confirmed' as const }
+            sha256: createHash('sha256').update(bytes).digest('hex'), provenance: 'answered' as const }
     }
     const confirmDefaults = (question: NonNullable<Awaited<ReturnType<typeof draftConfiguration>>['question']>) =>
         answer(question, { confirmed: true, sha256: question.expectedSha256 })
@@ -535,7 +535,7 @@ describe('operator-confirmed document completion', () => {
         expect(document.environment).toMatchObject(localPosture)
         // "none" is a recorded decision, not a missing answer: no gate, and the file says why.
         expect(document).not.toHaveProperty('testing')
-        expect(none.complete.artifact).toContain('# Decision: testing: no test gate is declared because the operator stated that the product has no tests to run yet')
+        expect(none.complete.artifact).toContain('# Decision: testing: no test gate is declared because the init answers state that the product has no tests to run yet')
 
         const declaredTesting = { stages: [{ id: 'app-test', command: ['make', 'test'], requires_stack: false }],
             gates: [{ id: 'app-full', tier: 'full', stages: ['app-test'], changes: 'Any behavior' }] }
@@ -546,11 +546,11 @@ describe('operator-confirmed document completion', () => {
         expect(parseToml(tested.complete.artifact!)).toMatchObject({ testing: declaredTesting })
     })
 
-    it.each(['operator-confirmed', 'agent-default'] as const)('retains %s provenance when a runnable product defers its runtime', async provenance => {
+    it('defers the runtime of a runnable product', async () => {
         const input = emptyRoot()
         const { answers, pending } = await walk(input, ['app-cockpit', appSibling, {}, noTestData])
         expect(pending.question).toMatchObject({ field: 'environment.compose_files' })
-        const deferred = [...answers, { ...answer(pending.question!, []), provenance }]
+        const deferred = [...answers, answer(pending.question!, [])]
         const { pending: testing, answers: more } = await (async () => {
             const all = [...deferred]
             let next = await draft(input, all)
@@ -570,10 +570,7 @@ describe('operator-confirmed document completion', () => {
         expect(config.environment.machine).toBeUndefined()
         expect(config.environment.addressing).toBeUndefined()
         expect(config.guards).toMatchObject(guardHosts)
-        expect(complete.artifact!.includes('# Not stated by a person: environment.compose_files')).toBe(provenance === 'agent-default')
-        expect(complete.artifact).toContain(provenance === 'agent-default'
-            ? 'the setup agent assumed, as a default, that runtime adoption is deferred'
-            : 'the operator stated that runtime adoption is deferred')
+        expect(complete.artifact).toContain('the init answers state that runtime adoption is deferred')
         expect(complete.diagnostics).toContainEqual(expect.objectContaining({ code: 'DOCUMENT_RUNTIME_NOT_DECLARED',
             message: expect.stringContaining('runtime adoption is deferred') }))
         expect(complete.diagnostics.find(row => row.code === 'DOCUMENT_RUNTIME_NOT_DECLARED')!.message)
@@ -885,7 +882,7 @@ describe('operator-confirmed document completion', () => {
         expect(parseToml(pending.artifact!)).toEqual(parseToml(completed.artifact!))
         expect(completed.diagnostics).toContainEqual(expect.objectContaining({ severity: 'info', code: 'DOCUMENT_RUNTIME_NOT_DECLARED' }))
         expect(completed.diagnostics).toContainEqual(expect.objectContaining({ severity: 'info', code: 'DOCUMENT_GUARD_HOSTS_NONE' }))
-        expect(completed.artifact).toMatch(/^# Decision: guards: the operator stated that no non-local environment/m)
+        expect(completed.artifact).toMatch(/^# Decision: guards: the init answers state that no non-local environment/m)
         const parsed = CockpitConfig.parse(parseToml(completed.artifact!))
         expect(parsed.environment.compose_files).toEqual([])
     })

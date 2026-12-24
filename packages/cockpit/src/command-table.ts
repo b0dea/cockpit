@@ -4,10 +4,6 @@ import { join, resolve } from 'node:path'
 import { isSensitiveGuardName, WRAPPING_COMMANDS } from './guards/evaluator.js'
 import { GUARD_HANDLER_ARGV } from './guards/harness-adapter.js'
 
-export function isRecordedAnswerField(value: string): boolean {
-    return value.length <= 256 && /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(value)
-}
-
 export type WorkHandlerIdentifier =
     | 'work-status' | 'work-accept' | 'work-check' | 'work-note' | 'work-decide' | 'work-answer' | 'work-acknowledge' | 'work-grade' | 'work-signoff' | 'work-retry' | 'work-recover' | 'work-verify' | 'grade-criteria'
     | 'browser-drive' | 'browser-screenshot' | 'test-run'
@@ -89,7 +85,6 @@ export interface CommandDefinition {
 }
 
 const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
-    'accept-reset': 'Accept the displayed answer reset with its exact SHA-256 digest',
     abandon: 'Close the order as abandoned; --note says why',
     'bind-worktree': 'Bind an unsynced linked worktree\'s guard to the cockpit and configuration its main checkout synced, writing no tracked file; a guard already bound is left as it is',
     clear: 'Serve the sibling from its declared checkout again',
@@ -124,7 +119,6 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     'record-file': 'An existing decision record under [docs] decisions that cites the order',
     supersedes: 'With --record: the number of the decision record the new one supersedes, which is marked superseded',
     none: 'Resolve the decision as not lasting; --reason says why',
-    'reset-answer': 'Preview clearing one recorded init answer field',
     remote: 'Repository remote URL recorded for the sibling',
     'replace-from': 'With env schema: replace that schema with this draft file, or create it, instead of printing it',
     role: 'Declared browser role',
@@ -218,7 +212,6 @@ const sources = [
         flags: { target: str(),
             interactive: bool(), json: jsonFlag,
             answers: str(),
-            'reset-answer': str(), 'accept-reset': str(),
             'scaffold-compose': str(), command: str(), port: str(), with: str() },
     },
     {

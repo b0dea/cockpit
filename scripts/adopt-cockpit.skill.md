@@ -43,12 +43,12 @@ ask when scope is missing or an exact preview still needs review:
 7. "Use sensible defaults" covers `init` answers only, never another change inside a product
    repository: an **AGENTS.md** pointer or a `package.json` change needs explicit product-change
    authorization covering its reviewed scope, which can already have been given. For the files
-   `init` writes, that scope is the `writes` list of the preview the human reviews. Mark every answer you chose as `"agent-default"` in the answers file's
-   `[provenance]` table, and end your report with every default you chose, its field and value.
-8. Every trust answer the answers file supplies (`sibling`, `environment.install_policies`,
-   `environment.posture`, `testing`, `guards`, `outside_write`, `work.grading`) is named in a `# Not stated by a
-   person: …` comment in `cockpit.toml`. Prepare one review of those values and their consequences;
-   the person reads it in the diff before committing. A change that widens what agents may do waits
+   `init` writes, that scope is the `writes` list of the preview the human reviews. End your report
+   with every default you chose, its field and value.
+8. Prepare one review of the answers that bound what agents may do or how their work is graded
+   (`sibling`, `environment.install_policies`, `environment.posture`, `testing`, `guards`,
+   `outside_write`, `work.grading`), with their consequences; the person reads it beside the
+   `cockpit.toml` diff before committing. A change that widens what agents may do waits
    for the person's one yes at `npx --no cockpit approve`, which they run in their own terminal.
 
 ## Install cockpit if it is missing

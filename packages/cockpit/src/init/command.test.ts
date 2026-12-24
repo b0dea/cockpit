@@ -141,73 +141,6 @@ describe('init operator command', () => {
         expect(calls).toEqual(['application:false', 'answer', 'application:true'])
     })
 
-    it('returns a direct reset result or non-routing refusal without probing another root', async () => {
-        const reset = { field: 'environment.compose_files' }
-        const direct = { ...pending(), result: { ...pending().result!, resetAnswer: {
-            ...reset, revision: 1, invalidatedFields: [reset.field], previewSha256: 'e'.repeat(64),
-        } } }
-        const refusal: InitApplicationOutcome = { kind: 'refusal', status: 2, artifact: null, destination: null, result: null,
-            diagnostics: [{ severity: 'error', code: 'STATE_RECORD_MALFORMED', message: 'state is malformed' }] }
-        const io: InitCommandIo = { terminal: false, writeArtifact: async () => undefined }
-        for (const outcome of [direct, refusal]) {
-            let calls = 0
-            const returned = await runInitOperatorCommand({ root: '/work/app', target: 'codexcli', resetAnswer: reset },
-                { interactive: false, json: true }, io, async () => { calls += 1; return outcome })
-            expect(returned).toBe(outcome)
-            expect(calls).toBe(1)
-        }
-    })
-
-    it('routes an answer reset from the original product root to its accepted dedicated cockpit', async () => {
-        const product = '/work/app', dedicated = '/work/app-cockpit', resetDigest = 'e'.repeat(64)
-        const rootQuestion = { field: 'cockpit.root' as const, why: 'product repository', recommended: 'dedicated' as const, options: [
-            { answer: 'dedicated' as const, root: dedicated, creates: [dedicated], siblingsRoot: '..', firstSibling: product, tradeOff: 'clean' },
-            { answer: 'in-repo' as const, root: product, creates: [], siblingsRoot: '.', firstSibling: product, tradeOff: 'carries files' },
-        ] }
-        const calls: string[] = []
-        const application = async (input: InitApplicationInput): Promise<InitApplicationOutcome> => {
-            calls.push(`${input.root}:${input.cockpitRoot?.kind ?? 'none'}:${input.resetAnswer?.acceptedPreviewSha256 ?? (input.resetAnswer ? 'preview' : 'discover')}`)
-            if (input.resetAnswer === undefined) return { ...pending(), result: { ...pending().result!, cockpitRoot: rootQuestion } }
-            if (input.root === product) return { kind: 'refusal', status: 2, artifact: null, destination: null, result: null,
-                diagnostics: [{ severity: 'error', code: 'INIT_ANSWER_RESET_UNAVAILABLE', message: 'no recorded answers' }] }
-            if (input.resetAnswer.acceptedPreviewSha256 !== undefined
-                && input.resetAnswer.acceptedPreviewSha256 !== resetDigest) {
-                return { kind: 'refusal', status: 2, artifact: null, destination: null, result: null,
-                    diagnostics: [{ severity: 'error', code: 'INIT_ANSWER_RESET_STALE', message: 'reset preview changed' }] }
-            }
-            return { ...pending(), result: { ...pending().result!, root: dedicated, resetAnswer: {
-                field: input.resetAnswer.field, revision: 7, invalidatedFields: [input.resetAnswer.field], previewSha256: resetDigest,
-            } } }
-        }
-        const io: InitCommandIo = { terminal: false, writeArtifact: async () => undefined }
-
-        const preview = await runInitOperatorCommand({ root: product, target: 'codexcli', resetAnswer: {
-            field: 'environment.compose_files',
-        } }, { interactive: false, json: true }, io, application)
-
-        expect(preview).toMatchObject({ kind: 'pending', result: { root: dedicated, resetAnswer: {
-            field: 'environment.compose_files', previewSha256: resetDigest,
-        } } })
-        expect(calls).toEqual([
-            `${product}:none:preview`, `${product}:none:discover`, `${dedicated}:dedicated:preview`,
-        ])
-
-        calls.length = 0
-        const accepted = await runInitOperatorCommand({ root: product, target: 'codexcli', resetAnswer: {
-            field: 'environment.compose_files', acceptedPreviewSha256: resetDigest,
-        } }, { interactive: false, json: true }, io, application)
-        expect(accepted).toMatchObject({ kind: 'pending', result: { root: dedicated } })
-        expect(calls).toEqual([
-            `${product}:none:preview`, `${product}:none:discover`,
-            `${dedicated}:dedicated:preview`, `${dedicated}:dedicated:${resetDigest}`,
-        ])
-
-        const stale = await runInitOperatorCommand({ root: product, target: 'codexcli', resetAnswer: {
-            field: 'environment.compose_files', acceptedPreviewSha256: 'f'.repeat(64),
-        } }, { interactive: false, json: true }, io, application)
-        expect(stale).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'INIT_ANSWER_RESET_STALE' }] })
-    })
-
     it('keeps answering until the interview is done instead of stopping after three answers', async () => {
         const total = 7
         let answerCount = 0
@@ -320,36 +253,14 @@ describe('init operator command', () => {
                 message: 'the answers file gave environment.machine, environment.posture, which the interview never asked for' }] })
         })
 
-        it('records who chose each answer: the human, the setup agent as a default, or no one known for the machine floor and for every trust decision', async () => {
-            const provenances = async (answersFile: Record<string, unknown>) => {
-                const recorded: string[] = []
-                const { application } = walk([])
-                const outcome = await runInitOperatorCommand({ root: '/synthetic', target: 'codexcli' },
-                    { interactive: false, json: true, unattended: { answers: answersFile } },
-                    noTerminal, async input => {
-                        if (input.greenfieldAnswer) recorded.push(input.greenfieldAnswer.provenance)
-                        return application(input)
-                    })
-                return { outcome, recorded }
-            }
-            const marked = await provenances({ ...answers, provenance: { 'environment.compose_files': 'agent-default',
-                environment: { machine: 'human' }, guards: 'agent-default', sibling: 'human', work: { grading: 'human' } } })
-            expect(marked.outcome.kind).toBe('complete')
-            // An agent can write the file, so its claim that a person chose a trust decision (sibling, install
-            // policies, posture, guards, writes outside, grading) is not taken: cockpit.toml names each as no person's.
-            expect(marked.recorded).toEqual(['unattributed', 'operator-confirmed', 'unattributed', 'operator-confirmed',
-                'agent-default', 'operator-confirmed', 'unattributed', 'agent-default', 'unattributed', 'unattributed', 'operator-confirmed'])
-            // cockpit proposes at most part of a machine floor, so an unmarked one is not attributed to the human.
-            expect((await provenances(answers)).recorded[5]).toBe('unattributed')
-
+        it('takes "derived" as the only mark an answer can carry', async () => {
             for (const [provenance, message] of [
-                [{ guards: 'person' }, 'provenance.guards must be "human", "agent-default" or "derived"'],
-                [{ cockpit: { root: 'agent-default' } }, 'provenance names no recorded interview answer: cockpit.root'],
-                [{ 'cockpit.name': 'agent-default' }, 'provenance names cockpit.name, which the answers file does not answer'],
+                [{ guards: 'agent-default' }, 'provenance.guards can only be "derived"; delete any other mark'],
+                [{ cockpit: { root: 'derived' } }, 'provenance names no recorded interview answer: cockpit.root'],
             ] as const) {
-                const refused = await provenances({ ...answers, provenance })
-                expect(refused.outcome).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'INIT_ANSWER_INVALID', message: expect.stringContaining(message) }] })
-                expect(refused.recorded).toEqual([])
+                const refused = await runInitOperatorCommand({ root: '/synthetic', target: 'codexcli' },
+                    { interactive: false, json: true, unattended: { answers: { ...answers, provenance } } }, noTerminal, walk([]).application)
+                expect(refused).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'INIT_ANSWER_INVALID', message: expect.stringContaining(message) }] })
             }
         })
 
@@ -377,21 +288,19 @@ describe('init operator command', () => {
 
         })
 
-        it('refuses a value that differs from an answer an earlier run recorded, before publishing', async () => {
-            const resumed = (): InitApplicationOutcome => ({ ...asking('ports.bases'), result: { ...asking('ports.bases').result!,
-                estate: { answers: [{ questionId: 'question:x', bytes: '{"B":2,"A":1}', sha256: 'x', provenance: 'operator-confirmed' }] } as never,
-                interview: { answered: ['ports.bases'], outstanding: [], inferenceSkipped: [] } } })
-            const calls: boolean[] = []
-            const run = (bases: unknown) => runInitOperatorCommand({ root: '/synthetic', target: 'codexcli' },
-                { interactive: false, json: true, unattended: { answers: { ports: { bases } } } }, noTerminal,
-                async input => { calls.push(input.accepted); return !input.accepted ? resumed() : input.greenfieldAnswer
-                    ? { ...pending(), kind: 'complete', status: 0 } : asking('configuration.defaults', defaultsDigest) })
-            const conflict = await run({ A: 1, B: 3 })
-            expect(conflict).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'INIT_ANSWER_CONFLICT', message: expect.stringContaining('ports.bases') }] })
-            expect(calls).toEqual([false])
-            calls.length = 0
-            expect(await run({ A: 1, B: 2 })).toMatchObject({ kind: 'complete' })
-            expect(calls).toContain(true)
+        it('replaces a recorded answer the file gives differently, and keeps one it gives in another key order', async () => {
+            const resumed: InitApplicationOutcome = { ...asking('guards'), result: { ...asking('guards').result!,
+                estate: { answers: [{ questionId: 'question:x', bytes: '{"B":2,"A":1}', sha256: 'x', provenance: 'answered' }] } as never,
+                interview: { answered: ['ports.bases'], outstanding: [], inferenceSkipped: [] } } }
+            const replaced = async (bases: unknown) => {
+                const seen: (string | undefined)[] = []
+                await runInitOperatorCommand({ root: '/synthetic', target: 'codexcli' },
+                    { interactive: false, json: true, unattended: { answers: { ports: { bases } } } }, noTerminal,
+                    async input => { if (input.replaceAnswersFrom) seen.push(input.replaceAnswersFrom); return resumed })
+                return seen
+            }
+            expect(await replaced({ A: 1, B: 3 })).toEqual(['ports.bases'])
+            expect(await replaced({ A: 1, B: 2 })).toEqual([])
         })
 
         it.each(['dedicated', 'in-repo'] as const)('creates only the previewed folder for a %s cockpit root and runs init there', async (answer) => {

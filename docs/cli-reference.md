@@ -18,8 +18,6 @@ Does not read `cockpit.toml`.
 | `--interactive` | boolean | `false` |
 | `--json` | boolean | `false` |
 | `--answers` | string | unset |
-| `--reset-answer` | string | unset |
-| `--accept-reset` | string | unset |
 | `--scaffold-compose` | string | unset |
 | `--command` | string | unset |
 | `--port` | string | unset |

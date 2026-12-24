@@ -1746,7 +1746,7 @@ describe('init command admission', () => {
         expect(answerInitQuestion).toHaveBeenCalledOnce()
         expect(application).toHaveBeenCalledTimes(2)
         expect(application.mock.calls[1]![0]).toMatchObject({ accepted: true,
-            greenfieldAnswer: { questionId: id, bytes: '{}', provenance: 'operator-confirmed' } })
+            greenfieldAnswer: { questionId: id, bytes: '{}', provenance: 'answered' } })
     })
 
     it('reads the answers file and writes from it when no terminal is attached', async () => {
@@ -1836,42 +1836,6 @@ describe('init command admission', () => {
             message: expect.stringContaining('is not valid UTF-8'),
             target: '--answers',
         }] })
-    })
-
-    it.each(['ports.bases', 'environment.install_policies', 'environment.test_data'])('routes a recorded-answer reset preview and only its exact explicit acceptance for %s', async field => {
-        const digest = 'd'.repeat(64)
-        const application = vi.fn(async (input: import('./environment/init-application.js').InitApplicationInput) => ({
-            kind: 'pending' as const, status: 0 as const, artifact: null, destination: null, diagnostics: [],
-            result: { stage: 'surface-published' as const, root: input.root, target: input.target,
-                previewSha256: 'a'.repeat(64), files: [], nextCommand: 'answer configuration', resetAnswer: {
-                    field: input.resetAnswer!.field, revision: 7, invalidatedFields: ['ports.bases', 'guards'],
-                    previewSha256: digest,
-                } },
-        }))
-        let stdout = ''
-        const io: CliIo = { stdout: { write: value => ((stdout += value), true) }, stderr: { write: () => true } }
-        const base = ['init', process.cwd(), '--target', 'codexcli', '--reset-answer', field, '--json']
-
-        expect(await runCli(base, io, { init: application })).toBe(0)
-        expect(application).toHaveBeenLastCalledWith(expect.objectContaining({ accepted: false,
-            resetAnswer: { field } }))
-        expect(JSON.parse(stdout).result.resetAnswer).toMatchObject({ revision: 7, previewSha256: digest })
-        stdout = ''; application.mockClear()
-        expect(await runCli([...base, '--accept-reset', digest], io, { init: application })).toBe(0)
-        expect(application).toHaveBeenLastCalledWith(expect.objectContaining({ accepted: false,
-            resetAnswer: { field, acceptedPreviewSha256: digest } }))
-
-        for (const refused of [
-            ...['environment..test_data', 'environment/_test', '_environment', 'environment.'].map(invalid =>
-                ['init', process.cwd(), '--target', 'codexcli', '--reset-answer', invalid, '--json']),
-            [...base, '--accept-reset', 'not-a-digest'],
-            [...base, '--accept-reset', digest, '--answers', 'answers.toml'],
-            ['init', process.cwd(), '--target', 'codexcli', '--accept-reset', digest, '--json'],
-        ]) {
-            application.mockClear()
-            expect(await runCli(refused, io, { init: application })).toBe(2)
-            expect(application).not.toHaveBeenCalled()
-        }
     })
 
     it('refuses extra or duplicate roots and targets before dispatch', async () => {
