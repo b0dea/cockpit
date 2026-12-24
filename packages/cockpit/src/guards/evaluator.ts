@@ -3887,7 +3887,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     for (const path of input.paths) inspectPath({ path, cwd: input.cwd, operation: 'write' })
     // What a path below where a `cd` by a name without ./ was named from reaches from home: a credential store, a file
     // that runs programs, or the home directory itself, through every trailing run of its names.
-    const homeHazard = (run: string): string | undefined => {
+    // A checkout the call enters by name, as `.claude/checkouts/topic`, reads like the home directory's own `.claude`, where
+    // no CDPATH entry can lead while nothing by that name is there.
+    const homeHazard = (run: string, enters = false): string | undefined => {
         if (resolved.homeDirectory === undefined || run === '') return undefined
         // From a CDPATH entry above home, such as `/`, the whole run may spell the way down to home.
         if (fold(resolved.homeDirectory).endsWith(`/${fold(run)}`)) return 'the home directory itself'
@@ -3896,7 +3898,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const tail = fold(names.slice(at).join('/'))
             if (namesCredential(fold(posix.join(resolved.homeDirectory, tail)))) return 'a credential store'
             const configuration = HOME_RUN_CONFIGURATION.find(item => within(tail, item.path) || within(item.path, tail))
-            if (configuration) return configuration.what
+            if (configuration && !(enters && resolvedEvidence({ path: posix.join(resolved.homeDirectory, ...names.slice(at)), cwd: resolved.homeDirectory, operation: 'list' })?.identity === null)) return configuration.what
         }
         return undefined
     }
@@ -3947,7 +3949,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             || unquoted(after).split(/[\s;&|<>()]+/).flatMap(word => word.split('/')).some(segment => segment.startsWith('.') && /[?*[]/.test(segment) && expandsToDots(segment))
         if (climbsOut) for (const word of new Set([input.cdByName, unquoted(input.cdByName)].flatMap(text => text.split(/[^\w./@~+-]+/)))) {
             const name = word.replace(/^(?:\.{1,2}\/+|\/+)+/, '')
-            const hazard = name === '' || name.startsWith('~') ? undefined : homeHazard(name)
+            const hazard = name === '' || name.startsWith('~') ? undefined : homeHazard(name, spelled.startsWith('.') && word === spelled)
             if (hazard) hold(deny(`Refusing ${shownGuardWord(word)} after cd ${shownGuardWord(spelled)}: the commands after it may climb back out of the cockpit, and a shell with CDPATH set can resolve the name from the home directory, where it reaches ${hazard}. Write \`cd ./<dir>\`.`, 'guard-integrity'))
         }
     })
@@ -4029,7 +4031,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const spelled = bareDirectory(invocation)
         const below = spelled === undefined ? undefined : resolved.allowedRoots.find(root => within(invocation.cwd, root))
         if (spelled !== undefined && below !== undefined && directory !== undefined) {
-            const hazard = input.cdByName === undefined ? undefined : homeHazard(posix.relative(below, invocation.cwd))
+            const hazard = input.cdByName === undefined ? undefined : homeHazard(posix.relative(below, invocation.cwd), spelled.startsWith('.'))
             if (hazard) hold(deny(`Refusing cd ${shownGuardWord(spelled)}: a shell with CDPATH set can resolve the name from the home directory, where it reaches ${hazard}. Write \`cd ./<dir>\` for the directory in the cockpit.`, 'guard-integrity'))
         }
         // A redirect writes the file it names, whatever the command does to its operands.

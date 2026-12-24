@@ -736,7 +736,8 @@ because its `GET` returns any file the repository holds), and the cockpit comman
   file `BASH_ENV` names or the file `CLAUDE_ENV_FILE` names mentions `cdpath`, or cannot be read,
   `CDPATH` counts as unknown. A name that starts with a dot leaves the call unread then, so write
   `cd ./name`, unless it enters another checkout of the repository, as `cd .worktrees/<name>` does, which
-  is read as a bare name. A `..`
+  is read as a bare name. A checkout below `.claude/` is too, while nothing by the same name is in
+  the home directory's own `.claude/`. A `..`
   after a directory name, as in `cd ./a/../b` or `env -C a/..`, is refused too, as are `pushd`, `popd`
   and zsh's `chdir`. A `cd` may fail, and one after `||` may not run, so each later command is judged
   from every directory it may run in: in `pwd || cd ./dir && cat x` the `cat` is judged from both. A

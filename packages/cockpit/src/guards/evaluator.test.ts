@@ -4202,6 +4202,16 @@ describe('everyday directory changes and held paths', () => {
         const entering = (command: string) => evaluateGuard(parseGuardInput(shellPayload(command), { home, checkouts }), { ...configured(), allowedRoots: [other, ...checkouts] }, local).decision
         for (const command of ['cd .worktrees/topic && cat ../../.aws/credentials', `cd .worktrees/topic && echo x >> ../../${startup}`]) expect(entering(command), command).toBe('deny')
         for (const command of ['cd .worktrees/topic && npm test', 'cd .worktrees/topic && cat src/a.ts', 'cd ./.worktrees/topic && cat ../../package.json', 'cd .worktrees/topic && cat ../../package.json']) expect(entering(command), command).toBe('allow')
+        // One below `.claude` is no way into the home directory's own `.claude` while nothing by that name is there.
+        const below = [root, `${root}/.claude/checkouts/topic`]
+        const enteringBelow = (command: string, evidence: PathInspection = local) => evaluateGuard(parseGuardInput(shellPayload(command), { home, checkouts: below }), { ...configured(), allowedRoots: [other, ...below] }, evidence).decision
+        for (const command of ['cd .claude/checkouts/topic && npm test', 'cd .claude/checkouts/topic && git status', 'cd .claude/checkouts/topic && echo "$PWD"']) expect(enteringBelow(command), command).toBe('allow')
+        for (const command of ['cd .claude/checkouts/topic && echo x > ../../settings.json', 'cd .claude/checkouts/topic && cat ../../../.aws/credentials', 'cd .claude/checkouts/topic && cat "$S/.aws/credentials"',
+            'cd .claude/checkouts/none && npm test']) expect(enteringBelow(command), command).not.toBe('allow')
+        for (const evidence of [request => ({ ...local(request) as object, ...posix.resolve(request.cwd, request.path) === `${home}/.claude/checkouts/topic` ? { identity: '8:9' } : {} }),
+            request => posix.resolve(request.cwd, request.path).startsWith(home) ? { status: 'unavailable', path: request.path, symlink: false } : local(request)] satisfies PathInspection[]) {
+            expect(enteringBelow('cd .claude/checkouts/topic && npm test', evidence)).toBe('deny')
+        }
         for (const command of ['cd Library/Caches && curl -o../../x http://example.invalid', 'cd Documents/x && cd .. && cat ../notes.txt']) expect(judge(command).decision, command).toBe('allow')
         // An expansion can build the climb out of short runs, and a value held in the environment reaches a program that
         // reads it, from a session started deeper in the cockpit, where that value names a directory inside it. The

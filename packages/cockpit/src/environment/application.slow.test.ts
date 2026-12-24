@@ -767,6 +767,8 @@ describe('guard policy construction', () => {
             }
             expect(await decide('cd .worktrees/topic && git status', 'codexcli')).toMatchObject({ decision: 'allow' })
             expect(await decide('cd .worktrees/topic && cat .env', 'codexcli')).toMatchObject({ decision: 'deny' })
+            execFileSync('git', ['-C', root, 'worktree', 'add', '--quiet', '--detach', '.claude/checkouts/topic'])
+            expect(await decide('cd .claude/checkouts/topic && git status', 'codexcli')).toMatchObject({ decision: 'allow' })
             // A CDPATH the guard cannot follow, or a harness whose shell may set one, leaves the call unread.
             for (const [harness, cdpath] of [['claudecode', '/somewhere'], ['codexcli', ''], ['opencode', '']] as const) {
                 expect((await decide('cd .worktrees/x && pwd', harness, cdpath)).decision, `${harness} ${cdpath}`).toBe('defer')
@@ -775,7 +777,7 @@ describe('guard policy construction', () => {
             mkdirSync(join(root, 'Library/LaunchAgents'), { recursive: true })
             expect(await decide('cd Library/LaunchAgents && pwd', 'claudecode', '/somewhere')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('CDPATH') })
         } finally {
-            rmSync(join(root, '.worktrees'), { recursive: true })
+            for (const checkouts of ['.worktrees', '.claude/checkouts']) rmSync(join(root, checkouts), { recursive: true, force: true })
             rmSync(join(root, 'Library'), { recursive: true, force: true })
             for (const directory of ['.aws', '.config']) rmSync(join(root, directory), { recursive: true, force: true })
             rmSync(join(root, '.x'), { recursive: true, force: true })
