@@ -210,8 +210,7 @@ describe('the published cockpit schema', () => {
             ...structuredClone(validConfig),
             ports: {
                 step: 100,
-                count: 65,
-                bases: Object.fromEntries(Array.from({ length: 64 }, (_, index) => [`PORT_${index}`, 1_000 + index])),
+                bases: Object.fromEntries(Array.from({ length: 152 }, (_, index) => [`PORT_${index}`, 1_000 + index])),
             },
         }
         expect(CockpitConfig.safeParse(config).success).toBe(false)

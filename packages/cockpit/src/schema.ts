@@ -283,20 +283,22 @@ export const Sibling = z
 // Only host-published ports and browser-facing URLs carry the offset. Container-internal
 // DNS and ports never do — that invariant is what lets several stacks run side by side on
 // byte-identical service config with only the published edge differing.
+/** Number of stacks that can run side by side. */
+export const PORT_STACK_COUNT = 27
+
 const Ports = z
     .object({
         step: z.number().int().positive().default(100).describe('Offset between consecutive stacks\' published ports.'),
-        count: z.number().int().positive().default(27).describe('Number of stacks that can run side by side.'),
         bases: z.record(z.string().regex(/^[A-Z][A-Z0-9_]*$/), z.number().int().min(1).max(65535)).describe('Base host port for each port variable; stack n publishes base plus n times step.'),
     })
     .strict()
     .superRefine((ports, context) => {
-        const memberCount = ports.count * Object.keys(ports.bases).length
+        const memberCount = PORT_STACK_COUNT * Object.keys(ports.bases).length
         if (!Number.isSafeInteger(memberCount) || memberCount > STRUCTURED_INPUT_ENTRY_LIMIT) {
             context.addIssue({
                 code: 'custom',
-                message: `ports.count multiplied by the number of bases must not exceed ${STRUCTURED_INPUT_ENTRY_LIMIT}`,
-                path: ['count'],
+                message: `name at most ${Math.floor(STRUCTURED_INPUT_ENTRY_LIMIT / PORT_STACK_COUNT)} ports`,
+                path: ['bases'],
             })
         }
         // Stack n publishes each base plus n * step, so two bases whose distance is a multiple of
@@ -307,7 +309,7 @@ const Ports = z
         for (const [index, [lower, lowerBase]] of entries.entries()) {
             for (const [upper, upperBase] of entries.slice(index + 1)) {
                 const distance = upperBase - lowerBase
-                if (distance % ports.step !== 0 || distance / ports.step >= ports.count) continue
+                if (distance % ports.step !== 0 || distance / ports.step >= PORT_STACK_COUNT) continue
                 const stacks = distance / ports.step
                 context.addIssue({
                     code: 'custom',
@@ -774,7 +776,6 @@ export function configurationDefaults() {
         },
         ports: {
             step: Ports.shape.step.parse(undefined),
-            count: Ports.shape.count.parse(undefined),
         },
         guards: Guards.parse({}),
         mcp: Mcp.parse({}),

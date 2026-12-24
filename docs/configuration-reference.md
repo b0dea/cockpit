@@ -25,8 +25,7 @@ The values cockpit uses for a key the configuration leaves out.
     "instruction_pointer": false
   },
   "ports": {
-    "step": 100,
-    "count": 27
+    "step": 100
   },
   "guards": {
     "hosted_db_hosts": [],
@@ -149,7 +148,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
 | `step` | Offset between consecutive stacks' published ports. | integer | `100` | greater than 0; at most 9007199254740991 |
-| `count` | Number of stacks that can run side by side. | integer | `27` | greater than 0; at most 9007199254740991 |
 | `bases` | Base host port for each port variable; stack n publishes base plus n times step. | table of integer |  | required; each key: pattern `^[A-Z][A-Z0-9_]*$`; each value: 1–65535 |
 
 ### `[guards]`

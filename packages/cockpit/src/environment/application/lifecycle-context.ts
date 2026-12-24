@@ -13,7 +13,7 @@ import {
     type StackId,
 } from '../contract.js'
 import type { ExecutableResolution } from '../executable.js'
-import { CockpitConfig } from '../../schema.js'
+import { CockpitConfig, PORT_STACK_COUNT } from '../../schema.js'
 import { authenticateStateNamespace, takeStateLockReclaims, type StateNamespace } from '../state.js'
 import type { RuntimeInputs, LifecycleStageProjection } from '../lifecycle-stage.js'
 import { holderId as deriveHolderId, stackId as deriveStackId } from '../identity.js'
@@ -331,7 +331,7 @@ export function issueLifecycleRunContext(input: LifecycleRunContextInput): Envir
             holderId: expectedHolderId,
             ports: {
                 step: loaded.config.ports.step,
-                count: loaded.config.ports.count,
+                count: PORT_STACK_COUNT,
                 bases: { ...loaded.config.ports.bases },
             },
         }

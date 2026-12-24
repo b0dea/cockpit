@@ -31,7 +31,7 @@ it('wipes produced browser artifacts through operator reset and preserves an und
     await writeFile(configPath, [
         '[cockpit]', 'name = "synthetic-browser"', 'siblings_root = "siblings"',
         '[[sibling]]', 'slug = "web"', 'dir = "web"', 'mount = "always"', 'acquire = "none"', 'var = "WEB_DIR"', 'toolchain = "none"', 'purpose = "Synthetic web"',
-        '[ports]', 'step = 10', 'count = 1', 'bases = { WEB_PORT = 61350 }',
+        '[ports]', 'step = 10', 'bases = { WEB_PORT = 61350 }',
         '[environment]', 'addressing = "port"', 'authentication = "real"',
         'compose_files = ["compose.yml"]', 'resettable_volumes = []',
         `generated_host_paths = ${JSON.stringify(declarations)}`,

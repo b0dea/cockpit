@@ -299,6 +299,7 @@ describe('inspectGuardConfigChange', () => {
         ['environment.entrypoint_derivatives', config => { config.environment.entrypoint_derivatives = [{ name: 'app', kind: 'origin', port: 'WEB_PORT', path: '/' }] }],
         ['environment.install_policies[].build', config => { config.environment.install_policies[0].build = ['npm', 'run', 'build'] }],
         ['environment.install_policies[].test', config => { config.environment.install_policies[0].test = ['npm', 'test'] }],
+        ['ports.count', config => { config.ports.count = 4 }],
         ['mount = "host" and host_reason', config => { Object.assign(config.sibling[1], { mount: 'host', host_reason: 'Needs a display' }) }],
         ['sibling[].derives.mcp_sources[].provenance', config => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }

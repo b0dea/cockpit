@@ -142,8 +142,8 @@ Write each published port with an explicit loopback binding, as in
 `"127.0.0.1:${API_HOST_PORT}:3000"`; use `::1` for IPv6, or `0.0.0.0` only when you intend that
 exposure. cockpit does not rewrite your published interfaces.
 
-Stack *n* publishes each `[ports.bases]` value plus *n* × `ports.step`, for up to `ports.count`
-stacks (defaults: step 100, count 27). `up` leases a whole port family under one lock shared by
+Stack *n* publishes each `[ports.bases]` value plus *n* × `ports.step`, for up to 27 stacks
+(`ports.step` defaults to 100). `up` leases a whole port family under one lock shared by
 every cockpit your user account runs with the same canonical
 [state root](troubleshooting.md#clear-cockpit-state). It skips any family holding a port another
 cockpit's active lease holds, then checks that no other program is listening. An overlap costs a

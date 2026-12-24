@@ -51,7 +51,7 @@ const COMMON_REFUSAL_GUIDANCE: Readonly<Record<string, Readonly<{ why: string; f
     }),
     PORT_LEASE_EXHAUSTED: Object.freeze({
         why: 'every declared port family is leased or occupied',
-        fix: 'release an inactive stack or extend ports.count after checking host capacity',
+        fix: 'release an inactive stack, or free the ports another program holds',
     }),
     SETUP_MANUAL_MISSING: Object.freeze({
         why: 'a manually managed sibling must already exist before cockpit can wire it',

@@ -8,7 +8,7 @@ import { isAbsolute, join, normalize } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { parse } from 'smol-toml'
 import { executeProbe, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
-import { CockpitConfig } from '../schema.js'
+import { CockpitConfig, PORT_STACK_COUNT } from '../schema.js'
 import { loadCockpitConfig, projectMachineFloorConfig } from '../config/load.js'
 import { cockpitId, checkoutId, stackId } from './identity.js'
 import { ENVIRONMENT_CODES, OBSERVATION_REASON_BYTE_LIMIT, snapshotEnvironmentObservation } from './contract.js'
@@ -336,10 +336,10 @@ describe('runtime plan construction', () => {
             stackId: generatedInput.stackId,
             holderId: holder,
             checkoutId: checkout,
-            config: config.ports,
+            config: { ...config.ports, count: PORT_STACK_COUNT },
             now: leaseObservedAt,
             listenerTimeoutMs: 100,
-            listenerEvidence: Array.from({ length: config.ports.count }, (_, index) => ({
+            listenerEvidence: Array.from({ length: PORT_STACK_COUNT }, (_, index) => ({
                 ports: [config.ports.bases.APP_HOST_PORT! + index * config.ports.step],
                 observation: { state: 'available', value: [], observedAt: leaseObservedAt, producer: 'leased-runtime-port-listener' },
             })),
@@ -364,12 +364,12 @@ describe('runtime plan construction', () => {
             holderId: `holder:${sha('hostile runtime holder')}:session` as HolderId,
             checkoutId: checkout,
             config: {
-                ...config.ports,
+                ...config.ports, count: PORT_STACK_COUNT,
                 bases: { LD_PRELOAD: config.ports.bases.APP_HOST_PORT! },
             },
             now: hostileObservedAt,
             listenerTimeoutMs: 100,
-            listenerEvidence: Array.from({ length: config.ports.count }, (_, index) => ({
+            listenerEvidence: Array.from({ length: PORT_STACK_COUNT }, (_, index) => ({
                 ports: [config.ports.bases.APP_HOST_PORT! + index * config.ports.step],
                 observation: { state: 'available', value: [], observedAt: hostileObservedAt, producer: 'hostile-runtime-port-listener' },
             })),
@@ -1184,10 +1184,10 @@ fi
                 stackId: stack,
                 holderId: `holder:${sha('runtime environment holder')}:session` as HolderId,
                 checkoutId: checkout,
-                config: config.ports,
+                config: { ...config.ports, count: PORT_STACK_COUNT },
                 now: leaseObservedAt,
                 listenerTimeoutMs: 100,
-                listenerEvidence: Array.from({ length: config.ports.count }, (_, index) => ({
+                listenerEvidence: Array.from({ length: PORT_STACK_COUNT }, (_, index) => ({
                     ports: [config.ports.bases.APP_HOST_PORT! + index * config.ports.step],
                     observation: { state: 'available' as const, value: [], observedAt: leaseObservedAt, producer: 'runtime-environment-listener' },
                 })),
