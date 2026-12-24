@@ -1430,15 +1430,14 @@ describe('guard policy construction', () => {
         symlinkSync(configPath, join(root, 'alias.toml'))
         try {
             for (const command of [`${launcher} check --config cockpit.toml`, `${launcher} sync --config=./cockpit.toml`, `${launcher} sync --config ${configPath}`,
-                `${launcher} check --config alias.toml`, `${launcher} init . --target codexcli`, `${launcher} init . --target codexcli --answers answers.toml`, `${launcher} tool remove codexcli --config cockpit.toml`,
+                `${launcher} check --config alias.toml`, `${launcher} init . --target codexcli`, `${launcher} init . --target codexcli --answers answers.toml`,
                 `${launcher} adopt --config cockpit.toml --import-guard old-guard.sh --cases cases.json`, `${launcher} check --config=sub/cockpit.toml`,
                 `${launcher} check --config cockpit.toml --config sub/cockpit.toml`]) {
                 expect((await decide(command)).decision, command).toBe('allow')
             }
             // Another configuration has no guard of this one's, and sync would publish guards and settings from it; check only reads it.
             for (const command of [`${launcher} sync --config sub/cockpit.toml`,
-                `${launcher} reset --apply --config sub/other.toml`, `${launcher} init sub --target codexcli`, `${launcher} init sub --target codexcli --answers answers.toml`,
-                `${launcher} tool remove codexcli --config sub/cockpit.toml`]) {
+                `${launcher} reset --apply --config sub/other.toml`, `${launcher} init sub --target codexcli`, `${launcher} init sub --target codexcli --answers answers.toml`]) {
                 expect((await decide(command)).decision, command).not.toBe('allow')
             }
         } finally { rmSync(join(root, 'sub'), { recursive: true, force: true }); rmSync(join(root, 'alias.toml'), { force: true }) }

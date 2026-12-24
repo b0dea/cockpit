@@ -273,8 +273,6 @@ export const Sibling = z
         // own guide and report nothing. Defaulted rather than required: most repositories use
         // one or both of these, and one that does not is a row that says so.
         guides: z.array(SafeRelativePath).default([...SIBLING_DEFAULT_GUIDES]).describe('Guide files the sibling publishes, copied into the cockpit\'s root AGENTS.md by sync.'),
-        // Setup writes this repository only when the declaration and its command-line approval agree.
-        instruction_pointer: z.boolean().default(false).describe('Let setup add a pointer to the cockpit guide in this sibling, when the command line also approves it.'),
         // Printed when the checkout is missing, so it says what the absence costs.
         purpose: z.string().min(1).describe('What the sibling is for; printed when its checkout is missing.'),
         environment_files: z.array(EnvironmentFile).optional().describe('Template and instance environment file pairs the sibling needs.'),
@@ -301,10 +299,6 @@ export const Sibling = z
     .refine((s) => (s.mount === 'host' ? s.gate === 'operator' : true), {
         message: 'mount "host" needs gate = "operator"',
         path: ['gate'],
-    })
-    .refine((s) => !s.instruction_pointer || s.dir !== '.', {
-        message: 'the cockpit root already loads AGENTS.md and cannot point that file at itself',
-        path: ['instruction_pointer'],
     })
     .refine(
         (s) => !s.environment_files || !hasDuplicate(s.environment_files.map((file) => file.instance)),
@@ -745,12 +739,9 @@ export const SurfaceOverlay = SurfaceDeclaration.safeExtend({
     feature: z.enum(['rules', 'subagents', 'skills', 'hooks']).describe('Kind of surface the overlay provides.'),
 })
 
-// A list rather than per-tool switches so `tool add` and `tool remove` edit one line. A cockpit with
-// no guarded tool would render instructions and skills and enforce nothing, so one must be listed.
-const SurfaceTools = z.array(z.enum(SURFACE_TARGETS)).min(1).max(SURFACE_TARGETS.length)
+const SurfaceTools = z.array(z.enum(SURFACE_TARGETS, { error: `cockpit sets up ${SURFACE_TARGETS.join(', ')}; delete any other tool from the list` }))
+    .min(1, 'list at least one tool').max(SURFACE_TARGETS.length)
     .refine(tools => !hasDuplicate(tools), 'each tool is listed once')
-    .refine(tools => tools.some(tool => (GUARD_SURFACE_TARGETS as readonly string[]).includes(tool)),
-        `list at least one tool cockpit has a guard for (${GUARD_SURFACE_TARGETS.join(', ')})`)
 
 /** Reads a tool list given to init the way the [surfaces] tools key is read, or says what is wrong with it. */
 export function parseSurfaceTools(value: unknown): { tools: z.infer<typeof SurfaceTools> } | { problem: string } {
@@ -760,7 +751,7 @@ export function parseSurfaceTools(value: unknown): { tools: z.infer<typeof Surfa
 
 const Surfaces = z.object({
     tools: SurfaceTools.default([...DEFAULT_SURFACE_TOOLS])
-        .describe(`Agent tools whose instructions, skills and settings sync writes and check compares. Defaults to the tools whose guard is measured (${DEFAULT_SURFACE_TOOLS.join(', ')}); the other shipped targets are written only when listed.`),
+        .describe(`Agent tools whose instructions, skills and settings sync writes and check compares. Defaults to all of them (${DEFAULT_SURFACE_TOOLS.join(', ')}); sync removes the files of a tool taken off the list.`),
     overlays: z.array(SurfaceOverlay).max(256).default([]).describe('Team-owned rules, subagents, skills and hooks added to the generated surfaces.'),
 }).strict().superRefine((surfaces, ctx) => {
     if (hasDuplicate(surfaces.overlays.map((overlay) => overlay.name))) {
@@ -774,7 +765,6 @@ export function configurationDefaults() {
         sibling: {
             toolchain: Sibling.shape.toolchain.parse(undefined),
             guides: Sibling.shape.guides.parse(undefined),
-            instruction_pointer: Sibling.shape.instruction_pointer.parse(undefined),
         },
         ports: {
             step: Ports.shape.step.parse(undefined),
@@ -852,7 +842,7 @@ export const CockpitConfig = z
             // A browser wired to a tool sync does not render would be a declaration that does nothing.
             for (const [index, row] of cfg.browser.harnesses.entries()) if (!cfg.surfaces.tools.includes(row.target)) {
                 ctx.addIssue({ code: 'custom', path: ['browser', 'harnesses', index, 'target'],
-                    message: `browser harness ${row.target} is not in surfaces.tools; add it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add ${row.target} --config <your cockpit.toml> or remove this row` })
+                    message: `browser harness ${row.target} is not in surfaces.tools; add it there or remove this row` })
             }
             const proxyVariable = cfg.browser.proxy.host_variable
             if (proxyVariable !== undefined && cfg.ports.bases[proxyVariable] !== cfg.browser.proxy.proxy_port) {
@@ -966,7 +956,7 @@ export function mounted<Row extends Readonly<Pick<Sibling, 'mount'>>>(cfg: Reado
 
 // How a sibling is described, fetched, gated for agents, projected into guides or watched for a stale
 // stack. None of it reaches a container, so editing it must leave a running stack alone.
-const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'instruction_pointer', 'remote', 'branch', 'acquire', 'host_reason', 'gate', 'rebuild_inputs'])
+const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'remote', 'branch', 'acquire', 'host_reason', 'gate', 'rebuild_inputs'])
 
 // What the host checks or reports around the containers: the machine floor and cold-start budget
 // `up` and preflight hold the host to, the posture the browser commands read, the volumes `reset` may delete,

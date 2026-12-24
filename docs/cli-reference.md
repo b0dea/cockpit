@@ -40,7 +40,6 @@ Reads `cockpit.toml` from `--config`.
 | Flag | Type | Default |
 | --- | --- | --- |
 | `--config` | string | unset |
-| `--write-instruction-pointers` | boolean | `false` |
 | `--write-instruction-files` | boolean | `false` |
 | `--json` | boolean | `false` |
 
@@ -120,25 +119,6 @@ Reads `cockpit.toml` from `--config`.
 | `--var` | string | unset |
 | `--purpose` | string | unset |
 | `--mount` | string | unset |
-| `--instruction-pointer` | boolean | `false` |
-| `--json` | boolean | `false` |
-
-| Exit | Meaning |
-| --- | --- |
-| 0 | success |
-| 2 | failure |
-| 130 | cancelled |
-
-## cockpit tool
-
-Add or remove an agent tool in cockpit.toml (tool add, tool remove).
-
-Reads `cockpit.toml` from `--config`.
-
-| Flag | Type | Default |
-| --- | --- | --- |
-| `--config` | string | unset |
-| `--dry-run` | boolean | `false` |
 | `--json` | boolean | `false` |
 
 | Exit | Meaning |

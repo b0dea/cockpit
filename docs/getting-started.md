@@ -38,9 +38,8 @@ lockfile and writes the matching commands.
 `opencode`, or list several, yours first (`--target claudecode,opencode`). Without it `init` proposes
 those of the three it finds on `PATH`, or all three when it finds none. One tool is a complete setup,
 grading included ([Choose the tools](harness-surfaces.md#choose-the-tools)). `init` records them as
-`[surfaces] tools` and installs the `cockpit-setup` skill for each. `cursor` and `grokcli` are written
-only when listed, and nobody has confirmed they load the files ([capability
-matrix](capability-matrix.md)). `cockpit tool add|remove <tool>` changes the list later.
+`[surfaces] tools` and installs the `cockpit-setup` skill for each. Edit that list to
+change tools later, then run `sync`.
 
 A single product repository gets an in-repo cockpit: `cockpit.toml`, the instructions and the guard
 live in the repository itself, with `siblings_root = "."`. `init` previews every file, then asks
@@ -120,7 +119,7 @@ The agent follows these rules for the whole setup:
    hosts of production, staging and shared environments. Variable names come from env templates,
    never values; each host comes from the human.
 6. **Defaults never reach into a product repository.** "Use sensible defaults" covers `init` answers
-   only. A pointer in a sibling's **AGENTS.md** or a change to its `package.json` still needs an
+   only. A change to a sibling's **AGENTS.md** or `package.json` still needs an
    explicit yes to that exact change, and a product file goes on a branch as rule 1 says. Every
    answer the agent chose itself is marked `"agent-default"` (below), and its report ends with each
    default, its field and its value.
@@ -515,21 +514,6 @@ A duplicate slug, directory or variable is refused by name. `--create` never cre
 repository: it prints the `gh repo create` command to run and the `--remote` call that records the
 result (with `--json`, `result.publish.command` and `result.publish.recordRemote`). `--from` never
 moves, modifies or deletes the original checkout, and refuses one with no `origin` remote.
-
-`--instruction-pointer` opts a separate sibling into a marked link from its **AGENTS.md** to the
-cockpit instructions. That changes what agents in that repository load, so `setup` reports the
-proposal first and writes it only when asked
-([Lifecycle and ownership](environment.md#lifecycle-and-ownership) has the rules):
-
-```sh
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add api --config ./cockpit.toml --from ~/code/api \
-  --purpose "HTTP API for orders" --instruction-pointer
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config ./cockpit.toml --json
-# after a human approves the exact AGENTS.md block
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config ./cockpit.toml --write-instruction-pointers
-```
-
-The root sibling (`dir = "."`) cannot opt in: its guide is the cockpit guide.
 
 ```sh
 ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling remove api --config ./cockpit.toml

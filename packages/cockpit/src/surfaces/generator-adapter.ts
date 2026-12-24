@@ -367,12 +367,12 @@ function ownRecord(value: unknown): Record<string, unknown> | undefined {
         && Object.getPrototypeOf(value) === Object.prototype ? value as Record<string, unknown> : undefined
 }
 
-function permissionRulesForTarget(sources: SurfaceBatch['sources'], target: 'codexcli' | 'grokcli'): boolean {
+function codexPermissionRules(sources: SurfaceBatch['sources']): boolean {
     const source = sources.find(candidate => candidate.path === 'permissions.jsonc')
     if (!source) return false
     try {
         const record = ownRecord(JSON.parse(source.bytes))
-        const sections = [ownRecord(record?.permission), ownRecord(ownRecord(record?.[harnessFact(target).rulesyncTarget])?.permission)]
+        const sections = [ownRecord(record?.permission), ownRecord(ownRecord(record?.codexcli)?.permission)]
         return sections.some(permission => permission !== undefined && Object.values(permission).some(value => {
             const rules = ownRecord(value)
             return rules !== undefined && Object.keys(rules).length > 0
@@ -802,8 +802,7 @@ export async function generateSurfaceEstate(input: unknown): Promise<SurfaceEsta
         batch,
         features: batch.features.filter(feature => harnessFact(target).rulesyncFeatures.some(candidate => candidate === feature)
             && (feature !== 'mcp' || hasTargetMcpServers(batch.sources, target))
-            && (feature !== 'permissions' || (target !== 'codexcli' && target !== 'grokcli')
-                || permissionRulesForTarget(batch.sources, target))),
+            && (feature !== 'permissions' || target !== 'codexcli' || codexPermissionRules(batch.sources))),
         expected: batch.expectedOutputs[target] ?? EMPTY_FILES,
     }))
     let node: NodeAuthority

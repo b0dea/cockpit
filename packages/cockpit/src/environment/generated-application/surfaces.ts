@@ -6,7 +6,7 @@ import { renderBrowserSurfaces } from '../../browser/surfaces.js'
 import { resolveBrowserRuntime } from '../../browser/runtime.js'
 import { resolveObservationPostures } from '../posture-observation.js'
 import { ADOPTABLE_SURFACE_PATHS, SURFACE_FEATURES, SURFACE_TARGETS, type RenderedSurfaceFile, type SurfaceSourceFile, type SurfaceTarget } from '../../surfaces/contract.js'
-import { GUARD_SURFACE_TARGETS, harnessFact, isGuardSurfaceTarget, listedSurfaceTargets } from '../../surfaces/harness-registry.js'
+import { harnessFact, isGuardSurfaceTarget, listedSurfaceTargets } from '../../surfaces/harness-registry.js'
 import { adoptedCopyPath, mergeAdoptedSurface } from '../../surfaces/adoption.js'
 import { generateSurfaceEstate, type SurfaceEstateGenerationOutcome } from '../../surfaces/generator-adapter.js'
 import { keptRenders } from '../../surfaces/kept-renders.js'
@@ -61,7 +61,7 @@ import {
     MAX_SURFACE_FILE_BYTES,
     type PreparedEnvironment,
     REFERENCE_ASSETS,
-    RESTRICTION_ASSETS,
+    GUARD_ASSET,
     type RefusalOutcome,
     SURFACE_ROOT,
     type SourceRootIdentity,
@@ -98,7 +98,7 @@ import {
 // init syncs and then checks, and each renders the same estate to compare against.
 const estates = keptRenders<SurfaceEstateGenerationOutcome>()
 
-const SURFACE_ASSET_PATHS = [EVALUATOR_ASSET, ...SKILL_ASSETS, ...REFERENCE_ASSETS, ...RESTRICTION_ASSETS, ...WORK_ASSETS]
+const SURFACE_ASSET_PATHS = [EVALUATOR_ASSET, ...SKILL_ASSETS, ...REFERENCE_ASSETS, GUARD_ASSET, ...WORK_ASSETS]
 
 /** A read the caller needs judged before anything is rendered, carried with the surface inputs' own reads. */
 export interface SurfacePreflight {
@@ -142,7 +142,6 @@ export async function prepareSurfaces(
     }
     // Only the listed tools are rendered and drift-checked; an unlisted tool's files become stale.
     const tools = listedSurfaceTargets(config.surfaces.tools)
-    const guardedTools = GUARD_SURFACE_TARGETS.filter(target => tools.includes(target))
     // Generated files are one per checkout, so they follow the declared default profile set; a
     // profile one run adds with `up --profile` reaches the stack, not the agents' instructions.
     const selected = mounted(config, config.environment.profiles)
@@ -513,13 +512,12 @@ export async function prepareSurfaces(
         canonicalProjectRoot: prepared.root,
         restrictedMcpServers: Object.keys(config.mcp.allowed_tools).sort(compareCodeUnits),
         allowedProjectRoots: [...new Set([prepared.root, ...selected.map(row => siblingRoots.get(row.slug)!)])].sort(compareCodeUnits),
-        guardTemplate: asset(RESTRICTION_ASSETS[0]).bytes, guardPath: '.cockpit/guards/bash-guard.sh',
+        guardTemplate: asset(GUARD_ASSET).bytes, guardPath: '.cockpit/guards/bash-guard.sh',
         instances: prepared.registry.secretPaths.filter(row => siblingRoots.has(row.slug)).map(row => ({
             kind: 'instance' as const, name: `${row.slug}-${sha256(row.path).slice(0, 12)}`, root: siblingRoots.get(row.slug)!, path: row.path,
         })),
         policy: { hosted_db_hosts: config.guards.hosted_db_hosts, protected_branches: config.guards.protected_branches,
             readonly: { kind: 'agent', name: 'evaluator' } },
-        adapters: RESTRICTION_ASSETS.slice(1).map(path => JSON.parse(asset(path).bytes)),
         configFile: relative(prepared.root, prepared.configPath),
     })
     if (restrictions.kind !== 'complete') return refuse(restrictions.code, restrictions.message, 'surfaces')
@@ -558,7 +556,7 @@ export async function prepareSurfaces(
     const rootInstructions = distinctGeneratedRoots[0]
     const commonRootInstructions = [rootInstructions?.replace(/\n+$/u, ''), instructions.replace(/\n+$/u, '')]
         .filter((value): value is string => value !== undefined && value.length > 0).join('\n') + '\n'
-    projectionInput.standingSources = guardedTools.map(target => ({
+    projectionInput.standingSources = tools.map(target => ({
         target,
         path: 'AGENTS.md',
         content: commonRootInstructions,

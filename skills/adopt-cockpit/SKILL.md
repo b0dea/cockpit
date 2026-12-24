@@ -43,7 +43,7 @@ ask when scope is missing or an exact preview still needs review:
 6. Offer the human `work.grading` as a real choice with `init`'s proposal and reason: the grader is
    optional, and `off` is reasonable when tracking matters but grading is not wanted.
 7. "Use sensible defaults" covers `init` answers only, never another change inside a product
-   repository: an **AGENTS.md** pointer or a `package.json` change needs explicit product-change
+   repository: an **AGENTS.md** or a `package.json` change needs explicit product-change
    authorization covering its reviewed scope, which can already have been given. For the files
    `init` writes, that scope is the `writes` list of the preview the human reviews. Mark every answer you chose as `"agent-default"` in the answers file's
    `[provenance]` table, and end your report with every default you chose, its field and value.
@@ -147,15 +147,11 @@ If cockpit is not installed in the cockpit root yet, rerun `init` with the execu
 it until the `cockpit-installed` gap is cleared.
 
 1. **Choose the agent tools.** Ask the person which agent tools the team uses: `claudecode` (Claude
-   Code), `codexcli` (Codex CLI), `opencode` (OpenCode), `cursor` (Cursor) or `grokcli` (Grok Build).
+   Code), `codexcli` (Codex CLI) or `opencode` (OpenCode), the tools cockpit sets up.
    One tool is a complete choice; for several, pass them all, yours first and comma-separated
-   (`--target claudecode,opencode`). Without `--target`, init proposes the ones cockpit can guard that
-   it finds on this machine's `PATH`, which may not be all the team uses. The list needs at least one of
-   `claudecode`, `codexcli` and `opencode`, the tools cockpit can guard. init writes it as
-   `[surfaces] tools`, and sync writes instructions, skills and settings for those tools only. Cursor
-   and Grok Build get files nobody has tested them loading (see
-   `./node_modules/@b00dea/cockpit/docs/capability-matrix.md`), so propose them only when the team uses
-   them. Done when you hold the `--target` value.
+   (`--target claudecode,opencode`). Without `--target`, init proposes the ones
+   it finds on this machine's `PATH`, which may not be all the team uses. init writes the list as
+   `[surfaces] tools`, and sync writes instructions, skills and settings for those tools only. Done when you hold the `--target` value.
 2. **Preview.** Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs init . --target <tool> --json`.
    The preview writes nothing. Read
    `result.interview.outstanding`: every field the interview will ask, each with its `proposals`
@@ -296,16 +292,10 @@ it until the `cockpit-installed` gap is cleared.
    only when `git -C <sibling> status --short` prints nothing, write the files there, and put their
    diff against the starting branch in your report. Nothing is pushed, so the person reviews it
    before it reaches anyone else. Creating a hosted repository or a remote waits for their yes. Every
-   other product change (an **AGENTS.md** pointer, a `package.json`, a new test framework) needs
+   other product change (an **AGENTS.md** edit, a `package.json`, a new test framework) needs
    explicit product-change authorization covering its reviewed scope. Reuse that authorization
    when already given; ask for uncovered changes. Choosing interview defaults alone does not
    authorize product changes.
-   - For a dedicated cockpit, offer an instruction pointer for each product repository. If the
-     product has no **AGENTS.md**, show the exact proposed file as a draft; if it has one, show the
-     marked block that would be appended without changing the team's text. After approval, set
-     `instruction_pointer = true` on that sibling's table in `cockpit.toml` and run `sync`. Then
-     continue from step 4 of **Add or remove a repository** at its `setup` command. An in-repository
-     cockpit already uses the root guide and must not point it at itself.
    - After accepted initialization, and only with explicit permission to change the product's
      fixtures or auth setup, read `references/test-data-and-personas.md` beside the cockpit-setup
      skill and treat it as a separate product change. Bootstrap does not discover provider

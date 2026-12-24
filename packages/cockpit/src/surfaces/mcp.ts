@@ -262,10 +262,7 @@ export function collectMcpDeclarations(input: unknown): McpCollectionOutcome {
     // its headers, the server would start, fail to authenticate and still read as configured.
     const writes = (server: McpServer, target: SurfaceTarget): boolean => {
         if (server.allowedTools !== undefined && harnessFact(target).mcpToolRestriction.mechanism === 'unavailable') return false
-        if (!isHttp(server)) return true
-        const support = harnessFact(target).remoteMcp
-        return support.state !== 'unavailable' && (Object.keys(server.headers).length === 0 || support.headers)
-            && (server.helper === null || support.helper)
+        return !isHttp(server) || server.helper === null || harnessFact(target).remoteMcp.helper
     }
     const targets = parsed.data.targets
     for (const server of servers) {

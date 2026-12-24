@@ -54,15 +54,11 @@ If cockpit is not installed in the cockpit root yet, rerun `init` with the execu
 it until the `cockpit-installed` gap is cleared.
 
 1. **Choose the agent tools.** Ask the person which agent tools the team uses: `claudecode` (Claude
-   Code), `codexcli` (Codex CLI), `opencode` (OpenCode), `cursor` (Cursor) or `grokcli` (Grok Build).
+   Code), `codexcli` (Codex CLI) or `opencode` (OpenCode), the tools cockpit sets up.
    One tool is a complete choice; for several, pass them all, yours first and comma-separated
-   (`--target claudecode,opencode`). Without `--target`, init proposes the ones cockpit can guard that
-   it finds on this machine's `PATH`, which may not be all the team uses. The list needs at least one of
-   `claudecode`, `codexcli` and `opencode`, the tools cockpit can guard. init writes it as
-   `[surfaces] tools`, and sync writes instructions, skills and settings for those tools only. Cursor
-   and Grok Build get files nobody has tested them loading (see
-   `./node_modules/@b00dea/cockpit/docs/capability-matrix.md`), so propose them only when the team uses
-   them. Done when you hold the `--target` value.
+   (`--target claudecode,opencode`). Without `--target`, init proposes the ones
+   it finds on this machine's `PATH`, which may not be all the team uses. init writes the list as
+   `[surfaces] tools`, and sync writes instructions, skills and settings for those tools only. Done when you hold the `--target` value.
 2. **Preview.** Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs init . --target <tool> --json`.
    The preview writes nothing. Read
    `result.interview.outstanding`: every field the interview will ask, each with its `proposals`
@@ -203,16 +199,10 @@ it until the `cockpit-installed` gap is cleared.
    only when `git -C <sibling> status --short` prints nothing, write the files there, and put their
    diff against the starting branch in your report. Nothing is pushed, so the person reviews it
    before it reaches anyone else. Creating a hosted repository or a remote waits for their yes. Every
-   other product change (an **AGENTS.md** pointer, a `package.json`, a new test framework) needs
+   other product change (an **AGENTS.md** edit, a `package.json`, a new test framework) needs
    explicit product-change authorization covering its reviewed scope. Reuse that authorization
    when already given; ask for uncovered changes. Choosing interview defaults alone does not
    authorize product changes.
-   - For a dedicated cockpit, offer an instruction pointer for each product repository. If the
-     product has no **AGENTS.md**, show the exact proposed file as a draft; if it has one, show the
-     marked block that would be appended without changing the team's text. After approval, set
-     `instruction_pointer = true` on that sibling's table in `cockpit.toml` and run `sync`. Then
-     continue from step 4 of **Add or remove a repository** at its `setup` command. An in-repository
-     cockpit already uses the root guide and must not point it at itself.
    - After accepted initialization, and only with explicit permission to change the product's
      fixtures or auth setup, read `references/test-data-and-personas.md` beside the cockpit-setup
      skill and treat it as a separate product change. Bootstrap does not discover provider
@@ -306,16 +296,17 @@ cockpit's own checks load.
 
 ## Add or remove an agent tool
 
-When the team starts or stops using an agent tool, `tool add` and `tool remove` edit only `[surfaces]
-tools` in `cockpit.toml`, and you may run both. Adding a tool does not widen what agents may do.
-Removing one deletes that tool's guard, so its sync waits for the person's approval.
+When the team starts or stops using an agent tool, edit the `[surfaces] tools` list in `cockpit.toml`
+(**Bootstrap** step 1 names the values). Adding a tool does not widen what agents may do. Removing one
+deletes that tool's guard, so its sync waits for the person's approval.
 
-1. Preview with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add <tool> --config cockpit.toml --dry-run` (or
-   `tool remove`) and show the person the list it prints. Done when they agree to that list.
-2. Run it without `--dry-run`. Done when the command exits 0.
-3. After `tool add`, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`;
-   after `tool remove`, hand the person `npx --no cockpit approve`. That sync writes an added tool's
-   files and deletes a removed tool's. Done when
+1. Show the person the new list. Done when they agree to it.
+2. Edit the list and preview with
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml --dry-run`. Done when it lists
+   that tool's files.
+3. After adding a tool, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`; after
+   removing one, hand the person `npx --no cockpit approve`. That sync writes an added tool's files and deletes a
+   removed tool's. Done when
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json` exits 0.
 
 ## Add or remove a repository
@@ -348,17 +339,7 @@ reached by path. You may run `sibling` commands.
    are judged under the configuration last synced. Then run
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config cockpit.toml --json`. Done when the
    check exits 0.
-4. **Instruction pointer, only on request.** When the person wants the repository's **AGENTS.md**
-   to link to the cockpit instructions, add `--instruction-pointer` to the step 2 command; it opts
-   the sibling in and writes nothing there. A sibling already declared is opted in by setting
-   `instruction_pointer = true` on its table instead, followed by your `sync`. Then run
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config cockpit.toml --json`; it reports the proposed
-   **AGENTS.md** path (`SETUP_INSTRUCTION_POINTER_OFFERED`) without writing it. If the guide is missing, show the exact new-file draft;
-   otherwise show the appended block and the preserved team text. After approval, run
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config cockpit.toml --write-instruction-pointers`, which
-   writes only the marked block and refuses an edited, partial or duplicated existing one
-   (`SETUP_INSTRUCTION_POINTER_INVALID`). Done when the block is written or the person declined it.
-5. Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config cockpit.toml --json` and clear any
+4. Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config cockpit.toml --json` and clear any
    `sibling-instructions` gap for the new repository as **Make a repository's instructions reach
    every tool** describes. Done when `doctor` reports no gap for it.
 

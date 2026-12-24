@@ -157,10 +157,10 @@ describe('project readiness', () => {
         const tools = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-grading-path-')))
         try {
             const proposed = (listed: readonly string[]) => proposeInitGrading(listed, { PATH: tools })
-            // Cursor cannot grade, and a Claude Code nobody listed is not the cockpit's evaluator.
+            // A Claude Code nobody listed is not the cockpit's evaluator.
             await writeFile(join(tools, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-            expect(await proposed(['cursor', 'codexcli'])).toMatchObject({ value: 'checks', source: expect.stringContaining('codexcli') })
-            expect(await proposed(['cursor', 'claudecode'])).toMatchObject({ value: 'independent', reason: expect.stringContaining('only claudecode is on PATH') })
+            expect(await proposed(['codexcli'])).toMatchObject({ value: 'checks', source: expect.stringContaining('codexcli') })
+            expect(await proposed(['opencode', 'claudecode'])).toMatchObject({ value: 'independent', reason: expect.stringContaining('only claudecode is on PATH') })
             await writeFile(join(tools, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
             expect(await proposed(['claudecode', 'codexcli'])).toMatchObject({ value: 'independent', reason: expect.stringContaining('each grades the other') })
         } finally { await rm(tools, { recursive: true, force: true }) }

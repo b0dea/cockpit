@@ -118,7 +118,6 @@ describe('policyChange', () => {
         }],
         ['a removed MCP approval', config => { config.mcp.approved = {} }],
         ['a reworded purpose', config => { config.sibling[0].purpose = 'the storefront' }],
-        ['an instruction pointer', config => { config.sibling[0].instruction_pointer = true }],
         ['another gate text and longer or shorter timeouts', config => {
             config.testing.gates[0].changes = 'a change to one module'
             config.testing.stages[0].timeout_seconds = 30
@@ -280,6 +279,8 @@ describe('inspectGuardConfigChange', () => {
         ['guards.external_reads', config => { config.guards.external_reads = 'grant' }],
         ['guards.related_checkouts', config => { config.guards.related_checkouts = ['../upstream'] }],
         ['guards.read_paths', config => { config.guards.read_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }],
+        ['sibling[].instruction_pointer', config => { config.sibling[0].instruction_pointer = true }],
+        ['tools in surfaces.tools', config => { config.surfaces.tools.push('cursor', 'grokcli') }],
     ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         try {

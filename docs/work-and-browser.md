@@ -226,10 +226,7 @@ observed ahead of time (`SUBAGENT_AVAILABILITY_UNOBSERVED` says so). Under `chec
 it says nothing about evaluators, though `cockpit grade --criteria` runs one in every mode.
 
 `subagent` needs the generated evaluator definition. Every shipped tool has one, and the
-[capability matrix](capability-matrix.md) records which tools were shown to offer it. Cursor and Grok Build have no guard, cannot be listed in
-`work.evaluators` and are only ever listed beside a guarded tool. From them, `independent` runs a
-listed Claude Code, Codex or OpenCode on `PATH`; `subagent` writes the definition, which no run has
-shown either tool offering; `checks`, `self` and `off` need no tool.
+[capability matrix](capability-matrix.md) records which tools were shown to offer it.
 
 Under `off`, nothing inside a work order judges standing criteria, test protection or
 documentation: `test-run` still reports weakened tests but does not fail on them, and a

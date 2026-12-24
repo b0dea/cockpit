@@ -252,10 +252,8 @@ executable is absent or not executable; restore that executable rather than chan
 credential, such as OpenCode for a server with a `headersHelper`; see
 [Remote servers](harness-surfaces.md#remote-servers) for what each tool can carry.
 
-For `RESTRICTION_INPUT_INVALID`, `RESTRICTION_ADAPTER_INVALID`, `RESTRICTION_EVENT_UNADAPTED`,
-`RESTRICTION_TEMPLATE_INVALID` or `RESTRICTION_OUTPUT_LIMIT`, correct the named guard policy,
-adapter, template or output. An unadapted event stays unavailable; do not replace it with an
-instruction and call it enforced.
+For `RESTRICTION_INPUT_INVALID`, `RESTRICTION_TEMPLATE_INVALID` or `RESTRICTION_OUTPUT_LIMIT`,
+correct the named guard policy, template or output.
 
 ### Sibling projection and skills
 
@@ -437,8 +435,6 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `PROJECTION_ROOT_AMBIGUOUS` | [see above](#sibling-projection-and-skills) |
 | `REGISTRY_INPUT_INVALID` | [see above](#harness-surface-failures) |
 | `RESET_CONFIRMATION_REQUIRED` | this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, or the team declares [environment] seed in cockpit.toml |
-| `RESTRICTION_ADAPTER_INVALID` | [see above](#mcp-and-restrictions) |
-| `RESTRICTION_EVENT_UNADAPTED` | [see above](#mcp-and-restrictions) |
 | `RESTRICTION_INPUT_INVALID` | [see above](#mcp-and-restrictions) |
 | `RESTRICTION_OUTPUT_LIMIT` | [see above](#mcp-and-restrictions) |
 | `RESTRICTION_TEMPLATE_INVALID` | [see above](#mcp-and-restrictions) |
@@ -448,7 +444,6 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `SESSION_SERVICES_UNHEALTHY` | fix the cause its logs show (./node_modules/@b00dea/cockpit/bin/cockpit.mjs logs --config <your cockpit.toml> --service <service>), then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs restart --config <your cockpit.toml> --service <service> |
 | `SETUP_CLONE_FAILED` | check that this machine can reach the remote (git ls-remote <remote>) and that the sibling remote in cockpit.toml is right, or clone it into the named directory yourself; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again |
 | `SETUP_INSTRUCTION_FILES_OFFERED` | review the proposed change with a person, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> --write-instruction-files |
-| `SETUP_INSTRUCTION_POINTER_OFFERED` | review the proposed AGENTS.md block, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> --write-instruction-pointers |
 | `SETUP_MANUAL_MISSING` | create the checkout, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again; [see above](#common-refusal-guidance) |
 | `SETUP_REMOTE_MISMATCH` | [see above](#common-refusal-guidance) |
 | `SETUP_REMOTE_UNRESOLVABLE` | make the remote path readable, or declare the remote as a URL or an absolute path to an existing repository, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again |

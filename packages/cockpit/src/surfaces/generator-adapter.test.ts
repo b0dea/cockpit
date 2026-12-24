@@ -27,7 +27,7 @@ const authorityFault = vi.hoisted(() => ({
     activeGeneratorExecutions: 0,
     maxActiveGeneratorExecutions: 0,
     cleanupActiveTargetPipelines: [] as number[],
-    observedGrokFeatures: [] as string[],
+    observedCodexFeatures: [] as string[],
     releaseFirstTarget: undefined as (() => void) | undefined,
 }))
 
@@ -126,7 +126,7 @@ vi.mock('../environment-exec/execute.js', async importOriginal => {
             const read = step.id.startsWith('surface-read-') || step.id.startsWith('surface-estate-read-')
             if (step.id.startsWith('surface-estate-generate-')) {
                 const request = JSON.parse(step.argv[3]!) as { jobs: Array<{ target: string; features: string[] }> }
-                authorityFault.observedGrokFeatures = request.jobs.find(job => job.target === 'grokbuild')?.features ?? []
+                authorityFault.observedCodexFeatures = request.jobs.find(job => job.target === 'codexcli')?.features ?? []
             }
             if (authorityFault.observeTargetConcurrency && generation && current) {
                 const order = authorityFault.stageOrder[current.target] ?? []
@@ -215,7 +215,7 @@ afterEach(() => {
     authorityFault.activeGeneratorExecutions = 0
     authorityFault.maxActiveGeneratorExecutions = 0
     authorityFault.cleanupActiveTargetPipelines.length = 0
-    authorityFault.observedGrokFeatures.length = 0
+    authorityFault.observedCodexFeatures.length = 0
     authorityFault.releaseFirstTarget?.()
     authorityFault.releaseFirstTarget = undefined
 })
@@ -288,18 +288,6 @@ function completeBatch() {
     } as const
 }
 
-function nextHarnessRulesBatch(expected: Readonly<Record<'cursor' | 'grokcli', readonly string[]>> = {
-    cursor: ['.cursor/rules/base.mdc'],
-    grokcli: ['AGENTS.md'],
-} as const) {
-    return {
-        targets: ['cursor', 'grokcli'],
-        features: ['rules'],
-        sources: sources.filter(source => source.path.startsWith('rules/')),
-        expectedOutputs: expected,
-    } as const
-}
-
 it('bounds generator bundle growth before refusing its authority', async () => {
     authorityFault.kind = 'grown-bundle'
 
@@ -359,55 +347,6 @@ it('renders one deterministic complete batch through the authenticated generator
     expect(first.files.every(file => file.sha256 === createHash('sha256').update(file.bytes).digest('hex'))).toBe(true)
     expect(first.warnings).toEqual([])
     expect(Object.isFrozen(first.warnings)).toBe(true)
-})
-
-it('compiles Cursor and Grok Build rules while rejecting a mismatched output control', async () => {
-    const generated = await generateSurfaceBatch(nextHarnessRulesBatch())
-
-    expect(generated.kind, JSON.stringify(generated)).toBe('complete')
-    if (generated.kind !== 'complete') return
-    expect(generated.files.map(({ target, path }) => `${target}:${path}`)).toEqual([
-        'cursor:.cursor/rules/base.mdc',
-        'grokcli:AGENTS.md',
-    ])
-
-    const broken = await generateSurfaceBatch(nextHarnessRulesBatch({
-        cursor: ['AGENTS.md'],
-        grokcli: ['AGENTS.md'],
-    }))
-    expect(broken).toMatchObject({ kind: 'refusal', diagnostics: [
-        expect.objectContaining({ code: 'SURFACE_OUTPUT_COVERAGE', target: 'cursor' }),
-    ] })
-})
-
-it('covers every supported Cursor and Grok Build feature without claiming native enforcement', async () => {
-    const generated = await generateSurfaceBatch({
-        targets: ['cursor', 'grokcli'],
-        features: ['rules', 'mcp', 'subagents', 'skills', 'hooks', 'permissions'],
-        sources,
-        expectedOutputs: {
-            cursor: ['.cursor/agents/reviewer.md', '.cursor/cli.json', '.cursor/hooks.json', '.cursor/mcp.json',
-                '.cursor/rules/base.mdc', '.cursor/skills/check/SKILL.md'],
-            grokcli: ['.grok/agents/reviewer.md', '.grok/config.toml', '.grok/hooks/rulesync.json',
-                '.grok/skills/check/SKILL.md', 'AGENTS.md'],
-        },
-    })
-
-    expect(generated.kind, JSON.stringify(generated)).toBe('complete')
-    if (generated.kind !== 'complete') return
-    expect(generated.files.map(({ target, path }) => `${target}:${path}`)).toEqual([
-        'cursor:.cursor/agents/reviewer.md',
-        'cursor:.cursor/cli.json',
-        'cursor:.cursor/hooks.json',
-        'cursor:.cursor/mcp.json',
-        'cursor:.cursor/rules/base.mdc',
-        'cursor:.cursor/skills/check/SKILL.md',
-        'grokcli:.grok/agents/reviewer.md',
-        'grokcli:.grok/config.toml',
-        'grokcli:.grok/hooks/rulesync.json',
-        'grokcli:.grok/skills/check/SKILL.md',
-        'grokcli:AGENTS.md',
-    ])
 })
 
 it('runs the two estate passes concurrently and settles both readers before cleanup', async () => {
@@ -491,77 +430,36 @@ it('names only what the Claude settings grant, and warns about nothing when they
     expect(nothing).toMatchObject({ kind: 'complete', warnings: [] })
 })
 
-it.each([
-    { name: 'empty', bytes: '{\n  // no generic rules\n  "permission": {},\n}\n', expected: [] },
-    { name: 'nonempty', bytes: '{\n  // one generic rule\n  "permission": { "read": { "./**": "allow" } },\n}\n', expected: ['.grok/config.toml'] },
-])('matches Grok Build permission output for a $name JSONC source', async ({ bytes, expected }) => {
-    const outcome = await generateSurfaceBatch({
-        targets: ['grokcli'],
-        features: ['rules', 'permissions'],
-        sources: [sources[0], { path: 'permissions.jsonc', bytes }],
-        expectedOutputs: { grokcli: ['AGENTS.md', ...expected] },
-    })
-
-    if (expected.length === 0) {
-        expect(outcome).toMatchObject({ kind: 'refusal', files: [], diagnostics: [expect.objectContaining({
-            code: 'SURFACE_FEATURE_COVERAGE', target: 'grokbuild',
-        })] })
-        return
-    }
-    expect(outcome.kind, JSON.stringify(outcome)).toBe('complete')
-    if (outcome.kind !== 'complete') return
-    expect(outcome.files.map(file => file.path)).toEqual(['AGENTS.md', ...expected])
-})
-
-it('compiles target-specific Cursor and Grok Build directory grant fragments', async () => {
-    const shared = '../shared/**'
-    const outcome = await generateSurfaceBatch({
-        targets: ['cursor', 'grokcli'],
-        features: ['permissions'],
-        sources: [{ path: 'permissions.jsonc', bytes: `${JSON.stringify({
-            permission: {},
-            cursor: { permission: { read: { [shared]: 'allow' }, write: { [shared]: 'allow' } } },
-            grokbuild: { permission: { read: { [shared]: 'allow' }, edit: { [shared]: 'allow' } } },
-        }, null, 2)}\n` }],
-        expectedOutputs: { cursor: ['.cursor/cli.json'], grokcli: ['.grok/config.toml'] },
-    })
-
-    expect(outcome.kind, JSON.stringify(outcome)).toBe('complete')
-    if (outcome.kind !== 'complete') return
-    expect(outcome.files).toHaveLength(2)
-    expect(outcome.files.every(file => file.bytes.includes('../shared'))).toBe(true)
-})
-
-it('does not infer a Grok Build permission feature from its shared MCP output path', async () => {
+it('does not infer a Codex permission feature from its shared MCP output path', async () => {
     const outcome = await generateSurfaceEstate({ batch: {
-        targets: ['grokcli'],
+        targets: ['codexcli'],
         features: ['mcp', 'permissions'],
         sources: [sources[1], { path: 'permissions.jsonc', bytes: '{"permission":{}}\n' }],
-        expectedOutputs: { grokcli: ['.grok/config.toml'] },
+        expectedOutputs: { codexcli: ['.codex/config.toml'] },
     } })
 
     expect(outcome.kind, JSON.stringify(outcome)).toBe('complete')
     if (outcome.kind !== 'complete') return
-    expect(authorityFault.observedGrokFeatures).toEqual(['mcp'])
-    expect(outcome.batch?.files.map(file => file.path)).toEqual(['.grok/config.toml'])
+    expect(authorityFault.observedCodexFeatures).toEqual(['mcp'])
+    expect(outcome.batch?.files.map(file => file.path)).toEqual(['.codex/config.toml'])
 })
 
 it('omits MCP generation for a target whose only server is explicitly removed', async () => {
     const outcome = await generateSurfaceEstate({ batch: {
-        targets: ['cursor', 'grokcli'],
+        targets: ['claudecode', 'codexcli'],
         features: ['rules', 'mcp'],
         sources: [sources[0], { path: 'mcp.jsonc', bytes: JSON.stringify({
             mcpServers: { synthetic: { command: 'node', args: ['synthetic-server.mjs'] } },
-            grokbuild: { mcpServers: { synthetic: null } },
+            codexcli: { mcpServers: { synthetic: null } },
         }) + '\n' }],
-        expectedOutputs: { cursor: ['.cursor/mcp.json', '.cursor/rules/base.mdc'], grokcli: ['AGENTS.md'] },
+        expectedOutputs: { claudecode: ['.mcp.json', 'CLAUDE.md'], codexcli: ['AGENTS.md'] },
     } })
 
     expect(outcome.kind, JSON.stringify(outcome)).toBe('complete')
     if (outcome.kind !== 'complete') return
-    expect(authorityFault.observedGrokFeatures).toEqual(['rules'])
+    expect(authorityFault.observedCodexFeatures).toEqual(['rules'])
     expect(outcome.batch?.files.map(file => `${file.target}:${file.path}`)).toEqual([
-        'cursor:.cursor/mcp.json', 'cursor:.cursor/rules/base.mdc', 'grokcli:AGENTS.md',
+        'claudecode:.mcp.json', 'claudecode:CLAUDE.md', 'codexcli:AGENTS.md',
     ])
 })
 
@@ -570,9 +468,9 @@ it.each([
     ['null', '{"mcpServers":null}'],
 ])('refuses a %s shared MCP map even when only rule outputs are expected', async (_name, bytes) => {
     const outcome = await generateSurfaceEstate({ batch: {
-        targets: ['grokcli'], features: ['rules', 'mcp'],
+        targets: ['codexcli'], features: ['rules', 'mcp'],
         sources: [sources[0], { path: 'mcp.jsonc', bytes }],
-        expectedOutputs: { grokcli: ['AGENTS.md'] },
+        expectedOutputs: { codexcli: ['AGENTS.md'] },
     } })
 
     expect(outcome).toMatchObject({ kind: 'refusal', files: [], diagnostics: [expect.objectContaining({
@@ -582,21 +480,21 @@ it.each([
 
 it('requires MCP output when a target replaces its removed shared server', async () => {
     const batch = {
-        targets: ['grokcli'], features: ['rules', 'mcp'],
+        targets: ['codexcli'], features: ['rules', 'mcp'],
         sources: [sources[0], { path: 'mcp.jsonc', bytes: JSON.stringify({
             mcpServers: { synthetic: { command: 'node', args: ['synthetic-server.mjs'] } },
-            grokbuild: { mcpServers: { synthetic: null, replacement: { command: 'node', args: ['replacement.mjs'] } } },
+            codexcli: { mcpServers: { synthetic: null, replacement: { command: 'node', args: ['replacement.mjs'] } } },
         }) + '\n' }],
-        expectedOutputs: { grokcli: ['.grok/config.toml', 'AGENTS.md'] },
+        expectedOutputs: { codexcli: ['.codex/config.toml', 'AGENTS.md'] },
     }
     const outcome = await generateSurfaceEstate({ batch })
 
     expect(outcome.kind, JSON.stringify(outcome)).toBe('complete')
     if (outcome.kind !== 'complete') return
-    expect(authorityFault.observedGrokFeatures).toEqual(['rules', 'mcp'])
-    expect(outcome.batch?.files.find(file => file.path === '.grok/config.toml')?.bytes).toContain('replacement.mjs')
-    const missing = await generateSurfaceEstate({ batch: { ...batch, expectedOutputs: { grokcli: ['AGENTS.md'] } } })
-    expect(missing).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'SURFACE_OUTPUT_COVERAGE', target: 'grokbuild' })], files: [] })
+    expect(authorityFault.observedCodexFeatures).toEqual(['rules', 'mcp'])
+    expect(outcome.batch?.files.find(file => file.path === '.codex/config.toml')?.bytes).toContain('replacement.mjs')
+    const missing = await generateSurfaceEstate({ batch: { ...batch, expectedOutputs: { codexcli: ['AGENTS.md'] } } })
+    expect(missing).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'SURFACE_OUTPUT_COVERAGE', target: 'codexcli' })], files: [] })
 })
 
 it('refuses an unrecognized Rulesync warning without admitting generated bytes', async () => {

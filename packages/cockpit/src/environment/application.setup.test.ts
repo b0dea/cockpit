@@ -2,10 +2,9 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve, sep } from 'node:path'
+import { join, resolve } from 'node:path'
 import { parse, stringify } from 'smol-toml'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { synchronizeInstructionPointer } from './instruction-pointer.js'
 import { synchronizeSiblingInstructionFiles } from './sibling-instructions.js'
 type RegistryDerivationOverrides = Partial<Pick<typeof import('../registry-derivation.js'), 'deriveRegistry'>>
 const applicationOwners = vi.hoisted(() => ({
@@ -109,40 +108,8 @@ describe('setup application choreography', () => {
         },
     )
 
-    it('refuses an adapter-owned instruction pointer result that is not bound to the sibling guide', async () => {
-        const { configPath, adapters } = await sequenceFixture({ instruction_pointer: true })
-        adapters.syncInstructionPointer = async () => ({
-            kind: 'unchanged', path: '/synthetic/wrong/AGENTS.md', target: '../wrong/AGENTS.md', privateValue: 'pointer-secret-canary',
-        } as never)
-
-        const outcome = await runSetupSequence({ configPath }, adapters)
-
-        expect(outcome).toMatchObject({ kind: 'refusal', result: null })
-        expect(outcome.diagnostics).toContainEqual(expect.objectContaining({ code: 'SETUP_INSTRUCTION_POINTER_INVALID' }))
-        expect(JSON.stringify(outcome)).not.toContain('pointer-secret-canary')
-    })
-
-    it('reports an approved sibling pointer proposal without granting write authority', async () => {
-        const { configPath, context, adapters } = await sequenceFixture({ instruction_pointer: true })
-        const siblingRoot = resolve(context.siblingsRoot, 'api')
-        const syncInstructionPointer = vi.fn(async () => ({
-            kind: 'offered' as const,
-            path: resolve(siblingRoot, 'AGENTS.md'),
-            target: relative(siblingRoot, resolve(context.mainCheckoutPath, 'AGENTS.md')).split(sep).join('/'),
-        }))
-        adapters.syncInstructionPointer = syncInstructionPointer
-
-        const outcome = await runSetupSequence({ configPath }, adapters)
-
-        expect(outcome).toMatchObject({ kind: 'complete' })
-        expect(outcome.diagnostics).toContainEqual(expect.objectContaining({
-            severity: 'info', code: 'SETUP_INSTRUCTION_POINTER_OFFERED', target: resolve(siblingRoot, 'AGENTS.md'),
-        }))
-        expect(syncInstructionPointer).toHaveBeenCalledWith(expect.objectContaining({ write: false }))
-    })
-
-    it('points sibling guides at the configured cockpit directory inside a Git checkout', async () => {
-        const { configPath, context, adapters } = await sequenceFixture({ instruction_pointer: true })
+    it('finds siblings from the configured cockpit directory inside a Git checkout', async () => {
+        const { configPath, context } = await sequenceFixture()
         const cockpitRoot = join(context.mainCheckoutPath, 'control')
         mkdirSync(cockpitRoot)
         const nestedConfig = join(cockpitRoot, 'cockpit.toml')
@@ -151,28 +118,9 @@ describe('setup application choreography', () => {
         writeFileSync(nestedConfig, stringify(config))
         const loaded = await loadCockpitConfig(nestedConfig)
         if (loaded.kind !== 'complete') throw new Error('nested configuration did not load')
-        const issued = await issueContext({ ...context, source: loaded.result.source, observedAt: new Date().toISOString() }, loaded.result,
-            input => ({ ...input, writeInstructionPointers: true }))
+        const issued = await issueContext({ ...context, source: loaded.result.source, observedAt: new Date().toISOString() }, loaded.result)
         if (issued.kind !== 'complete') throw new Error('nested setup context was not issued')
-        const expectedSiblingsRoot = join(context.mainCheckoutPath, 'repositories')
-        expect(issued.result.siblingsRoot).toBe(expectedSiblingsRoot)
-        adapters.load = async () => ({ kind: 'complete', status: 0, diagnostics: [], result: issued.result })
-        adapters.observeSource = async () => ({ state: 'available', ...issued.result.source })
-        adapters.planGit = async ({ context: current, sibling }) => ({
-            kind: 'complete', status: 0, diagnostics: [], result: {
-                sibling: sibling.slug, target: resolve(current.siblingsRoot, sibling.dir),
-                observed: 'repository', action: 'report', changed: false,
-            },
-        })
-        adapters.syncInstructionPointer = synchronizeInstructionPointer
-        const siblingRoot = join(expectedSiblingsRoot, 'api')
-        mkdirSync(siblingRoot, { recursive: true })
-
-        const outcome = await runSetupSequence({ configPath: nestedConfig }, adapters)
-
-        expect(outcome).toMatchObject({ kind: 'complete' })
-        const destination = relative(siblingRoot, join(cockpitRoot, 'AGENTS.md')).split(sep).join('/')
-        expect(readFileSync(join(siblingRoot, 'AGENTS.md'), 'utf8')).toContain(`(<${destination}>)`)
+        expect(issued.result.siblingsRoot).toBe(join(context.mainCheckoutPath, 'repositories'))
     })
 
     it('proposes the CLAUDE.md a sibling with only AGENTS.md needs, and writes it only under write authority', async () => {

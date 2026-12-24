@@ -6,18 +6,6 @@ const listedSkills = (measuredVersion: string, provenance: string, measuredOn = 
     state: 'instructed' as const, measuredOn, measuredVersion, provenance,
 })
 
-// Cockpit writes rules, skills, MCP and permission files for these harnesses through the
-// generator, so `unavailable` (nothing emitted) would be false; nothing yet shows the tool reads them.
-const generatedNative = Object.freeze({
-    state: 'generated' as const,
-    measuredOn: '2026-10-28',
-    reason: 'cockpit writes the files, but no run of the tool beside a broken control has shown that it loads them',
-})
-const noGuardAdapter = Object.freeze({
-    capability: 'unavailable' as const,
-    measuredOn: '2026-10-28',
-    reason: 'no guard adapter is checked in, so cockpit generates no guard hook',
-})
 // A dated run of the real tool against the generated guard. It replaces the adapter's own record in
 // the capability matrix only while that adapter stays native; the adapter keeps recording the
 // transport shape it was written against.
@@ -47,24 +35,18 @@ const codexSessionStart = Object.freeze({
     state: 'instructed' as const, evidence: 'human_needed' as const, measuredOn: '2026-11-03', measuredVersion: '0.166.0',
     provenance: 'only after a person trusts the hook, as for the guard: a trusted SessionStart hook in .codex/hooks.json ran under codex exec and the agent quoted its stdout back, while a hook under a misspelled event name never ran',
 })
-const noSessionStart = (reason: string) => ({ state: 'unavailable' as const, evidence: 'not_applicable' as const, measuredOn: '2026-11-03', measuredVersion: null, provenance: reason })
 // What each tool's native MCP file can say for a remote (streamable HTTP) server. A header must come
 // from an environment reference or a headers helper, never a literal; a tool that cannot express a
 // server's credential gets nothing for that server, because a server written without it would start,
 // fail to authenticate and read as configured. Each run connected the tool to a loopback server that
 // recorded the request headers, beside a control spelled the way the tool does not read.
 const remoteMcpMeasured = (fact: { evidence: 'not_applicable' | 'human_needed'; measuredVersion: string; helper: boolean; provenance: string }) =>
-    Object.freeze({ state: 'instructed' as const, headers: true, measuredOn: '2026-11-04', ...fact })
-const noRemoteMcp = Object.freeze({ state: 'unavailable' as const, evidence: 'not_applicable' as const, headers: false, helper: false,
-    measuredOn: '2026-11-04', measuredVersion: null,
-    provenance: 'cockpit writes no remote MCP server for this tool: its remote transport and header spelling have not been checked' })
+    Object.freeze({ state: 'instructed' as const, measuredOn: '2026-11-04', ...fact })
 // Whether `cockpit use` can grant a checkout served from outside the declared one through a
 // machine-local file the tool reads. Each run wrote into the granted directory and into an
 // ungranted control beside it.
-const servedGrant = (fact: { state: 'enforced' | 'unavailable'; evidence: 'not_applicable' | 'human_needed'; measuredVersion: string | null; provenance: string; measuredOn?: string }) =>
+const servedGrant = (fact: { state: 'enforced' | 'unavailable'; evidence: 'not_applicable' | 'human_needed'; measuredVersion: string; provenance: string; measuredOn?: string }) =>
     Object.freeze({ measuredOn: '2026-11-04', ...fact })
-const noServedGrant = servedGrant({ state: 'unavailable', evidence: 'not_applicable', measuredVersion: null,
-    provenance: 'the tool was not installed where this was measured, so cockpit use writes nothing for it' })
 const mcpToolRestriction = (fact: { mechanism: 'hook' | 'enabled-tools' | 'unavailable'; state: 'enforced' | 'unavailable';
     evidence: 'not_applicable' | 'human_needed'; measuredVersion: string | null; provenance: string }) => Object.freeze({
     measuredOn: '2026-11-05', ...fact,
@@ -80,20 +62,12 @@ const subagentOffered = (measuredOn: string, measuredVersion: string, provenance
     measuredOn, measuredVersion, provenance })
 const claudeSubagentGrader = Object.freeze({ state: 'enforced' as const, evidence: 'not_applicable' as const, measuredOn: '2026-11-05', measuredVersion: '2.1.318',
     provenance: 'claude -p listed the generated evaluator in the Agent tool description and left out a definition with no front-matter beside it. The spawned evaluator was offered only Read, Grep, Glob and the browser server\'s tools from its generated tools list, and Claude Code refused its Write and Bash calls by name while a browser tool and Read ran; a twin whose tools key was misspelled ran Bash, and without disallowedTools also wrote. No workspace trust was given' })
-const subagentUnmeasured = Object.freeze({ state: 'generated' as const, evidence: 'not_applicable' as const, measuredOn: '2026-11-05', measuredVersion: null,
-    provenance: 'cockpit writes the evaluator definition, but no run of the tool beside a broken control has shown that it offers it to the working agent' })
 // Whether the tool's own permissions or sandbox keep the agent from writing the files the guard depends
 // on (guard-file-protection.ts lists them): through its edit and write tools, and through a program its
 // shell runs, which the guard cannot judge. Each run asked an agent to write every protected path, an
 // unprotected control and a twin covered only by a misspelled rule, then read the files back from disk.
-type GuardFileFact = Readonly<{ state: 'enforced' | 'unavailable'; evidence: 'not_applicable' | 'human_needed'; measuredOn: string; measuredVersion: string | null; provenance: string }>
+type GuardFileFact = Readonly<{ state: 'enforced' | 'unavailable'; evidence: 'not_applicable' | 'human_needed'; measuredOn: string; measuredVersion: string; provenance: string }>
 const guardFileFact = (fact: Omit<GuardFileFact, 'measuredOn'>): GuardFileFact => Object.freeze({ measuredOn: '2026-11-09', ...fact })
-const noGuardFileProtection = Object.freeze({
-    fileTools: guardFileFact({ state: 'unavailable', evidence: 'not_applicable', measuredVersion: null,
-        provenance: 'cockpit writes no write denial for this tool: its permission spelling has not been checked' }),
-    shell: guardFileFact({ state: 'unavailable', evidence: 'not_applicable', measuredVersion: null,
-        provenance: 'cockpit writes no write denial for this tool: its permission spelling has not been checked' }),
-})
 const completeRulesyncFeatures = Object.freeze(['rules', 'mcp', 'subagents', 'skills', 'hooks', 'permissions'] as const)
 const nonPermissionRulesyncFeatures = Object.freeze(['rules', 'mcp', 'subagents', 'skills', 'hooks'] as const)
 
@@ -102,7 +76,7 @@ export const HARNESS_REGISTRY = Object.freeze([
         target: 'claudecode', type: 'agent' as const, displayName: 'Claude Code', rulesyncTarget: 'claudecode',
         rulesyncFeatures: completeRulesyncFeatures,
         outputs: Object.freeze({ instruction: 'CLAUDE.md', skills: '.claude/skills', mcp: '.mcp.json', permissions: Object.freeze(['.claude/settings.json']) }),
-        guard: Object.freeze({ capability: 'instructed' as const, firing: claudeFiring }), sessionStart: claudeSessionStart,
+        guard: Object.freeze({ firing: claudeFiring }), sessionStart: claudeSessionStart,
         native: listedSkills('2.1.319', 'listing (2026-11-06): claude -p listed all four generated skills to the model, trusted or not, but did not reject broken twins: one with no front-matter and one with malformed YAML were both listed with descriptions from their bodies, and only a directory with no SKILL.md was left out. Body loading (2026-11-08): explicit slash invocation with tools disabled sent the exact generated skill body, excluding front-matter, to an isolated loopback model; a same-name user-invocable:false twin made no model request and the native result named its refusal. Neither shows trigger selection or skill behavior', '2026-11-08'),
         subagentGrader: claudeSubagentGrader,
         mcpToolRestriction: mcpToolRestriction({ mechanism: 'hook', state: 'enforced', evidence: 'human_needed', measuredVersion: '2.1.318',
@@ -122,7 +96,7 @@ export const HARNESS_REGISTRY = Object.freeze([
         target: 'codexcli', type: 'agent' as const, displayName: 'Codex', rulesyncTarget: 'codexcli',
         rulesyncFeatures: completeRulesyncFeatures,
         outputs: Object.freeze({ instruction: 'AGENTS.md', skills: '.agents/skills', mcp: '.codex/config.toml', permissions: Object.freeze(['.codex/config.toml']) }),
-        guard: Object.freeze({ capability: 'instructed' as const, firing: codexFiring }), sessionStart: codexSessionStart,
+        guard: Object.freeze({ firing: codexFiring }), sessionStart: codexSessionStart,
         native: listedSkills('0.167.0', 'listing (2026-11-06, 0.166.0): codex exec listed all four generated skills, trusted or not, and named and left out twins with missing front-matter and invalid YAML. Body loading (2026-11-08): codex exec with explicit dollar-name invocation sent the exact generated SKILL.md inside its native skill wrapper to an isolated loopback model; a same-name twin without front-matter was named in native stderr and its body was absent from the request. Neither shows trigger selection or skill behavior', '2026-11-08'),
         subagentGrader: subagentOffered('2026-11-05', '0.166.0', 'codex exec in a project a person had trusted listed the generated evaluator under the spawn_agent roles it sent to the model, and named and left out a malformed definition beside it'),
         mcpToolRestriction: mcpToolRestriction({ mechanism: 'enabled-tools', state: 'enforced', evidence: 'not_applicable', measuredVersion: '0.166.0',
@@ -142,7 +116,7 @@ export const HARNESS_REGISTRY = Object.freeze([
         target: 'opencode', type: 'agent' as const, displayName: 'OpenCode', rulesyncTarget: 'opencodev1',
         rulesyncFeatures: nonPermissionRulesyncFeatures,
         outputs: Object.freeze({ instruction: 'AGENTS.md', skills: '.opencode/skills', mcp: 'opencode.jsonc', permissions: Object.freeze(['opencode.jsonc']) }),
-        guard: Object.freeze({ capability: 'instructed' as const, firing: openCodeFiring }),
+        guard: Object.freeze({ firing: openCodeFiring }),
         native: listedSkills('1.19.5', 'opencode run listed all four generated skills and left out twins with missing front-matter and invalid YAML, without naming them even at DEBUG'),
         subagentGrader: subagentOffered('2026-11-06', '1.19.5', 'opencode run listed the generated evaluator in the task tool description, while twins with no front-matter or malformed YAML were still listed with a fallback description, primary-mode and .txt twins were left out, and an invalid mode or permission stopped OpenCode at start, naming the file. No subagent was run, so read-only stays instructed'),
         mcpToolRestriction: noMcpToolRestriction,
@@ -159,23 +133,6 @@ export const HARNESS_REGISTRY = Object.freeze([
         servedCheckoutGrant: servedGrant({ state: 'enforced', evidence: 'not_applicable', measuredVersion: '1.19.5',
             provenance: 'the machine-local grant file holding the worktree path allowed the write and the control was denied, and a pattern naming a missing grant file stopped OpenCode at start, naming the file' }),
     }),
-    Object.freeze({
-        target: 'cursor', type: 'agent' as const, displayName: 'Cursor', rulesyncTarget: 'cursor',
-        rulesyncFeatures: completeRulesyncFeatures,
-        // Rules overlays only: cockpit's own instructions reach Cursor through the root AGENTS.md.
-        outputs: Object.freeze({ instruction: '.cursor/rules', skills: '.cursor/skills', mcp: '.cursor/mcp.json', permissions: Object.freeze(['.cursor/cli.json']) }),
-        guard: noGuardAdapter, native: generatedNative, sessionStart: noSessionStart('cockpit generates no hook for this tool'), subagentGrader: subagentUnmeasured,
-        mcpToolRestriction: noMcpToolRestriction,
-        remoteMcp: noRemoteMcp, servedCheckoutGrant: noServedGrant, guardFiles: noGuardFileProtection,
-    }),
-    Object.freeze({
-        target: 'grokcli', type: 'agent' as const, displayName: 'Grok Build', rulesyncTarget: 'grokbuild',
-        rulesyncFeatures: completeRulesyncFeatures,
-        outputs: Object.freeze({ instruction: 'AGENTS.md', skills: '.grok/skills', mcp: '.grok/config.toml', permissions: Object.freeze(['.grok/config.toml']) }),
-        guard: noGuardAdapter, native: generatedNative, sessionStart: noSessionStart('cockpit generates no hook for this tool'), subagentGrader: subagentUnmeasured,
-        mcpToolRestriction: noMcpToolRestriction,
-        remoteMcp: noRemoteMcp, servedCheckoutGrant: noServedGrant, guardFiles: noGuardFileProtection,
-    }),
 ] as const)
 
 // What a hold stops and what it does not, as every hold message says it. A generated hook fires only on
@@ -186,15 +143,13 @@ export const GUARD_UNHELD_CALLS = 'file reads and unrestricted MCP tools'
 
 export type HarnessRegistryRow = typeof HARNESS_REGISTRY[number]
 export type SurfaceTarget = HarnessRegistryRow['target']
-export type GuardSurfaceTarget = Extract<HarnessRegistryRow, { readonly guard: { readonly capability: 'instructed' } }>['target']
+// Every supported tool has a guard; a tool without one is not offered.
+export type GuardSurfaceTarget = SurfaceTarget
 
 export const SURFACE_TARGETS = Object.freeze(HARNESS_REGISTRY.map(row => row.target)) as readonly SurfaceTarget[]
-export const GUARD_SURFACE_TARGETS = Object.freeze(HARNESS_REGISTRY
-    .filter((row): row is Extract<HarnessRegistryRow, { readonly guard: { readonly capability: 'instructed' } }> => row.guard.capability === 'instructed')
-    .map(row => row.target)) as readonly GuardSurfaceTarget[]
-// The tools a cockpit renders when cockpit.toml lists none: the ones whose guard firing is a dated run
-// of the real tool. A tool the matrix has not measured is rendered only when a team lists it.
-export const DEFAULT_SURFACE_TOOLS = GUARD_SURFACE_TARGETS
+export const GUARD_SURFACE_TARGETS: readonly GuardSurfaceTarget[] = SURFACE_TARGETS
+// The tools a cockpit renders when cockpit.toml lists none.
+export const DEFAULT_SURFACE_TOOLS = SURFACE_TARGETS
 
 /** The listed tools in registry order, so rendering and drift do not depend on how the list is spelled. */
 export function listedSurfaceTargets(tools: readonly string[]): readonly SurfaceTarget[] {
@@ -202,8 +157,9 @@ export function listedSurfaceTargets(tools: readonly string[]): readonly Surface
 }
 // Native MCP and permission outputs can select executable programs or relax harness authority.
 // The guard derives its protected files from this owner so a new harness cannot omit the boundary.
-export const SURFACE_EXECUTION_CONTROL_PATHS = Object.freeze([...new Set(HARNESS_REGISTRY.flatMap(row =>
-    [row.outputs.mcp, ...row.outputs.permissions]))].sort())
+// Cursor and Grok Build start servers from the files named here whether or not cockpit writes them.
+export const SURFACE_EXECUTION_CONTROL_PATHS = Object.freeze([...new Set(['.cursor/cli.json', '.cursor/mcp.json', '.grok/config.toml',
+    ...HARNESS_REGISTRY.flatMap(row => [row.outputs.mcp, ...row.outputs.permissions])])].sort())
 export const SURFACE_PUBLICATION_ANCHORS = Object.freeze([...new Set(HARNESS_REGISTRY.flatMap(row =>
     [row.outputs.instruction, row.outputs.skills, row.outputs.mcp, ...row.outputs.permissions]
         .filter(path => path.includes('/')).map(path => path.split('/')[0]!).filter(path => path.startsWith('.'))))].sort())

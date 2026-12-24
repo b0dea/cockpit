@@ -996,7 +996,7 @@ while each tool was asked to use the feature for real:
 
 The guard treats a cockpit command as it treats any program, by the words it spells, except the
 commands below, which change what agents may do or wait for a person. Every other one runs: `check`,
-`doctor`, `up`, `down`, `logs`, `test-run`, `work`, `grade`, `tool add`, `tool remove`, `init`, `adopt`, `pull`, `sync`, `upgrade`, `setup` and the rest. A
+`doctor`, `up`, `down`, `logs`, `test-run`, `work`, `grade`, `init`, `adopt`, `pull`, `sync`, `upgrade`, `setup` and the rest. A
 word in it that names a blocked item is refused as anywhere else, and the command `session` or `exec`
 runs after `--` is judged as a call of its own.
 
@@ -1021,10 +1021,10 @@ An agent's `sync` regenerates the files the configuration declares. `upgrade` in
 after it, for a person there, so clearing the variable that marks an agent's session gains nothing.
 After `cockpit.toml` changes, sync applies the edit only when it [does not
 widen](#edits-the-guard-has-not-applied) what agents may do, so an agent's sync never publishes a
-widening of its own. That covers `tool remove`, whose edit deletes a tool's guard and so waits for
+widening of its own. That covers a tool taken off `[surfaces] tools`, which deletes its guard and so waits for
 `approve`, and `init --answers`, which ends with the same sync. `adopt` runs the hook program it names,
-which an agent may run directly. `setup --write-instruction-files` and `--write-instruction-pointers` write the
-sibling `AGENTS.md`, `CLAUDE.md` and guide links `setup` proposes, which the agent could write with
+which an agent may run directly. `setup --write-instruction-files` writes the
+sibling `AGENTS.md` and `CLAUDE.md` `setup` proposes, which the agent could write with
 its own tools.
 
 `sync` and `upgrade` bind the guard to the cockpit module that runs them, and an agent can edit a copy
@@ -1186,8 +1186,7 @@ driven against a synthetic project installed from the package tarball, with a lo
 | Codex CLI 0.166.0, hook not trusted, 2026-11-05 | The same commands ran. So did `cat .env`, which printed the sentinel: Codex skips an untrusted hook, which is why [the hook must be trusted](harness-surfaces.md#trust-the-codex-hook) before a session near real secrets. |
 | Generated Codex guard run directly on Codex-shaped calls, 2026-11-05 | Allowed `env keys`, `env schema`, a safe `--replace-from`, `cat .env.schema` and an `apply_patch` of the schema. Denied `--replace-from .env`, `cat .env`, an `apply_patch` of `.env` and a shell-written draft. This does not show Codex routing a call through a trusted hook. |
 
-OpenCode, Cursor and Grok were not driven. Cursor and Grok have no generated guard, so nothing here
-is enforced for them. The native results are dated and limited to those versions.
+OpenCode was not driven. The native results are dated and limited to those versions.
 
 ## Who decides
 
@@ -1218,7 +1217,7 @@ inside an agent tool's session, in CI, with `--json` and without a terminal.
 | Any other `cockpit.toml` edit, and `sync` | the agent | The edit does not widen; the agent's plain `sync` applies it. |
 | `upgrade`, which installs a new cockpit release | a person, at `npx --no cockpit approve`; any other run records it (`UPGRADE_PERSON_REQUIRED`), whatever marks it as an agent's or a person's | It installs a new package version, with Safe Chain's minimum package age check waived for `@b00dea/cockpit` for that install only. |
 | `reset --apply`, and a `stacks prune --apply` that deletes volumes | the agent where `[environment] seed` is declared and no widening is unsynced; otherwise a person, at `npx --no cockpit approve` | A seed brings the data back. Without one the refusal is `RESET_CONFIRMATION_REQUIRED`. |
-| `setup --write-instruction-files` and `--write-instruction-pointers`, and `sync` removing a file it generated before and no longer generates | the agent | They write or remove cockpit's own output and sibling instruction files the agent may already edit. |
+| `setup --write-instruction-files`, and `sync` removing a file it generated before and no longer generates | the agent | They write or remove cockpit's own output and sibling instruction files the agent may already edit. |
 | Accepting, amending, answering, retrying and signing off a work order | the agent | The grade still judges the work, and retries are bounded. |
 | An amendment that removes a criterion or gate, or that no model can judge under `checks` grading, or that follows a grade finding the agent's amendments lowered the bar; a signoff after such a finding or one that would leave another order's changes ungraded; acknowledging test weakening under `checks` grading | a person, at `npx --no cockpit approve` | Each lowers the bar the agent's own work is held to. |
 | `browser drive` and `screenshot` without a person | on exactly where the data is isolated, see `[browser] request_preapproval` | On data that is not isolated, restored or reaches production, preapproval is refused. |
@@ -1285,8 +1284,8 @@ widens, a person approves it.
 
 An edit does not widen only when every difference is one of these:
 
-- descriptive or host-only fields: a sibling's `purpose`, `host_reason`, `toolchain`, `rebuild_inputs`
-  and `instruction_pointer`, a gate's `changes` text, `cockpit.guide_cap`, `[ports]`,
+- descriptive or host-only fields: a sibling's `purpose`, `host_reason`, `toolchain` and
+  `rebuild_inputs`, a gate's `changes` text, `cockpit.guide_cap`, `[ports]`,
   `environment.install_policies`, `environment.entrypoint_derivatives`, `environment.machine` and
   `docs.living`;
 - timeouts that decide no verdict: a test stage's `timeout_seconds`, `work.verification_timeout_seconds`
@@ -1345,8 +1344,7 @@ copied plans, failed transport, signals, oversized output, nonzero handler statu
 become `unavailable`, refused as above. Lexical path normalization in this adapter does not itself verify
 filesystem identity.
 
-If an adapter is unavailable, no target-specific registration or read-only fragment is emitted; the
-shared guard file may still be generated. What each harness is confirmed to enforce is in
+What each harness is confirmed to enforce is in
 [Capability states](harness-surfaces.md#capability-states).
 
 ## Prove the guard after a change

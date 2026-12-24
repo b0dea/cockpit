@@ -303,6 +303,7 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'environment.install_policies.*.build': 'cockpit never ran it, and the guard allows the command without it',
     'environment.install_policies.*.test': 'cockpit never ran it, and the guard allows the command without it; [testing] stages declare what test-run runs',
     'guards.rules.cockpit-install': 'only a person installs a cockpit release, at approve',
+    'sibling.*.instruction_pointer': 'sync copies a sibling guide into the root AGENTS.md, and setup --write-instruction-files makes the sibling\'s own guide load in every tool',
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
     'guards.allow': 'a command runs unless a rule of the guard refuses it, and a person moves a whole rule under [guards.rules], such as git-clean = "allow"',
     'guards.approve': 'have the agent tool ask with its own permission rules, or refuse the command with [[guards.deny]]',
@@ -381,16 +382,26 @@ async function syncedConfigName(directory: string): Promise<string | undefined> 
 /** Where sync keeps the configuration the guards were generated from, below the cockpit root. */
 export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
 
+/**
+ * Reads each value a release removed from a guard record as the nearest one left, in place. Nobody edits the record, and it
+ * grants no more read this way; cockpit.toml is refused instead, because there a person picks the value that takes its place.
+ */
+function replaceRemovedRecordValues(parsed: unknown): void {
+    const { surfaces } = parsed as { surfaces?: { tools?: unknown } }
+    // Neither tool ever had a guard, so a record without them guards the same tools.
+    if (Array.isArray(surfaces?.tools)) surfaces.tools = surfaces.tools.filter(tool => tool !== 'cursor' && tool !== 'grokcli')
+}
+
 /** Parses cockpit.toml text against the schema without the keys a release removed; text that is not TOML throws a `TomlError`. */
-export function parseCockpitConfigText(text: string) {
+export function parseCockpitConfigText(text: string, recorded = false) {
     const parsed: unknown = parse(text)
     dropRemovedKeys(parsed)
+    if (recorded) replaceRemovedRecordValues(parsed)
     return CockpitConfig.safeParse(parsed)
 }
 
-/** The configuration `bytes` declare without the keys a release removed, or undefined when they are not UTF-8 TOML the schema accepts. */
-export function parseCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | undefined {
-    try { return parseCockpitConfigText(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).data }
+function parseConfigBytes(bytes: Uint8Array, recorded: boolean): CockpitConfig | undefined {
+    try { return parseCockpitConfigText(new TextDecoder('utf-8', { fatal: true }).decode(bytes), recorded).data }
     catch (error) {
         // Invalid UTF-8 or TOML is the answer; anything else is a fault to surface.
         if (error instanceof TypeError || error instanceof TomlError) return undefined
@@ -398,8 +409,15 @@ export function parseCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | unde
     }
 }
 
-/** A guard record is read exactly as cockpit.toml is, so comparing the two shows only what the edit changed. */
-export { parseCockpitConfigBytes as parseRecordedCockpitConfigBytes }
+/** The configuration `bytes` declare without the keys a release removed, or undefined when they are not UTF-8 TOML the schema accepts. */
+export function parseCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | undefined {
+    return parseConfigBytes(bytes, false)
+}
+
+/** The configuration a guard record holds, read as {@link parseCockpitConfigBytes} reads cockpit.toml but for the values a release removed. */
+export function parseRecordedCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | undefined {
+    return parseConfigBytes(bytes, true)
+}
 
 function issueLoadedConfig(parsed: unknown, config: CockpitConfig, provenance: SourceProvenance): LoadedCockpitConfig | undefined {
     const reconstructed = CockpitConfig.safeParse(snapshotJson(config))
@@ -473,6 +491,8 @@ export async function loadCockpitConfig(
     }
 
     const removed = dropRemovedKeys(parsed)
+    const recorded = path.endsWith(`/${RECORDED_CONFIG_PATH}`)
+    if (recorded) replaceRemovedRecordValues(parsed)
     const validated = CockpitConfig.safeParse(parsed)
     if (!validated.success) {
         return refusal(ENVIRONMENT_CODES.CONFIG_SCHEMA_INVALID,
@@ -489,7 +509,7 @@ export async function loadCockpitConfig(
         kind: 'complete',
         status: 0,
         // Nobody edits the record, so what it still holds is nobody's to delete.
-        diagnostics: removed.length === 0 || path.endsWith(`/${RECORDED_CONFIG_PATH}`) ? [] : [{ severity: 'warning' as const,
+        diagnostics: removed.length === 0 || recorded ? [] : [{ severity: 'warning' as const,
             code: ENVIRONMENT_CODES.CONFIG_KEYS_REMOVED, target: path,
             message: `the configuration holds keys this release ignores: ${removed.map(removedKeyLine).join('; ')}`,
             fix: 'delete each key the message names from cockpit.toml, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>' }],

@@ -1,4 +1,3 @@
-import { SURFACE_TARGETS } from './surfaces/contract.js'
 import { parseArgs, type ParseArgsConfig } from 'node:util'
 import { join, resolve } from 'node:path'
 import { isSensitiveGuardName, WRAPPING_COMMANDS } from './guards/evaluator.js'
@@ -32,7 +31,6 @@ export type HandlerIdentifier = WorkHandlerIdentifier
     | 'restart'
     | 'setup'
     | 'sibling'
-    | 'tool'
     | 'session'
     | 'sleep'
     | 'stacks'
@@ -113,7 +111,6 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     from: 'Path to an existing local repository',
     gate: 'Declared product gate to run',
     'import-guard': 'The existing PreToolUse hook program to compare with cockpit\'s guard; it is run once per case',
-    'instruction-pointer': 'Offer a marked AGENTS.md link for this separate sibling',
     interactive: 'Ask the init questions in a terminal',
     json: 'Emit one machine-readable JSON response',
     mount: 'How the stack uses the sibling: always, none or profile:<name>',
@@ -148,7 +145,6 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     verdict: 'Under [work] grading = "self" or "subagent": met or unmet',
     with: 'With --scaffold-compose: backing services to add, from postgres and redis, separated by commas',
     'work-order': 'Work-order identifier',
-    'write-instruction-pointers': 'Write the reviewed instruction links into opted-in sibling guides',
     'write-instruction-files': 'Write the reviewed AGENTS.md and CLAUDE.md changes that let every agent tool load a sibling\'s instructions',
 })
 
@@ -233,7 +229,7 @@ const sources = [
         summary: 'Clone or locate the declared sibling repositories and link them',
         handler: 'setup',
         visibility: 'public',
-        flags: { config: configFlag, 'write-instruction-pointers': bool(), 'write-instruction-files': bool(), json: jsonFlag },
+        flags: { config: configFlag, 'write-instruction-files': bool(), json: jsonFlag },
     },
     {
         name: 'use',
@@ -270,19 +266,7 @@ const sources = [
         handler: 'sibling',
         visibility: 'public',
         // The agent's sync applies an edit that widens what agents may do only after a person approves it.
-        flags: { config: str(), create: bool(), from: str(), remote: str(), dir: str(), var: str(), purpose: str(), mount: str(),
-            'instruction-pointer': bool(), json: bool() },
-    },
-    {
-        name: 'tool',
-        stage: 'set-up',
-        summary: 'Add or remove an agent tool in cockpit.toml (tool add, tool remove)',
-        usage: `add|remove <${SURFACE_TARGETS.join('|')}> [options]`,
-        handler: 'tool',
-        visibility: 'public',
-        // Both edit only [surfaces] tools. Removing a tool deletes its guard, which widens, so sync leaves that
-        // removal for a person at approve.
-        flags: { config: configFlag, 'dry-run': bool(), json: jsonFlag },
+        flags: { config: str(), create: bool(), from: str(), remote: str(), dir: str(), var: str(), purpose: str(), mount: str(), json: bool() },
     },
     {
         name: 'upgrade',

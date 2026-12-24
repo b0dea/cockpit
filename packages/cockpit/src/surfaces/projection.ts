@@ -4,8 +4,7 @@ import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path'
 
 import { errorCause, snapshotJson, type JsonSnapshot, type JsonSnapshotObject, RefusalError, hasErrorCode } from '../environment/contract.js'
 import { SURFACE_TARGETS, type SurfaceTarget } from './contract.js'
-import { GUARD_SURFACE_TARGETS as INSTRUCTION_TARGETS, HARNESS_REGISTRY, type HarnessRegistryRow } from './harness-registry.js'
-import { INSTRUCTION_POINTER_MARKERS } from '../environment/instruction-pointer.js'
+import { GUARD_SURFACE_TARGETS as INSTRUCTION_TARGETS } from './harness-registry.js'
 import { exactKeys } from '../exact-keys.js'
 import { claudeImportPaths, mapClaudeImports } from './claude-imports.js'
 import { foldGuardSpelling } from '../guards/evaluator.js'
@@ -100,12 +99,11 @@ interface ProjectedGuide {
 
 interface ShippedInstructionCapability {
     readonly target: SurfaceTarget
-    readonly mechanism: 'root-agents-guide' | 'rulesync-rules'
-    readonly capability: 'instructed' | 'generated'
-    // `not_applicable`: the dated run settled the cell; `pending_evidence`: part of it is still unmeasured.
-    readonly evidence: 'pending_evidence' | 'not_applicable'
+    readonly mechanism: 'root-agents-guide'
+    readonly capability: 'instructed'
+    readonly evidence: 'not_applicable'
     readonly characterizedOn: string
-    readonly measuredVersion: string | null
+    readonly measuredVersion: string
     readonly provenance: string
 }
 
@@ -696,12 +694,10 @@ function siblingDirectory(input: CapturedInput, row: ProjectionSiblingInput): st
 
 // The region and owner markers ownership parses in the root AGENTS.md.
 const REGION_MARKER_PREFIXES = ['<!-- cockpit:instructions:', '<!-- cockpit:owner:'] as const
-const POINTER_BLOCK = new RegExp(`${INSTRUCTION_POINTER_MARKERS.begin}[\\s\\S]*?${INSTRUCTION_POINTER_MARKERS.end}\\n?`, 'g')
 const AGENTS_IMPORT_LINE = /^[ \t]*@(?:\.\/)?AGENTS\.md[ \t]*$/gm
 
 /**
- * The text of a guide as the root AGENTS.md carries it. The pointer setup appends to a sibling guide
- * points back at this cockpit, so the copy drops it; a CLAUDE.md line importing the sibling's own
+ * The text of a guide as the root AGENTS.md carries it. A CLAUDE.md line importing the sibling's own
  * AGENTS.md is dropped when that AGENTS.md is copied too, since in the cockpit root the import would
  * name the cockpit's AGENTS.md instead. Any other import would also resolve against the cockpit root,
  * loading nothing or the wrong file, so the copy names the sibling's file by a plain path from the
@@ -710,7 +706,7 @@ const AGENTS_IMPORT_LINE = /^[ \t]*@(?:\.\/)?AGENTS\.md[ \t]*$/gm
  */
 function guideText(content: string, dropAgentsImport: boolean, siblingPath: string, importTargets: readonly string[]): string | undefined {
     if (REGION_MARKER_PREFIXES.some(marker => content.includes(marker))) return undefined
-    let text = content.replace(POINTER_BLOCK, '')
+    let text = content
     if (dropAgentsImport) text = text.replace(AGENTS_IMPORT_LINE, '')
     text = mapClaudeImports(text, path => importTargets.includes(path) ? `\`${posix.join(siblingPath, path)}\`` : undefined)
     return text.replace(/^\s*\n/, '').trimEnd()
@@ -728,8 +724,6 @@ function guideBlock(sibling: string, guide: string, sha256: string, text: string
     return `\n## Instructions for sibling \`${sibling}\` (its ${guide})\n\n${siblingGuideMarker(sibling, guide, sha256)}\n\n${text}`
 }
 
-const GENERATED_ONLY_HARNESSES = HARNESS_REGISTRY.filter((row): row is Extract<HarnessRegistryRow, { readonly native: { readonly state: 'generated' } }> =>
-    row.native.state === 'generated')
 const INSTRUCTION_CAPABILITIES = Object.freeze([
     // Each probe ran the tool headless in a cockpit beside two siblings. The declared sibling's guide
     // gave a word the tool could state only if it had loaded the guide; an undeclared sibling's guide
@@ -754,15 +748,6 @@ const INSTRUCTION_CAPABILITIES = Object.freeze([
         provenance: 'a sibling guide copied into the root AGENTS.md loaded, as did a guide named through a link in the opencode.jsonc instructions list, '
             + 'while the undeclared sibling\'s guide and the decoy did not',
     }),
-    // Sync writes Cursor no rules file of its own for cockpit's instructions: they reach it only
-    // through the root AGENTS.md, and `.cursor/rules/` holds rules overlays alone.
-    ...GENERATED_ONLY_HARNESSES.map(row => ({
-        target: row.target, mechanism: 'rulesync-rules' as const, capability: row.native.state, evidence: 'pending_evidence' as const,
-        characterizedOn: row.native.measuredOn, measuredVersion: null,
-        provenance: row.target === 'cursor'
-            ? 'cockpit\'s instructions and the sibling guides it copies reach Cursor only through the root AGENTS.md, and .cursor/rules holds only rules overlays; no run of the tool beside a broken control has shown that it loads either'
-            : row.native.reason,
-    })),
 ] as const satisfies readonly ShippedInstructionCapability[])
 
 export function shippedInstructionCapabilities(): readonly ShippedInstructionCapability[] {
@@ -781,9 +766,7 @@ export function codexWritableRoot(rootRelativePath: string): string {
 function grantSpelling(targetName: SurfaceTarget, path: string, slug: string): string {
     if (targetName === 'claudecode') return `permissions.additionalDirectories:${path}`
     if (targetName === 'codexcli') return `sandbox_workspace_write.writable_roots:${codexWritableRoot(path)}`
-    if (targetName === 'opencode') return `permission.external_directory:{file:.cockpit/local/opencode-grant-${slug}}/**=allow`
-    if (targetName === 'cursor') return `permission.read+write:${path}/**=allow`
-    return `permission.read+edit:${path}/**=allow`
+    return `permission.external_directory:{file:.cockpit/local/opencode-grant-${slug}}/**=allow`
 }
 
 function lines(content: string): number {

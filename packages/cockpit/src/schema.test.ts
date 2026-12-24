@@ -26,11 +26,8 @@ describe('bounded exact project command declarations', () => {
         }
     })
 
-    it('requires sibling instruction pointers to be explicitly opted in', () => {
+    it('refuses a sibling variable that steers Docker, Compose or the host process', () => {
         const sibling = { slug: 'app', dir: 'app', mount: 'always', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic source' }
-        expect(Sibling.parse(sibling).instruction_pointer).toBe(false)
-        expect(Sibling.parse({ ...sibling, instruction_pointer: true }).instruction_pointer).toBe(true)
-        expect(Sibling.safeParse({ ...sibling, dir: '.', instruction_pointer: true }).success).toBe(false)
         for (const variable of [
             'DOCKER_HOST', 'COMPOSE_PRODUCT_DIR', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'LIBPATH',
             'SHLIB_PATH', 'NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV', 'PATH', 'IFS',
@@ -205,16 +202,20 @@ describe('consumer surface declarations', () => {
         expect(CockpitConfig.safeParse({ ...base, surfaces: { overlays: [surfaceDeclaration, surfaceDeclaration] } }).success).toBe(false)
     })
 
-    it('defaults to the measured tools and lists any other shipped tool only when asked, never none or only unguarded ones', () => {
+    it('defaults to every tool cockpit sets up, keeps a shorter list as written and names those tools when it holds another', () => {
         const base = {
             cockpit: { name: 'synthetic' },
             sibling: [{ slug: 'app', dir: 'app', mount: 'none', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic source' }],
             ports: { bases: {} },
         }
         expect(CockpitConfig.parse(base).surfaces).toEqual({ tools: ['claudecode', 'codexcli', 'opencode'], overlays: [] })
-        expect(CockpitConfig.parse({ ...base, surfaces: { tools: ['claudecode', 'cursor'] } }).surfaces.tools).toEqual(['claudecode', 'cursor'])
-        for (const tools of [[], ['cursor'], ['cursor', 'grokcli'], ['claudecode', 'claudecode'], ['claudecode', 'unknown']]) {
+        expect(CockpitConfig.parse({ ...base, surfaces: { tools: ['opencode', 'claudecode'] } }).surfaces.tools).toEqual(['opencode', 'claudecode'])
+        for (const tools of [[], ['claudecode', 'claudecode'], ['claudecode', 'unknown']]) {
             expect(CockpitConfig.safeParse({ ...base, surfaces: { tools } }).success, JSON.stringify(tools)).toBe(false)
+        }
+        for (const tool of ['cursor', 'grokcli']) {
+            expect(CockpitConfig.safeParse({ ...base, surfaces: { tools: ['claudecode', tool] } }).error?.issues).toEqual([expect.objectContaining({
+                path: ['surfaces', 'tools', 1], message: 'cockpit sets up claudecode, codexcli, opencode; delete any other tool from the list' })])
         }
     })
 })
@@ -436,7 +437,7 @@ describe('work and browser declarations', () => {
         if (unlisted.success) throw new Error('Unlisted browser harness was accepted')
         expect(unlisted.error.issues).toContainEqual(expect.objectContaining({
             path: ['browser', 'harnesses', 0, 'target'],
-            message: 'browser harness codexcli is not in surfaces.tools; add it with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add codexcli --config <your cockpit.toml> or remove this row',
+            message: 'browser harness codexcli is not in surfaces.tools; add it there or remove this row',
         }))
     })
 

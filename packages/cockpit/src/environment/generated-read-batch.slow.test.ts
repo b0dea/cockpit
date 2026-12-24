@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { SURFACE_TARGETS } from '../surfaces/harness-registry.js'
 import { executeProbe } from '../environment-exec/execute.js'
 import { syncGeneratedEnvironment } from '../generated-environment/command.js'
 import { nodeAuthority, readAnchoredBatches } from '../generated-environment/transaction.js'
@@ -146,12 +145,14 @@ describe('generated application authenticated read batching', () => {
         const root = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-generated-read-batch-')))
         roots.push(root)
         const configPath = join(root, 'cockpit.toml')
-        // Every shipped tool is listed so the surface inventory outgrows one 64-entry batch.
-        const declaration = `${(await readFile(fixture, 'utf8')).replace(
+        // Each declared server gets a wrapper file, so the surface inventory outgrows one 64-entry batch.
+        const servers = Array.from({ length: 24 }, (_value, index) => `synthetic-${index}`)
+        const declaration = (await readFile(fixture, 'utf8')).replace(
             'name = "generated-environment"', 'name = "generated-environment"\nsiblings_root = "."',
-        )}\n[surfaces]\ntools = ${JSON.stringify(SURFACE_TARGETS)}\n`
+        ).replace('purpose = "Synthetic application"', 'purpose = "Synthetic application"\nderives = { mcp_sources = [{ path = ".mcp.json" }] }')
         await writeFile(configPath, declaration)
         await mkdir(join(root, 'app'), { recursive: true })
+        await writeFile(join(root, 'app/.mcp.json'), JSON.stringify({ mcpServers: Object.fromEntries(servers.map(name => [name, { command: '/usr/bin/true' }])) }))
         await mkdir(join(root, 'fixtures'), { recursive: true })
         await writeFile(join(root, 'fixtures/personas.json'), '[{"id":"first"}]\n')
 
@@ -179,9 +180,6 @@ describe('generated application authenticated read batching', () => {
             'skills/procedures/work.md',
             'references/test-data-and-personas.md',
             'guards/bash-guard.sh',
-            'guards/claude.adapter.json',
-            'guards/codex.adapter.json',
-            'guards/opencode.adapter.json',
             'skills/cockpit-browser.skill.md',
             'references/browser.md',
             'references/testing-tiers.md',
@@ -215,7 +213,9 @@ describe('generated application authenticated read batching', () => {
         ])
         const surfacePaths = new Set(result.result.paths.filter(path => !environmentPaths.has(path)))
         const skills = ['cockpit-setup', 'cockpit-explain', 'cockpit-fix', 'cockpit-work']
-        const skillRoots = ['.agents/skills', '.claude/skills', '.opencode/skills', '.cursor/skills', '.grok/skills']
+        const wrappers = [...surfacePaths].filter(path => /^\.cockpit\/mcp\/[a-f0-9]{64}\.sh$/.test(path))
+        expect(wrappers).toHaveLength(servers.length)
+        const skillRoots = ['.agents/skills', '.claude/skills', '.opencode/skills']
         const expectedSurfacePaths = [
             ...skillRoots.flatMap(prefix => [
                 ...skills.flatMap(name => [`${prefix}/${name}/SKILL.md`, `${prefix}/${name}/procedures/${name.slice('cockpit-'.length)}.md`]),
@@ -223,9 +223,9 @@ describe('generated application authenticated read batching', () => {
             ]),
             ...skills.map(name => `.agents/skills/${name}/agents/openai.yaml`),
             '.claude/agents/evaluator.md', '.codex/agents/evaluator.toml', '.opencode/agents/evaluator.md',
-            '.cursor/agents/evaluator.md', '.grok/agents/evaluator.md',
+            ...wrappers, '.mcp.json',
             '.claude/settings.json', '.cockpit/guards/bash-guard.sh', '.codex/config.toml', '.codex/hooks.json',
-            '.cursor/cli.json', '.grok/config.toml', '.opencode/plugin/cockpit-guards.js',
+            '.opencode/plugin/cockpit-guards.js',
             'AGENTS.md', 'CLAUDE.md', 'opencode.jsonc',
         ].sort()
         expect([...surfacePaths].sort()).toEqual(expectedSurfacePaths)

@@ -15,7 +15,6 @@
  *   `.codex/config.toml` is committed and its only per-project user setting is the trust level;
  *   `--add-dir <dir>` at start made the worktree writable beside the committed roots, and without
  *   it the same write was refused.
- * Cursor and Grok Build were not installed, so nothing is written for them.
  */
 import { ADOPTED_SURFACE_ROOT } from '../surfaces/contract.js'
 import { appendFile, lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
@@ -57,7 +56,7 @@ export function openCodePatternUnsafe(directory: string): string | undefined {
         : undefined
 }
 
-const HARNESS_NAMES: Readonly<Partial<Record<SurfaceTarget, string>>> = { codexcli: 'Codex', cursor: 'Cursor', grokcli: 'Grok Build' }
+const HARNESS_NAMES: Readonly<Partial<Record<SurfaceTarget, string>>> = { codexcli: 'Codex' }
 
 export interface AgentGrantPlan {
     readonly settings: Readonly<{ bytes: string | null }> | undefined

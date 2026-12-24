@@ -789,51 +789,57 @@ describe('public surface publication transaction', () => {
             expect(parseGuardLocalIdentity(await readFile(join(inner, '.cockpit/local/guard-identity'), 'utf8'))).toMatchObject({ root: inner, module: identity.module })
         })
 
-        it('applies a tool restriction, removing only the unchanged MCP file of a tool still listed', async () => {
+        it('applies a tool restriction, and removes only the unchanged MCP file of a tool still listed', async () => {
             const fixture = await surfaceConsumer('stale-mcp', { mcp: { command: '/usr/bin/true' } })
             expect(spawnSync('git', ['init', '--quiet', fixture.root]).status).toBe(0)
             const config = CockpitConfig.parse(parseToml(await readFile(fixture.configPath, 'utf8')))
-            config.surfaces.tools = ['claudecode', 'codexcli', 'cursor', 'grokcli']
+            // A remote server gets no wrapper file, so dropping it leaves only the MCP file stale.
+            const url = 'https://mcp.example.test/mcp'
+            const source = join(fixture.siblingDirectory, '.mcp.json')
+            config.mcp.approved = { 'approved-server': mcpApprovalDigest({ transport: 'http', url, headers: {}, helper: null }, fixture.root) }
             await writeFile(fixture.configPath, stringifyToml(config))
             await writeFile(join(fixture.siblingDirectory, 'package-lock.json'), '{}')
-            await writeFile(join(fixture.siblingDirectory, '.mcp.json'), JSON.stringify({ mcpServers: { 'approved-server': { command: '/usr/bin/true' } } }))
+            await writeFile(source, JSON.stringify({ mcpServers: { 'approved-server': { type: 'http', url } } }))
             const first = await syncGeneratedEnvironment({ configPath: fixture.configPath })
             expect(first, JSON.stringify(first.diagnostics)).toMatchObject({ kind: 'complete' })
-            const cursorPath = join(fixture.root, '.cursor/mcp.json')
-            const cursorBytes = await readFile(cursorPath, 'utf8')
-            expect(cursorBytes).toContain('approved-server')
-            expect(await readFile(join(fixture.root, '.grok/config.toml'), 'utf8')).toContain('approved-server')
+            const openCode = () => readFile(join(fixture.root, 'opencode.jsonc'), 'utf8')
+            expect(await openCode()).toContain('approved-server')
 
             config.mcp.allowed_tools = { 'approved-server': ['read_record'] }
             await writeFile(fixture.configPath, stringifyToml(config))
-            const codexEnabledTools = async () => (parseToml(await readFile(join(fixture.root, '.codex/config.toml'), 'utf8')) as { mcp_servers: Record<string, { enabled_tools?: unknown }> }).mcp_servers['approved-server']!.enabled_tools
-
-            // A hand edit is not ours to delete, and nothing narrows until it is resolved.
-            await writeFile(cursorPath, `${cursorBytes}\n`)
-            expect(await syncGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'SURFACE_STATE_CONFLICT', target: '.cursor/mcp.json' })] })
-            expect(await codexEnabledTools()).toBeUndefined()
-            expect(await readFile(cursorPath, 'utf8')).toBe(`${cursorBytes}\n`)
-            await writeFile(cursorPath, cursorBytes)
-
-            const reported = await checkGeneratedEnvironment({ configPath: fixture.configPath })
-            expect(reported).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'GENERATED_ARTIFACT_DRIFT', target: '.cursor/mcp.json', fix: 'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>' })] })
-            const preview = await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })
-            expect(preview).toMatchObject({ kind: 'complete', result: { changes: expect.arrayContaining([{ operation: 'remove', path: '.cursor/mcp.json' }]) } })
-            expect(preview.result).not.toHaveProperty('staleRemoval')
-
             const narrowed = await syncGeneratedEnvironment({ configPath: fixture.configPath })
             expect(narrowed, JSON.stringify(narrowed.diagnostics)).toMatchObject({ kind: 'complete' })
-            expect(await codexEnabledTools()).toEqual(['read_record'])
+            const codex = parseToml(await readFile(join(fixture.root, '.codex/config.toml'), 'utf8')) as { mcp_servers: Record<string, { enabled_tools?: unknown }> }
+            expect(codex.mcp_servers['approved-server']!.enabled_tools).toEqual(['read_record'])
             const settings = JSON.parse(await readFile(join(fixture.root, '.claude/settings.json'), 'utf8'))
             expect(new RegExp(settings.hooks.PreToolUse[0].matcher).test('mcp__approved-server__write_record')).toBe(true)
-            await expect(lstat(cursorPath)).rejects.toMatchObject({ code: 'ENOENT' })
-            expect(await readFile(join(fixture.root, '.grok/config.toml'), 'utf8')).not.toContain('approved-server')
+            // OpenCode cannot hold a server to a tool list, so it loses the server.
+            expect(await openCode()).not.toContain('approved-server')
+
+            config.mcp.approved = {}
+            config.mcp.allowed_tools = {}
+            await writeFile(fixture.configPath, stringifyToml(config))
+            await writeFile(source, JSON.stringify({ mcpServers: {} }))
+            const mcpPath = join(fixture.root, '.mcp.json')
+            const mcpBytes = await readFile(mcpPath, 'utf8')
+            // A hand edit is not ours to delete.
+            await writeFile(mcpPath, `${mcpBytes}\n`)
+            expect(await syncGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'SURFACE_STATE_CONFLICT', target: '.mcp.json' })] })
+            expect(await readFile(mcpPath, 'utf8')).toBe(`${mcpBytes}\n`)
+            await writeFile(mcpPath, mcpBytes)
+
+            const preview = await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })
+            expect(preview).toMatchObject({ kind: 'complete', result: { changes: expect.arrayContaining([{ operation: 'remove', path: '.mcp.json' }]) } })
+            expect(preview.result).not.toHaveProperty('staleRemoval')
+            const dropped = await syncGeneratedEnvironment({ configPath: fixture.configPath })
+            expect(dropped, JSON.stringify(dropped.diagnostics)).toMatchObject({ kind: 'complete' })
+            await expect(lstat(mcpPath)).rejects.toMatchObject({ code: 'ENOENT' })
             expect(await checkGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'complete' })
 
-            expect(staleMcpOutputsOnly(['.cursor/mcp.json'], ['claudecode'])).toBe(false)
-            expect(staleMcpOutputsOnly(['.grok/config.toml'], ['grokcli'])).toBe(false)
+            expect(staleMcpOutputsOnly(['.mcp.json'], ['codexcli'])).toBe(false)
+            expect(staleMcpOutputsOnly(['.codex/config.toml'], ['codexcli'])).toBe(false)
             // Dropping a tool removes more than its MCP file, so that stays a person's approval.
-            config.surfaces.tools = ['claudecode', 'codexcli', 'grokcli']
+            config.surfaces.tools = ['claudecode', 'opencode']
             await writeFile(fixture.configPath, stringifyToml(config))
             expect(await syncGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'GENERATED_STALE_APPROVAL_REQUIRED' })] })
         })
@@ -935,9 +941,6 @@ describe('public surface publication transaction', () => {
             })).toMatchObject({ kind: 'complete' })
             expect(publishedOwnership.source.sha256).toBe(digest(await readFile(fixture.configPath)))
             const openCodeBytes = await readFile(join(fixture.root, 'opencode.jsonc'), 'utf8')
-            const cursorGrant = await readFile(join(fixture.root, '.cursor/cli.json'), 'utf8')
-            const grokGrant = await readFile(join(fixture.root, '.grok/config.toml'), 'utf8')
-            const grokPermissions = parseToml(grokGrant) as { permission: { allow: string[] } }
             expect(openCodeBytes).toContain(`/* cockpit:owner:${ownerId}:start */`)
             const openCode = JSON.parse(openCodeBytes
                 .replace(`/* cockpit:owner:${ownerId}:start */`, '')
@@ -956,12 +959,9 @@ describe('public surface publication transaction', () => {
             expect(codex.mcp_servers['remote-helper']).toEqual({ url: 'https://helper.example.test/mcp', http_headers_helper: helperCommand })
             expect(openCode.mcp['remote-headers']).toEqual({ type: 'remote', url: 'https://mcp.example.test/mcp', enabled: true,
                 headers: { Authorization: 'Bearer {env:SYNTHETIC_TOKEN}', 'X-Workspace': '{env:SYNTHETIC_WORKSPACE}' } })
-            // OpenCode has no headers helper, and neither remote server is spelled for Cursor or Grok Build.
+            // OpenCode has no headers helper.
             expect(openCode.mcp).not.toHaveProperty('remote-helper')
-            const cursorMcp = await readFile(join(fixture.root, '.cursor/mcp.json'), 'utf8')
-            const grokMcp = await readFile(join(fixture.root, '.grok/config.toml'), 'utf8')
-            expect([cursorMcp, grokMcp].filter(bytes => bytes.includes('remote-'))).toEqual([])
-            expect(synchronized.diagnostics.filter(row => row.code === 'MCP_TRANSPORT_UNAVAILABLE').map(row => row.target)).toEqual(['remote-headers', 'remote-helper'])
+            expect(synchronized.diagnostics.filter(row => row.code === 'MCP_TRANSPORT_UNAVAILABLE').map(row => row.target)).toEqual(['remote-helper'])
             await mkdir(join(outside, 'bin'))
             await writeFile(join(outside, 'bin/headers'), '#!/bin/sh\nprintf \'{"X-Server":"%s"}\' "$1"\n', { mode: 0o700 })
             expect(spawnSync('/bin/sh', ['-c', helperCommand], { cwd: fixture.root, env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' }))
@@ -1001,8 +1001,6 @@ describe('public surface publication transaction', () => {
                 claudecode: settings.permissions.deny!.includes('Edit(/.cockpit/guards/bash-guard.sh)'),
                 codexcli: JSON.stringify(codex).includes('bash-guard.sh'),
                 opencode: openCode.permission.edit['.cockpit/guards/bash-guard.sh'] === 'deny',
-                cursor: cursorGrant.includes('bash-guard.sh'),
-                grokcli: grokGrant.includes('bash-guard.sh'),
             }
             expect(guardScriptDenied).toEqual(Object.fromEntries(HARNESS_REGISTRY.map(row => [row.target, row.guardFiles.fileTools.state === 'enforced'])))
             // Claude's default mode runs no Bash without a rule, so the commands the skills tell an
@@ -1057,18 +1055,6 @@ describe('public surface publication transaction', () => {
             })
             expect(openCode.$schema).toBe('https://opencode.ai/config.json')
             expect(openCodeBytes.startsWith(`{/* cockpit:owner:${ownerId}:start */"$schema":"https://opencode.ai/config.json",`)).toBe(true)
-            expect(cursorGrant).toContain('../external')
-            expect(cursorGrant).toContain('app/**')
-            expect(cursorGrant).not.toContain(estate)
-            expect(cursorGrant).toContain('Read')
-            expect(cursorGrant).toContain('Write')
-            expect(grokGrant).toContain('../external')
-            expect(grokGrant).toContain('app/**')
-            expect(grokPermissions.permission.allow).toEqual([
-                'Edit(../external/**)', 'Edit(app/**)', 'Read(../external/**)', 'Read(app/**)',
-            ])
-            expect(grokGrant).toContain('Read(')
-            expect(grokGrant).toContain('Edit(')
 
             const approved = claude.mcpServers['approved-server']!
             const wrapper = approved.args[0]!

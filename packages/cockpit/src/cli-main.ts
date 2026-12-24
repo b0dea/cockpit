@@ -17,7 +17,7 @@ import { parseArgs } from 'node:util'
 import { createInvocationRecord, EXIT_CODES } from './invocation.js'
 import { commandGroups, commandSpelling, commandStages, commands, describePublicOption, internalCommands, isWorkHandler, isRecordedAnswerField, schemaFileReference, type CommandDefinition, type HandlerIdentifier, type WorkHandlerIdentifier } from './command-table.js'
 import { SURFACE_TARGETS, type SurfaceTarget } from './surfaces/contract.js'
-import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS, isGuardSurfaceTarget } from './surfaces/harness-registry.js'
+import { DEFAULT_SURFACE_TOOLS } from './surfaces/harness-registry.js'
 import { cockpitCommand, formatShellCommand, initCommand, NPX_APPROVE, oneCommandLine, type FixContext } from './fix-catalogue.js'
 import { boundApproveArgv, linkedWorktreeBinding } from './guards/linked-worktree.js'
 import { type Diagnostic, renderHumanDiagnostics, renderHumanValue, renderJsonResponse, reportListsDiagnostics } from './diagnostics.js'
@@ -62,7 +62,6 @@ import { createLifecycleCommandAdapters } from './environment/lifecycle-composit
 import { isProcessStart, listenerHost, observeProcessAncestry, observeProcessStart, processHost, type HolderProcess } from './environment/claims.js'
 import { createReadCommandAdapters } from './environment/read-composition.js'
 import { initializeLocalGitRepository, runSiblingAdd, runSiblingRemove, type SiblingAddInput, type SiblingRemoveInput } from './environment/sibling-registration.js'
-import { runToolChange, type ToolChangeInput } from './environment/tool-registration.js'
 import { runPull, runUse, type PullCommandInput, type UseCommandInput } from './environment/application/siblings.js'
 import { issueSetupRunContext, setupEnvironment, type SetupCommandAdapters, type SetupRunContext } from './environment/application/setup.js'
 import {
@@ -86,7 +85,6 @@ import { refusalOutcome } from './refusal.js'
 import { loadCockpitConfig, observeConfigSource, readBoundedInput } from './config/load.js'
 import { inspectGuardConfigChange } from './guards/policy-change.js'
 import { gitEnvironment, planSetup } from './environment/setup.js'
-import { synchronizeInstructionPointer } from './environment/instruction-pointer.js'
 import { synchronizeSiblingInstructionFiles } from './environment/sibling-instructions.js'
 import { resolvedGitExecutable, resolveExecutable, resolveGitExecutable } from './environment/executable.js'
 import { checkoutId, holderId, stackId } from './environment/identity.js'
@@ -165,7 +163,6 @@ interface HandlerInputById extends Record<WorkHandlerIdentifier, WorkCommandInpu
     preflight: PreflightCommandInput
     reset: ResetCommandInput
     sibling: Readonly<{ operation: 'add'; input: Omit<SiblingAddInput, 'env'> }> | Readonly<{ operation: 'remove'; input: Omit<SiblingRemoveInput, 'env'> }>
-    tool: ToolChangeInput
     setup: SetupCommandInput
     session: Readonly<{ configPath: string; argv: readonly [string, ...string[]]; sessionId: string; profiles: readonly string[] }>
     sleep: SleepCommandInput
@@ -361,7 +358,6 @@ async function loadSetupContext(input: SetupCommandInput): Promise<EnvironmentCo
             stackId: currentStackId,
             holderId: holderId({ stackId: currentStackId, checkoutId: checkout.checkoutId, sessionId }),
             sessionId,
-            writeInstructionPointers: input.writeInstructionPointers === true,
             writeInstructionFiles: input.writeInstructionFiles === true,
         }),
     )
@@ -390,7 +386,6 @@ const defaultSetupAdapters: SetupCommandAdapters = {
         env: context.env,
         gitExecutable: context.gitExecutable,
     }),
-    syncInstructionPointer: synchronizeInstructionPointer,
     syncInstructionFiles: synchronizeSiblingInstructionFiles,
     execute: executePlan,
     observeSource: observeConfigSource,
@@ -732,7 +727,6 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
         sibling: (request) => request.operation === 'add'
             ? runSiblingAdd({ ...request.input, env }, { execute: executeProbe })
             : runSiblingRemove({ ...request.input, env }),
-        tool: runToolChange,
         use: (input) => runUse({ ...input, env }, { execute: executeProbe }),
         pull: (input) => runPull({ ...input, env }, { execute: executeProbe }),
         logs: withSession((input, configPath, sessionId) => runLogsApplication({ ...input, configPath }, readAdapters(configPath, runtime, sessionId).logs)),
@@ -1056,9 +1050,6 @@ async function decodeRequest(
             || new Set(tools).size !== tools.length)) {
             return usageOutcome('CLI_USAGE_INVALID', `init takes at most one root (default: the current directory) and --target with one or more distinct tools, comma-separated: ${SURFACE_TARGETS.join('|')} (default: those of ${DEFAULT_SURFACE_TOOLS.join(',')} on PATH)`)
         }
-        if (tools && !tools.some(tool => isGuardSurfaceTarget(tool))) {
-            return usageOutcome('CLI_USAGE_INVALID', `--target must include a tool cockpit has a guard for (${GUARD_SURFACE_TARGETS.join(', ')})`, '--target')
-        }
         const named = tools ? { target: tools[0] as SurfaceTarget, tools: tools as SurfaceTarget[] } : {}
         const absoluteRoot = resolve(root)
         try {
@@ -1091,13 +1082,12 @@ async function decodeRequest(
             ...(unattended.value ? { unattended: unattended.value } : {}) } }
     }
     if (handler === 'setup') {
-        const values = parsed.values as { config?: string; json?: boolean; 'write-instruction-pointers'?: boolean; 'write-instruction-files'?: boolean }
+        const values = parsed.values as { config?: string; json?: boolean; 'write-instruction-files'?: boolean }
         if (parsed.positionals.length > 0) {
             return usageOutcome(ENVIRONMENT_CODES.SETUP_POSITIONAL_UNSUPPORTED, 'setup accepts named inputs only')
         }
         if (!values.config) return usageOutcome(ENVIRONMENT_CODES.SETUP_CONFIG_REQUIRED, 'provide --config <file>', '--config')
         return { handler, input: { configPath: values.config,
-            ...(values['write-instruction-pointers'] === true ? { writeInstructionPointers: true } : {}),
             ...(values['write-instruction-files'] === true ? { writeInstructionFiles: true } : {}) } }
     }
 
@@ -1235,15 +1225,15 @@ async function decodeRequest(
     }
 
     if (handler === 'sibling') {
-        const values = parsed.values as { config?: string; create?: boolean; from?: string; remote?: string; dir?: string; var?: string; purpose?: string; mount?: string; 'instruction-pointer'?: boolean }
+        const values = parsed.values as { config?: string; create?: boolean; from?: string; remote?: string; dir?: string; var?: string; purpose?: string; mount?: string }
         const [operation, slug, ...extra] = parsed.positionals
-        const shape = './node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config <your cockpit.toml> [--create | --from <path> | --remote <url>] [--dir <relative dir>] [--var <NAME>] [--purpose "<text>"] [--mount <always|none|profile:NAME>] [--instruction-pointer], or ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling remove <slug> --config <your cockpit.toml>'
+        const shape = './node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config <your cockpit.toml> [--create | --from <path> | --remote <url>] [--dir <relative dir>] [--var <NAME>] [--purpose "<text>"] [--mount <always|none|profile:NAME>], or ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling remove <slug> --config <your cockpit.toml>'
         if ((operation !== 'add' && operation !== 'remove') || !slug || extra.length > 0) {
             return usageOutcome('CLI_USAGE_INVALID', `sibling requires an operation and one slug: ${shape}`)
         }
         if (!values.config) return missingConfig()
         if (operation === 'remove') {
-            const stray = ['create', 'from', 'remote', 'dir', 'var', 'purpose', 'mount', 'instruction-pointer'].find((name) => (values as Record<string, unknown>)[name] !== undefined && (values as Record<string, unknown>)[name] !== false)
+            const stray = ['create', 'from', 'remote', 'dir', 'var', 'purpose', 'mount'].find((name) => (values as Record<string, unknown>)[name] !== undefined && (values as Record<string, unknown>)[name] !== false)
             if (stray) return usageOutcome('CLI_USAGE_INVALID', `sibling remove takes only --config and --json; --${stray} belongs to sibling add`, `--${stray}`)
             return { handler, input: { operation, input: { configPath: values.config, slug } } }
         }
@@ -1253,7 +1243,6 @@ async function decodeRequest(
             ...(values.dir === undefined ? {} : { dir: values.dir }), ...(values.var === undefined ? {} : { varName: values.var }),
             ...(values.purpose === undefined ? {} : { purpose: values.purpose }),
             ...(values.mount === undefined ? {} : { mount: values.mount }),
-            ...(values['instruction-pointer'] === true ? { instructionPointer: true } : {}),
         } } }
     }
 
@@ -1269,20 +1258,10 @@ async function decodeRequest(
             ...(checkout === undefined ? {} : { checkout: resolve(checkout) }) } }
     }
 
-    if (handler === 'pull') {
-        const values = parsed.values as { config?: string }
-        if (parsed.positionals.length > 0) return usageOutcome('CLI_USAGE_INVALID', 'pull accepts named inputs only')
-        if (!values.config) return missingConfig()
-        return { handler, input: { configPath: values.config } }
-    }
-
-    const values = parsed.values as { config?: string; 'dry-run'?: boolean }
-    const [operation, tool, ...extra] = parsed.positionals
-    if ((operation !== 'add' && operation !== 'remove') || !tool || extra.length > 0) {
-        return usageOutcome('CLI_USAGE_INVALID', `tool requires an operation and one tool: ./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add|remove <${SURFACE_TARGETS.join('|')}> --config <your cockpit.toml> [--dry-run]`)
-    }
+    const values = parsed.values as { config?: string }
+    if (parsed.positionals.length > 0) return usageOutcome('CLI_USAGE_INVALID', 'pull accepts named inputs only')
     if (!values.config) return missingConfig()
-    return { handler, input: { operation, configPath: values.config, tool, dryRun: values['dry-run'] === true } }
+    return { handler, input: { configPath: values.config } }
 }
 
 type InvocationOptions = { readonly interactive: boolean; readonly apply?: boolean; readonly json: boolean; readonly ci: string | undefined;
@@ -1423,7 +1402,6 @@ async function dispatchHandler(
         })
     }
     if (request.handler === 'sibling') return handlers.sibling?.(request.input) ?? unavailable()
-    if (request.handler === 'tool') return handlers.tool?.(request.input) ?? unavailable()
     if (request.handler === 'use') return handlers.use?.(request.input) ?? unavailable()
     if (request.handler === 'pull') return handlers.pull?.(request.input) ?? unavailable()
     return unavailable()

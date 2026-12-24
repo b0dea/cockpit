@@ -4,26 +4,21 @@
 
 <!-- Source manifest: 1f0553bd4da5d16ac7fad5b84b1ded9fea65d44acb180a523a727728043abe28 -->
 
-This generated page is for users checking what cockpit actually enforces in each agent tool. Each cell holds one of four states:
+This generated page is for users checking what cockpit actually enforces in each agent tool. Each cell holds one of three states:
 
 - `enforced`: a dated run of the real tool, beside a deliberately broken control, showed it refusing the forbidden operation.
 - `instructed`: cockpit writes the guidance or setting, but nothing makes the agent follow it.
-- `generated`: cockpit writes the files, but nobody has checked that the tool even loads them.
 - `unavailable`: cockpit writes nothing for this cell.
 
 Only a dated run of the real tool changes a state; writing a file or passing cockpit's own tests never does.
 
-Written says whether `sync` writes the tool's files for a cockpit.toml that lists no tools: the tools whose guard firing is measured are the default `[surfaces] tools`, and any other tool is written only once listed (`npx --no cockpit tool add <tool> --config <your cockpit.toml>`).
-
 Guard firing is the generated hook refusing a protected operation. Instruction loading is the tool reading the guidance cockpit writes for it, including the guides of sibling repositories. Evaluator subagent is the tool offering the generated evaluator definition to the working agent for `[work] grading = "subagent"`: `instructed` there means offered, with no subagent run and read-only never claimed, and `enforced` means a spawned evaluator was refused the file writes and shell commands its generated tool list leaves out; the verdict the working agent relays is its word either way. Skills records native listing or explicit body loading, as each measurement states; neither proves trigger selection or correct behavior: `cockpit-setup`, `cockpit-explain`, `cockpit-fix` and `cockpit-work`. The session-start check is the tool running `cockpit check` as a session starts and showing its drift report to the agent. Remote MCP servers are the tool connecting to an approved streamable HTTP server with the credential cockpit spells for it: an environment reference or a headers helper. MCP tool restrictions deny calls outside a server's exact `[mcp.allowed_tools]` list; they do not inspect allowed tools' arguments or implementation. Worktree grants are the tool letting the agent write a checkout `cockpit use` serves from outside the declared one, through a machine-local file cockpit writes. Guard files are the files the guard depends on: its script, its machine-local identity, the policy sync accepted and every hook registration and native configuration it authenticates, plus each repository's `.git/hooks` and `.git/config`; `cockpit.toml` is not one, since the guard judges each edit to it. File tools is the tool refusing its own edit and write tools there, and shell is the tool refusing a program run from its shell there, which the guard cannot judge.
 
-| Tool | Written | Guard firing | Instruction loading | Skills | Session-start check | Evaluator subagent | Remote MCP servers | MCP tool restrictions | Worktree grants | Guard files: file tools | Guard files: shell |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code (`claudecode`) | by default | enforced | instructed | instructed | instructed | enforced | instructed (needs a person) | enforced (needs a person) | enforced | enforced | enforced (needs a person) |
-| Codex (`codexcli`) | by default | enforced (needs a person) | instructed | instructed | instructed (needs a person) | instructed | instructed | enforced | unavailable | unavailable | unavailable |
-| OpenCode (`opencode`) | by default | enforced | instructed | instructed | unavailable | instructed | instructed | unavailable | enforced | enforced | unavailable |
-| Cursor (`cursor`) | when listed | unavailable | generated | generated | unavailable | generated | unavailable | unavailable | unavailable | unavailable | unavailable |
-| Grok Build (`grokcli`) | when listed | unavailable | generated | generated | unavailable | generated | unavailable | unavailable | unavailable | unavailable | unavailable |
+| Tool | Guard firing | Instruction loading | Skills | Session-start check | Evaluator subagent | Remote MCP servers | MCP tool restrictions | Worktree grants | Guard files: file tools | Guard files: shell |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Claude Code (`claudecode`) | enforced | instructed | instructed | instructed | enforced | instructed (needs a person) | enforced (needs a person) | enforced | enforced | enforced (needs a person) |
+| Codex (`codexcli`) | enforced (needs a person) | instructed | instructed | instructed (needs a person) | instructed | instructed | enforced | unavailable | unavailable | unavailable |
+| OpenCode (`opencode`) | enforced | instructed | instructed | unavailable | instructed | instructed | unavailable | enforced | enforced | unavailable |
 
 ## Measurements
 
@@ -61,16 +56,6 @@ Each line gives the date and tool version of the run and what it showed.
 
 ## Without a measurement
 
-- Guard firing in Cursor and Grok Build: no guard adapter is checked in, so cockpit generates no guard hook.
-- Instruction loading in Cursor: cockpit's instructions and the sibling guides it copies reach Cursor only through the root AGENTS.md, and .cursor/rules holds only rules overlays; no run of the tool beside a broken control has shown that it loads either.
-- Instruction loading in Grok Build: cockpit writes the files, but no run of the tool beside a broken control has shown that it loads them.
-- Skills in Cursor (`.cursor/skills`) and Grok Build (`.grok/skills`): cockpit writes the files, but no run of the tool beside a broken control has shown that it loads them.
-- Session-start check in Cursor and Grok Build: cockpit generates no hook for this tool.
-- Evaluator subagent in Cursor and Grok Build: cockpit writes the evaluator definition, but no run of the tool beside a broken control has shown that it offers it to the working agent.
-- Remote MCP servers in Cursor and Grok Build: cockpit writes no remote MCP server for this tool: its remote transport and header spelling have not been checked.
-- MCP tool restrictions in OpenCode, Cursor and Grok Build: no MCP tool restriction transport is implemented; restricted servers are omitted.
-- Worktree grants in Cursor and Grok Build: the tool was not installed where this was measured, so cockpit use writes nothing for it.
-- Guard files: file tools in Cursor and Grok Build: cockpit writes no write denial for this tool: its permission spelling has not been checked.
-- Guard files: shell in Cursor and Grok Build: cockpit writes no write denial for this tool: its permission spelling has not been checked.
+- MCP tool restrictions in OpenCode: no MCP tool restriction transport is implemented; restricted servers are omitted.
 - Browser native transports (the playwright MCP tools and the pinned Playwright CLI) in Claude Code, Codex and OpenCode: cockpit declares them and the browser skill says each still needs a person's paired call beside a broken control; no cockpit command runs or records that call, so the browser commands drive the browser through cockpit's own project client instead.
 - Guard firing in a Claude Code session that Anthropic hosts and that holds several repositories: Claude Code's settings reference says such a session starts above the clones and reads no hooks or permission rules from a repository's settings file; no run has shown whether a dedicated cockpit's guard loads there, so treat that session as unguarded until one does.

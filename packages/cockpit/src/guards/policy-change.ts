@@ -100,8 +100,6 @@ const SIBLING_RULES: Rules = {
     // Only the stale-stack warning reads these.
     rebuild_inputs: safe,
     toolchain: safe,
-    // Setup offers the pointer only where its command line asks too, and an agent may write that guide itself.
-    instruction_pointer: safe,
     // An operator gate keeps a sibling out of default runs; adding one narrows, removing one widens.
     gate: (before, after, at) => before !== undefined && after === undefined ? [at] : [],
 }

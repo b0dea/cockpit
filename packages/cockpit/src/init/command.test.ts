@@ -246,15 +246,15 @@ describe('init operator command', () => {
                 })
             return applied[0] ?? outcome.diagnostics.map(row => row.message)
         }
-        const named = { surfaces: { tools: ['opencode', 'cursor'] } }
+        const named = { surfaces: { tools: ['opencode', 'codexcli'] } }
         expect(await run({}, { answers: {} })).toEqual(['claudecode'])
         expect(await run({}, { answers: { provenance: { surfaces: { tools: 'derived' } } } })).toEqual(['claudecode'])
-        expect(await run({}, { answers: named })).toEqual(['opencode', 'cursor'])
+        expect(await run({}, { answers: named })).toEqual(['opencode', 'codexcli'])
         expect(await run({ target: 'codexcli' }, { answers: named })).toEqual(['codexcli'])
         expect(await run({}, { typed: '' })).toEqual(['claudecode'])
         expect(await run({}, { typed: '["opencode"]' })).toEqual(['opencode'])
         for (const given of [{ answers: { surfaces: { tools: ['cursor'] } } }, { typed: '["cursor"]' }]) {
-            expect(await run({}, given)).toEqual([expect.stringContaining('list at least one tool cockpit has a guard for')])
+            expect(await run({}, given)).toEqual([expect.stringContaining('cockpit sets up claudecode, codexcli, opencode')])
         }
     })
 

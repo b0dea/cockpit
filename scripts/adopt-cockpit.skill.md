@@ -41,7 +41,7 @@ ask when scope is missing or an exact preview still needs review:
 6. Offer the human `work.grading` as a real choice with `init`'s proposal and reason: the grader is
    optional, and `off` is reasonable when tracking matters but grading is not wanted.
 7. "Use sensible defaults" covers `init` answers only, never another change inside a product
-   repository: an **AGENTS.md** pointer or a `package.json` change needs explicit product-change
+   repository: an **AGENTS.md** or a `package.json` change needs explicit product-change
    authorization covering its reviewed scope, which can already have been given. For the files
    `init` writes, that scope is the `writes` list of the preview the human reviews. Mark every answer you chose as `"agent-default"` in the answers file's
    `[provenance]` table, and end your report with every default you chose, its field and value.

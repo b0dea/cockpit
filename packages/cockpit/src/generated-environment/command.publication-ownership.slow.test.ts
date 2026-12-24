@@ -21,26 +21,27 @@ import { createGeneratedCommandFixture } from '../../test-support/generated-fixt
 const { roots, cleanup, publicationGroups, consumer, surfaceConsumer, digest, ownership, bytes } = createGeneratedCommandFixture()
 afterEach(cleanup)
 
-// Cursor is listed beside the default tools so that dropping it again leaves its whole files stale.
-const WITH_CURSOR = '\n[surfaces]\ntools = ["claudecode", "codexcli", "opencode", "cursor"]\n'
-const withoutCursor = (declaration: string) => declaration.replace(', "cursor"]', ']')
+// Codex shares only AGENTS.md, so dropping it leaves every other file of its own stale.
+const WITH_CODEX = '\n[surfaces]\ntools = ["claudecode", "opencode", "codexcli"]\n'
+const withoutCodex = (declaration: string) => declaration.replace(', "codexcli"]', ']')
+const isCodexFile = (path: string) => path.startsWith('.codex/') || path.startsWith('.agents/')
 
 describe('generated environment command', () => {
 describe('public surface publication transaction', () => {
         it('admits exact stale removal once before applying pending team metadata', async () => {
-            const fixture = await surfaceConsumer('metadata-stale-approval', { custom: WITH_CURSOR })
+            const fixture = await surfaceConsumer('metadata-stale-approval', { custom: WITH_CODEX })
             const first = await syncTeamGeneratedEnvironment({ configPath: fixture.configPath })
             expect(first).toMatchObject({ kind: 'complete' })
             if (first.kind !== 'complete') return
-            const cursorFile = ('paths' in first.result ? first.result.paths : []).find(path => path.startsWith('.cursor/'))!
-            expect(cursorFile).toBeDefined()
-            const removed = withoutCursor(await readFile(fixture.configPath, 'utf8'))
+            const codexFile = ('paths' in first.result ? first.result.paths : []).find(isCodexFile)!
+            expect(codexFile).toBeDefined()
+            const removed = withoutCodex(await readFile(fixture.configPath, 'utf8'))
             await writeFile(fixture.configPath, removed)
             // Dropping a tool may widen what agents do, so this stands for the sync a person confirmed.
             const confirmed = { configPath: fixture.configPath, guardWidening: { configSha256: createHash('sha256').update(removed).digest('hex') } }
             const manifest = '{"private":true}\n'
             await writeFile(join(fixture.root, 'package.json'), manifest)
-            const before = await bytes(fixture.root, ['package.json', '.gitignore', cursorFile, '.cockpit/generated-environment-ownership.json'])
+            const before = await bytes(fixture.root, ['package.json', '.gitignore', codexFile, '.cockpit/generated-environment-ownership.json'])
             expect(await syncTeamGeneratedEnvironment(confirmed)).toMatchObject({
                 kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'GENERATED_STALE_APPROVAL_REQUIRED' })],
             })
@@ -56,7 +57,7 @@ describe('public surface publication transaction', () => {
             expect(outcome, JSON.stringify(outcome.diagnostics)).toMatchObject({ kind: 'complete' })
             expect(approvals).toBe(1)
             expect(await readFile(join(fixture.root, 'package.json'), 'utf8')).not.toBe(manifest)
-            await expect(lstat(join(fixture.root, cursorFile))).rejects.toMatchObject({ code: 'ENOENT' })
+            await expect(lstat(join(fixture.root, codexFile))).rejects.toMatchObject({ code: 'ENOENT' })
         })
 
         it.each([false, true])('issues active surface overrides and changed originals only from the authenticated merge (additional skill: %s)', async additionalSkill => {
@@ -147,32 +148,32 @@ ${replacementSources.map(source => `  { path = ${JSON.stringify(source.path)}, b
         }, 180_000)
 
         it('reconciles generated whole files and copied sibling guides and removes exact stale ownership', async () => {
-            const first = await surfaceConsumer('surface-reconcile', { rules: true, custom: `\n${WITH_CURSOR}` })
+            const first = await surfaceConsumer('surface-reconcile', { rules: true, custom: `\n${WITH_CODEX}` })
 
             const synced = await syncGeneratedEnvironment({ configPath: first.configPath })
             expect(synced).toMatchObject({ kind: 'complete' })
             if (synced.kind !== 'complete') return
-            const cursorFiles = synced.result.paths.filter(path => path.startsWith('.cursor/'))
-            const cursorFile = cursorFiles[0]!
-            expect(synced.result.paths).toEqual(expect.arrayContaining([cursorFile, 'AGENTS.md']))
+            const codexFiles = synced.result.paths.filter(isCodexFile)
+            const codexFile = codexFiles[0]!
+            expect(synced.result.paths).toEqual(expect.arrayContaining([codexFile, 'AGENTS.md']))
             expect(synced.result.paths.some(path => path.startsWith('.sibling-'))).toBe(false)
-            const cursorBytes = await readFile(join(first.root, cursorFile))
+            const codexBytes = await readFile(join(first.root, codexFile))
             expect(await readFile(join(first.root, 'AGENTS.md'), 'utf8')).toContain('## Instructions for sibling `app` (its AGENTS.md)')
             const ledger = await ownership(first.root)
-            const reconciledPaths = new Set([cursorFile])
+            const reconciledPaths = new Set([codexFile])
             const reconciledOwnership = (ledger.entries as readonly { path: string }[])
                 .filter(({ path }) => reconciledPaths.has(path))
             expect(ledger).toMatchObject({ format: 'cockpit-generated-ownership/v3' })
-            expect(JSON.stringify(ledger)).toContain(cursorFile)
+            expect(JSON.stringify(ledger)).toContain(codexFile)
             expect((await readdir(join(first.root, '.cockpit'))).filter((path) => path.includes('ownership'))).toEqual([
                 'generated-environment-ownership.json',
             ])
 
-            await rm(join(first.root, cursorFile))
-            await expect(lstat(join(first.root, cursorFile))).rejects.toMatchObject({ code: 'ENOENT' })
+            await rm(join(first.root, codexFile))
+            await expect(lstat(join(first.root, codexFile))).rejects.toMatchObject({ code: 'ENOENT' })
             const repaired = await syncGeneratedEnvironment({ configPath: first.configPath })
             expect(repaired, JSON.stringify(repaired.diagnostics)).toMatchObject({ kind: 'complete' })
-            await expect(readFile(join(first.root, cursorFile))).resolves.toEqual(cursorBytes)
+            await expect(readFile(join(first.root, codexFile))).resolves.toEqual(codexBytes)
             const repairedLedger = await ownership(first.root)
             expect((repairedLedger.entries as readonly { path: string }[]).filter(({ path }) => reconciledPaths.has(path)))
                 .toEqual(reconciledOwnership)
@@ -199,7 +200,7 @@ ${replacementSources.map(source => `  { path = ${JSON.stringify(source.path)}, b
                 await rename(clone, first.root)
             }
 
-            const withoutSurfaces = withoutCursor(await readFile(first.configPath, 'utf8'))
+            const withoutSurfaces = withoutCodex(await readFile(first.configPath, 'utf8'))
                 .replace('guides = ["AGENTS.md"]', 'guides = []')
             await writeFile(first.configPath, withoutSurfaces)
             // A stale file stays until sync removes it, so check names sync.
@@ -213,9 +214,9 @@ ${replacementSources.map(source => `  { path = ${JSON.stringify(source.path)}, b
                 },
             })
             expect(removed, JSON.stringify(removed.diagnostics)).toMatchObject({ kind: 'complete' })
-            expect(staleApprovalRequest?.entries.map(entry => entry.path).sort()).toEqual([...cursorFiles].sort())
-            expect(staleApprovalRequest?.entries).toContainEqual(expect.objectContaining({ path: cursorFile, current: expect.objectContaining({ kind: 'file', sha256: digest(cursorBytes) }) }))
-            for (const path of cursorFiles) await expect(lstat(join(first.root, path))).rejects.toMatchObject({ code: 'ENOENT' })
+            expect(staleApprovalRequest?.entries.map(entry => entry.path).sort()).toEqual([...codexFiles].sort())
+            expect(staleApprovalRequest?.entries).toContainEqual(expect.objectContaining({ path: codexFile, current: expect.objectContaining({ kind: 'file', sha256: digest(codexBytes) }) }))
+            for (const path of codexFiles) await expect(lstat(join(first.root, path))).rejects.toMatchObject({ code: 'ENOENT' })
             expect(await readFile(join(first.root, 'AGENTS.md'), 'utf8')).not.toContain('Instructions for sibling `app`')
         }, 180_000)
 
@@ -253,17 +254,17 @@ ${replacementSources.map(source => `  { path = ${JSON.stringify(source.path)}, b
         }, 180_000)
 
         it('refuses changed stale ownership and preserves consumer bytes', async () => {
-            const changed = await surfaceConsumer('surface-stale-changed', { custom: WITH_CURSOR })
+            const changed = await surfaceConsumer('surface-stale-changed', { custom: WITH_CODEX })
             const synced = await syncGeneratedEnvironment({ configPath: changed.configPath })
             expect(synced).toMatchObject({ kind: 'complete' })
             if (synced.kind !== 'complete') return
-            const cursorFile = synced.result.paths.find(path => path.startsWith('.cursor/'))!
-            await writeFile(changed.configPath, withoutCursor(await readFile(changed.configPath, 'utf8')))
-            await writeFile(join(changed.root, cursorFile), 'consumer bytes\n')
+            const codexFile = synced.result.paths.find(isCodexFile)!
+            await writeFile(changed.configPath, withoutCodex(await readFile(changed.configPath, 'utf8')))
+            await writeFile(join(changed.root, codexFile), 'consumer bytes\n')
             expect(await syncGeneratedEnvironment({ configPath: changed.configPath })).toMatchObject({
-                kind: 'refusal', diagnostics: [expect.objectContaining({ target: cursorFile })],
+                kind: 'refusal', diagnostics: [expect.objectContaining({ target: codexFile })],
             })
-            expect(await readFile(join(changed.root, cursorFile), 'utf8')).toBe('consumer bytes\n')
+            expect(await readFile(join(changed.root, codexFile), 'utf8')).toBe('consumer bytes\n')
         })
 
         it('preserves an active unmanaged Claude import without claiming ownership', async () => {
