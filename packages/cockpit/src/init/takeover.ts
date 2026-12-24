@@ -65,7 +65,7 @@ export async function observeTakeover(input: TakeoverInput): Promise<Takeover> {
         const hooks = read.kind === 'text' && path.endsWith('.json') ? hookCommands(read.text) : []
         const kept = read.kind === 'skipped' ? `; it ${read.reason}, so its hooks are not listed`
             : hooks === undefined ? '; it is not JSON, so its hooks are not listed'
-                : hooks.length ? `, and its hooks (${hooks.join('; ')}) keep running beside cockpit's guard until you drop them; compare a guard hook with cockpit adopt --import-guard <hook> --cases <file> first` : ''
+                : hooks.length ? `, and its hooks (${hooks.join('; ')}) keep running beside cockpit's guard until you drop them` : ''
         takesOver.push({ path, note: `cockpit generates this file, so sync refuses until a person moves it to ${ADOPTED_SURFACE_ROOT}/${path}; sync then merges it with cockpit's${kept}` })
     }
     for (const directory of [...new Set([own, ...input.repositories.map(row => row.path)])]) {

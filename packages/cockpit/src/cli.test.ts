@@ -136,7 +136,7 @@ describe('agent admission', () => {
     // person; every other spelling, malformed ones included, is an ordinary program the CLI judges itself.
     it('holds exactly the commands that change what agents may do or wait for a person', () => {
         for (const args of [['check'], ['up', '--profile', 'jobs'], ['up', '--profile', 'jobs', '--profile', 'mail'], ['session', '--profile=jobs', '--', 'npm', 'test'], ['logs', '--service', 'undeclared'],
-            ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', 'remove', 'codexcli'], ['adopt', '--import-guard', 'old-guard.sh', '--cases', 'cases.json'],
+            ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', 'remove', 'codexcli'],
             // use refuses a directory that is not a checkout of the sibling, so a worktree anywhere is the agent's.
             ['use', 'app', '/workspace/app/.worktrees/feature'], ['use', 'app', 'app/feature'], ['use', 'app', '--clear'], ['use', 'app', '/private/tmp/app-feature'], ['use', 'app', '../app/feature'],
             ['sibling', 'add', 'api'], ['sibling', 'remove', 'api'], ['exec', '--service', 'api', '--', 'psql'],
@@ -349,7 +349,6 @@ describe('CLI help', () => {
             '  init       Preview a first cockpit setup for one or more agent tools, then write it from answers\n' +
             '  setup      Clone or locate the declared sibling repositories and link them\n' +
             '  use        Serve a sibling from another of its checkouts, such as a worktree\n' +
-            '  adopt      Replay guard cases through an existing PreToolUse hook and cockpit\'s guard, and propose deny rules for the gaps\n' +
             '  pull       Fast-forward the cockpit and its siblings to their upstreams\n' +
             '  sibling    Add or remove a repository in cockpit.toml (sibling add, sibling remove)\n' +
             '  tool       Add or remove an agent tool in cockpit.toml (tool add, tool remove)\n' +
@@ -357,8 +356,7 @@ describe('CLI help', () => {
             'Generate and verify:\n' +
             '  sync       Write the Compose ownership override and agent files from cockpit.toml\n' +
             '  approve    Show each step that waits for a person, and apply the ones you approve\n' +
-            '  check      Report generated files that no longer match cockpit.toml\n' +
-            '  guard      Prove the generated guard hooks answer as expected\n\n' +
+            '  check      Report generated files that no longer match cockpit.toml\n\n' +
             'Run the stack:\n' +
             '  up         Start or resume the declared environment\n' +
             '  preflight  Check that the environment is healthy and ready for work\n' +
@@ -381,7 +379,7 @@ describe('CLI help', () => {
             '  grade      Independently grade uncommitted work against a criteria file, with no work order\n' +
             '  browser    Drive, inspect and capture the declared application in a browser\n' +
             '  docs       Check living documents and decision records against the repositories\n\n' +
-            "Run 'cockpit <command> --help' for its options, and 'cockpit work --help', 'cockpit browser --help', 'cockpit docs --help', 'cockpit env --help' or 'cockpit guard --help' for its subcommands.\n",
+            "Run 'cockpit <command> --help' for its options, and 'cockpit work --help', 'cockpit browser --help', 'cockpit docs --help' or 'cockpit env --help' for its subcommands.\n",
         )
         expect(humanStderr(result.stderr)).toBe('')
     })

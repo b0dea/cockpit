@@ -9,7 +9,6 @@ This generated index is for users choosing the command that owns their next oper
 - `cockpit init`: Preview a first cockpit setup for one or more agent tools, then write it from answers.
 - `cockpit setup`: Clone or locate the declared sibling repositories and link them.
 - `cockpit use`: Serve a sibling from another of its checkouts, such as a worktree.
-- `cockpit adopt`: Replay guard cases through an existing PreToolUse hook and cockpit's guard, and propose deny rules for the gaps.
 - `cockpit pull`: Fast-forward the cockpit and its siblings to their upstreams.
 - `cockpit sibling`: Add or remove a repository in cockpit.toml (sibling add, sibling remove).
 - `cockpit tool`: Add or remove an agent tool in cockpit.toml (tool add, tool remove).
@@ -20,7 +19,6 @@ This generated index is for users choosing the command that owns their next oper
 - `cockpit sync`: Write the Compose ownership override and agent files from cockpit.toml.
 - `cockpit approve`: Show each step that waits for a person, and apply the ones you approve.
 - `cockpit check`: Report generated files that no longer match cockpit.toml.
-- `cockpit guard prove`: Drive standard probes and the declared cases through each generated guard hook and report every answer that differs.
 
 ## Run the stack
 

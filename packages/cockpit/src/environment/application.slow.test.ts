@@ -1546,7 +1546,7 @@ describe('guard policy construction', () => {
         try {
             for (const command of [`${launcher} check --config cockpit.toml`, `${launcher} sync --config=./cockpit.toml`, `${launcher} sync --config ${configPath}`,
                 `${launcher} check --config alias.toml`, `${launcher} init . --target codexcli`, `${launcher} init . --target codexcli --answers answers.toml`, `${launcher} tool remove codexcli --config cockpit.toml`,
-                `${launcher} adopt --config cockpit.toml --import-guard old-guard.sh --cases cases.json`, `${launcher} check --config=sub/cockpit.toml`,
+                `${launcher} check --config=sub/cockpit.toml`,
                 `${launcher} check --config cockpit.toml --config sub/cockpit.toml`]) {
                 expect((await decide(command)).decision, command).toBe('allow')
             }

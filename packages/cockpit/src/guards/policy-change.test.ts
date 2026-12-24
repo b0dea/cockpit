@@ -164,7 +164,6 @@ describe('policyChange', () => {
             config.environment.profiles = []
         }],
         ['an added tool', config => { config.surfaces.tools.push('opencode') }],
-        ['a new guard prove case file', config => { config.guards.cases = 'guard-cases.json' }],
         // It only sets how long Codex waits for the server to answer.
         ['an MCP server declared to start the stack', config => {
             config.environment.machine = { runtime_memory_mb: 1024, runtime_cpus: 1, free_disk_mb: 1024, cold_start_seconds: 90 }
@@ -302,6 +301,7 @@ describe('inspectGuardConfigChange', () => {
         ['sibling[].derives.mcp_sources[].provenance', config => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
         }],
+        ['guards.cases', config => { config.guards.cases = 'guard-cases.json' }],
     ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         try {
