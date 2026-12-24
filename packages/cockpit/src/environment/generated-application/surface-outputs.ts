@@ -2,7 +2,7 @@ import { basename, join } from 'node:path'
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
 import { parseDocument } from 'yaml'
 import { SURFACE_TARGETS, type SurfaceFeature, type SurfaceSourceFile, type SurfaceTarget } from '../../surfaces/contract.js'
-import { harnessFact, isGuardSurfaceTarget } from '../../surfaces/harness-registry.js'
+import { harnessFact } from '../../surfaces/harness-registry.js'
 import { RULESYNC_VERSION, type SurfaceGenerationOutcome } from '../../surfaces/generator-adapter.js'
 import { expectsCodexSkillSidecar } from '../../surfaces/skill-contract.js'
 import { hasTargetMcpServers, type McpCollectionOutcome, type McpHarnessServer, type McpServer } from '../../surfaces/mcp.js'
@@ -26,11 +26,11 @@ export function expectedSurfaceOutputs(
     const names = (prefix: string, suffix: string) => sources.filter(source => source.path.startsWith(prefix))
         .map(source => source.path.slice(prefix.length, suffix.length === 0 ? undefined : -suffix.length))
     const skills = sources.filter(source => source.path.startsWith('skills/')).map(source => source.path.slice('skills/'.length))
-    const permissionRulesForTarget = (target: 'codexcli' | 'grokcli') => {
+    const codexPermissionRules = () => {
         const permissionSource = sources.find(source => source.path === 'permissions.jsonc')
         if (!permissionSource) return false
         const source = ownRecord(JSON.parse(permissionSource.bytes))
-        const sections = [ownRecord(source?.permission), ownRecord(ownRecord(source?.[harnessFact(target).rulesyncTarget])?.permission)]
+        const sections = [ownRecord(source?.permission), ownRecord(ownRecord(source?.codexcli)?.permission)]
         return sections.some(permission => permission !== undefined && Object.values(permission).some(value => {
             const rules = ownRecord(value)
             return rules !== undefined && Object.keys(rules).length > 0
@@ -39,18 +39,15 @@ export function expectedSurfaceOutputs(
     const rows = Object.fromEntries(SURFACE_TARGETS.map(target => [target, []])) as unknown as Record<SurfaceTarget, string[]>
     if (has('rules')) for (const target of SURFACE_TARGETS) {
         if (!hasFor(target, 'rules')) continue
-        const root = harnessFact(target).outputs.instruction
-        if (target === 'cursor') rows[target].push(...names('rules/', '.md').map(name => `${root}/${name}.mdc`))
-        else rows[target].push(root)
+        rows[target].push(harnessFact(target).outputs.instruction)
     }
     if (has('mcp')) for (const target of SURFACE_TARGETS) {
         if (hasFor(target, 'mcp') && hasTargetMcpServers(sources, target)) rows[target].push(harnessFact(target).outputs.mcp)
     }
     if (has('hooks')) rows.claudecode.push('.claude/settings.json'), rows.codexcli.push('.codex/hooks.json'), rows.opencode.push('.opencode/plugins/rulesync-hooks.js')
-    if (has('hooks')) rows.cursor.push('.cursor/hooks.json'), rows.grokcli.push('.grok/hooks/rulesync.json')
     if (has('permissions')) for (const target of SURFACE_TARGETS) {
         if (!hasFor(target, 'permissions')) continue
-        if ((target !== 'codexcli' && target !== 'grokcli') || permissionRulesForTarget(target)) {
+        if (target !== 'codexcli' || codexPermissionRules()) {
             rows[target].push(...harnessFact(target).outputs.permissions)
         }
     }
@@ -58,8 +55,6 @@ export function expectedSurfaceOutputs(
         rows.claudecode.push(`.claude/agents/${name}.md`)
         rows.codexcli.push(`.codex/agents/${name}.toml`)
         rows.opencode.push(`.opencode/agents/${name}.md`)
-        rows.cursor.push(`.cursor/agents/${name}.md`)
-        rows.grokcli.push(`.grok/agents/${name}.md`)
     }
     if (has('skills')) for (const path of skills) {
         rows.claudecode.push(`.claude/skills/${path}`)
@@ -69,8 +64,6 @@ export function expectedSurfaceOutputs(
             rows.codexcli.push(`.agents/skills/${path.slice(0, -'SKILL.md'.length)}agents/openai.yaml`)
         }
         rows.opencode.push(`.opencode/skills/${path}`)
-        rows.cursor.push(`.cursor/skills/${path}`)
-        rows.grokcli.push(`.grok/skills/${path}`)
     }
     return Object.fromEntries(tools.map(target => [target, [...new Set(rows[target])].sort(compareCodeUnits)])) as Readonly<Partial<Record<SurfaceTarget, readonly string[]>>>
 }
@@ -232,9 +225,8 @@ function openCodeExternalDirectories(grants: readonly Readonly<{ slug: string; t
 const AGENT_COCKPIT_COMMANDS = [
     'check *', 'doctor *', 'preflight *', 'logs *', 'ps *', 'restart *', 'rebuild *', 'exec *', 'sync *', 'reset * --apply', 'up *', 'sleep *', 'down *',
     'test-run *',
-    'work status *', 'work accept *', 'work check *', 'work note *', 'work decide *', 'work answer *', 'work acknowledge *', 'work grade *', 'work signoff *', 'work retry *', 'work recover *',
-    'work verify *', 'grade *', 'upgrade *', 'docs check *', 'env keys *', 'env schema *', 'use *', 'pull *', 'stacks *', 'setup *', 'sibling *', 'tool add *', 'tool remove *', 'init *', 'adopt *',
-    'browser drive *', 'browser screenshot *',
+    'work status *', 'work accept *', 'work check *', 'work note *', 'work decide *', 'work acknowledge *', 'work grade *', 'work signoff *',
+    'work verify *', 'grade *', 'upgrade *', 'docs check *', 'env keys *', 'env schema *', 'use *', 'pull *', 'stacks *', 'setup *', 'sibling *', 'init *',
 ] as const
 
 function claudeCommandAllowances(): Readonly<Record<string, 'allow'>> {
@@ -245,7 +237,6 @@ function claudeCommandAllowances(): Readonly<Record<string, 'allow'>> {
 // What each harness loads at start, from the dated instruction-loading runs. Claude Code applies a
 // scoped rule only to matching files, so a scoped source counts separately there.
 export const GUIDE_LOAD_CHARACTERIZATIONS = Object.freeze(Object.fromEntries(shippedInstructionCapabilities()
-    .filter(fact => isGuardSurfaceTarget(fact.target))
     .map(fact => [fact.target, {
         measuredOn: fact.characterizedOn, metric: 'lines' as const, scopeSemantics: fact.target === 'claudecode' ? 'conditional' as const : 'full' as const,
         provenance: fact.provenance,
@@ -329,18 +320,6 @@ export function nativeSources(
         },
         opencode: {
             permission: { external_directory: openCodeExternalDirectories(grants) },
-        },
-        cursor: {
-            permission: {
-                read: Object.fromEntries(paths('cursor').map(path => [`${path}/**`, 'allow'])),
-                write: Object.fromEntries(paths('cursor').map(path => [`${path}/**`, 'allow'])),
-            },
-        },
-        grokbuild: {
-            permission: {
-                read: Object.fromEntries(paths('grokcli').map(path => [`${path}/**`, 'allow'])),
-                edit: Object.fromEntries(paths('grokcli').map(path => [`${path}/**`, 'allow'])),
-            },
         },
     }, null, 2)}\n` })
     return sources

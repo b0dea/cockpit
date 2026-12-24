@@ -30,7 +30,7 @@ async function evaluationContext(evaluatedAt: string, floor?: HostCapacityFloor)
     const root = authorityCheckout
     await mkdir(root, { recursive: true })
     const configPath = join(root, 'cockpit.toml')
-    await writeFile(configPath, `[cockpit]\nname = "fixture"\n\n[[sibling]]\nslug = "service"\ndir = "service"\nremote = "https://example.invalid/service.git"\nmount = "always"\nacquire = "manual"\nvar = "SERVICE_DIR"\npurpose = "synthetic service"\n\n[ports.bases]\nWEB = 3000\n\n[environment]\naddressing = "hostname"\nauthentication = "real"\n`)
+    await writeFile(configPath, `[cockpit]\nname = "fixture"\n\n[[sibling]]\nslug = "service"\ndir = "service"\nremote = "https://example.invalid/service.git"\nmount = "always"\nacquire = "manual"\nvar = "SERVICE_DIR"\npurpose = "synthetic service"\n\n[ports.bases]\nWEB = 3000\n\n[environment]\n`)
     if (floor) await writeFile(configPath, `${await readFile(configPath, 'utf8')}
 [environment.machine]
 runtime_memory_mb = ${floor.memoryBytes / 1_048_576}
@@ -64,7 +64,7 @@ async function evidence(memoryBytes: number, cpus: number, freeBlocks: number, f
         sha256: createHash('sha256').update(body).digest('hex'), executionMode: 'verified-path',
     })!
     const configPath = join(root, 'cockpit.toml')
-    await writeFile(configPath, `[cockpit]\nname = "fixture"\nsiblings_root = "siblings"\n\n[[sibling]]\nslug = "data"\ndir = "data"\nmount = "none"\nacquire = "none"\nvar = "DATA_DIR"\ntoolchain = "none"\npurpose = "Synthetic data"\n\n[ports]\nstep = 10\ncount = 2\nbases = { WEB = 3000 }\n\n[environment.machine]\nruntime_memory_mb = ${floor.memoryBytes / 1_048_576}\nruntime_cpus = ${floor.cpuMillis / 1_000}\nfree_disk_mb = ${floor.freeDiskBytes / 1_048_576}\ncold_start_seconds = 30\n`)
+    await writeFile(configPath, `[cockpit]\nname = "fixture"\nsiblings_root = "siblings"\n\n[[sibling]]\nslug = "data"\ndir = "data"\nmount = "none"\nacquire = "none"\nvar = "DATA_DIR"\ntoolchain = "none"\npurpose = "Synthetic data"\n\n[ports]\nstep = 10\nbases = { WEB = 3000 }\n\n[environment.machine]\nruntime_memory_mb = ${floor.memoryBytes / 1_048_576}\nruntime_cpus = ${floor.cpuMillis / 1_000}\nfree_disk_mb = ${floor.freeDiskBytes / 1_048_576}\ncold_start_seconds = 30\n`)
     await run('git', ['init', '--quiet', root])
     await mkdir(join(root, 'siblings', 'data'), { recursive: true })
     const loaded = await loadCockpitConfig(configPath)

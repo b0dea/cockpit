@@ -1,10 +1,9 @@
 import { sha256Hex } from '../sha256.js'
 import { isAbsolute } from 'node:path'
-import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
 
 import { snapshotGeneratedJson, type JsonSnapshot, type JsonSnapshotObject, tryParseJson } from '../environment/contract.js'
 import { safeSurfacePath as safePath, type SurfaceTarget } from './contract.js'
-import { GUARD_SURFACE_TARGETS, SURFACE_TARGETS, harnessFact } from './harness-registry.js'
+import { SURFACE_TARGETS, harnessFact } from './harness-registry.js'
 import { RULESYNC_VERSION, type SurfaceGenerationOutcome, type SurfaceGenerationWarning } from './generator-adapter.js'
 import type { SurfaceMergeResult } from './merge.js'
 import type { McpCollectionOutcome } from './mcp.js'
@@ -21,7 +20,7 @@ import { exactKeys } from '../exact-keys.js'
 
 export type SurfaceInputEvidence =
     | Readonly<{ kind: 'guide'; root: string; path: string; sha256: string; identity: string }>
-    | Readonly<{ kind: 'mcp'; root: string; path: string; sha256: string; identity: string }>
+    | Readonly<{ kind: 'mcp' | 'overlay'; root: string; path: string; sha256: string; identity: string }>
 
 interface NativeSurfaceFragment {
     readonly target: SurfaceTarget
@@ -59,8 +58,6 @@ interface SurfaceRenderInput {
     readonly restrictions: Extract<RestrictionExpansionResult, { kind: 'complete' }>
     readonly nativeMcp: NativeFragmentSet
     readonly nativeGrants: NativeFragmentSet
-    readonly browser: unknown | null
-    readonly browserReference: string | null
     readonly skillReferences: readonly SkillReference[]
     readonly testing: unknown | null
     readonly sourceEvidence: readonly SurfaceInputEvidence[]
@@ -70,7 +67,6 @@ const SHA256 = /^[a-f0-9]{64}$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const MARKDOWN_PATHS = new Set(['AGENTS.md', 'CLAUDE.md'])
 const BUILT_INS = new Set<SurfaceTarget>(SURFACE_TARGETS)
-const NATIVE_BUILT_INS = new Set<SurfaceTarget>(GUARD_SURFACE_TARGETS)
 const SKILL_REFERENCE_PATH = /^references\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
@@ -98,7 +94,7 @@ function validFile(value: JsonSnapshot | undefined): value is JsonSnapshotObject
 }
 
 function validEvidence(value: JsonSnapshot | undefined): value is JsonSnapshotObject {
-    return object(value) && (value.kind === 'guide' || value.kind === 'mcp')
+    return object(value) && (value.kind === 'guide' || value.kind === 'mcp' || value.kind === 'overlay')
         && exactKeys(value, ['kind', 'root', 'path', 'sha256', 'identity'])
         && typeof value.root === 'string' && isAbsolute(value.root) && typeof value.path === 'string' && value.path.length > 0
         && typeof value.identity === 'string' && value.identity.length > 0
@@ -117,15 +113,6 @@ function weakest(values: readonly ('enforced' | 'instructed')[]): 'enforced' | '
 function sharedScope(contributions: readonly Contribution[]): 'always' | 'scoped' | undefined {
     const scopes = new Set(contributions.map(contribution => contribution.scope))
     return scopes.size === 1 ? contributions[0]?.scope : undefined
-}
-
-function frontmatter(base: string, fragment: string): string | undefined {
-    if (!base.startsWith('---\n')) return undefined
-    const close = base.indexOf('\n---\n', 4)
-    if (close < 0 || !fragment.endsWith('\n')) return undefined
-    const key = fragment.startsWith('disallowedTools:') ? 'disallowedTools' : fragment.startsWith('permission:\n') ? 'permission' : undefined
-    if (!key || new RegExp(`^${key}:`, 'm').test(base.slice(4, close))) return undefined
-    return `${base.slice(0, close)}\n${fragment}${base.slice(close + 1)}`
 }
 
 type HookSettingsComposition =
@@ -192,46 +179,9 @@ function nativeFragments(value: JsonSnapshot | undefined, expectedDigest: string
     return seen.size === targets.size ? result : undefined
 }
 
-function mergeNamedObject(left: unknown, right: unknown, replace?: string): Record<string, unknown> | undefined {
-    const first = snapshotGeneratedJson(left)
-    const second = snapshotGeneratedJson(right)
-    if (!object(first) || !object(second)) return undefined
-    const merged: Record<string, unknown> = { ...first }
-    for (const [key, value] of Object.entries(second)) {
-        if (Object.hasOwn(merged, key) && key !== replace && JSON.stringify(merged[key]) !== JSON.stringify(value)) return undefined
-        merged[key] = value
-    }
-    return merged
-}
-
-function mergeBrowserMcp(path: string, base: string, browser: string): string | undefined {
-    try {
-        const first = snapshotGeneratedJson(path === '.codex/config.toml' ? parseToml(base) : JSON.parse(base))
-        const second = snapshotGeneratedJson(path === '.codex/config.toml' ? parseToml(browser) : JSON.parse(browser))
-        if (!object(first) || !object(second)) return undefined
-        const key = path === '.mcp.json' ? 'mcpServers' : path === '.codex/config.toml' ? 'mcp_servers' : path === 'opencode.jsonc' ? 'mcp' : undefined
-        if (!key) return undefined
-        const browserMembers = second[key]
-        if (!object(browserMembers) || Object.keys(browserMembers).some(name => name !== 'playwright')) return undefined
-        const members = mergeNamedObject(first[key], browserMembers, 'playwright')
-        if (!members || !Object.hasOwn(members, 'playwright')) return undefined
-        // Browser launch substitution must not discard the shared Codex tool restriction.
-        const original = object(first[key]) ? first[key].playwright : undefined
-        const replacement = snapshotGeneratedJson(members.playwright)
-        if (path === '.codex/config.toml' && object(original) && Object.hasOwn(original, 'enabled_tools') && object(replacement)) {
-            members.playwright = { ...replacement, enabled_tools: original.enabled_tools }
-        }
-        const additions = { ...second } as Record<string, unknown>
-        delete additions[key]
-        const merged = mergeNamedObject(first, additions)
-        if (merged) merged[key] = members
-        return merged ? path === '.codex/config.toml' ? stringifyToml(merged) : `${JSON.stringify(merged, null, 2)}\n` : undefined
-    } catch { /* unparseable input is malformed; the caller refuses it. */ return undefined }
-}
-
 export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
     const captured = snapshotGeneratedJson(input)
-    const required = ['configuredHarnesses', 'merge', 'generated', 'projection', 'mcp', 'restrictions', 'instructions', 'nativeMcp', 'nativeGrants', 'browser', 'browserReference', 'skillReferences', 'testing', 'sourceEvidence']
+    const required = ['configuredHarnesses', 'merge', 'generated', 'projection', 'mcp', 'restrictions', 'instructions', 'nativeMcp', 'nativeGrants', 'skillReferences', 'testing', 'sourceEvidence']
     if (!object(captured) || !exactKeys(captured, required) || !Array.isArray(captured.configuredHarnesses)
         || !Array.isArray(captured.sourceEvidence)
         || !object(captured.merge) || captured.merge.kind !== 'complete' || !Array.isArray(captured.merge.surfaces)
@@ -267,20 +217,10 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
         return refuse('SURFACE_INPUT_INVALID', 'configured harness identities must be sorted and unique')
     }
     const configuredSet = new Set(configured as readonly string[])
-    // The listed built-in tools: any non-empty subset that includes a guarded one, as the schema admits.
-    const listedNative = new Set([...NATIVE_BUILT_INS].filter(target => configuredSet.has(target)))
+    // The listed built-in tools: any non-empty subset, as the schema admits.
+    const listedNative = new Set([...BUILT_INS].filter(target => configuredSet.has(target)))
     if ([...configuredSet].some(name => !BUILT_INS.has(name as SurfaceTarget))
-        || listedNative.size === 0) return refuse('SURFACE_INPUT_INVALID', 'configured harness identities must be built-in tools including a guarded one')
-    const browser = captured.browser === null ? null : object(captured.browser)
-        && exactKeys(captured.browser, ['rows', 'files', 'mcp', 'clients', 'graderBrowserAccess'])
-        && captured.browser.graderBrowserAccess === 'retained' && Array.isArray(captured.browser.rows)
-        && Array.isArray(captured.browser.files) && Array.isArray(captured.browser.clients)
-        && object(captured.browser.mcp) ? captured.browser : undefined
-    if (browser === undefined || (browser === null) !== (captured.browserReference === null)
-        || captured.browserReference !== null && (typeof captured.browserReference !== 'string'
-            || Buffer.byteLength(captured.browserReference) === 0 || Buffer.byteLength(captured.browserReference) > 65_536)) {
-        return refuse('SURFACE_INPUT_INVALID', 'browser projection and authenticated reference must be paired bounded inputs')
-    }
+        || listedNative.size === 0) return refuse('SURFACE_INPUT_INVALID', 'configured harness identities must be built-in tools')
     const skillReferences = Array.isArray(captured.skillReferences) && captured.skillReferences.length <= 16
         && captured.skillReferences.every(row => object(row) && exactKeys(row, ['skill', 'path', 'bytes'])
             && typeof row.skill === 'string' && SKILL_NAME.test(row.skill) && typeof row.path === 'string' && SKILL_REFERENCE_PATH.test(row.path)
@@ -288,22 +228,6 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
         && new Set(captured.skillReferences.map(row => JSON.stringify([(row as JsonSnapshotObject).skill, (row as JsonSnapshotObject).path]))).size === captured.skillReferences.length
         ? captured.skillReferences as unknown as SkillReference[] : undefined
     if (!skillReferences) return refuse('SURFACE_INPUT_INVALID', 'skill references must be unique bounded references/<name>.md files owned by a named skill')
-    if (browser) {
-        const browserMcp = browser.mcp
-        const browserServers = object(browserMcp) && browserMcp.kind === 'complete' && object(browserMcp.result)
-            && Array.isArray(browserMcp.result.servers) ? browserMcp.result.servers : undefined
-        const projectedPlaywright = browserServers?.length === 1 && object(browserServers[0]) && browserServers[0].name === 'playwright'
-            ? browserServers[0] : undefined
-        const sourcePlaywright = captured.mcp.result.servers.find(server => object(server) && server.name === 'playwright')
-        const unavailable = browserServers?.length === 0 && !sourcePlaywright
-            && Array.isArray(browser.rows) && Array.isArray(browser.files)
-            && browser.rows.every(row => object(row) && (row.transport !== 'mcp'
-                || row.declaration === 'unavailable' && row.callable === 'unavailable'))
-            && browser.files.every(row => object(row) && !['.mcp.json', '.codex/config.toml', 'opencode.jsonc'].includes(String(row.path)))
-        if (!unavailable && (!projectedPlaywright || !sourcePlaywright || JSON.stringify(projectedPlaywright) !== JSON.stringify(sourcePlaywright))) {
-            return refuse('SURFACE_INPUT_INVALID', 'browser MCP projection is not bound to the accepted Playwright declaration')
-        }
-    }
     const testing = captured.testing === null ? null : object(captured.testing)
         && exactKeys(captured.testing, ['tierGuide']) && object(captured.testing.tierGuide)
         && exactKeys(captured.testing.tierGuide, ['kind', 'bytes', 'lines', 'costs'])
@@ -384,8 +308,6 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
     const whole = new Map<string, Contribution[]>()
     const markdown = new Map<string, Contribution[]>()
     const native = new Map<string, NativeSurfaceFragment[]>()
-    const browserMcp = new Map<string, Contribution>()
-    const readonly = new Map<string, string>()
     const add = (map: Map<string, Contribution[]>, path: string, contribution: Contribution) => map.set(path, [...map.get(path) ?? [], contribution])
     for (const target of BUILT_INS) if (configuredSet.has(target)) for (const reference of skillReferences) {
         add(whole, `${harnessFact(target).outputs.skills}/${reference.skill}/${reference.path}`, {
@@ -399,22 +321,6 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
         if (candidate.path !== 'CLAUDE.md') {
             add(MARKDOWN_PATHS.has(candidate.path as string) ? markdown : whole, candidate.path as string, contribution)
         }
-    }
-    if (browser && Array.isArray(browser.files)) for (const candidate of browser.files) {
-        if (!object(candidate) || !exactKeys(candidate, ['target', 'path', 'bytes', 'sha256']) || typeof candidate.target !== 'string'
-            || !NATIVE_BUILT_INS.has(candidate.target as SurfaceTarget) || !configuredSet.has(candidate.target) || !validFileFields(candidate)) {
-            return refuse('SURFACE_INPUT_INVALID', 'browser surface output is malformed')
-        }
-        const path = candidate.path as string
-        const contribution = { harnesses: [candidate.target as string], scope: 'always' as const,
-            capability: 'instructed' as const, bytes: stripDevelopmentMarkers(candidate.bytes as string) }
-        if (path.endsWith('/skills/cockpit-browser/SKILL.md')) {
-            add(whole, path, contribution)
-            add(whole, `${path.slice(0, -'SKILL.md'.length)}references/browser.md`, { ...contribution, bytes: stripDevelopmentMarkers(captured.browserReference as string) })
-        } else if (['.mcp.json', '.codex/config.toml', 'opencode.jsonc'].includes(path)) {
-            if (browserMcp.has(path)) return refuse('SURFACE_PATH_CONFLICT', 'browser emitted duplicate native MCP output', path)
-            browserMcp.set(path, contribution)
-        } else return refuse('SURFACE_INPUT_INVALID', 'browser emitted an unsupported physical path', path)
     }
     const instructionPaths = SURFACE_TARGETS.filter(target => configuredSet.has(target)).map(target => [target, 'AGENTS.md'] as const)
     if (configuredSet.has('claudecode')) add(markdown, 'CLAUDE.md', { harnesses: ['claudecode'], scope: 'always', capability: 'instructed', bytes: '@AGENTS.md' })
@@ -442,29 +348,17 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
     for (const guide of captured.projection.guides) for (const [target, path] of instructionPaths) {
         add(markdown, path, { harnesses: [target], scope: 'always', capability: 'instructed', bytes: (guide as JsonSnapshotObject).bytes as string })
     }
-    const restrictedHarnesses = captured.restrictions.targets.filter(row => object(row) && row.capability === 'instructed')
-        .map(row => (row as JsonSnapshotObject).target as string)
+    const restrictedHarnesses = captured.restrictions.targets.filter(object).map(row => row.target as string)
     if (restrictedHarnesses.length > 0) add(whole, captured.restrictions.sharedGuard.path as string, {
         harnesses: restrictedHarnesses, scope: 'always', capability: 'instructed', bytes: captured.restrictions.sharedGuard.bytes as string,
     })
     for (const target of captured.restrictions.targets) {
-        if (!object(target) || typeof target.target !== 'string' || !configuredSet.has(target.target) || !Array.isArray(target.files) || !object(target.readonly)) {
+        if (!object(target) || typeof target.target !== 'string' || !configuredSet.has(target.target) || !Array.isArray(target.files)) {
             return refuse('SURFACE_INPUT_INVALID', 'restriction output is malformed')
         }
-        if (target.capability === 'unavailable') {
-            if (target.files.length !== 0 || target.readonly.fragment !== null) return refuse('SURFACE_INPUT_INVALID', 'unavailable restriction target emitted output')
-            continue
-        }
-        if (target.capability !== 'instructed') return refuse('SURFACE_INPUT_INVALID', 'restriction capability was promoted')
         for (const file of target.files) {
             if (!validFile(file)) return refuse('SURFACE_INPUT_INVALID', 'restriction file is malformed')
             add(whole, file.path as string, { harnesses: [target.target], scope: 'always', capability: 'instructed', bytes: file.bytes as string })
-        }
-        if (target.readonly.fragment !== null) {
-            const fragment = target.readonly.fragment
-            if (!validFile(fragment)) return refuse('SURFACE_INPUT_INVALID', 'readonly fragment is malformed')
-            if (readonly.has(fragment.path as string)) return refuse('SURFACE_PATH_CONFLICT', 'readonly fragment conflicts', fragment.path as string)
-            readonly.set(fragment.path as string, fragment.bytes as string)
         }
     }
 
@@ -483,22 +377,6 @@ export function renderSurfaceSet(input: unknown): SurfaceRenderResult {
         }
         const retained = contributions.filter(row => !row.harnesses.some(harness => replaced.has(`${harness}\0${row.bytes}`)))
         whole.set(path, [...retained, { harnesses: fragments.map(fragment => fragment.target), scope: 'always', capability: 'instructed', bytes: fragments[0]!.bytes }])
-    }
-    for (const [path, contribution] of browserMcp) {
-        const bases = whole.get(path)
-        if (!bases || bases.length !== 1) return refuse('SURFACE_PATH_CONFLICT', 'browser MCP requires one existing native configuration', path)
-        const bytes = mergeBrowserMcp(path, bases[0]!.bytes, contribution.bytes)
-        if (!bytes) return refuse('SURFACE_PATH_CONFLICT', 'browser MCP conflicts with an existing server', path)
-        whole.set(path, [{ harnesses: [...bases[0]!.harnesses, ...contribution.harnesses], scope: 'always',
-            capability: weakest([bases[0]!.capability, contribution.capability]), bytes }])
-    }
-
-    for (const [path, fragment] of readonly) {
-        const bases = whole.get(path)
-        if (!bases || bases.length !== 1) return refuse('SURFACE_PATH_CONFLICT', 'readonly fragment requires one generated agent file', path)
-        const combined = frontmatter(bases[0]!.bytes, fragment)
-        if (combined === undefined) return refuse('SURFACE_PATH_CONFLICT', 'readonly frontmatter conflicts with the generated agent file', path)
-        whole.set(path, [{ ...bases[0]!, bytes: combined }])
     }
 
     const entries: SurfaceDesiredEntry[] = []

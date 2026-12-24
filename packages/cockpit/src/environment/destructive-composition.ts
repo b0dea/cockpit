@@ -341,7 +341,6 @@ export function createDestructiveCommandAdapters(
             if (retained.kind !== 'complete') return forwardedRefusal(retained.diagnostics)
             const entrypoints = deriveEntrypoints({
                 lease: retained.lease,
-                declarations: context.entrypointDerivatives,
             })
             if (entrypoints.kind !== 'complete') return forwardedRefusal(entrypoints.diagnostics)
             const ports = await projectRetainedPortFamilyResult({ retainedResult: retained, entrypointResult: entrypoints })

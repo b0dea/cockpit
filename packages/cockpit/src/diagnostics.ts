@@ -1,6 +1,6 @@
 import { snapshotJson, type Diagnostic, type SetupRefusalEvidence } from './environment/contract.js'
 import type { InvocationRecord } from './invocation.js'
-import { admitDiagnosticFix, bindConfigPath, cockpitCommand, initCommand, type FixContext } from './fix-catalogue.js'
+import { admitDiagnosticFix, bindConfigPath, cockpitCommand, initCommand, NPX_APPROVE, type FixContext } from './fix-catalogue.js'
 
 export type { Diagnostic } from './environment/contract.js'
 
@@ -10,8 +10,8 @@ const COMMON_REFUSAL_GUIDANCE: Readonly<Record<string, Readonly<{ why: string; f
         fix: `restore the committed ownership metadata, then rerun ${initCommand()} with the root, target and options you ran it with`,
     }),
     SURFACE_SOURCE_UNAVAILABLE: Object.freeze({
-        why: 'generated instructions cannot be trusted without the declared sibling source',
-        fix: `restore the named sibling checkout at its declared path, then rerun ${cockpitCommand('sync')}`,
+        why: 'generated instructions cannot be trusted without the declared sibling or overlay source',
+        fix: `restore the named sibling checkout or overlay source file at its declared path, then rerun ${cockpitCommand('sync')}`,
     }),
     SURFACE_OWNERSHIP_INVALID: Object.freeze({
         why: 'cockpit cannot prove which generated settings it is allowed to replace',
@@ -51,7 +51,7 @@ const COMMON_REFUSAL_GUIDANCE: Readonly<Record<string, Readonly<{ why: string; f
     }),
     PORT_LEASE_EXHAUSTED: Object.freeze({
         why: 'every declared port family is leased or occupied',
-        fix: 'release an inactive stack or extend ports.count after checking host capacity',
+        fix: 'release an inactive stack, or free the ports another program holds',
     }),
     SETUP_MANUAL_MISSING: Object.freeze({
         why: 'a manually managed sibling must already exist before cockpit can wire it',
@@ -199,7 +199,7 @@ function lifecycleSummary(command: string, result: Readonly<Record<string, unkno
         const targets = result.targets as readonly { kind?: unknown; identity?: unknown; declaration?: unknown }[]
         if (targets.length === 0) return `${escapeForTerminal(`Nothing to reset (${result.stackId}).`)}\n`
         return `${escapeForTerminal(`Reset would remove ${targets.length} ${targets.length === 1 ? 'target' : 'targets'} (${result.stackId}); plan ${result.planDigest}:`)}\n`
-            + `${resetTargetLines(targets)}Nothing was changed. To apply it, run the same command with --apply; without a declared seed it waits for a person, who runs npx --no cockpit approve in the cockpit root.\n`
+            + `${resetTargetLines(targets)}Nothing was changed. To apply it, run the same command with --apply; without a declared seed it waits for a person, who runs \`cd <the cockpit root> && ${NPX_APPROVE}\`.\n`
     }
     // An applied reset printed nothing, so a person could not tell that their data was gone.
     if (command === 'reset' && result.change === 'reset' && Array.isArray(result.targets)) {
@@ -349,10 +349,10 @@ export function renderHumanDiagnostics(
         if (command === 'env schema' && 'text' in outcome.result && typeof outcome.result.text === 'string') {
             return outcome.result.text.replace(/[^\t\r\n]+/g, escapeForTerminal)
         }
-        // Work, grade, browser, env and test commands return their whole result as the answer, and an unmet
+        // Work, grade, env and test commands return their whole result as the answer, and an unmet
         // gate, grade, step or unreadable source returns one with a failing status: the person needs that
         // evidence either way.
-        if (command !== undefined && /^(?:(?:work|browser|env) |test-run$|grade$)/.test(command)) return renderHumanValue(outcome.result)
+        if (command !== undefined && /^(?:(?:work|env) |test-run$|grade$)/.test(command)) return renderHumanValue(outcome.result)
         if (outcome.status !== 0) return ''
         if (command === 'sync' && 'dryRun' in outcome.result && outcome.result.dryRun === true
             && 'changes' in outcome.result && Array.isArray(outcome.result.changes)) {
@@ -393,10 +393,9 @@ export function renderHumanDiagnostics(
                 + `Sync ${[written ? `wrote ${files(written)}` : '', removed ? `removed ${files(removed)}` : ''].filter(Boolean).join(' and ')}; ${unchanged}. `
                 + `Review them with git status --short and commit them so teammates get the same files.\n${also}`
         }
-        if (command === 'logs' && 'records' in outcome.result && Array.isArray(outcome.result.records)) {
-            const records = outcome.result.records as readonly { timestamp: unknown; stream: unknown; message: unknown }[]
-            return records.length === 0 ? 'No log records.\n'
-                : `${records.map(record => escapeForTerminal(`${String(record.timestamp)} ${String(record.stream)} ${String(record.message)}`)).join('\n')}\n`
+        if (command === 'logs' && 'lines' in outcome.result && Array.isArray(outcome.result.lines)) {
+            return outcome.result.lines.length === 0 ? 'No log records.\n'
+                : `${outcome.result.lines.map(line => escapeForTerminal(String(line))).join('\n')}\n`
         }
         if (command === 'doctor') {
             return doctorSummary(outcome.result as Readonly<Record<string, unknown>>, outcome.diagnostics ?? [], fixContext)
@@ -409,7 +408,7 @@ export function renderHumanDiagnostics(
         if (command === 'upgrade' || command === 'init' || command === 'stacks') {
             return renderHumanValue(outcome.result)
         }
-        return command === undefined ? '' : lifecycleSummary(command, outcome.result as Readonly<Record<string, unknown>>)
+        return command === undefined ? '' : bindConfigPath(lifecycleSummary(command, outcome.result as Readonly<Record<string, unknown>>), fixContext)
     }
     if (diagnostics.length === 0) return ''
     const hint = usageHint !== undefined && diagnostics.some(({ code }) => USAGE_ERROR_CODE.test(code)) ? usageHint : ''

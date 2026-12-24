@@ -8,7 +8,7 @@ Every diagnostic message names what failed and how to fix it. The sections below
 | Diagnostic | Why it stops | Fix |
 | --- | --- | --- |
 | `INIT_CANONICAL_OWNERSHIP_MISSING` | The saved bootstrap stage and generated ownership disagree. | Restore the committed ownership metadata, then rerun the same `./node_modules/@b00dea/cockpit/bin/cockpit.mjs init . --target <tool>` command. |
-| `SURFACE_SOURCE_UNAVAILABLE` | A declared sibling source cannot be read or checked. | Restore the named checkout at its declared path, then rerun `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`. |
+| `SURFACE_SOURCE_UNAVAILABLE` | A declared sibling or overlay source file cannot be read or checked. | Restore the named checkout or file at its declared path, then rerun `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`. |
 | `SURFACE_OWNERSHIP_INVALID` | Cockpit cannot tell which settings it may replace. | Restore the last committed ownership metadata, then rerun `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`. |
 | `SURFACE_STATE_CONFLICT` | Sync would overwrite a hand edit or a file cockpit has no record of writing. | Move a hand edit into `cockpit.toml` or a surface overlay and ask a person before discarding it; for a team's own settings file, have a person move it to `cockpit/adopted/<the same path>` and run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`. |
 | `GENERATED_ARTIFACT_DRIFT` | Generated files no longer match the canonical configuration. | Review the diff, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`, then retry. |
@@ -19,7 +19,7 @@ Every diagnostic message names what failed and how to fix it. The sections below
 | `RUNTIME_UNAVAILABLE` | The container runtime cannot be reached, or its Docker Compose is older than cockpit runs. | Start it and verify `docker info`; if the message names an old Compose, or a Docker or Compose version with no X.Y.Z core, upgrade to a release the message names. Then retry. |
 | `CLAIM_CO_TENANT` | Another [holder](concepts.md#holder) is using the stack. | After a failed `up`, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config cockpit.toml` to resume or `./node_modules/@b00dea/cockpit/bin/cockpit.mjs down --config cockpit.toml` to release. Otherwise, have every session that holds the stack run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sleep --config cockpit.toml`, then retry. |
 | `PORT_FAMILY_COLLISION` | A selected host port is already in use. | Stop the named listener or release the inactive stack, then retry. A host process meant to serve a leased port must be [started by the session](environment.md#host-processes-on-leased-ports) holding the stack. |
-| `PORT_LEASE_EXHAUSTED` | Every declared port family is leased or occupied. | Release an inactive stack or extend `ports.count` after checking host capacity. |
+| `PORT_LEASE_EXHAUSTED` | Every declared port family is leased or occupied. | Release an inactive stack, or free the ports another program holds. |
 | `SETUP_MANUAL_MISSING` | A manually managed sibling checkout is absent. | Create it at the declared path, then rerun `./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config cockpit.toml`. |
 | `SETUP_REMOTE_MISMATCH` | The checkout remote and declaration name different sources. | Correct the remote or declaration, then rerun `./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config cockpit.toml`. |
 
@@ -46,10 +46,10 @@ spelling the reason names; where it names none, it finishes the rest and reports
 | `Refusing … it overwrites local changes nobody committed` / `… it deletes every stashed entry` / `… --force removes the worktree with changes nobody committed` | `reset --hard`, a forced `checkout` or `switch`, or a `checkout` or `restore` of the whole tree where Git lists local changes; `git stash clear`; `git worktree remove --force` of a worktree with uncommitted changes, of one the guard could not list, or beside another command. | Commit or stash the changes first, or name the files you mean to restore; drop stash entries one at a time with `git stash drop`; name the worktree by its path from `git worktree list`, alone in its call. |
 | `Refusing … it expires reflog entries or prunes unreachable objects sooner than Git's defaults` / `… it deletes the packs it replaces and the unreachable objects in them` | `reflog expire`, `gc --prune`, `prune` or a `gc.*expire` key with an expiry sooner than Git's defaults, or `git repack -a -d` without `-A`, `--cruft` or `-k`; those objects keep a dropped stash, a reset or a deleted branch recoverable. | Leave expiry to Git's defaults; repack with `-A` or `--cruft`. |
 | `Refusing \`--no-verify\`` / `Refusing \`git -c <key>\`` | Skipping hooks, or a configuration key that chooses a program Git runs, other than a pager or editor (`core.pager`, `pager.*`, `core.editor`, `sequence.editor`) that is one program with literal arguments. | Run without it and fix what the hook reports. |
-| `Refusing …: only a person runs this cockpit command here` | `approve`, an applied reset with no declared seed, a profile that mounts an operator-gated sibling, a browser command without preapproval, or a command on another cockpit's configuration, however spelled. | A person runs it in a terminal. |
+| `Refusing …: only a person runs this cockpit command here` | `approve`, an applied reset with no declared seed, a profile that mounts an operator-gated sibling, or a command on another cockpit's configuration, however spelled. | A person runs it in a terminal. |
 | `Refusing to sync the cockpit` / `Refusing to run cockpit upgrade` | An agent ran it while `cockpit.toml` holds an unsynced edit that widens what agents may do (`GUARD_CONFIG_WIDENED`). | A person reviews the edit and runs `npx --no cockpit approve` in a terminal outside the agent, or reverts it. |
 | `Refusing … it runs sync or upgrade from a copy of cockpit` / `… runs a copy of cockpit outside the installed package` | `node <copy>/dist/cli.js sync` would bind the guard to a copy an agent can edit. | Run the installed package as the refusal prints it, `cd <cockpit root> && ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`; an agent may run it. |
-| `… names <path>, which holds guard files, and the guard does not know whether it writes them` | A Git command, an operand writer such as `rsync` or `cp -R`, or a program with a declared allow rule names a directory that holds guard files: `cp -R . build/snapshot`, `git clone . <dir>` into the cockpit. | Name the files it needs, or run it from a subdirectory. |
+| `… names <path>, which holds guard files, and the guard does not know whether it writes them` | A Git command, an operand writer such as `rsync` or `cp -R`, or a program the guard does not know names a directory that holds guard files: `cp -R . build/snapshot`, `git clone . <dir>` into the cockpit. | Name the files it needs, or run it from a subdirectory. |
 | `Refusing … it would write <path> into the working tree from another revision` | In a repository whose work tree holds guard controls, `merge`, `checkout`, `switch`, `reset --hard`, `cherry-pick`, `revert`, `rebase` or `stash pop` would overwrite a guard control, a secrets directory or a declared instance. | Do it in a new worktree, which carries its own guard, or leave that path out of the revision. |
 | `… brings content into a working tree that holds guard controls` | The revision does not resolve, Git did not answer, or a `git pull`, `--ff-only` included, brings content the guard cannot check first. | Fetch, then `git merge --ff-only <remote>/<branch>`; or `cockpit pull --config cockpit.toml`, which fast-forwards the cockpit and its siblings. |
 | `… applies <file>, whose target paths the guard could not read` | `git apply` or `git am` of a mail with an encoded body, headers the guard does not parse, or a file with no diff. | Apply a patch file inside the cockpit with plain headers. |
@@ -69,9 +69,8 @@ spelling the reason names; where it names none, it finishes the rest and reports
 | `Refusing to write a path below .cockpit/guards, or a directory named .cockpit` | Only sync writes guard scripts. | Write elsewhere. |
 | `… the command writes files whose names it chooses itself …` | An extraction, sync, recursive copy, `gh` clone or download outside the roots. | Write it inside the cockpit and copy the files you need by name. |
 | `cockpit guard: more than one .cockpit/guards/bash-guard.sh at or above …` | A Codex session found a second guard script above or below the cockpit. | A person removes the one that is not the cockpit's. |
-| `… names the cockpit, a related checkout or a write path through /System/Volumes/Data or /Volumes` | A path is spelled through the Data volume or a volume link. | Name the path from `/`. |
+| `… names the cockpit or a write path through /System/Volumes/Data or /Volumes` | A path is spelled through the Data volume or a volume link. | Name the path from `/`. |
 | `Refusing to read, write, search or stage a path [guards] secret_paths declares secret` | The path is at or below a declared secret path. | Work with the files beside it; a person moves test output that is not secret out of the secret path. |
-| `Refusing to change a checkout [guards] related_checkouts names` | Related checkouts are read only: files, searches and read-only `git -C <checkout>` commands. | Change it from a session started in that checkout, or a person sets `outside-write = "allow"` under [`[guards.rules]`](safety-and-autonomy.md#writes-outside-the-roots). |
 | `… does not load` | `cockpit.toml` does not parse or match the schema, or is missing or a link; calls are judged under the configuration last synced until it loads. | Repair it with any tool, and read `check --config cockpit.toml` for what is wrong. |
 | `… only once the file's TOML \u escapes are read as the characters they stand for` | The edit's old text holds a character the file spells as an escape such as `\u2014`. | Spell the escape with its backslash in the old and new text (`\\u2014` in the tool's JSON), or edit a span without escapes. |
 | `… generated from a different cockpit.toml than the one the guard identity records` | A pull brought a `cockpit.toml` another checkout synced. | Run the sync the message prints, alone and from the cockpit root; an agent may run it. When the message names widened fields instead, a person runs `npx --no cockpit approve`. |
@@ -208,7 +207,7 @@ writing, is the person's decision. For a team's own `.claude/settings.json`, `.c
 [Adopt existing agent settings](getting-started.md#adopt-existing-agent-settings).
 `SURFACE_ADOPTION_REFUSED` names the adopted key that would switch off or bypass the guard, or that
 cockpit writes with a different value; remove it from the named file and sync again.
-`SURFACE_SOURCE_UNAVAILABLE` means a declared source or active sibling could not be read or checked. Restore that source at its declared root and retry the dry run.
+`SURFACE_SOURCE_UNAVAILABLE` means an active sibling, or a file an overlay names, could not be read or checked. Restore it at its declared path and retry the dry run.
 
 `GENERATED_STALE_APPROVAL_REQUIRED` means a dry run found stale entries the apply could not
 remove. Run `sync`, which removes the entries it generated before and lists them.
@@ -253,10 +252,8 @@ executable is absent or not executable; restore that executable rather than chan
 credential, such as OpenCode for a server with a `headersHelper`; see
 [Remote servers](harness-surfaces.md#remote-servers) for what each tool can carry.
 
-For `RESTRICTION_INPUT_INVALID`, `RESTRICTION_ADAPTER_INVALID`, `RESTRICTION_EVENT_UNADAPTED`,
-`RESTRICTION_TEMPLATE_INVALID` or `RESTRICTION_OUTPUT_LIMIT`, correct the named guard policy,
-adapter, template or output. An unadapted event stays unavailable; do not replace it with an
-instruction and call it enforced.
+For `RESTRICTION_INPUT_INVALID`, `RESTRICTION_TEMPLATE_INVALID` or `RESTRICTION_OUTPUT_LIMIT`,
+correct the named guard policy, template or output.
 
 ### Sibling projection and skills
 
@@ -364,25 +361,23 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `APPROVAL_NOT_RECORDED` | make .cockpit/local in the cockpit root a plain directory you can write and the command's words shorter, then run it again |
 | `APPROVE_COCKPIT_UNBOUND` | [see above](#codex-hooks-in-linked-worktrees) |
 | `APPROVE_TERMINAL_REQUIRED` | run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, not with `!` in this session, which can't take your answer; [see above](#common-refusal-guidance) |
-| `BROWSER_ROUTE_FINDINGS` | this run asked for a clean route (--fail-on-findings). Read result.receipt.surfaces[].diagnostics, including excerpt.messages where present: fix the product for each console error, uncaught page error and failed request that matters, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs browser drive --config <your cockpit.toml> --route <name> --fail-on-findings; third-party traffic never counts |
 | `CLAIM_CO_TENANT` | [see above](#common-refusal-guidance) |
 | `CLAUDE_LOCAL_HOOK_MISSING` | run `cd <the cockpit root> && ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>`; if sync cannot read .claude/settings.local.json, a person makes it a JSON object or removes it first, since the guard refuses an agent's write there; [see above](#codex-hooks-in-linked-worktrees) |
 | `CODEX_HOOK_SOURCE_MISMATCH` | have a person review and roll out the matching generated hooks in the original checkout through its normal change process; cockpit does not copy hooks or change that checkout; rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config <your cockpit.toml>, then review and trust the reported source in interactive Codex; [see above](#codex-hooks-in-linked-worktrees) |
 | `CODEX_HOOK_UNTRUSTED` | if the hook source could not be verified, resolve the reported discovery failure first; otherwise a person runs codex -C <hook source directory> in a terminal (not codex exec), trusts the folder if asked, and chooses "Trust all and continue" when Codex shows "Hooks need review" (or enables and trusts the hook in its /hooks view); then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config <your cockpit.toml>; [see above](#codex-hooks-in-linked-worktrees) |
 | `COMPOSE_FILE_UNREADABLE` | make environment.compose_files name a readable Compose file inside the cockpit root, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config <your cockpit.toml> |
 | `CONFIG_ENCODING_INVALID` | save the configuration as UTF-8, then retry |
+| `CONFIG_KEYS_REMOVED` | delete each key the message names from cockpit.toml, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
 | `DATA_SEED_DEFERRED` | fix the services named in the SESSION_SERVICES_UNHEALTHY warnings, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config <your cockpit.toml>, which runs the seed once every service is healthy |
 | `DATA_SEED_UNAVAILABLE` | make sure the Docker daemon this stack runs on answers docker volume ls, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config <your cockpit.toml> |
-| `DECISION_INDEX_ENTRY_MISSING` | correct the link to the record's current file name, or remove the entry if the record was deleted on purpose |
 | `DECISION_LINK_UNRESOLVED` | correct the number or link to name an existing record, or restore the record it names |
-| `DECISION_NUMBER_REUSED` | renumber the later record to the next free number, then update the index and every supersedes line that cites it |
-| `DECISION_UNINDEXED` | add a line linking the record to the decision index |
-| `DOCS_NOT_DECLARED` | add a [docs] table to cockpit.toml: living = ["README.md", "docs/**/*.md"] lists the documents that must stay true, and the optional decisions = "docs/adr" and decisions_index = "docs/adr/README.md" name the decision records and their index; then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs docs check --config <your cockpit.toml> |
+| `DECISION_NUMBER_REUSED` | renumber the later record to the next free number, then update every link and supersedes line that cites it |
+| `DOCS_NOT_DECLARED` | add a [docs] table to cockpit.toml: living = ["README.md", "docs/**/*.md"] lists the documents that must stay true, and the optional decisions = "docs/adr" names the directory of decision records; then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs docs check --config <your cockpit.toml> |
 | `DOCS_REFERENCE_REMOVED` | cite the path that replaced it (a rename is named in the message), or rewrite or delete the sentence if what it described is gone; then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs docs check --config <your cockpit.toml> |
 | `DOCS_TARGET_REMOVED` | cite the target or command that replaced it, or rewrite or delete the sentence if the step is gone; then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs docs check --config <your cockpit.toml> |
 | `DOCUMENT_ESTATE_TOPOLOGY_MISMATCH` | declare one sibling for each repository the message says init observed, with that slug and dir, and no other; add any other repository after init with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config <your cockpit.toml> |
 | `DOCUMENT_GUARD_HOSTS_NONE` | list the hosts in guards.hosted_db_hosts and guards.vendor_endpoint_hosts and run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> once a non-local environment exists |
-| `DOCUMENT_RUNTIME_NOT_DECLARED` | to adopt a runtime, declare environment.compose_files, environment.machine and the environment postures, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
+| `DOCUMENT_RUNTIME_NOT_DECLARED` | to adopt a runtime, declare environment.compose_files and environment.machine, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
 | `ENVIRONMENT_NOT_DECLARED` | declare environment.compose_files = ["compose.yml"] to run your Compose file (for a small app with none, ./node_modules/@b00dea/cockpit/bin/cockpit.mjs init <cockpit root> --scaffold-compose <app dir> --port <port> writes a starting one), then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
 | `ENV_KEYS_SOURCE_SKIPPED` | replace it with a regular file in that directory |
 | `ENV_SCHEMA_OVERRIDDEN` | unset those variables in the shell, then rerun this command to check the schema's own sources |
@@ -390,11 +385,10 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `ENV_SCHEMA_UNCOMMITTED` | commit the schema to have it validated, or have a person review it and run the load this message names |
 | `ENV_SCHEMA_UNDECLARED` | consider adopting Varlock: install it if needed, then ask a person to run VARLOCK_TELEMETRY_DISABLED=true varlock init in this directory and review .env.schema without copying secret values into it |
 | `EVALUATOR_FELL_BACK_TO_RUNNING_TOOL` | install and sign in to the passed-over tool so another tool grades the work, or name the grader you accept with --evaluator <tool> |
-| `EVALUATOR_IS_RUNNING_TOOL` | list a second tool in work.evaluators so another tool grades the work, or accept this as the grade you chose |
+| `EVALUATOR_IS_RUNNING_TOOL` | grade with another agent tool through --evaluator <tool>, or accept this as the grade you chose |
 | `EXECUTION_TERMINATION_UNCONFIRMED` | [see above](#merge-ownership-and-generation) |
 | `GENERATED_ARTIFACT_DRIFT` | [see above](#generated_artifact_drift) |
 | `GENERATED_ARTIFACT_MISSING` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
-| `GENERATED_BROWSER_ENDPOINT_UNPUBLISHED` | publish the endpoint port from exactly one service in environment.compose_files as "127.0.0.1:${VAR}:<container port>" with VAR under [ports.bases] set to the endpoint port, or remove browser.endpoint to drive a local browser, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
 | `GENERATED_CHECKOUT_STANDALONE` | in a terminal, outside the agent, run git init if this directory has no repository, remove a stale .git entry or repair it with git worktree repair, and install Git on an absolute PATH entry if it is missing; held calls then continue without a sync |
 | `GENERATED_OWNERSHIP_DRIFT` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
 | `GENERATED_OWNERSHIP_INVALID` | [see above](#common-refusal-guidance) |
@@ -405,9 +399,6 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `GUARD_CONFIG_WIDENED` | [see above](#guard-refusals) |
 | `GUARD_HANDLER_SUPERSEDED` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> in a terminal, which binds the guard to the installed cockpit; [see above](#codex-hooks-in-linked-worktrees) |
 | `GUARD_HOSTS_UNDECLARED` | list the database and live vendor API hosts of every non-local environment (production, staging, shared) under [guards] in cockpit.toml, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>; if no such environment exists, record that by writing hosted_db_hosts = [] and vendor_endpoint_hosts = [] under [guards] |
-| `GUARD_PROVE_CASES_INVALID` | write the case file as a JSON list of {"id", "command", "cwd"?, "expect"?} entries, with expect one of allow or refuse, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs guard prove --config <your cockpit.toml> |
-| `GUARD_PROVE_REPORT_FAILING` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs guard prove --config <your cockpit.toml> and act on each mismatch, regression and error it lists |
-| `GUARD_PROVE_REPORT_MISSING` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs guard prove --config <your cockpit.toml> |
 | `GUARD_RECORD_MISMATCH` | review what changed the guard script, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> in a terminal; [see above](#codex-hooks-in-linked-worktrees) |
 | `GUARD_REFUSED` | [see above](#common-refusal-guidance) |
 | `GUARD_SEARCH_PATH_RELATIVE` | check PATH in the shell or launcher that starts the agent harness; if it contains relative or empty entries, remove them there and restart the harness |
@@ -415,7 +406,6 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `GUARD_WORKTREE_UNGUARDED` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml in each worktree, or remove the worktree; [see above](#codex-hooks-in-linked-worktrees) |
 | `INIT_CANONICAL_OWNERSHIP_MISSING` | [see above](#common-refusal-guidance) |
 | `INIT_SCAFFOLD_COMPOSE_EXISTS` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs init <cockpit root> --target <tool>, which proposes the existing Compose file for environment.compose_files |
-| `LOGS_TRUNCATED` | lower --tail to the number of recent records you need, or read the older records from the container runtime directly |
 | `MCP_APPROVAL_UNKNOWN` | [see above](#mcp-and-restrictions) |
 | `MCP_COMMAND_CONFLICT` | [see above](#mcp-and-restrictions) |
 | `MCP_DECLARATION_INVALID` | [see above](#mcp-and-restrictions) |
@@ -437,8 +427,6 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `PROJECTION_ROOT_AMBIGUOUS` | [see above](#sibling-projection-and-skills) |
 | `REGISTRY_INPUT_INVALID` | [see above](#harness-surface-failures) |
 | `RESET_CONFIRMATION_REQUIRED` | this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, or the team declares [environment] seed in cockpit.toml |
-| `RESTRICTION_ADAPTER_INVALID` | [see above](#mcp-and-restrictions) |
-| `RESTRICTION_EVENT_UNADAPTED` | [see above](#mcp-and-restrictions) |
 | `RESTRICTION_INPUT_INVALID` | [see above](#mcp-and-restrictions) |
 | `RESTRICTION_OUTPUT_LIMIT` | [see above](#mcp-and-restrictions) |
 | `RESTRICTION_TEMPLATE_INVALID` | [see above](#mcp-and-restrictions) |
@@ -448,7 +436,6 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `SESSION_SERVICES_UNHEALTHY` | fix the cause its logs show (./node_modules/@b00dea/cockpit/bin/cockpit.mjs logs --config <your cockpit.toml> --service <service>), then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs restart --config <your cockpit.toml> --service <service> |
 | `SETUP_CLONE_FAILED` | check that this machine can reach the remote (git ls-remote <remote>) and that the sibling remote in cockpit.toml is right, or clone it into the named directory yourself; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again |
 | `SETUP_INSTRUCTION_FILES_OFFERED` | review the proposed change with a person, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> --write-instruction-files |
-| `SETUP_INSTRUCTION_POINTER_OFFERED` | review the proposed AGENTS.md block, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> --write-instruction-pointers |
 | `SETUP_MANUAL_MISSING` | create the checkout, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again; [see above](#common-refusal-guidance) |
 | `SETUP_REMOTE_MISMATCH` | [see above](#common-refusal-guidance) |
 | `SETUP_REMOTE_UNRESOLVABLE` | make the remote path readable, or declare the remote as a URL or an absolute path to an existing repository, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again |

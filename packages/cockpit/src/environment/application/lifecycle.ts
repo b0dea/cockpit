@@ -1160,7 +1160,6 @@ async function sleepWithContext(context: LifecycleRunContext, adapters: SleepCom
     )
     const entrypoints = deriveEntrypoints({
         lease: retained.lease,
-        declarations: context.entrypointDerivatives,
     })
     if (entrypoints.kind !== 'complete') return lifecycleRefusal(
         entrypoints.diagnostics[0]?.code ?? ENVIRONMENT_CODES.LIFECYCLE_EVIDENCE_INVALID,

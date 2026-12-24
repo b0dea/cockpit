@@ -4,8 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ENTRYPOINT_KINDS } from '../entrypoint-kinds.js'
-import { STRUCTURED_INPUT_ENTRY_LIMIT, type EntrypointDerivative } from '../schema.js'
+import { STRUCTURED_INPUT_ENTRY_LIMIT } from '../schema.js'
 import { coordinationStateRecord, decodeCoordinationRecord, readRootPortInventory, releaseClaim, withStackTeardown } from './claims.js'
 import {
     ENVIRONMENT_CODES,
@@ -511,7 +510,7 @@ describe('whole-family port leases', () => {
         const state = await namespace()
         const lease = await leasePortFamily({ namespace: state, stackId: stackA, holderId: holderA, checkoutId, config, now, listenerTimeoutMs: 100, observeListeners: noListeners })
         if (lease.kind !== 'complete') throw new Error('lease fixture unavailable')
-        const entrypoints = deriveEntrypoints({ lease: lease.lease, declarations: [] })
+        const entrypoints = deriveEntrypoints({ lease: lease.lease })
         if (entrypoints.kind !== 'complete') throw new Error('entrypoint fixture unavailable')
 
         expect(projectPortLeaseResult({ leaseResult: { ...lease }, entrypointResult: entrypoints } as never)).toBeUndefined()
@@ -539,7 +538,7 @@ describe('whole-family port leases', () => {
 
         const secondLease = await leasePortFamily({ namespace: state, stackId: stackA, holderId: holderB, checkoutId, config, now, listenerTimeoutMs: 100, observeListeners: noListeners })
         if (secondLease.kind !== 'complete') throw new Error('second lease fixture unavailable')
-        const secondEntrypoints = deriveEntrypoints({ lease: secondLease.lease, declarations: [] })
+        const secondEntrypoints = deriveEntrypoints({ lease: secondLease.lease })
         if (secondEntrypoints.kind !== 'complete') throw new Error('second entrypoint fixture unavailable')
         expect(projectPortLeaseResult({ leaseResult: secondLease, entrypointResult: secondEntrypoints })).toMatchObject({
             ownership: { change: 'acquired', holderId: holderB, recordRevision: 1, holderCount: 2, holderIds: [holderA, holderB] },
@@ -1365,7 +1364,7 @@ describe('retained port-family projection', () => {
         if (retained.kind !== 'complete') throw new Error('retained lease fixture unavailable')
         const projection = await projectRetainedPortFamilyResult({
             retainedResult: retained,
-            entrypointResult: deriveEntrypoints({ lease: retained.lease, declarations: [] }),
+            entrypointResult: deriveEntrypoints({ lease: retained.lease }),
         })
         if (!projection) throw new Error('retained projection fixture unavailable')
 
@@ -1377,7 +1376,7 @@ describe('retained port-family projection', () => {
         await expect(revalidatePortLeaseProjection({ projection, namespace: state })).resolves.toBe(false)
     })
 
-    it('projects a named HTTPS route from the exact retained offset without rewriting its record', async () => {
+    it('projects the local URLs from the exact retained offset without rewriting its record', async () => {
         const state = await namespace()
         await leasePortFamily({ namespace: state, stackId: stackB, holderId: holderB, checkoutId, config, now,
             listenerTimeoutMs: 100, observeListeners: noListeners })
@@ -1386,18 +1385,14 @@ describe('retained port-family projection', () => {
         const before = await readFile(state.paths.coordination(stackA).path)
         const retained = await observeRetainedPortFamily({ namespace: state, stackId: stackA, holderId: holderA, checkoutId, config })
         if (retained.kind !== 'complete') throw new Error('retained lease fixture unavailable')
-        const entrypoints = deriveEntrypoints({
-            lease: retained.lease,
-            declarations: [{ name: 'dashboard', kind: 'entrypoint', port: 'WEB', path: '/dashboard',
-                hostname: 'app.sample.localhost', scheme: 'https' }],
-        })
+        const entrypoints = deriveEntrypoints({ lease: retained.lease })
         const projection = await projectRetainedPortFamilyResult({ retainedResult: retained, entrypointResult: entrypoints })
 
         expect(projection).toMatchObject({
             lease: { stackId: stackA, offset: 100, ports: { WEB: 3100, API: 4100 } },
             ownership: { change: 'unchanged', holderId: holderA, recordRevision: 0, holderIds: [holderA] },
             entrypoints: expect.arrayContaining([
-                { name: 'dashboard', kind: 'entrypoint', port: 'WEB', value: 'https://app.sample.localhost:3100/dashboard' },
+                { name: 'web', kind: 'entrypoint', port: 'WEB', value: 'http://127.0.0.1:3100/' },
             ]),
         })
         expect(consumePortLeaseProjection(projection!)).toBe(projection)
@@ -1415,7 +1410,7 @@ describe('retained port-family projection', () => {
         if (lease.kind !== 'complete') throw new Error('lease fixture unavailable')
         const retained = await observeRetainedPortFamily({ namespace: state, stackId: stackA, holderId: holderA, checkoutId, config })
         if (retained.kind !== 'complete') throw new Error('retained lease fixture unavailable')
-        const entrypoints = deriveEntrypoints({ lease: retained.lease, declarations: [] })
+        const entrypoints = deriveEntrypoints({ lease: retained.lease })
         await leasePortFamily({ namespace: state, stackId: stackA, holderId: holderB, checkoutId, config, now,
             listenerTimeoutMs: 100, observeListeners: noListeners })
 
@@ -1432,7 +1427,7 @@ describe('retained port-family projection', () => {
             listenerTimeoutMs: 100, observeListeners: noListeners })
         const retained = await observeRetainedPortFamily({ namespace: state, stackId: stackA, holderId: holderA, checkoutId, config })
         if (retained.kind !== 'complete') throw new Error('retained lease fixture unavailable')
-        const entrypoints = deriveEntrypoints({ lease: retained.lease, declarations: [] })
+        const entrypoints = deriveEntrypoints({ lease: retained.lease })
         const path = state.paths.coordination(stackA).path
         const replacement = JSON.parse(await readFile(path, 'utf8')) as { updatedAt: string }
         replacement.updatedAt = '2026-09-07T12:01:00.000Z'
@@ -1448,8 +1443,8 @@ describe('retained port-family projection', () => {
             listenerTimeoutMs: 100, observeListeners: noListeners })
         const retained = await observeRetainedPortFamily({ namespace: state, stackId: stackA, holderId: holderA, checkoutId, config })
         if (retained.kind !== 'complete') throw new Error('retained lease fixture unavailable')
-        const entrypoints = deriveEntrypoints({ lease: retained.lease, declarations: [] })
-        const otherEntrypoints = deriveEntrypoints({ lease: { ...retained.lease, stackId: stackB }, declarations: [] })
+        const entrypoints = deriveEntrypoints({ lease: retained.lease })
+        const otherEntrypoints = deriveEntrypoints({ lease: { ...retained.lease, stackId: stackB } })
 
         expect(await projectRetainedPortFamilyResult({ retainedResult: { ...retained }, entrypointResult: entrypoints } as never)).toBeUndefined()
         expect(await projectRetainedPortFamilyResult({ retainedResult: retained, entrypointResult: { ...entrypoints } } as never)).toBeUndefined()
@@ -1759,147 +1754,20 @@ describe('acquired port-holder compensation', () => {
     })
 })
 
-describe('lease derivatives', () => {
-    const lease = { stackId: stackA, offset: 100, ports: { WEB: 3100, API: 4100 } }
-    const declarations: EntrypointDerivative[] = [
-        { name: 'web-origin', kind: 'origin', port: 'WEB', path: '/' },
-        { name: 'oauth-callback', kind: 'callback_url', port: 'API', path: '/oauth/callback' },
-        { name: 'cors', kind: 'cors_origin', port: 'WEB', path: '/' },
-        { name: 'proxy', kind: 'advertised_listener', port: 'API', path: '/edge' },
-        { name: 'public-base', kind: 'public_base_url', port: 'WEB', path: '/v1' },
-    ]
-
-    it('derives base entrypoints and every declared edge in stable declared order', () => {
-        const result = deriveEntrypoints({ lease, declarations })
-        expect(result).toMatchObject({ kind: 'complete', diagnostics: [] })
-        if (result.kind !== 'complete') return
-        expect(result.values.map((row) => [row.name, row.value])).toEqual([
-            ['web', 'http://127.0.0.1:3100/'],
-            ['api', 'http://127.0.0.1:4100/'],
-            ['web-origin', 'http://127.0.0.1:3100/'],
-            ['oauth-callback', 'http://127.0.0.1:4100/oauth/callback'],
-            ['cors', 'http://127.0.0.1:3100/'],
-            ['proxy', 'http://127.0.0.1:4100/edge'],
-            ['public-base', 'http://127.0.0.1:3100/v1'],
-        ])
-        expect(deriveEntrypoints({ lease, declarations: [] })).toMatchObject({ kind: 'complete', values: [{ name: 'web' }, { name: 'api' }] })
-    })
-
-    it('derives every kind in the shared entrypoint vocabulary', () => {
-        const allKinds = ENTRYPOINT_KINDS.map((kind, index) => ({
-            name: `kind-${index}`,
-            kind,
-            port: 'WEB',
-            path: '/',
-        }))
-
-        expect(deriveEntrypoints({ lease, declarations: allKinds })).toMatchObject({
-            kind: 'complete',
-            values: expect.arrayContaining(allKinds.map(({ name, kind, port }) => (
-                expect.objectContaining({ name, kind, port })
-            ))),
-        })
-    })
-
-    it('derives named URLs and corrects stale local addresses from the selected port family', () => {
-        const result = deriveEntrypoints({
-            lease,
-            declarations: [
-                { name: 'secure-origin', kind: 'origin', port: 'WEB', path: '/', hostname: 'app.sample.localhost', scheme: 'https' },
-                { name: 'local-callback', kind: 'callback_url', port: 'API', path: '/callback', hostname: 'api.sample.localhost' },
-                { name: 'secure-address', kind: 'public_base_url', port: 'API', path: '/', scheme: 'https' },
-            ],
-            declaredValues: {
-                'secure-origin': 'https://app.sample.localhost:3000/',
-                'local-callback': 'http://api.sample.localhost.example.test:4000/callback',
-            },
-        })
-        expect(result).toEqual({
+describe('lease entrypoints', () => {
+    it('derives one local URL for each leased port', () => {
+        expect(deriveEntrypoints({ lease: { stackId: stackA, offset: 100, ports: { WEB: 3100, API_PORT: 4100 } } })).toEqual({
             kind: 'complete',
             values: [
                 { name: 'web', kind: 'entrypoint', port: 'WEB', value: 'http://127.0.0.1:3100/' },
-                { name: 'api', kind: 'entrypoint', port: 'API', value: 'http://127.0.0.1:4100/' },
-                { name: 'secure-origin', kind: 'origin', port: 'WEB', value: 'https://app.sample.localhost:3100/' },
-                { name: 'local-callback', kind: 'callback_url', port: 'API', value: 'http://api.sample.localhost:4100/callback' },
-                { name: 'secure-address', kind: 'public_base_url', port: 'API', value: 'https://127.0.0.1:4100/' },
+                { name: 'api-port', kind: 'entrypoint', port: 'API_PORT', value: 'http://127.0.0.1:4100/' },
             ],
-            diagnostics: [
-                expect.objectContaining({ severity: 'warning', code: ENVIRONMENT_CODES.PORT_LOCAL_VALUE_CORRECTED,
-                    target: 'secure-origin', fix: 'use https://app.sample.localhost:3100/' }),
-                expect.objectContaining({ severity: 'info', code: ENVIRONMENT_CODES.PORT_EXTERNAL_REGISTRATION_GAP,
-                    target: 'local-callback', fix: 'update the external registration to http://api.sample.localhost:4100/callback' }),
-            ],
+            diagnostics: [],
         })
     })
 
-    it('refuses direct address declarations outside the local HTTP contract', () => {
-        for (const address of [{ hostname: 'app.localhost.example.test' }, { hostname: 'app.localhost\n' }, { scheme: 'file' }]) {
-            expect(deriveEntrypoints({ lease,
-                declarations: [{ name: 'application', kind: 'origin', port: 'WEB', path: '/', ...address }],
-            } as never)).toMatchObject({
-                kind: 'refusal', diagnostics: [{ code: ENVIRONMENT_CODES.PORT_FAMILY_OUT_OF_RANGE }],
-            })
-        }
-    })
-
-    it('refuses kinds outside the shared entrypoint vocabulary', () => {
-        expect(deriveEntrypoints({
-            lease,
-            declarations: [{ name: 'unsupported', kind: 'other', port: 'WEB', path: '/' }],
-        } as never)).toMatchObject({
-            kind: 'refusal',
-            diagnostics: [{ code: ENVIRONMENT_CODES.PORT_FAMILY_OUT_OF_RANGE, target: 'unsupported' }],
-        })
-    })
-
-    it('corrects stale loopback values with warnings and reports external registrations as info gaps', () => {
-        const result = deriveEntrypoints({
-            lease,
-            declarations,
-            declaredValues: {
-                'web-origin': 'http://localhost:3000/',
-                'oauth-callback': 'https://identity.example.test/callback',
-            },
-        })
-        expect(result).toMatchObject({
-            kind: 'complete',
-            diagnostics: [
-                { severity: 'warning', code: ENVIRONMENT_CODES.PORT_LOCAL_VALUE_CORRECTED, target: 'web-origin' },
-                { severity: 'info', code: ENVIRONMENT_CODES.PORT_EXTERNAL_REGISTRATION_GAP, target: 'oauth-callback' },
-            ],
-        })
-        if (result.kind === 'complete') {
-            expect(result.values.find((row) => row.name === 'web-origin')?.value).toBe('http://127.0.0.1:3100/')
-            expect(result.values.find((row) => row.name === 'oauth-callback')?.value).toBe('http://127.0.0.1:4100/oauth/callback')
-        }
-    })
-
-    it('refuses missing lease members instead of falling back to configured bases', () => {
-        const result = deriveEntrypoints({
-            lease: { stackId: stackA, offset: 0, ports: { WEB: 3000 } },
-            declarations: [{ name: 'api', kind: 'entrypoint', port: 'API', path: '/' }],
-        })
-        expect(result).toMatchObject({ kind: 'refusal', diagnostics: [{ code: ENVIRONMENT_CODES.PORT_FAMILY_OUT_OF_RANGE, target: 'API' }] })
-    })
-
-    it('refuses derivative names that collide with another rendered entrypoint', () => {
-        expect(deriveEntrypoints({
-            lease,
-            declarations: [{ name: 'web', kind: 'origin', port: 'WEB', path: '/' }],
-        })).toMatchObject({
-            kind: 'refusal',
-            diagnostics: [{ code: ENVIRONMENT_CODES.PORT_FAMILY_OUT_OF_RANGE, target: 'web' }],
-        })
-    })
-
-    it('rejects duplicate direct lease ports and paths outside the shared URL-path contract', () => {
-        expect(deriveEntrypoints({
-            lease: { stackId: stackA, offset: 0, ports: { WEB: 3000, API: 3000 } },
-            declarations: [],
-        })).toMatchObject({ kind: 'refusal', diagnostics: [{ code: ENVIRONMENT_CODES.PORT_FAMILY_OUT_OF_RANGE }] })
-        expect(deriveEntrypoints({
-            lease,
-            declarations: [{ name: 'escaped', kind: 'callback_url', port: 'WEB', path: '/safe%2fescape' }],
-        })).toMatchObject({ kind: 'refusal', diagnostics: [{ code: ENVIRONMENT_CODES.PORT_FAMILY_OUT_OF_RANGE }] })
+    it('rejects a lease that names one port twice', () => {
+        expect(deriveEntrypoints({ lease: { stackId: stackA, offset: 0, ports: { WEB: 3000, API: 3000 } } }))
+            .toMatchObject({ kind: 'refusal', diagnostics: [{ code: ENVIRONMENT_CODES.PORT_FAMILY_OUT_OF_RANGE }] })
     })
 })

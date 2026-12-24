@@ -13,14 +13,14 @@
 import { createHash } from 'node:crypto'
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
-import { parse, TomlError } from 'smol-toml'
+import { TomlError } from 'smol-toml'
 import { authenticatedExecutionOutcome, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
-import { loadCockpitConfig, readBoundedInput } from '../config/load.js'
+import { loadCockpitConfig, parseCockpitConfigText, readBoundedInput } from '../config/load.js'
 import { cockpitCommand } from '../fix-catalogue.js'
 import { appendSiblingTable, recordSiblingRemote, removeSiblingTable, type SiblingEdit, type SiblingTableRow } from '../config/sibling-toml.js'
 import { writeVerifiedConfig } from '../config/verified-write.js'
 import type { Diagnostic } from '../diagnostics.js'
-import { CockpitConfig, deriveSiblingVariable, Mount, runtimeDeclarationSha256, Sibling } from '../schema.js'
+import { type CockpitConfig, deriveSiblingVariable, Mount, runtimeDeclarationSha256, Sibling } from '../schema.js'
 import { ENVIRONMENT_CODES, errorCause, filesystemObjectIdentity, type ExecutionStep, type FilesystemAncestorIdentity, RefusalError, hasErrorCode } from './contract.js'
 import { declaredRuntime } from './declaration.js'
 import { resolveGitExecutable, type ResolvedExecutable } from './executable.js'
@@ -41,7 +41,6 @@ export interface SiblingAddInput {
     readonly varName?: string
     /** How the stack uses the checkout; defaulted from the declared runtime when absent. */
     readonly mount?: string
-    readonly instructionPointer?: boolean
     readonly env: Readonly<Record<string, string | undefined>>
 }
 
@@ -218,7 +217,7 @@ function prepare(base: CockpitConfig, edit: SiblingEdit, siblings: readonly unkn
     if (edit.kind === 'unsupported') return refused(ENVIRONMENT_CODES.CONFIG_SCHEMA_INVALID, `cockpit.toml cannot be edited safely: ${edit.reason}; nothing was written`, 'sibling', EDIT_BY_HAND_FIX)
     const expected = { ...base, sibling: siblings } as CockpitConfig
     let parsed
-    try { parsed = CockpitConfig.safeParse(parse(edit.text)) } catch (error) {
+    try { parsed = parseCockpitConfigText(edit.text) } catch (error) {
         const where = error instanceof TomlError ? `at line ${error.line}, column ${error.column}` : errorCause(error)
         return refused(ENVIRONMENT_CODES.CONFIG_PARSE_INVALID, `the edit would leave cockpit.toml unparseable (${where}); nothing was written`, 'sibling', CORRECT_OPTION_FIX)
     }
@@ -400,7 +399,7 @@ export async function runSiblingAdd(input: SiblingAddInput, dependencies: Siblin
 
     const acquire = remote === undefined ? 'none' : 'auto'
     const row: SiblingTableRow = { slug: slug.data, dir, ...(remote === undefined ? {} : { remote }), mount: mount.value, acquire, var: varName,
-        toolchain: 'none', ...(input.instructionPointer === true ? { instruction_pointer: true } : {}), purpose }
+        toolchain: 'none', purpose }
     const original = await sourceText(configPath, loaded.result.source.sha256)
     if (typeof original !== 'string') return original
     const edit = appendSiblingTable(original, row, config.sibling.length)
@@ -464,9 +463,6 @@ function siblingMount(requested: string | undefined, config: CockpitConfig): Mou
         return declaredRuntime(config.environment) === 'compose'
             ? { value: 'none', source: 'this is a compose-first cockpit, and its own Compose files must bind-mount a mount = "always" sibling' }
             : { value: 'always', source: 'defaulted to always' }
-    }
-    if (requested === 'host') {
-        return usage('--mount host needs a host_reason, which sibling add does not record; add the sibling with --mount none, then set mount = "host" and host_reason in cockpit.toml by hand', '--mount')
     }
     const parsed = Mount.safeParse(requested)
     if (!parsed.success) return usage(`--mount ${JSON.stringify(requested)} must be always, none or profile:<name> (lowercase letters, digits and hyphens)`, '--mount')

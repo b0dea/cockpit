@@ -296,11 +296,10 @@ describe('the published tarball carries only the consumer surface', { timeout: 4
                 'dist/environment/application/destructive.js',
                 'dist/environment/application/health.js',
                 'dist/environment/application/doctor.js',
-                'dist/environment/application/logs.js',
+                'dist/environment/application/services.js',
                 'dist/environment/application/shared.js',
                 'dist/work-orders/application.js',
                 'dist/work-orders/composition.js',
-                'dist/browser/commands.js',
                 'dist/testing/gates.js',
                 'dist/environment/claims.js',
                 'dist/environment/evidence.js',
@@ -314,7 +313,6 @@ describe('the published tarball carries only the consumer surface', { timeout: 4
                 'dist/generated-environment/command.js',
                 'dist/setup/command.js',
                 'cockpit.schema.json',
-                'libexec/browser-operation.cjs',
                 'libexec/generated-filesystem.cjs',
                 'libexec/rulesync-generator.cjs',
                 'libexec/rulesync-generator.NOTICE.md',
@@ -337,7 +335,6 @@ describe('the published tarball carries only the consumer surface', { timeout: 4
 
     it('ships internal helpers without exposing another public command', () => {
         expect(packedFiles().filter((path) => path.startsWith('libexec/'))).toEqual([
-            'libexec/browser-operation.cjs',
             'libexec/generated-filesystem.cjs',
             'libexec/rulesync-generator.cjs',
             'libexec/rulesync-generator.NOTICE.md',
@@ -399,7 +396,7 @@ describe('the published tarball carries only the consumer surface', { timeout: 4
             `${metadata.name} ${metadata.version} (Node ${metadata.engines.node}; source ${metadata.cockpitSourceRevision})\n`,
         )
 
-        for (const command of ['sync', 'check', 'work status', 'work accept', 'work check', 'work note', 'work answer', 'work grade', 'work signoff', 'work recover', 'work verify', 'grade', 'browser drive', 'browser screenshot', 'test-run']) {
+        for (const command of ['sync', 'check', 'work status', 'work accept', 'work check', 'work note', 'work grade', 'work signoff', 'work verify', 'grade', 'test-run']) {
             const invalid = spawnSync(process.execPath, [launcher, ...command.split(' '), '--json'], options)
             expect(invalid.status).toBe(2)
             expect(invalid.stderr).toBe('')
@@ -767,7 +764,7 @@ it.each(initEstates)('runs installed init on $target for a $classification estat
             if (question.field === 'guards') return JSON.stringify({ hosted_db_hosts: [], vendor_endpoint_hosts: [] })
             if (question.field === 'outside_write') return 'false'
             if (question.field === 'work.grading') return JSON.stringify('independent')
-            if (question.field === 'environment.test_data') return JSON.stringify({ seeded_data: false, signed_in_users: false })
+            if (question.field === 'environment.test_data') return JSON.stringify({ seeded_data: false })
             // The interview now continues past the local test-data decision, so the fifth question is
             // reached; declining it leaves the target unwritten and the answers resumable.
             if (question.field === 'environment.compose_files') return undefined
@@ -827,9 +824,8 @@ it('discards answers inferred for an estate that changes from no runnable produc
     const changingPending = changingRun('--answers', changingAnswers)
     expect(changingPending.status, changingPending.stdout + changingPending.stderr).toBe(0)
     expect(JSON.parse(changingPending.stdout).result).toMatchObject({
-        // The name is the file's to state; sibling is a trust answer, which an answers file cannot show a person gave.
-        estate: { classification: 'no-runnable-product', answers: [expect.objectContaining({ provenance: 'operator-confirmed' }),
-            expect.objectContaining({ provenance: 'unattributed' })] },
+        estate: { classification: 'no-runnable-product', answers: [expect.objectContaining({ provenance: 'answered' }),
+            expect.objectContaining({ provenance: 'answered' })] },
         question: { field: 'ports.bases' },
     })
 
@@ -847,8 +843,8 @@ it('discards answers inferred for an estate that changes from no runnable produc
     expect(changedAccepted.status, changedAccepted.stdout + changedAccepted.stderr).toBe(0)
     const refreshed = JSON.parse(changedAccepted.stdout).result
     expect(refreshed).toMatchObject({
-        estate: { classification: 'one-sibling', answers: [expect.objectContaining({ provenance: 'operator-confirmed' }),
-            expect.objectContaining({ provenance: 'unattributed' })] },
+        estate: { classification: 'one-sibling', answers: [expect.objectContaining({ provenance: 'answered' }),
+            expect.objectContaining({ provenance: 'answered' })] },
         question: { field: 'ports.bases' },
     })
 }, 480_000)
@@ -867,7 +863,7 @@ it('lists every outstanding headless init question with the values it proposes',
     const listed = JSON.parse(first.stdout).result
     expect(listed.interview.outstanding.map((row: { field: string }) => row.field)).toEqual([
         'cockpit.name', 'sibling', 'ports.bases', 'environment.install_policies', 'environment.test_data',
-        'environment.compose_files', 'environment.machine', 'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading',
+        'environment.compose_files', 'environment.machine', 'testing', 'guards', 'outside_write', 'work.grading',
     ])
     // The defaults are written as drafted for the person to review in the diff, so nobody is asked for them.
     expect(listed.interview.outstanding.find((row: { field: string }) => row.field === 'ports.bases').proposals).toEqual([

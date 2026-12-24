@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { snapshotJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
-import { SurfaceDeclaration, SurfaceOverlay, type SurfaceDeclaration as SurfaceDeclarationValue } from '../schema.js'
+import { LoadedSurfaceOverlay, SurfaceDeclaration, type SurfaceDeclaration as SurfaceDeclarationValue } from '../schema.js'
 import type { SurfaceFeature } from './contract.js'
 
 export interface ActiveSurfaceOverride {
@@ -81,7 +81,7 @@ export function mergeSurfaceDeclarations(coreInput: unknown, overlayInput: unkno
         return refusal('SURFACE_INPUT_INVALID', 'core and overlay declarations must be bounded immutable data')
     }
     const coreResult = SurfaceDeclaration.array().safeParse(captured.core)
-    const overlayResult = SurfaceOverlay.array().safeParse(captured.overlays)
+    const overlayResult = LoadedSurfaceOverlay.array().safeParse(captured.overlays)
     if (!coreResult.success || !overlayResult.success) {
         return refusal('SURFACE_INPUT_INVALID', 'core or overlay declarations are invalid')
     }

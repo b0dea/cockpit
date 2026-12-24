@@ -22,7 +22,7 @@ purpose = "Synthetic shop"
 bases = {}
 
 [environment]
-test_data = { seeded_data = false, signed_in_users = false }
+test_data = { seeded_data = false }
 compose_files = []
 
 [testing]
@@ -66,4 +66,22 @@ it('adopts a product without a terminal, then check catches a hand edit that syn
     expect(refused.status).toBe(2)
     expect(refused.errors).toContain('SURFACE_STATE_CONFLICT')
     expect(shop.read(skill)).toBe(edited)
+}, JOURNEY_TIMEOUT)
+
+it('previews what adopting takes over from an existing setup and what stays the repository\'s, writing nothing', () => {
+    const shop = createProduct('shop-takeover', { files: {
+        'cockpit.toml': null,
+        'Makefile': 'up:\n\tdocker compose up -d\ndown:\n\tdocker compose down\nlint:\n\tnpm run lint\n',
+        '.claude/settings.json': JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: './old-guard.sh' }] }] } }),
+    } })
+    const before = shop.git('status', '--porcelain')
+    const preview = shop.cockpit(['init', shop.root, '--target', 'claudecode'], { config: false })
+    expect(preview.status, explain(preview)).toBe(0)
+    expect(preview.json?.result.writes).toContain('cockpit.toml')
+    expect(preview.json?.result.interview.takesOver).toEqual([
+        { path: '.claude/settings.json', note: expect.stringContaining('PreToolUse: ./old-guard.sh') },
+        { path: 'Makefile', note: expect.stringContaining('make up, make down drive Docker Compose') },
+    ])
+    expect(preview.json?.result.interview.staysYours.map((row: { path: string }) => row.path)).toEqual(['Makefile', 'compose.yml'])
+    expect(shop.git('status', '--porcelain')).toBe(before)
 }, JOURNEY_TIMEOUT)

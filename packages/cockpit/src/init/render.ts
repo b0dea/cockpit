@@ -3,33 +3,18 @@ import { emitGaps, emitToml, toSiblingRows } from '../emit.js'
 import type { DocumentedSibling, Gap } from '../documented-sibling.js'
 
 /**
- * Who gave an interview answer: a person, the setup agent choosing a default it was allowed to
- * choose, no one known (an answers file that does not attribute a value cockpit never proposes, or that
- * supplies a trust decision, which the file cannot show a person made), or
- * the setup agent accepting the value init read from exact sources, which init checks against what
- * it reads. A person's answer is written as stated, a derived one with its source, and the others
- * with a comment naming who chose them, for the person reviewing the diff.
+ * How an interview answer was given: stated, in the answers file or at the terminal, or the setup agent
+ * accepting the value init read from exact sources, which init checks against what it reads and names
+ * with its source in cockpit.toml.
  */
-export const ANSWER_PROVENANCES = ['operator-confirmed', 'agent-default', 'unattributed', 'derived'] as const
+export const ANSWER_PROVENANCES = ['answered', 'derived'] as const
 export type AnswerProvenance = typeof ANSWER_PROVENANCES[number]
 /** The interview answers a cockpit.toml records. */
 export const INTERVIEW_ANSWERS = ['cockpit.name', 'sibling', 'estate.runnable', 'ports.bases', 'environment.install_policies',
-    'environment.test_data', 'environment.compose_files', 'environment.machine', 'environment.posture',
+    'environment.test_data', 'environment.compose_files', 'environment.machine',
     'testing', 'guards', 'outside_write', 'work.grading'] as const
-export type UnconfirmableAnswer = typeof INTERVIEW_ANSWERS[number]
-export type UnconfirmedAnswer = Readonly<{ field: UnconfirmableAnswer; provenance: 'agent-default' | 'unattributed' }>
 /** An answer accepted as read: the field and the file, as file:line where one line holds it, it was read from. */
-export type DerivedAnswer = Readonly<{ field: UnconfirmableAnswer; source: string }>
-
-export function unconfirmedReason(row: UnconfirmedAnswer): string {
-    return row.provenance === 'agent-default'
-        ? `${row.field} was chosen by the setup agent as a default; no person stated it`
-        : `${row.field} came from an answers file, which cannot show who chose it; no person is known to have stated it`
-}
-
-function renderUnconfirmed(rows: readonly UnconfirmedAnswer[] = []): string {
-    return rows.map(row => `# Not stated by a person: ${unconfirmedReason(row)}; review it in this diff.\n`).join('')
-}
+export type DerivedAnswer = Readonly<{ field: typeof INTERVIEW_ANSWERS[number]; source: string }>
 
 function renderDerived(rows: readonly DerivedAnswer[]): string {
     return rows.map(row => `# Derived: ${row.field} was read from ${row.source} and accepted by the setup agent; bring-up proves it.\n`).join('')
@@ -43,7 +28,7 @@ export interface Attribution {
 }
 
 // A wrong value in one of these widens what an agent may do or delete, so a person confirms it.
-const PERSON_CONFIRMED_TARGETS: ReadonlySet<string> = new Set(['guards.protected_branches', 'guards.allow', 'guards.deny',
+const PERSON_CONFIRMED_TARGETS: ReadonlySet<string> = new Set(['guards.protected_branches', 'guards.deny',
     'mcp.approved', 'environment.resettable_volumes', 'environment.generated_host_paths'])
 
 /**
@@ -62,7 +47,6 @@ export interface DocumentModel {
     siblings: readonly DocumentedSibling[]
     attributions: readonly Attribution[]
     gaps: readonly Gap[]
-    unconfirmed?: readonly UnconfirmedAnswer[]
     /** Values read from the cockpit root's own files, keyed by their target. */
     inferred?: Readonly<Partial<Record<'ports.bases' | 'environment.compose_files', unknown>>>
 }
@@ -82,11 +66,9 @@ function renderAttributions(attributions: readonly Attribution[]): string {
 function draftConfig(model: DocumentModel): Record<string, unknown> {
     // Written, the guard hosts read as a decision that none exists, even as the schema default [].
     const { hosted_db_hosts: _hosted, vendor_endpoint_hosts: _vendors, ...guards } = model.defaults.guards
-    // No source records the work-order time budgets, grading or evaluator tools, so a draft that
-    // wrote the schema's values would present them as this product's decisions; left out, the
-    // loader applies the same defaults.
-    const defaults = model.defaults
-    const work = { attempt_cap: model.defaults.work.attempt_cap, wip_cap: model.defaults.work.wip_cap }
+    // No source records how work is graded, so a draft that wrote the schema's value would present it
+    // as this product's decision; left out, the loader applies the same default.
+    const { work: _work, ...defaults } = model.defaults
     const bases = model.inferred?.['ports.bases']
     const composeFiles = model.inferred?.['environment.compose_files']
     return {
@@ -101,7 +83,6 @@ function draftConfig(model: DocumentModel): Record<string, unknown> {
         })),
         ports: { ...model.defaults.ports, ...(bases === undefined ? {} : { bases }) },
         guards,
-        work,
         environment: { ...model.defaults.environment, ...(composeFiles === undefined ? {} : { compose_files: composeFiles }) },
     }
 }
@@ -116,7 +97,6 @@ export function renderIncompleteDocument(
             ? '# COCKPIT DOCUMENT: REVIEW DRAFT — confirm the inferred and default values before publication.\n'
             : '# COCKPIT DOCUMENT: INCOMPLETE DRAFT — this file intentionally fails validation.\n',
         renderAttributions(model.attributions),
-        renderUnconfirmed(model.unconfirmed),
         emitGaps(model.gaps),
         emitToml(config as CockpitConfig),
     ].join('')
@@ -124,8 +104,7 @@ export function renderIncompleteDocument(
 
 /** Decisions are comments: the schema has no field for them, and the reader of the file needs them. */
 export function renderCompleteDocument(
-    config: CockpitConfig, schemaDirective: string, decisions: readonly string[] = [], unconfirmed: readonly UnconfirmedAnswer[] = [],
-    derived: readonly DerivedAnswer[] = [],
+    config: CockpitConfig, schemaDirective: string, decisions: readonly string[] = [], derived: readonly DerivedAnswer[] = [],
 ): string {
-    return `#:schema ${schemaDirective}\n${decisions.map(decision => `# Decision: ${decision}\n`).join('')}${renderDerived(derived)}${renderUnconfirmed(unconfirmed)}${emitToml(config)}`
+    return `#:schema ${schemaDirective}\n${decisions.map(decision => `# Decision: ${decision}\n`).join('')}${renderDerived(derived)}${emitToml(config)}`
 }

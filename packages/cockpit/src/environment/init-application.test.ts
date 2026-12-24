@@ -98,16 +98,12 @@ describe('init application', () => {
         } })
         expect(blocked).toEqual(expect.objectContaining({ kind: 'refusal', status: 2 }))
         // cockpit.toml is written now, so the stop also says how to finish rather than leaving the
-        // agent to try --reset-answer or a bare sync.
+        // agent to try a bare sync.
         const finish = initCommand({ root: f.root, target: 'codexcli', args: '--answers <your answers file>' })
         expect(blocked.diagnostics).toEqual([...syncRefusal.diagnostics, expect.objectContaining({ severity: 'info',
             code: 'INIT_VERIFICATION_INCOMPLETE', fix: expect.stringContaining(`then rerun ${finish} to finish verifying it`) })])
         expect(blocked.result?.ownerOutcome).toBe(syncRefusal)
         expect(f.calls).toEqual(['prepare', 'document', 'observe', 'resume', 'validate', 'sync-blocked'])
-        expect(await runInitApplication({ ...f.input, resetAnswer: { field: 'sibling' } }, f.adapters)).toMatchObject({
-            kind: 'refusal', diagnostics: [{ code: 'INIT_ANSWER_RESET_UNAVAILABLE',
-                fix: `cockpit.toml is already written from the recorded answers: change the value in cockpit.toml itself, then rerun ${finish} to finish verifying it` }] })
-
         f.calls.length = 0
         const complete = await runInitApplication(accepted, f.adapters)
         expect(complete).toEqual(expect.objectContaining({ kind: 'complete', status: 0, artifact: null, destination: null }))
@@ -195,7 +191,7 @@ describe('init application', () => {
         expect(observed.at(-1)).toEqual({ root: g.root, rootIsRepository: true })
     })
 
-    it('accepts a dedicated answer reset from the original product root through the public driver', async () => {
+    it('reports the question a run stops at as information, not as an error', async () => {
         const f = fixture()
         const dedicated = resolve(f.root, '..', 'checkout-cockpit')
         mkdirSync(dedicated)
@@ -222,28 +218,6 @@ describe('init application', () => {
         // A run that stops at a question exits 0, so the question must not read as an error.
         expect(question.diagnostics).toEqual([expect.objectContaining({ severity: 'info', code: 'DOCUMENT_GAP', target: 'sibling' })])
         expect((await application({ ...accepted, accepted: false })).diagnostics.filter(row => row.severity === 'error')).toEqual([])
-        expect(await application({ ...accepted, greenfieldAnswer: {
-            questionId: question.result!.question!.id, bytes: '[]', provenance: 'operator-confirmed',
-        } })).toMatchObject({ kind: 'pending', result: { question: { field: 'configuration.defaults' } } })
-
-        const io: InitCommandIo = { terminal: false, writeArtifact: async () => undefined }
-        const command = (resetAnswer: NonNullable<InitApplicationInput['resetAnswer']>) => runInitOperatorCommand({
-            root: f.root, target: 'codexcli', sessionId: 'separate-public-invocation', platform: 'linux',
-            home: f.input.home, xdgStateHome: f.input.xdgStateHome, resetAnswer,
-        }, { interactive: false, json: true }, io, application)
-        const preview = await command({ field: 'sibling' })
-        expect(preview).toMatchObject({ kind: 'pending', result: { root: dedicated, resetAnswer: {
-            field: 'sibling', previewSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
-        } } })
-        const reset = preview.result!.resetAnswer!
-
-        expect(await command({ field: reset.field, acceptedPreviewSha256: digest('f') })).toMatchObject({
-            kind: 'refusal', diagnostics: [{ code: 'INIT_ANSWER_RESET_STALE' }],
-        })
-        expect(await command({ field: reset.field, acceptedPreviewSha256: reset.previewSha256 })).toMatchObject({
-            kind: 'pending', result: { root: dedicated, question: { field: 'sibling' },
-                resetAnswer: { previewSha256: reset.previewSha256 } },
-        })
     })
 
     it.each(['dedicated', 'in-repo'] as const)('accepts the same answers file on every run of a %s init without reporting applied answers unused', async placement => {
@@ -439,6 +413,7 @@ describe('init application', () => {
         mkdirSync(join(f.root, 'app'))
         await writeFile(join(f.root, 'app', 'compose.yml'), 'services:\n  app:\n    image: synthetic.invalid/app:1\n')
         let measurements = 0
+        let unwritable = false
         const adapters: InitApplicationAdapters = { ...f.adapters,
             classifyEstate: input => classifyEstateObservation(input, { observe: observePublicEstate }),
             document: draftFromEstate, infer: deriveInferredFacts,
@@ -453,6 +428,7 @@ describe('init application', () => {
             platform: 'linux' as const, home: f.input.home, xdgStateHome: f.input.xdgStateHome }
         const io: InitCommandIo = { terminal: false,
             writeArtifact: async (path, artifact) => {
+                if (unwritable) throw Object.assign(new Error('read-only directory'), { code: 'EACCES' })
                 await writeFile(path, artifact)
                 f.setDestination({ kind: 'available', sha256: createHash('sha256').update(artifact).digest('hex') })
             } }
@@ -461,7 +437,7 @@ describe('init application', () => {
         // The sibling keeps toolchain "none", for which no install policy can exist, so none is asked.
         const answers = { cockpit: { name: 'app-cockpit' },
             sibling: [{ slug: 'app', dir: 'app', mount: 'always', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic application' }],
-            ports: { bases: {} }, environment: { test_data: { seeded_data: false, signed_in_users: false }, compose_files: [] } }
+            ports: { bases: {} }, environment: { test_data: { seeded_data: false }, compose_files: [] } }
         const pending = await run(answers)
         expect(pending, JSON.stringify(pending.diagnostics)).toMatchObject({ kind: 'pending', result: {
             estate: { classification: 'one-sibling', runnable: [{ slug: 'app', disposition: 'confirmed' }] },
@@ -473,37 +449,36 @@ describe('init application', () => {
         expect(await run(answers)).toMatchObject({ kind: 'pending', result: { question: pending.result!.question } })
         expect(measurements).toBe(beforeResume)
 
-        expect(await run({ ...answers, environment: { ...answers.environment, compose_files: ['app/compose.yml'] } }))
-            .toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'INIT_ANSWER_CONFLICT' }] })
-        const resetInput = { ...f.input, resetAnswer: { field: 'environment.compose_files' } }
-        const preview = await runInitApplication(resetInput, adapters)
-        expect(preview).toMatchObject({ kind: 'pending', result: { resetAnswer: {
-            invalidatedFields: ['environment.compose_files', 'testing'] } } })
-        const reset = preview.result!.resetAnswer!
-        const resetAccepted = { ...resetInput, resetAnswer: { ...resetInput.resetAnswer, acceptedPreviewSha256: reset.previewSha256 } }
-        expect(await runInitApplication({ ...resetInput, resetAnswer: { ...resetInput.resetAnswer,
-            acceptedPreviewSha256: digest('0') } }, adapters)).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'INIT_ANSWER_RESET_STALE' }] })
-        expect(await runInitApplication(resetAccepted, adapters)).toMatchObject({ kind: 'pending', result: {
-            question: { field: 'environment.compose_files' } } })
-        expect(await runInitApplication(resetAccepted, adapters)).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'INIT_ANSWER_RESET_STALE' }] })
-        expect(await run(answers)).toMatchObject({ kind: 'pending', result: { question: { field: 'testing' } } })
+        // Until cockpit.toml is written, a changed value replaces the recorded one and the file answers what follows it.
+        const recorded = (outcome: Awaited<ReturnType<typeof run>>) => outcome.result!.estate!.answers.map(row => JSON.parse(row.bytes))
+        const composed = await run({ ...answers, environment: { ...answers.environment, compose_files: ['app/compose.yml'] } })
+        expect(composed, JSON.stringify(composed.diagnostics)).toMatchObject({ kind: 'pending', result: { question: { field: 'environment.machine' } } })
+        expect(recorded(composed).at(-1)).toEqual(['app/compose.yml'])
+        const moved = await run({ ...answers, ports: { bases: { APP_PORT: 4300 } } })
+        expect(moved).toMatchObject({ kind: 'pending', result: { question: { field: 'testing' } } })
+        expect(recorded(moved).slice(2)).toEqual([{ APP_PORT: 4300 }, answers.environment.test_data, []])
 
         const testing = { stages: [{ id: 'unit', command: ['make', 'test'], requires_stack: false }],
             gates: [{ id: 'full', tier: 'full', stages: ['unit'], changes: 'Any behavior' }] }
         const completeAnswers = { ...answers, testing,
             guards: { hosted_db_hosts: ['db.shared.example.invalid'], vendor_endpoint_hosts: ['api.vendor.example.invalid'] }, outside_write: true, work: { grading: 'independent' } }
+        unwritable = true
+        expect(await run({ ...completeAnswers, work: { grading: 'off' } })).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'INIT_ARTIFACT_WRITE_FAILED' }] })
+        unwritable = false
         const completed = await run(completeAnswers)
         expect(completed, JSON.stringify(completed.diagnostics)).toMatchObject({ kind: 'complete', status: 0,
             diagnostics: [{ severity: 'info', code: 'ENVIRONMENT_NOT_DECLARED' }] })
         const loaded = await loadCockpitConfig(f.destination)
         expect(loaded).toMatchObject({ kind: 'complete', result: { config: {
-            environment: { compose_files: [], install_policies: [] }, testing, guards: { ...completeAnswers.guards, rules: { 'outside-write': 'allow' } },
+            environment: { compose_files: [], install_policies: [] }, testing, guards: { ...completeAnswers.guards, rules: { 'outside-write': 'allow' } }, work: { grading: 'independent' },
         } } })
+        expect(await run({ ...completeAnswers, work: { grading: 'off' } })).toMatchObject({ kind: 'refusal',
+            diagnostics: [{ code: 'INIT_ANSWER_CONFLICT', message: expect.stringContaining('work.grading'), fix: expect.stringContaining('change it in cockpit.toml itself') }] })
         expect(await adapters.preflight({ configPath: f.destination })).toMatchObject({ kind: 'blocked', status: 2,
             diagnostics: [{ severity: 'error', code: 'ENVIRONMENT_NOT_DECLARED' }] })
     })
 
-    it('recommends a grading mode from the listed tools on PATH with its reason, which an agent may accept, and names any other choice of an agent as no person\'s', async () => {
+    it('recommends a grading mode from the listed tools on PATH with its reason, which an agent may accept', async () => {
         expect(['checks', 'independent', 'independent'].map((value, found) => recommendGrading(['claudecode', 'codexcli'], ['claudecode', 'codexcli'].slice(0, found))))
             .toEqual([
                 expect.objectContaining({ value: 'checks', reason: expect.stringContaining('checks needs no agent tool') }),
@@ -526,7 +501,6 @@ describe('init application', () => {
         }
         const answers = { cockpit: { name: 'synthetic' }, sibling: [{ slug: 'app', dir: 'app', mount: 'none', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic application' }],
             ports: { bases: {} }, guards: { hosted_db_hosts: [], vendor_endpoint_hosts: [] }, outside_write: false }
-        const complete = async (run: ReturnType<typeof interview>['run'], file: Record<string, unknown>) => run(file)
         const first = interview()
         const asked = (await first.preview()).result!.interview!.outstanding.find(row => row.field === 'work.grading')!
         // A trust decision: the recommendation and its reason are shown, and a person decides.
@@ -536,20 +510,11 @@ describe('init application', () => {
         expect(await first.run({ ...answers, work: { grading: 'independent' }, provenance: { 'work.grading': 'derived' } })).toMatchObject({ kind: 'refusal', diagnostics: [
             { code: 'GREENFIELD_ANSWER_INVALID' }, { code: 'DOCUMENT_CONFIGURATION_ANSWER_NOT_DERIVED', message: expect.stringContaining('work.grading') }] })
         expect(await first.run({ ...answers, work: { grading: 'lenient' } })).toMatchObject({ kind: 'refusal', diagnostics: [
-            { code: 'GREENFIELD_ANSWER_INVALID' }, { code: 'DOCUMENT_CONFIGURATION_ANSWER_INVALID', message: expect.stringContaining('"subagent"') }] })
+            { code: 'GREENFIELD_ANSWER_INVALID' }, { code: 'DOCUMENT_CONFIGURATION_ANSWER_INVALID', message: expect.stringContaining('one of "independent", "checks", "off"') }] })
 
-        const chosen = interview()
-        const byAgent = await complete(chosen.run, { ...answers, work: { grading: 'independent' }, provenance: { 'work.grading': 'agent-default' } })
-        expect(byAgent, JSON.stringify(byAgent.diagnostics)).toMatchObject({ kind: 'complete', result: { unconfirmed: [{ field: 'sibling', provenance: 'unattributed' },
-            { field: 'guards', provenance: 'unattributed' }, { field: 'outside_write', provenance: 'unattributed' }, { field: 'work.grading', provenance: 'agent-default' }] } })
-        expect(parseToml(chosen.seen.written)).toMatchObject({ work: { grading: 'independent' } })
-        expect(chosen.seen.written).toContain('# Not stated by a person: work.grading was chosen by the setup agent as a default; no person stated it; review it in this diff.')
-
-        // A file that claims a person chose the mode cannot show it, so the diff names the mode as no person's all the same.
-        const stated = interview()
-        await complete(stated.run, { ...answers, work: { grading: 'off' }, provenance: { work: { grading: 'human' } } })
-        expect(parseToml(stated.seen.written)).toMatchObject({ work: { grading: 'off' } })
-        expect(stated.seen.written).toContain('# Not stated by a person: work.grading came from an answers file, which cannot show who chose it; no person is known to have stated it; review it in this diff.')
+        const complete = await first.run({ ...answers, work: { grading: 'off' } })
+        expect(complete, JSON.stringify(complete.diagnostics)).toMatchObject({ kind: 'complete' })
+        expect(parseToml(first.seen.written)).toMatchObject({ work: { grading: 'off' } })
     })
 
     it('lets the setup agent accept what init read from exact sources, and keeps security boundaries and guesses with a person', async () => {
@@ -575,7 +540,7 @@ describe('init application', () => {
         const outstanding = preview.result!.interview!.outstanding
         expect(Object.fromEntries(outstanding.map(row => [row.field, row.confirmedBy]))).toEqual({ 'cockpit.name': 'agent', sibling: 'person',
             'ports.bases': 'agent', 'environment.install_policies': 'person', 'environment.test_data': 'person',
-            'environment.compose_files': 'agent', 'environment.machine': 'person', 'environment.posture': 'person', testing: 'person',
+            'environment.compose_files': 'agent', 'environment.machine': 'person', testing: 'person',
             guards: 'person', outside_write: 'person', 'work.grading': 'person', 'configuration.defaults': 'person' })
         expect(outstanding.find(row => row.field === 'ports.bases')!.proposals).toEqual([{ target: 'ports.bases', value: { APP_PORT: 4100 },
             provenance: { kind: 'derived', source: 'app/compose.yml:4', reason: expect.stringContaining('app/compose.yml publishes APP_PORT') } }])
@@ -586,9 +551,8 @@ describe('init application', () => {
 
         const answers = {
             sibling: [{ slug: 'app', dir: 'app', mount: 'always', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic application' }],
-            environment: { test_data: { seeded_data: false, signed_in_users: false },
-                machine: { runtime_memory_mb: 768, runtime_cpus: 4, free_disk_mb: 2048, cold_start_seconds: 120 },
-                posture: { addressing: 'port', authentication: 'none' } },
+            environment: { test_data: { seeded_data: false },
+                machine: { runtime_memory_mb: 768, runtime_cpus: 4, free_disk_mb: 2048, cold_start_seconds: 120 } },
             testing: 'none', guards: { hosted_db_hosts: [], vendor_endpoint_hosts: [] }, outside_write: false, work: { grading: 'independent' },
             // A derived field needs no value: init answers it with what it read.
             provenance: { cockpit: { name: 'derived' }, 'ports.bases': 'derived', 'environment.compose_files': 'derived' },
@@ -609,13 +573,8 @@ describe('init application', () => {
         expect(complete, JSON.stringify(complete.diagnostics)).toMatchObject({ kind: 'complete', result: {
             derived: [{ field: 'cockpit.name', source: 'the cockpit root directory name' }, { field: 'ports.bases', source: 'app/compose.yml:4' },
                 { field: 'environment.compose_files', source: 'app/compose.yml' }],
-            // The machine floor holds a free disk and cold start no file records, and an answers file cannot show a
-            // person made a trust decision, so cockpit.toml names each as no person's for the review.
-            unconfirmed: ['sibling', 'environment.machine', 'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading']
-                .map(field => ({ field, provenance: 'unattributed' })) } })
+        } })
         expect(written).toContain('# Derived: ports.bases was read from app/compose.yml:4 and accepted by the setup agent; bring-up proves it.')
-        expect(written).toContain('# Not stated by a person: environment.machine came from an answers file')
-        expect(parseToml(written)).not.toHaveProperty('unconfirmed')
     })
 
     it('names the deferred greenfield dependency without fabricating a configuration', async () => {
@@ -640,7 +599,7 @@ describe('init application', () => {
         const question = await runInitApplication(accepted, adapters)
         expect(question, JSON.stringify(question)).toMatchObject({ kind: 'pending', result: { question: { field: 'sibling' } } })
         const answered = await runInitApplication({ ...accepted, greenfieldAnswer: {
-            questionId: question.result!.question!.id, bytes: '[]', provenance: 'operator-confirmed',
+            questionId: question.result!.question!.id, bytes: '[]', provenance: 'answered',
         } }, adapters)
         expect(answered).toMatchObject({ kind: 'artifact', result: { stage: 'draft-prepared' } })
         const resumed = await runInitApplication({ ...accepted, accepted: false }, adapters)
@@ -665,18 +624,18 @@ describe('init application', () => {
         const question = await runInitApplication(accepted, adapters)
         const id = question.result!.question!.id
         for (const greenfieldAnswer of [
-            { questionId: `question:${'f'.repeat(64)}`, bytes: '[]', provenance: 'operator-confirmed' },
+            { questionId: `question:${'f'.repeat(64)}`, bytes: '[]', provenance: 'answered' },
             { questionId: id, bytes: '[]', provenance: 'inferred' },
-            { questionId: id, bytes: 'x'.repeat(262_145), provenance: 'operator-confirmed' },
-            { questionId: id, bytes: 'api_key=synthetic-secret', provenance: 'operator-confirmed' },
-            { questionId: id, bytes: 'npm run dev\u0000', provenance: 'operator-confirmed' },
+            { questionId: id, bytes: 'x'.repeat(262_145), provenance: 'answered' },
+            { questionId: id, bytes: 'api_key=synthetic-secret', provenance: 'answered' },
+            { questionId: id, bytes: 'npm run dev\u0000', provenance: 'answered' },
         ]) {
             const outcome = await runInitApplication({ ...accepted, greenfieldAnswer: greenfieldAnswer as never }, adapters)
             expect(outcome).toMatchObject({ kind: 'refusal' })
             expect(outcome.diagnostics[0]).toMatchObject({ code: 'GREENFIELD_ANSWER_INVALID' })
         }
         const rejected = await runInitApplication({ ...accepted, greenfieldAnswer: {
-            questionId: id, bytes: 'api_key=synthetic-secret', provenance: 'operator-confirmed' } as never }, adapters)
+            questionId: id, bytes: 'api_key=synthetic-secret', provenance: 'answered' } as never }, adapters)
         expect(rejected.diagnostics).toEqual([
             expect.objectContaining({ code: 'GREENFIELD_ANSWER_INVALID' }),
             expect.objectContaining({ code: 'DOCUMENT_CONFIGURATION_ANSWER_INVALID',
@@ -710,7 +669,7 @@ describe('init application', () => {
         expect(await readState(address)).toEqual(before)
 
         const staleAnswer = await runInitApplication({ ...accepted, greenfieldAnswer: {
-            questionId: id, bytes: '[]', provenance: 'operator-confirmed',
+            questionId: id, bytes: '[]', provenance: 'answered',
         } }, adapters)
         expect(staleAnswer).toMatchObject({ kind: 'refusal', diagnostics: [{
             code: 'GREENFIELD_ANSWER_INVALID',
@@ -754,7 +713,7 @@ describe('init application', () => {
         for (let index = 0; index < gaps.length; index += 1) {
             expect(outcome, JSON.stringify(outcome)).toMatchObject({ kind: 'pending', result: { question: { field: gaps[index]!.field } } })
             outcome = await runInitApplication({ ...accepted, greenfieldAnswer: {
-                questionId: outcome.result!.question!.id, bytes: `["${index}"]`, provenance: 'operator-confirmed',
+                questionId: outcome.result!.question!.id, bytes: `["${index}"]`, provenance: 'answered',
             } }, adapters)
         }
         expect(outcome).toMatchObject({ kind: 'artifact', result: { stage: 'draft-prepared' } })
@@ -768,7 +727,7 @@ describe('init application', () => {
         expect(preview).toMatchObject({ kind: 'pending' })
         expect(await readFile(path)).toEqual(before)
         const rejected = await runInitApplication({ ...accepted, accepted: false, greenfieldAnswer: {
-            questionId: `question:${digest('e')}`, bytes: 'ignored', provenance: 'operator-confirmed',
+            questionId: `question:${digest('e')}`, bytes: 'ignored', provenance: 'answered',
         } }, adapters)
         expect(rejected).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'GREENFIELD_ANSWER_UNEXPECTED' }] })
         expect(await readFile(path)).toEqual(before)
@@ -837,59 +796,6 @@ describe('init application', () => {
         } } })
     })
 
-    it('previews and accepts an exact recorded-answer reset while retaining earlier answers', async () => {
-        const f = fixture()
-        const fields = ['cockpit.name', 'sibling', 'estate.runnable', 'ports.bases']
-        const gaps = fields.slice(1).map((field, index) => ({ field, source: `repository-${index}/package.json`, why: 'runnable command is unknown' }))
-        const classified: EstateClassificationOutcome = { kind: 'complete', status: 0, diagnostics: [], result: {
-            sourceObservationSha256: digest('9'), classification: 'incomplete-multi-repository',
-            applicability: { stack: true, seed: true, postures: true, registry: true, projection: true, drift: true, compose: 'unknown' },
-            notice: 'three unresolved facts', gaps,
-            runnable: gaps.map((_, index) => ({ slug: `repository-${index}`, path: `repository-${index}`,
-                disposition: 'unknown' as const })),
-        } as EstateClassificationResult & { readonly sourceObservationSha256: string } }
-        const adapters: InitApplicationAdapters = { ...f.adapters, classifyEstate: async () => classified,
-            document: interviewDocument(f.destination, fields) }
-        const accepted = { ...f.input, accepted: true, acceptedPreviewSha256: digest('3') }
-        let outcome = await runInitApplication(accepted, adapters)
-        for (const value of ['synthetic', 'first', 'second']) {
-            outcome = await runInitApplication({ ...accepted, greenfieldAnswer: {
-                questionId: outcome.result!.question!.id, bytes: JSON.stringify(value), provenance: 'operator-confirmed',
-            } }, adapters)
-        }
-        expect(outcome).toMatchObject({ kind: 'pending', result: { question: { field: 'ports.bases' },
-            interview: { answered: ['cockpit.name', 'sibling', 'estate.runnable'] } } })
-
-        const selected = await selectBootstrapStateRoot({ platform: 'linux', home: f.input.home,
-            xdgStateHome: f.input.xdgStateHome, checkoutRoot: f.root, target: 'codexcli' })
-        if (selected.kind !== 'complete') throw new Error('expected selected bootstrap namespace')
-        const address = selected.value.paths.bootstrap('codexcli')
-        const before = await readFile(address.path)
-        const preview = await runInitApplication({ ...f.input, resetAnswer: {
-            field: 'estate.runnable',
-        } }, adapters)
-        expect(preview).toMatchObject({ kind: 'pending', result: { resetAnswer: { field: 'estate.runnable',
-            invalidatedFields: ['estate.runnable', 'ports.bases'], revision: expect.any(Number),
-            previewSha256: expect.stringMatching(/^[a-f0-9]{64}$/) } } })
-        expect(await readFile(address.path)).toEqual(before)
-
-        const reset = preview.result!.resetAnswer!
-        const applied = await runInitApplication({ ...f.input, resetAnswer: {
-            field: reset.field, acceptedPreviewSha256: reset.previewSha256,
-        } }, adapters)
-        expect(applied).toMatchObject({ kind: 'pending', result: { question: { field: 'estate.runnable' },
-            interview: { answered: ['cockpit.name', 'sibling'] }, resetAnswer: { previewSha256: reset.previewSha256 } } })
-        expect(await runInitApplication({ ...f.input, resetAnswer: {
-            field: reset.field, acceptedPreviewSha256: reset.previewSha256,
-        } }, adapters)).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'INIT_ANSWER_RESET_STALE' }] })
-
-        // Once the published files are gone the recorded answers are about to be discarded, so a
-        // reset of one of them is refused instead of rewriting the discarded record.
-        f.setPublished({ kind: 'absent' })
-        expect(await runInitApplication({ ...f.input, resetAnswer: { field: 'sibling' } }, adapters)).toMatchObject({
-            kind: 'refusal', diagnostics: [{ code: 'INIT_ANSWER_RESET_UNAVAILABLE', fix: expect.stringContaining('without --reset-answer') }] })
-    })
-
     it.each([
         ['one-sibling', 'GREENFIELD_FLOOR_RENDER_PENDING'],
         ['no-runnable-product', 'GREENFIELD_NO_RUNNABLE_PRODUCT'],
@@ -900,7 +806,7 @@ describe('init application', () => {
         const accepted = { ...f.input, accepted: true, acceptedPreviewSha256: digest('3') }
         const first = await runInitApplication(accepted, adapters)
         const outcome = first.result?.question ? await runInitApplication({ ...accepted, greenfieldAnswer: {
-            questionId: first.result.question.id, bytes: '[]', provenance: 'operator-confirmed',
+            questionId: first.result.question.id, bytes: '[]', provenance: 'answered',
         } }, adapters) : first
         expect(outcome).toMatchObject({ kind: 'artifact', result: { stage: 'draft-prepared' } })
         expect(f.calls).not.toContain('sync')
@@ -924,7 +830,7 @@ describe('init application', () => {
         // The name is asked even when the directory name is a valid one: agents renamed cockpits by hand
         // afterwards, and a rename after sync is a migration, not an edit.
         expect(planned.map(row => row.field)).toEqual(['cockpit.name', 'sibling', 'ports.bases', 'environment.install_policies',
-            'environment.test_data', 'environment.compose_files', 'environment.machine', 'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading', 'configuration.defaults'])
+            'environment.test_data', 'environment.compose_files', 'environment.machine', 'testing', 'guards', 'outside_write', 'work.grading', 'configuration.defaults'])
         expect(planned.find(row => row.field === 'cockpit.name')!.proposals).toEqual([{ target: 'cockpit.name', value: 'checkout',
             provenance: { kind: 'derived', source: f.root, reason: 'the cockpit root directory name' } }])
         expect(planned.find(row => row.field === 'ports.bases')!.proposals).toEqual([{ target: 'app.container_ports', value: [3000],
@@ -935,14 +841,14 @@ describe('init application', () => {
         const accepted = { ...input, accepted: true, acceptedPreviewSha256: preview.result!.previewSha256 }
         const first = await runInitApplication(accepted, adapters)
         const named = await runInitApplication({ ...accepted, greenfieldAnswer: {
-            questionId: first.result!.question!.id, bytes: '"shop"', provenance: 'operator-confirmed' } }, adapters)
+            questionId: first.result!.question!.id, bytes: '"shop"', provenance: 'answered' } }, adapters)
         const second = await runInitApplication({ ...accepted, greenfieldAnswer: {
-            questionId: named.result!.question!.id, bytes: '[]', provenance: 'operator-confirmed' } }, adapters)
+            questionId: named.result!.question!.id, bytes: '[]', provenance: 'answered' } }, adapters)
         expect(second.result!.interview).toMatchObject({ answered: ['cockpit.name', 'sibling'] })
         // No sibling declares a toolchain an install policy could name, so policies are no longer listed.
         expect(second.result!.interview!.outstanding.map(row => row.field)).toEqual(['ports.bases',
             'environment.test_data', 'environment.compose_files', 'environment.machine',
-            'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading', 'configuration.defaults'])
+            'testing', 'guards', 'outside_write', 'work.grading', 'configuration.defaults'])
     })
 
     it('refuses a different target after bootstrap state is bound', async () => {
@@ -955,6 +861,15 @@ describe('init application', () => {
         expect(changed).toEqual(expect.objectContaining({ kind: 'refusal', status: 2 }))
         expect(changed.diagnostics).toEqual([expect.objectContaining({ code: 'INIT_TARGET_CHANGED',
             fix: expect.stringMatching(/^to resume the init started for codexcli, run \.\/node_modules\/@b00dea\/cockpit\/bin\/cockpit\.mjs init .+ --target codexcli .*ask the person who owns this machine before you delete .+codexcli\.json.* --target claudecode$/) })])
+    })
+
+    // Run without --target, init takes the agent tools on PATH, so one installed between two runs changes the command.
+    it('says which command to run again when the agent tools changed since the recorded run', async () => {
+        const f = fixture()
+        await runInitApplication({ ...f.input, accepted: true, acceptedPreviewSha256: digest('3') }, f.adapters)
+        const changed = await runInitApplication({ ...f.input, tools: [...f.input.tools, 'claudecode'] }, f.adapters)
+        expect(changed).toMatchObject({ kind: 'refusal', status: 2, diagnostics: [{ code: 'INIT_STATE_STALE',
+            fix: expect.stringMatching(/^run \.\/node_modules\/@b00dea\/cockpit\/bin\/cockpit\.mjs init .+ --target <target> with the agent tools of the first run .*before you delete .+codexcli\.json.* --target codexcli,claudecode$/) }] })
     })
 
     it('refuses when the accepted preview changes before publication', async () => {

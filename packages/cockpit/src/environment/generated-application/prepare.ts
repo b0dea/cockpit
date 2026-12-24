@@ -1,7 +1,6 @@
 import { lstat } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { isProxy } from 'node:util/types'
-import { parseDocument } from 'yaml'
 import { consumeWorkEnvironmentConfigProjection, loadCockpitConfig, projectWorkEnvironmentConfig } from '../../config/load.js'
 import { deriveRegistry } from '../../registry-derivation.js'
 import { SURFACE_TARGETS } from '../../surfaces/contract.js'
@@ -10,7 +9,6 @@ import { nodeAuthority, readAnchoredFile, readAnchoredConfigSource, readAnchored
     type FileIdentity } from '../../generated-environment/transaction.js'
 import { ENVIRONMENT_CODES, hasErrorCode } from '../contract.js'
 import { publicationCockpitId, stackId } from '../identity.js'
-import { composePublishedPorts, variableName } from '../compose-topology.js'
 import { COMPOSE_OWNERSHIP_FILE, renderComposeOwnership } from '../compose-ownership.js'
 import { earlierNameRefusalMessage, findStackUnderEarlierName } from '../lifecycle-stage.js'
 import { selectStateRoot } from '../state.js'
@@ -78,7 +76,7 @@ export function syncCommandInput(input: unknown): GeneratedEnvironmentSyncInput 
         const guardWidening = Object.hasOwn(descriptors, 'guardWidening') && 'value' in descriptors.guardWidening!
             ? ownRecord(descriptors.guardWidening.value) : undefined
         if (Object.hasOwn(descriptors, 'guardWidening') && !(guardWidening
-            && exactKeys(guardWidening, ['configSha256']) && typeof guardWidening.configSha256 === 'string')) return undefined
+            && exactKeys(guardWidening, ['configSha256', 'overlaysSha256']) && Object.values(guardWidening).every(value => typeof value === 'string'))) return undefined
         return { configPath, dryRun, ...(bindWorktree ? { bindWorktree } : {}), ...(approveDeclaredMcp ? { approveDeclaredMcp } : {}), ...(bootstrapState === undefined ? {} : { bootstrapState }),
             ...(guardWidening === undefined ? {} : { guardWidening: guardWidening as GuardWideningApproval }) }
     } catch {
@@ -144,7 +142,7 @@ export async function expectedOutputExists(prepared: PreparedEnvironment): Promi
 // down cannot reach it, so the rename waits until that stack is down.
 export async function renamedStackRefusal(prepared: PreparedEnvironment): Promise<RefusalOutcome | undefined> {
     const checkout = prepared.checkoutIdentity
-    if (prepared.composeSources.length === 0 && !prepared.workEnvironment.browser
+    if (prepared.composeSources.length === 0
         || process.platform !== 'darwin' && process.platform !== 'linux') return undefined
     const namespace = await selectStateRoot({ platform: process.platform, home: process.env.HOME,
         xdgStateHome: process.env.XDG_STATE_HOME,
@@ -155,34 +153,6 @@ export async function renamedStackRefusal(prepared: PreparedEnvironment): Promis
     if (earlier.kind === 'refusal') return refuse(earlier.code, `${earlier.message}; nothing was written`, earlier.target)
     return earlier.name === undefined ? undefined
         : refuse(ENVIRONMENT_CODES.STACK_RECORDED_UNDER_EARLIER_NAME, earlierNameRefusalMessage(prepared.configPath, earlier.name), prepared.configPath)
-}
-
-const LOOPBACK_HOST_IPS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]'])
-
-/** Why no single Compose service publishes the endpoint's port on loopback, or undefined when exactly one does. */
-export function browserEndpointUnpublished(
-    endpoint: string,
-    sources: readonly Readonly<{ reference: string; source: string }>[],
-    bases: Readonly<Record<string, number>>,
-): string | undefined {
-    const port = Number(new URL(endpoint).port || 80)
-    const publishers: string[] = []
-    for (const { reference, source } of sources) {
-        const document = parseDocument(source)
-        const services = document.errors.length === 0 ? (document.toJS() as { services?: Record<string, { ports?: unknown }> } | null)?.services : undefined
-        for (const [id, service] of Object.entries(services ?? {})) {
-            const ports = composePublishedPorts(service?.ports)
-            if (!ports) return `${reference} service ${id} has a ports entry cockpit cannot read, so it cannot tell whether it publishes browser.endpoint`
-            if (ports.some(published => {
-                if (published.hostIp === null || !LOOPBACK_HOST_IPS.has(published.hostIp) || published.published === null) return false
-                const name = variableName(published.published)
-                return (name === undefined ? Number(published.published) : bases[name]) === port
-            })) publishers.push(`${reference}:${id}`)
-        }
-    }
-    return publishers.length === 1 ? undefined
-        : publishers.length === 0 ? `browser.endpoint port ${port} is not published on loopback by any service in environment.compose_files`
-            : `browser.endpoint port ${port} is published on loopback by more than one service (${publishers.join(', ')})`
 }
 
 export async function prepare(input: unknown, adapters: GeneratedEnvironmentCommandAdapters): Promise<PreparedEnvironment | RefusalOutcome> {
@@ -214,7 +184,7 @@ export async function prepare(input: unknown, adapters: GeneratedEnvironmentComm
     // Surface observations and health must name the same checkout, including a linked worktree
     // or a configuration below its root. The observer also authenticates standalone directories.
     // Only a declared runtime's stack and ports need setup's stricter view of the checkout.
-    const observeCheckout = workEnvironment.browser || config.environment.compose_files.length > 0
+    const observeCheckout = config.environment.compose_files.length > 0
         ? observeGeneratedCheckoutIdentity : observeSurfacesCheckoutIdentity
     const checkoutIdentity = await observeCheckout({ source: loaded.result.source, cockpitName: config.cockpit.name,
         env: adapters.observationEnv ?? process.env })
@@ -259,12 +229,6 @@ export async function prepare(input: unknown, adapters: GeneratedEnvironmentComm
             `the ownership override cannot be rendered from environment.compose_files: ${ownership.reason}`, ownership.target)
         composeOwnership = { path: COMPOSE_OWNERSHIP_FILE, bytes: ownership.bytes, sha256: sha256(ownership.bytes) }
     }
-    // A browser endpoint is a server the project's own Compose files run, so it must be reachable
-    // only from this machine, by exactly the service that publishes its port.
-    const endpoint = workEnvironment.browser?.endpoint
-    const unpublished = endpoint === undefined ? undefined : browserEndpointUnpublished(endpoint, sources, config.ports.bases)
-    if (unpublished) return refuse('GENERATED_BROWSER_ENDPOINT_UNPUBLISHED', unpublished, 'browser',
-        'publish the endpoint port from exactly one service in environment.compose_files as "127.0.0.1:${VAR}:<container port>" with VAR under [ports.bases] set to the endpoint port, or remove browser.endpoint to drive a local browser, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>')
     const generated = composeOwnership ? [composeOwnership] : []
     // The anchored read of the configuration file pins the publication root's identity for the whole sync.
     const sourceTarget = await safePath(root, sourcePath, false)
@@ -298,6 +262,7 @@ export async function prepare(input: unknown, adapters: GeneratedEnvironmentComm
         stackId: currentStack,
         checkoutIdentity,
         configPath: loaded.result.source.path,
+        configDiagnostics: loaded.diagnostics,
         sourceSha256: loaded.result.source.sha256,
         runtimeSha256: loaded.result.runtimeSha256,
         configSource: { path: sourcePath, sha256: source.sha256 },

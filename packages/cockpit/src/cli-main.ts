@@ -15,11 +15,11 @@ import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { createInvocationRecord, EXIT_CODES } from './invocation.js'
-import { commandGroups, commandSpelling, commandStages, commands, describePublicOption, internalCommands, isWorkHandler, isRecordedAnswerField, schemaFileReference, type CommandDefinition, type HandlerIdentifier, type WorkHandlerIdentifier } from './command-table.js'
+import { commandGroups, commandSpelling, commandStages, commands, describePublicOption, internalCommands, isWorkHandler, schemaFileReference, type CommandDefinition, type HandlerIdentifier, type WorkHandlerIdentifier } from './command-table.js'
 import { SURFACE_TARGETS, type SurfaceTarget } from './surfaces/contract.js'
-import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS, isGuardSurfaceTarget } from './surfaces/harness-registry.js'
-import { bindConfigPath, cockpitCommand, formatShellCommand, initCommand, oneCommandLine, type FixContext } from './fix-catalogue.js'
-import { boundApproveArgv, linkedWorktreeBinding } from './guards/linked-worktree.js'
+import { DEFAULT_SURFACE_TOOLS } from './surfaces/harness-registry.js'
+import { cockpitCommand, formatShellCommand, initCommand, NPX_APPROVE, oneCommandLine, type FixContext } from './fix-catalogue.js'
+import { approveCommandFor, linkedWorktreeBinding } from './guards/linked-worktree.js'
 import { type Diagnostic, renderHumanDiagnostics, renderHumanValue, renderJsonResponse, reportListsDiagnostics } from './diagnostics.js'
 import { classifyEstateObservation, draftFromEstate, observeCockpitRoot, observePublicEstate } from './init/draft.js'
 import { runInitOperatorCommand, type UnattendedInit } from './init/command.js'
@@ -49,11 +49,9 @@ import {
     stateLockReclaimed,
 } from './environment/application/lifecycle-context.js'
 import { takeAllStateLockReclaims } from './environment/state.js'
-import { runLogs as runLogsApplication } from './environment/application/logs.js'
 import { runDocsCheck } from './docs/check.js'
-import { runGuardProve } from './environment/application/guard-prove.js'
 import { runEnvKeys, runEnvSchema } from './environment/env-sources.js'
-import { runServiceExec, runServicePs, runServiceRestart } from './environment/application/services.js'
+import { runServiceExec, runServiceLogs, runServicePs, runServiceRestart } from './environment/application/services.js'
 import { executeForegroundProcess, executePlan, executeProbe, foregroundTerminal, withExecutionSignal } from './environment-exec/execute.js'
 import { createDestructiveCommandAdapters, selectDestructiveDaemon } from './environment/destructive-composition.js'
 import { createHealthCommandAdapters } from './environment/health-composition.js'
@@ -62,7 +60,6 @@ import { createLifecycleCommandAdapters } from './environment/lifecycle-composit
 import { isProcessStart, listenerHost, observeProcessAncestry, observeProcessStart, processHost, type HolderProcess } from './environment/claims.js'
 import { createReadCommandAdapters } from './environment/read-composition.js'
 import { initializeLocalGitRepository, runSiblingAdd, runSiblingRemove, type SiblingAddInput, type SiblingRemoveInput } from './environment/sibling-registration.js'
-import { runToolChange, type ToolChangeInput } from './environment/tool-registration.js'
 import { runPull, runUse, type PullCommandInput, type UseCommandInput } from './environment/application/siblings.js'
 import { issueSetupRunContext, setupEnvironment, type SetupCommandAdapters, type SetupRunContext } from './environment/application/setup.js'
 import {
@@ -86,7 +83,6 @@ import { refusalOutcome } from './refusal.js'
 import { loadCockpitConfig, observeConfigSource, readBoundedInput } from './config/load.js'
 import { inspectGuardConfigChange } from './guards/policy-change.js'
 import { gitEnvironment, planSetup } from './environment/setup.js'
-import { synchronizeInstructionPointer } from './environment/instruction-pointer.js'
 import { synchronizeSiblingInstructionFiles } from './environment/sibling-instructions.js'
 import { resolvedGitExecutable, resolveExecutable, resolveGitExecutable } from './environment/executable.js'
 import { checkoutId, holderId, stackId } from './environment/identity.js'
@@ -106,7 +102,6 @@ import { inspectCodexHookTrust } from './environment/codex-hook-trust.js'
 import { loadOperatorPolicy, runResetOperatorApplication, runStacksPruneOperatorApplication, type StacksPruneOperatorSession } from './environment/operator-application.js'
 import { beginStacksPrune, type StacksPruneScope } from './environment/stack-inventory-prune.js'
 import { runStacksInventory } from './environment/stack-inventory-report.js'
-import { runGuardImportApplication } from './environment/application/adopt.js'
 
 import type { WorkApplicationOutcome, WorkApplicationRequest } from './work-orders/application.js'
 
@@ -140,12 +135,10 @@ export interface CommandOutcome {
 interface WorkCommandInput { readonly configPath: string; readonly request: WorkApplicationRequest; readonly evaluator?: EvaluatorTool }
 
 interface HandlerInputById extends Record<WorkHandlerIdentifier, WorkCommandInput> {
-    adopt: Readonly<{ configPath: string; hookScript: string; casesFile: string }>
     approve: Readonly<{ configPath: string }>
     check: GeneratedEnvironmentCommandInput
     'docs-check': Readonly<{ configPath: string }>
     'env-keys': Readonly<{ configPath: string }>
-    'guard-prove': Readonly<{ configPath: string; casesPath?: string; realSessions: boolean }>
     'env-schema': Readonly<{ configPath: string; reference: string; replaceFrom?: string }>
     init: InitApplicationInput
     doctor: DoctorCommandInput
@@ -159,13 +152,10 @@ interface HandlerInputById extends Record<WorkHandlerIdentifier, WorkCommandInpu
         service: string
         since: string
         tail: number
-        follow: boolean
-        json: boolean
     }>
     preflight: PreflightCommandInput
     reset: ResetCommandInput
     sibling: Readonly<{ operation: 'add'; input: Omit<SiblingAddInput, 'env'> }> | Readonly<{ operation: 'remove'; input: Omit<SiblingRemoveInput, 'env'> }>
-    tool: ToolChangeInput
     setup: SetupCommandInput
     session: Readonly<{ configPath: string; argv: readonly [string, ...string[]]; sessionId: string; profiles: readonly string[] }>
     sleep: SleepCommandInput
@@ -196,9 +186,10 @@ interface OperatorResetBinding {
 
 /**
  * Where `cockpit approve` stands, as "1 of 3", whether the person stopped it on this step, whether they said
- * yes in it, and whether it got far enough that running it again would not redo it.
+ * yes in it, and whether it got far enough that running it again would not redo it. `withConfigChange` marks the
+ * upgrade whose yes also covers a waiting cockpit.toml change.
  */
-type Approving = { readonly progress: string; stopped: boolean; approved?: boolean; applied?: boolean }
+type Approving = { readonly progress: string; readonly withConfigChange?: boolean; stopped: boolean; approved?: boolean; applied?: boolean }
 
 interface OperatorWorkBinding { readonly approval: Approval; approve(): Promise<CommandOutcome> }
 
@@ -360,7 +351,6 @@ async function loadSetupContext(input: SetupCommandInput): Promise<EnvironmentCo
             stackId: currentStackId,
             holderId: holderId({ stackId: currentStackId, checkoutId: checkout.checkoutId, sessionId }),
             sessionId,
-            writeInstructionPointers: input.writeInstructionPointers === true,
             writeInstructionFiles: input.writeInstructionFiles === true,
         }),
     )
@@ -389,7 +379,6 @@ const defaultSetupAdapters: SetupCommandAdapters = {
         env: context.env,
         gitExecutable: context.gitExecutable,
     }),
-    syncInstructionPointer: synchronizeInstructionPointer,
     syncInstructionFiles: synchronizeSiblingInstructionFiles,
     execute: executePlan,
     observeSource: observeConfigSource,
@@ -455,9 +444,6 @@ function unsatisfiedWorkDiagnostic(operation: WorkApplicationRequest['operation'
     if (operation === 'test-run') return { severity: 'error', message,
         code: 'TEST_GATE_UNSATISFIED' satisfies typeof ENVIRONMENT_CODES.TEST_GATE_UNSATISFIED,
         fix: 'the message gives the verdict and its reasons. FAIL: a check a stage ran failed, so fix the product. DEGRADED: start the stack with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config <your cockpit.toml> for a stage that needs it, make a stage command that could not start runnable from the cockpit root, raise testing.stages[].timeout_seconds for a stage that timed out, or declare testing.stages[].select.<kind> for a --select a stage lacks. VOID: stop changing the checkouts and run the gate again. PARTIAL: only the complete gate can PASS, so run it without --select' }
-    if (operation === 'browser-drive') return { severity: 'error', message,
-        code: 'BROWSER_ROUTE_FINDINGS' satisfies typeof ENVIRONMENT_CODES.BROWSER_ROUTE_FINDINGS,
-        fix: 'this run asked for a clean route (--fail-on-findings). Read result.receipt.surfaces[].diagnostics, including excerpt.messages where present: fix the product for each console error, uncaught page error and failed request that matters, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs browser drive --config <your cockpit.toml> --route <name> --fail-on-findings; third-party traffic never counts' }
     if (operation === 'work-check') return { severity: 'error', message,
         code: 'WORK_CHECK_FAILED' satisfies typeof ENVIRONMENT_CODES.WORK_CHECK_FAILED,
         fix: 'read result.results: fix the product for a check that failed, make one that did not run runnable from the cockpit root, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work check --config <your cockpit.toml> --work-order <id>' }
@@ -475,7 +461,7 @@ function weakenedTestsDiagnostic(operation: WorkApplicationRequest['operation'],
     return { severity: 'error', message,
         code: 'WORK_TEST_WEAKENED' satisfies typeof ENVIRONMENT_CODES.WORK_TEST_WEAKENED,
         fix: operation === 'work-grade'
-            ? 'read result.testProtection.findings and the verdict on them: restore each test weakened to make the change pass. Under [work] grading = "independent" the evaluator judged the test changes unjustified in the diff; under "self" or "subagent" your --note names each flagged file and why; under "checks" run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work acknowledge --config <your cockpit.toml> --work-order <id> --note <why it is not a weakening> for a legitimate change, and a person approves it with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent; never answer it for them'
+            ? 'read result.testProtection.findings and the verdict on them: restore each test weakened to make the change pass. Under [work] grading = "independent" the evaluator judged the test changes unjustified in the diff; under "checks" run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work acknowledge --config <your cockpit.toml> --work-order <id> --note <why it is not a weakening> for a legitimate change, and a person approves it with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent; never answer it for them'
             : 'read result.testProtection: restore each deleted, skipped, suppressed or loosened test. A grade without an order has the evaluator judge the test changes; an order records the base they are compared with, and under [work] grading = "checks" a legitimate change is acknowledged with ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work acknowledge --config <your cockpit.toml> --work-order <id> --note <why>, which a person approves with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent' }
 }
 
@@ -497,7 +483,7 @@ function sameToolGradeWarnings(value: unknown, env: Readonly<Record<string, stri
     if (!evaluator || evaluator.tool !== runningEvaluatorTool(env)) return []
     if (!evaluator.fallbacks?.length) return [{ severity: 'warning', code: 'EVALUATOR_IS_RUNNING_TOOL' satisfies typeof ENVIRONMENT_CODES.EVALUATOR_IS_RUNNING_TOOL,
         message: `graded by ${EVALUATOR_COMMANDS[evaluator.tool as EvaluatorTool]}, the tool running this command, as a separate process: cockpit read its answer directly, but one tool is judging its own kind of work`,
-        fix: 'list a second tool in work.evaluators so another tool grades the work, or accept this as the grade you chose' }]
+        fix: 'grade with another agent tool through --evaluator <tool>, or accept this as the grade you chose' }]
     return [{ severity: 'warning', code: 'EVALUATOR_FELL_BACK_TO_RUNNING_TOOL' satisfies typeof ENVIRONMENT_CODES.EVALUATOR_FELL_BACK_TO_RUNNING_TOOL,
         message: `graded by ${EVALUATOR_COMMANDS[evaluator.tool as EvaluatorTool]}, the tool running this command, because the others were passed over: ${evaluator.fallbacks.map(row => `${row.tool}: ${row.message}`).join('; ')}`,
         fix: 'install and sign in to the passed-over tool so another tool grades the work, or name the grader you accept with --evaluator <tool>' }]
@@ -664,8 +650,10 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
             const [outcome, hookTrust] = await Promise.all([checkGeneratedEnvironment(input),
                 loaded.result.config.surfaces.tools.includes('codexcli')
                     ? inspectCodexHookTrust({ root: dirname(resolve(input.configPath)), env, timeoutMs: RUNTIME_STEP_TIMEOUT_MS }, executeProbe) : Promise.resolve([])])
-            if (guardChange.some(row => row.severity === 'error')) return { kind: 'refusal', status: 2, result: null,
-                diagnostics: [...guardChange, ...outcome.diagnostics, ...hookTrust] }
+            // Every other command only warns about keys a release removed; check fails, so CI and an upgrade's last step catch them.
+            const leftover = loaded.diagnostics.map(row => ({ ...row, severity: 'error' as const }))
+            if (leftover.length || guardChange.some(row => row.severity === 'error')) return { kind: 'refusal', status: 2, result: null,
+                diagnostics: [...leftover, ...guardChange, ...outcome.diagnostics, ...hookTrust] }
             return { ...outcome, diagnostics: [...guardChange, ...outcome.diagnostics, ...hookTrust], result: outcome.report
                 ? outcome.kind === 'complete' ? { ...outcome.result, currentness: outcome.report } : outcome.report
                 : outcome.result }
@@ -721,18 +709,14 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
         },
         stacks: (input) => runStacksInventory({ configPath: resolve(input.configPath), env }, { execute: executeProbe }),
         'docs-check': (input) => runDocsCheck({ configPath: resolve(input.configPath), env }, { execute: executeProbe }),
-        adopt: (input) => runGuardImportApplication({ ...input, configPath: resolve(input.configPath), env }, { execute: executeProbe }),
         'env-keys': (input) => runEnvKeys({ configPath: resolve(input.configPath), env }, { execute: executeProbe }),
-        'guard-prove': (input) => runGuardProve({ configPath: resolve(input.configPath), realSessions: input.realSessions, env,
-            ...input.casesPath === undefined ? {} : { casesPath: resolve(input.casesPath) } }, { execute: executeProbe }),
         'env-schema': (input) => runEnvSchema({ configPath: resolve(input.configPath), reference: input.reference, ...input.replaceFrom === undefined ? {} : { replaceFrom: input.replaceFrom }, env }, { execute: executeProbe }),
         sibling: (request) => request.operation === 'add'
             ? runSiblingAdd({ ...request.input, env }, { execute: executeProbe })
             : runSiblingRemove({ ...request.input, env }),
-        tool: runToolChange,
         use: (input) => runUse({ ...input, env }, { execute: executeProbe }),
         pull: (input) => runPull({ ...input, env }, { execute: executeProbe }),
-        logs: withSession((input, configPath, sessionId) => runLogsApplication({ ...input, configPath }, readAdapters(configPath, runtime, sessionId).logs)),
+        logs: withSession((input, configPath, sessionId) => runServiceLogs({ ...input, configPath }, readAdapters(configPath, runtime, sessionId).services)),
         ps: withSession((_input, configPath, sessionId) => runServicePs({ configPath }, readAdapters(configPath, runtime, sessionId).services)),
         restart: withSession((input, configPath, sessionId) =>
             runServiceRestart({ configPath, service: input.service, verb: 'restart' }, readAdapters(configPath, runtime, sessionId).services)),
@@ -956,7 +940,7 @@ async function decodeRequest(
     if (isWorkHandler(handler)) {
         const values = parsed.values
         if (parsed.positionals.length || typeof values.config !== 'string' || !values.config) {
-            return usageOutcome('CLI_USAGE_INVALID', 'work, browser and testing commands require --config and named selectors only')
+            return usageOutcome('CLI_USAGE_INVALID', 'work and testing commands require --config and named selectors only')
         }
         const text = (key: string): string | undefined => typeof values[key] === 'string' ? values[key] as string : undefined
         const workOrderId = text('work-order')
@@ -969,36 +953,25 @@ async function decodeRequest(
             request = { operation: handler, ...(workOrderId ? { workOrderId } : {}) }
         } else if (handler === 'work-accept' || handler === 'work-check') request = { operation: handler, workOrderId: workOrderId! }
         else if (handler === 'work-verify') request = { operation: handler }
-        else if (handler === 'work-recover') request = { operation: handler, workOrderId: workOrderId!, apply: values.apply === true }
         else if (handler === 'work-note') {
             const note = text('text')
             if (!note) return usageOutcome('CLI_USAGE_INVALID', 'provide --text <note>', '--text')
-            if (values.ask === true && values.decision === true) return usageOutcome('CLI_USAGE_INVALID', 'pass at most one of --ask and --decision')
-            request = { operation: handler, workOrderId: workOrderId!, text: note, kind: values.ask === true ? 'question' : values.decision === true ? 'decision' : 'note' }
+            request = { operation: handler, workOrderId: workOrderId!, text: note }
         } else if (handler === 'work-decide') {
-            const decision = Number(text('decision')), file = text('record-file'), supersedes = text('supersedes'), reason = text('reason')
-            const record = values.record === true || file !== undefined
-            if (!Number.isSafeInteger(decision) || decision < 1 || record === (values.none === true)) {
-                return usageOutcome('CLI_USAGE_INVALID', 'provide --decision <number> and one of --record, --record-file <path> or --none --reason <why>')
+            const title = text('text'), recordFile = text('record-file'), supersedes = text('supersedes')
+            if (!title || (values.record === true) === (recordFile !== undefined)) {
+                return usageOutcome('CLI_USAGE_INVALID', 'provide --text <title of the decision> and either --record to write a new record or --record-file <path> to cite one')
             }
-            if (values.record === true && file !== undefined) return usageOutcome('CLI_USAGE_INVALID', 'pass --record to write a new record or --record-file <path> to cite one, not both')
-            if (values.none === true && (!reason || supersedes !== undefined)) return usageOutcome('CLI_USAGE_INVALID', '--none needs --reason <why the decision is not lasting> and takes no --supersedes', '--reason')
-            if (record && reason !== undefined) return usageOutcome('CLI_USAGE_INVALID', '--reason goes with --none', '--reason')
-            request = { operation: handler, workOrderId: workOrderId!, decision, resolution: values.none === true ? { kind: 'none', reason: reason! }
-                : { kind: 'record', ...file !== undefined ? { path: file } : {}, ...supersedes !== undefined ? { supersedes } : {} } }
-        } else if (handler === 'work-answer') {
-            const answer = text('text'), question = Number(text('question'))
-            if (!answer || !Number.isSafeInteger(question) || question < 1) return usageOutcome('CLI_USAGE_INVALID', 'provide --question <number> and --text <answer>')
-            request = { operation: handler, workOrderId: workOrderId!, question, text: answer }
-        } else if (handler === 'work-acknowledge' || handler === 'work-retry') {
+            if (recordFile !== undefined && supersedes !== undefined) {
+                return usageOutcome('CLI_USAGE_INVALID', '--supersedes applies when cockpit writes the record; with --record-file, write the Supersedes line and the old record\'s status yourself', '--supersedes')
+            }
+            request = { operation: handler, workOrderId: workOrderId!, text: title, ...recordFile !== undefined ? { recordFile } : {}, ...supersedes !== undefined ? { supersedes } : {} }
+        } else if (handler === 'work-acknowledge') {
             const note = text('note')
-            if (!note) return usageOutcome('CLI_USAGE_INVALID', handler === 'work-retry' ? 'provide --note <the root cause of the failed attempts>' : 'provide --note <why this change to the tests is not a weakening>', '--note')
+            if (!note) return usageOutcome('CLI_USAGE_INVALID', 'provide --note <why this change to the tests is not a weakening>', '--note')
             request = { operation: handler, workOrderId: workOrderId!, note }
         } else if (handler === 'work-grade') {
-            const verdict = text('verdict'), note = text('note')
-            if (verdict !== undefined && verdict !== 'met' && verdict !== 'unmet') return usageOutcome('CLI_USAGE_INVALID', '--verdict is met or unmet', '--verdict')
-            if (verdict !== undefined && text('evaluator') !== undefined) return usageOutcome('CLI_USAGE_INVALID', '--evaluator picks the process cockpit starts to grade, so it cannot accompany a submitted --verdict', '--evaluator')
-            request = { operation: handler, workOrderId: workOrderId!, ...(verdict ? { verdict } : {}), ...(note ? { note } : {}), ...(values['from-subagent'] === true ? { fromSubagent: true } : {}) }
+            request = { operation: handler, workOrderId: workOrderId! }
         } else if (handler === 'work-signoff') {
             if (values.partial === true && values.abandon === true) return usageOutcome('CLI_USAGE_INVALID', 'pass at most one of --partial and --abandon')
             const note = text('note')
@@ -1011,27 +984,21 @@ async function decodeRequest(
             if (inside === '' || inside === '..' || inside.startsWith('../') || isAbsolute(inside)) return usageOutcome('CLI_USAGE_INVALID',
                 `--criteria ${JSON.stringify(criteriaFile)} must be a file inside the repository; pass a path under ${dirname(resolve(values.config))}`, '--criteria')
             request = { operation: handler, criteriaFile: inside }
-        } else if (handler === 'test-run') {
+        } else {
             const gate = text('gate')
             if (!gate) return usageOutcome('CLI_USAGE_INVALID', 'provide --gate <gate id>', '--gate')
             let select: Extract<WorkApplicationRequest, { operation: 'test-run' }>['select']
             if (values.select !== undefined) {
                 const selector = text('select'), separator = selector?.indexOf(':') ?? -1
                 const kind = selector?.slice(0, separator), value = selector?.slice(separator + 1)
-                if (!value || kind !== 'spec' && kind !== 'file' && kind !== 'test' && kind !== 'route') return usageOutcome('CLI_USAGE_INVALID', '--select requires spec|file|test|route:<value>')
+                if (!value || kind !== 'file' && kind !== 'test') return usageOutcome('CLI_USAGE_INVALID', '--select requires file|test:<value>')
                 select = { kind, value }
             }
             request = { operation: handler, gate, ...(select ? { select } : {}) }
-        } else {
-            const role = text('role')
-            if (values.role !== undefined && !role) return usageOutcome('CLI_USAGE_INVALID', '--role requires a bounded identifier')
-            const route = text('route')
-            if (values.route !== undefined && !route) return usageOutcome('CLI_USAGE_INVALID', '--route requires a declared route name or path', '--route')
-            request = { operation: handler as 'browser-drive' | 'browser-screenshot', ...(role ? { role } : {}), ...(route ? { route } : {}), ...(values['fail-on-findings'] === true ? { failOnFindings: true } : {}) }
         }
         const { captureWorkApplicationRequest } = await import('./work-orders/application.js')
         const captured = captureWorkApplicationRequest(request)
-        if (!captured) return usageOutcome('CLI_USAGE_INVALID', 'work, browser and testing commands require bounded selectors of the declared kind')
+        if (!captured) return usageOutcome('CLI_USAGE_INVALID', 'work and testing commands require bounded selectors of the declared kind')
         const evaluator = text('evaluator')
         if (evaluator !== undefined && !Object.hasOwn(EVALUATOR_COMMANDS, evaluator)) {
             return usageOutcome('CLI_USAGE_INVALID', `--evaluator is one of ${Object.keys(EVALUATOR_COMMANDS).join(', ')}`, '--evaluator')
@@ -1053,9 +1020,6 @@ async function decodeRequest(
             || new Set(tools).size !== tools.length)) {
             return usageOutcome('CLI_USAGE_INVALID', `init takes at most one root (default: the current directory) and --target with one or more distinct tools, comma-separated: ${SURFACE_TARGETS.join('|')} (default: those of ${DEFAULT_SURFACE_TOOLS.join(',')} on PATH)`)
         }
-        if (tools && !tools.some(tool => isGuardSurfaceTarget(tool))) {
-            return usageOutcome('CLI_USAGE_INVALID', `--target must include a tool cockpit has a guard for (${GUARD_SURFACE_TARGETS.join(', ')})`, '--target')
-        }
         const named = tools ? { target: tools[0] as SurfaceTarget, tools: tools as SurfaceTarget[] } : {}
         const absoluteRoot = resolve(root)
         try {
@@ -1063,22 +1027,6 @@ async function decodeRequest(
         } catch (error) { return usageOutcome('CLI_USAGE_INVALID', `init root must be an existing canonical directory: ${errorCause(error)}`) }
         if (process.platform !== 'darwin' && process.platform !== 'linux') {
             return usageOutcome('CLI_USAGE_INVALID', 'init supports macOS and Linux state ownership')
-        }
-        const resetField = parsed.values['reset-answer']
-        const acceptedReset = parsed.values['accept-reset']
-        if (resetField !== undefined || acceptedReset !== undefined) {
-            if (typeof resetField !== 'string' || !isRecordedAnswerField(resetField) || acceptedReset !== undefined
-                    && (typeof acceptedReset !== 'string' || !/^[a-f0-9]{64}$/.test(acceptedReset))) {
-                return usageOutcome('CLI_USAGE_INVALID', '--reset-answer requires one recorded field; --accept-reset requires its printed sha256 digest')
-            }
-            if (parsed.values.interactive || parsed.values.answers !== undefined) {
-                return usageOutcome('CLI_USAGE_INVALID', '--reset-answer is a standalone preview or exact acceptance operation')
-            }
-            return { handler, input: { root: absoluteRoot, ...named,
-                accepted: false, sessionId: randomUUID(), platform: process.platform, home: runtimeEnv.HOME,
-                ...(runtimeEnv.XDG_STATE_HOME ? { xdgStateHome: runtimeEnv.XDG_STATE_HOME } : {}),
-                resetAnswer: { field: resetField, ...(typeof acceptedReset === 'string'
-                    ? { acceptedPreviewSha256: acceptedReset } : {}) } } }
         }
         const unattended = await decodeUnattendedInit(parsed.values as { interactive?: boolean; answers?: string })
         if ('status' in unattended) return unattended
@@ -1088,13 +1036,12 @@ async function decodeRequest(
             ...(unattended.value ? { unattended: unattended.value } : {}) } }
     }
     if (handler === 'setup') {
-        const values = parsed.values as { config?: string; json?: boolean; 'write-instruction-pointers'?: boolean; 'write-instruction-files'?: boolean }
+        const values = parsed.values as { config?: string; json?: boolean; 'write-instruction-files'?: boolean }
         if (parsed.positionals.length > 0) {
             return usageOutcome(ENVIRONMENT_CODES.SETUP_POSITIONAL_UNSUPPORTED, 'setup accepts named inputs only')
         }
         if (!values.config) return usageOutcome(ENVIRONMENT_CODES.SETUP_CONFIG_REQUIRED, 'provide --config <file>', '--config')
         return { handler, input: { configPath: values.config,
-            ...(values['write-instruction-pointers'] === true ? { writeInstructionPointers: true } : {}),
             ...(values['write-instruction-files'] === true ? { writeInstructionFiles: true } : {}) } }
     }
 
@@ -1165,20 +1112,6 @@ async function decodeRequest(
         return namedOnly(handler, parsed.positionals) ?? (values.config ? { handler, input: { configPath: values.config } } as HandlerRequest : missingConfig())
     }
 
-    if (handler === 'adopt') {
-        const values = parsed.values as { config?: string; 'import-guard'?: string; cases?: string }
-        if (!values.config) return missingConfig()
-        if (!values['import-guard'] || !values.cases) return usageOutcome('CLI_USAGE_INVALID', 'provide --import-guard <hook program> and --cases <file>', '--import-guard')
-        return namedOnly(handler, parsed.positionals) ?? { handler, input: { configPath: values.config, hookScript: resolve(values['import-guard']), casesFile: resolve(values.cases) } }
-    }
-
-    if (handler === 'guard-prove') {
-        const values = parsed.values as { config?: string; cases?: string; 'real-sessions'?: boolean }
-        if (!values.config) return missingConfig()
-        return namedOnly(handler, parsed.positionals) ?? { handler, input: { configPath: values.config, realSessions: values['real-sessions'] === true,
-            ...values.cases === undefined ? {} : { casesPath: values.cases } } }
-    }
-
     if (handler === 'env-schema') {
         const values = parsed.values as { config?: string; path?: string; 'replace-from'?: string }
         if (!values.config) return missingConfig()
@@ -1194,8 +1127,6 @@ async function decodeRequest(
             service?: string
             tail?: string
             since?: string
-            follow?: boolean
-            json?: boolean
         }
         if (parsed.positionals.length > 0) return usageOutcome('CLI_USAGE_INVALID', 'logs accepts named inputs only')
         if (!values.config) return missingConfig()
@@ -1212,8 +1143,6 @@ async function decodeRequest(
                 service: values.service,
                 tail,
                 since: values.since,
-                follow: values.follow === true,
-                json: values.json === true,
             },
         }
     }
@@ -1232,15 +1161,15 @@ async function decodeRequest(
     }
 
     if (handler === 'sibling') {
-        const values = parsed.values as { config?: string; create?: boolean; from?: string; remote?: string; dir?: string; var?: string; purpose?: string; mount?: string; 'instruction-pointer'?: boolean }
+        const values = parsed.values as { config?: string; create?: boolean; from?: string; remote?: string; dir?: string; var?: string; purpose?: string; mount?: string }
         const [operation, slug, ...extra] = parsed.positionals
-        const shape = './node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config <your cockpit.toml> [--create | --from <path> | --remote <url>] [--dir <relative dir>] [--var <NAME>] [--purpose "<text>"] [--mount <always|none|profile:NAME>] [--instruction-pointer], or ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling remove <slug> --config <your cockpit.toml>'
+        const shape = './node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add <slug> --config <your cockpit.toml> [--create | --from <path> | --remote <url>] [--dir <relative dir>] [--var <NAME>] [--purpose "<text>"] [--mount <always|none|profile:NAME>], or ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling remove <slug> --config <your cockpit.toml>'
         if ((operation !== 'add' && operation !== 'remove') || !slug || extra.length > 0) {
             return usageOutcome('CLI_USAGE_INVALID', `sibling requires an operation and one slug: ${shape}`)
         }
         if (!values.config) return missingConfig()
         if (operation === 'remove') {
-            const stray = ['create', 'from', 'remote', 'dir', 'var', 'purpose', 'mount', 'instruction-pointer'].find((name) => (values as Record<string, unknown>)[name] !== undefined && (values as Record<string, unknown>)[name] !== false)
+            const stray = ['create', 'from', 'remote', 'dir', 'var', 'purpose', 'mount'].find((name) => (values as Record<string, unknown>)[name] !== undefined && (values as Record<string, unknown>)[name] !== false)
             if (stray) return usageOutcome('CLI_USAGE_INVALID', `sibling remove takes only --config and --json; --${stray} belongs to sibling add`, `--${stray}`)
             return { handler, input: { operation, input: { configPath: values.config, slug } } }
         }
@@ -1250,7 +1179,6 @@ async function decodeRequest(
             ...(values.dir === undefined ? {} : { dir: values.dir }), ...(values.var === undefined ? {} : { varName: values.var }),
             ...(values.purpose === undefined ? {} : { purpose: values.purpose }),
             ...(values.mount === undefined ? {} : { mount: values.mount }),
-            ...(values['instruction-pointer'] === true ? { instructionPointer: true } : {}),
         } } }
     }
 
@@ -1266,20 +1194,10 @@ async function decodeRequest(
             ...(checkout === undefined ? {} : { checkout: resolve(checkout) }) } }
     }
 
-    if (handler === 'pull') {
-        const values = parsed.values as { config?: string }
-        if (parsed.positionals.length > 0) return usageOutcome('CLI_USAGE_INVALID', 'pull accepts named inputs only')
-        if (!values.config) return missingConfig()
-        return { handler, input: { configPath: values.config } }
-    }
-
-    const values = parsed.values as { config?: string; 'dry-run'?: boolean }
-    const [operation, tool, ...extra] = parsed.positionals
-    if ((operation !== 'add' && operation !== 'remove') || !tool || extra.length > 0) {
-        return usageOutcome('CLI_USAGE_INVALID', `tool requires an operation and one tool: ./node_modules/@b00dea/cockpit/bin/cockpit.mjs tool add|remove <${SURFACE_TARGETS.join('|')}> --config <your cockpit.toml> [--dry-run]`)
-    }
+    const values = parsed.values as { config?: string }
+    if (parsed.positionals.length > 0) return usageOutcome('CLI_USAGE_INVALID', 'pull accepts named inputs only')
     if (!values.config) return missingConfig()
-    return { handler, input: { operation, configPath: values.config, tool, dryRun: values['dry-run'] === true } }
+    return { handler, input: { configPath: values.config } }
 }
 
 type InvocationOptions = { readonly interactive: boolean; readonly apply?: boolean; readonly json: boolean; readonly ci: string | undefined;
@@ -1369,12 +1287,23 @@ async function dispatchHandler(
     if (request.handler === 'check') return handlers.check?.(request.input) ?? unavailable()
     if (request.handler === 'docs-check') return handlers['docs-check']?.(request.input) ?? unavailable()
     if (request.handler === 'env-keys') return handlers['env-keys']?.(request.input) ?? unavailable()
-    if (request.handler === 'adopt') return handlers.adopt?.(request.input) ?? unavailable()
-    if (request.handler === 'guard-prove') return handlers['guard-prove']?.(request.input) ?? unavailable()
     if (request.handler === 'env-schema') return handlers['env-schema']?.(request.input) ?? unavailable()
     // A person at approve answers the install; every other run, a person's or an agent's, leaves it for them.
     if (request.handler === 'upgrade') {
-        const outcome = await handlers.upgrade?.({ ...request.input, ...confirm ? { confirm } : {} })
+        let failed: CommandOutcome | undefined
+        // A --commit asks a second time, after the install; the cockpit.toml change belongs to the first yes.
+        let changeWaits = approving?.withConfigChange === true
+        const ask = confirm && (async (approval: Approval) => {
+            if (!changeWaits) return confirm(approval)
+            changeWaits = false
+            const answer = await confirmUpgradeWithConfigChange(request.input.configPath, approval, confirm,
+                handlers.sync ?? (async () => unavailable()), operators.loadPolicy ?? loadOperatorPolicy)
+            if (typeof answer === 'boolean') return answer
+            failed = answer
+            return false
+        })
+        const outcome = await handlers.upgrade?.({ ...request.input, ...ask ? { confirm: ask } : {} })
+        if (failed) return failed
         // Past the install, a rerun finds the release current and reruns nothing, so only a failed install is worth retrying.
         if (approving && outcome && !outcome.diagnostics.some(row => row.code === ENVIRONMENT_CODES.UPGRADE_INSTALL_FAILED)) approving.applied = true
         return outcome ?? unavailable()
@@ -1407,10 +1336,27 @@ async function dispatchHandler(
         })
     }
     if (request.handler === 'sibling') return handlers.sibling?.(request.input) ?? unavailable()
-    if (request.handler === 'tool') return handlers.tool?.(request.input) ?? unavailable()
     if (request.handler === 'use') return handlers.use?.(request.input) ?? unavailable()
     if (request.handler === 'pull') return handlers.pull?.(request.input) ?? unavailable()
     return unavailable()
+}
+
+/**
+ * A person's one yes to an upgrade and to the cockpit.toml change waiting beside it, or why this version could not apply
+ * that change after the yes. The sync an upgrade ends with runs in the new version's process, which asks nobody and
+ * refuses a change that widens what agents may do, so this version's sync applies what the person read before the install.
+ * A change that needs no yes, or that this version cannot show, is left to the upgrade's sync.
+ */
+async function confirmUpgradeWithConfigChange(configPath: string, upgrade: Approval, confirm: (approval: Approval) => Promise<boolean>,
+    sync: Parameters<typeof runSyncOperatorCommand>[2], policy: typeof loadOperatorPolicy): Promise<boolean | CommandOutcome> {
+    let answer: boolean | undefined
+    const outcome = await runSyncOperatorCommand({ configPath, dryRun: false },
+        async change => answer = await confirm({ ...upgrade, details: [...upgrade.details, `first applies the cockpit.toml change: ${change.why}`, ...change.details] }),
+        async input => input.dryRun !== true && answer === undefined ? { status: 0, diagnostics: [], result: null } : sync(input), policy)
+    if (answer !== undefined) return answer && outcome.status !== 0 ? { artifact: null, destination: null, ...outcome } : answer
+    const reason = outcome.status === 0 ? undefined : outcome.diagnostics.find(row => row.severity === 'error')?.message ?? 'its sync gave no reason'
+    return confirm(reason === undefined ? upgrade : { ...upgrade, details: [...upgrade.details,
+        `the installed version cannot show the waiting cockpit.toml change (${reason}); the new version's sync applies it, or leaves it for the next approve if it widens what agents may do`] })
 }
 
 function operatorRefusal(message: string): CommandOutcome {
@@ -1442,18 +1388,27 @@ async function canonicalConfig(configPath: string): Promise<string> {
     const resolved = resolve(configPath)
     try { return join(await realpath(dirname(resolved)), basename(resolved)) }
     catch (error) {
-        // A missing directory is reported by the command that reads the configuration.
-        if (hasErrorCode(error, 'ENOENT', 'ENOTDIR')) return resolved
+        // A directory that cannot be reached is reported by the command that reads the configuration.
+        if (hasErrorCode(error, 'ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES', 'ENAMETOOLONG')) return resolved
         throw error
     }
 }
 
 // What an agent hands the person for a step left waiting: one line to copy, and where it runs. Claude Code's `!` runs a
 // command inside the agent's session, where approve finds no person to answer it.
-const approveHandOff = (command = 'npx --no cockpit approve') => `run \`cd <the cockpit root> && ${command}\` in a terminal outside the agent, not with \`!\` in this session, which can't take your answer`
+const APPROVE_HAND_OFF = `run \`cd <the cockpit root> && ${NPX_APPROVE}\` in a terminal outside the agent, not with \`!\` in this session, which can't take your answer`
 // A person who ran the step at their own terminal is already outside any agent, so the guidance does not tell them to leave one.
 const forPresentPerson = (text: string) => text.replace(/ in a terminal outside the agent(?:, not with `!` in this session, which can't take your answer)?/g, '')
     .replace(/in a terminal outside the agent, /g, '')
+
+/** `outcome` with the approve that works at its root, for every line that names one. */
+async function withApproveCommand(outcome: CommandOutcome, env: Readonly<Record<string, string | undefined>>): Promise<CommandOutcome> {
+    const context = outcome.fixContext
+    if (!context?.resolvedConfigPath || context.approveCommand !== undefined) return outcome
+    const upgradeWaits = outcome.diagnostics.some(row => row.code === ENVIRONMENT_CODES.UPGRADE_PERSON_REQUIRED)
+    const config = await canonicalConfig(context.resolvedConfigPath)
+    return { ...outcome, fixContext: { ...context, approveCommand: upgradeWaits ? await personApproveCommand(env, config) : approveCommandFor(config) } }
+}
 
 /**
  * Records a step that waits for a person, as the command to run again, with its configuration made canonical. `present`
@@ -1469,18 +1424,13 @@ async function recordForPerson(handler: HandlerIdentifier, configured: string, a
     const argv = handler === 'upgrade' && typeof resolved === 'string' && words.slice(1).every(word => word.startsWith('-'))
         ? [words[0]!, resolved, ...words.slice(1)] : words
     const failed = await recordPendingApproval(dirname(config), { argv: [...argv, '--config', config], config, title, at: new Date().toISOString() })
-    // An upgrade names the command the person runs, which may carry Safe Chain's age exemption; a linked worktree's runs
-    // the cockpit its guard is bound to.
-    const command = handler === 'upgrade' ? (outcome.result as { approve?: unknown } | null)?.approve : undefined
-    const bound = boundApproveArgv(dirname(config))
-    const handOff = bindConfigPath(approveHandOff(typeof command === 'string' ? command : bound && formatShellCommand(bound)), { resolvedConfigPath: config, generatedTargets: [] })
     if (failed === undefined && present) {
         const next = (outcome.result as { next?: unknown } | null)?.next
         return { ...outcome, ...typeof next === 'string' ? { result: { ...outcome.result as object, next: forPresentPerson(next) } } : {},
-            diagnostics: outcome.diagnostics.map(row => waitsForPerson(row) ? { ...row, message: `${forPresentPerson(row.message)}. Next: ${forPresentPerson(handOff)}`,
+            diagnostics: outcome.diagnostics.map(row => waitsForPerson(row) ? { ...row, message: `${forPresentPerson(row.message)}. Next: ${forPresentPerson(APPROVE_HAND_OFF)}`,
                 ...row.fix === undefined ? {} : { fix: forPresentPerson(row.fix) } } : row) }
     }
-    return failed === undefined ? { ...outcome, diagnostics: outcome.diagnostics.map(row => waitsForPerson(row) ? { ...row, message: `${row.message}. For the person: ${handOff}` } : row) }
+    return failed === undefined ? { ...outcome, diagnostics: outcome.diagnostics.map(row => waitsForPerson(row) ? { ...row, message: `${row.message}. For the person: ${APPROVE_HAND_OFF}` } : row) }
         : { ...outcome, diagnostics: [...outcome.diagnostics, { severity: 'error', target: 'approve',
         code: 'APPROVAL_NOT_RECORDED', message: `this step could not be left for a person to approve: ${failed}`,
         fix: 'make .cockpit/local in the cockpit root a plain directory you can write and the command\'s words shorter, then run it again' }] }
@@ -1495,52 +1445,55 @@ async function runApprove(configPath: string, io: CliIo, overrides: CliHandlerOv
     const config = await canonicalConfig(configPath)
     const root = dirname(config)
     const refused = (code: string, message: string, fix: string, result: unknown = null): CommandOutcome => ({ artifact: null, destination: null, result, status: 2,
-        diagnostics: [{ severity: 'error', target: 'approve', code, message, fix }], fixContext: { resolvedConfigPath: config, generatedTargets: [] } })
+        diagnostics: [{ severity: 'error', target: 'approve', code, message, fix }], fixContext: { resolvedConfigPath: config, generatedTargets: [], approveCommand } })
+    const read = readPendingApprovals(root)
+    const upgradeWaits = read.kind === 'complete' && read.items.some(item => item.config === config && item.argv[0] === 'upgrade')
+    const approveCommand = upgradeWaits ? await personApproveCommand(runtime.env ?? process.env, config) : approveCommandFor(config)
+    const approveLine = oneCommandLine([approveCommand], root)
     // A test answers through io.confirm in place of a terminal; it still must not be an agent, CI or JSON run.
     const absent = personAbsence(io.confirm ? undefined : io, runtime.env ?? process.env, json)
-    const read = readPendingApprovals(root)
-    if (absent) {
-        // An agent relays this to the person, so a waiting upgrade gets the line that installs it.
-        const upgrade = read.kind === 'complete' && read.items.some(item => item.config === config && item.argv[0] === 'upgrade')
-            ? `; for the waiting upgrade, the person runs \`cd ${formatShellCommand([root])} && ${await personApproveCommand(runtime.env ?? process.env, root)}\`` : ''
-        return refused('APPROVE_TERMINAL_REQUIRED', `approve asks a person, and this run has none: ${absent}${upgrade}`,
-            'run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, not with `!` in this session, which can\'t take your answer')
-    }
+    if (absent) return refused('APPROVE_TERMINAL_REQUIRED', `approve asks a person, and this run has none: ${absent}`,
+        'run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, not with `!` in this session, which can\'t take your answer')
     // In a linked worktree, npx runs the cockpit installed there, which an agent can write before anything binds the
     // worktree's guard; a person's approve then ran what the agent put there. So approve runs only from the cockpit the
     // worktree's guard is bound to. A copy the agent changed decides for itself whether to look; this stops the rest.
     const binding = linkedWorktreeBinding(root)
     const running = binding && realpathSync(fileURLToPath(new URL('../dist/cli.js', import.meta.url)))
     if (binding !== undefined && running !== binding.module) {
-        const bound = [binding.node, join(dirname(dirname(binding.module)), 'bin/cockpit.mjs'), 'approve', '--config', config]
         return refused('APPROVE_COCKPIT_UNBOUND', `this approve runs the cockpit at ${dirname(dirname(running!))}, not ${dirname(dirname(binding.module))}, the one the guard of this linked worktree is bound to; `
             + 'an agent can write a worktree\'s own install before its guard is bound, so nothing was approved',
-            `run \`${oneCommandLine([formatShellCommand(bound)], root)}\`, which runs the cockpit the guard is bound to`)
+            `run \`${approveLine}\`, which runs the cockpit the guard is bound to`)
     }
     if (read.kind === 'refusal') return refused('PENDING_APPROVALS_INVALID', read.message,
         'delete that file; each step an agent runs again that needs a person is recorded again')
     if (read.retired) {
         const kept = await dropRetiredApprovals(root)
-        io.stderr.write(`Dropped the waiting \`cockpit work retry\`: an agent runs it without a person now.${kept === undefined ? '' : ` It stays listed: ${kept}`}\n`)
+        io.stderr.write(`Dropped the waiting \`cockpit work retry\`: this release has no such command.${kept === undefined ? '' : ` It stays listed: ${kept}`}\n`)
     }
     const policy = await loadPolicy(config)
     if (!('configSha256' in policy)) return { artifact: null, destination: null, ...policy }
     // A step recorded under another configuration in this root is that configuration's to approve.
-    const items: PendingApproval[] = read.items.filter(item => item.config === config)
+    const waiting = read.items.filter(item => item.config === config)
+    const syncs = waiting.filter(item => item.argv[0] === 'sync')
     // The guard refuses an agent's sync while a widening waits, so an edit nobody synced may have no record.
-    if ((policy.widened.length || policy.unrecorded) && !items.some(item => item.argv[0] === 'sync')) {
-        items.unshift({ argv: ['sync', '--config', config], config, title: PERSON_TITLES.sync!, at: new Date().toISOString() })
-    }
+    const configChanged = policy.widened.length > 0 || policy.unrecorded || syncs.length > 0
+    // An upgrade syncs cockpit.toml itself, so its step covers the change. Its install moves the version package.json
+    // pins, and a sync step this process ran after that was refused for the pin, which read as a failed approval.
+    const configSync: PendingApproval = { argv: ['sync', '--config', config], config, title: PERSON_TITLES.sync!, at: new Date().toISOString() }
+    const items: PendingApproval[] = upgradeWaits ? waiting.filter(item => !syncs.includes(item)) : configChanged && !syncs.length ? [configSync, ...waiting] : waiting
+    const isUpgrade = (item: PendingApproval) => item.argv[0] === 'upgrade'
+    let changeWaits = configChanged
     if (!items.length) return { artifact: 'Nothing waits for a person.\n', destination: null, status: 0, diagnostics: [], result: { steps: [] } }
     const steps: { title: string; outcome: 'approved' | 'declined' | 'failed'; kept?: true }[] = []
     const dropped: string[] = []
     for (const [index, item] of items.entries()) {
-        const approving: Approving = { progress: `${index + 1} of ${items.length}`, stopped: false }
+        const approving: Approving = { progress: `${index + 1} of ${items.length}`, stopped: false,
+            withConfigChange: changeWaits && isUpgrade(item) }
         const status = await runCli(item.argv, io, overrides, { ...runtime, approving })
         // Ctrl-C or the end of input keeps this step and the rest for the next approve.
         if (approving.stopped) {
             const left = items.length - index
-            return { artifact: `\nStopped; ${left} ${left === 1 ? 'step still waits' : 'steps still wait'} for npx --no cockpit approve.\n`, destination: null,
+            return { artifact: `\nStopped; ${left} ${left === 1 ? 'step still waits' : 'steps still wait'} for \`${approveLine}\`.\n`, destination: null,
                 diagnostics: [], result: { steps, stopped: true }, status: EXIT_CODES.cancelled }
         }
         const outcome = status === EXIT_CODES.success ? 'approved' : status === EXIT_CODES.cancelled ? 'declined' : 'failed'
@@ -1549,14 +1502,22 @@ async function runApprove(configPath: string, io: CliIo, overrides: CliHandlerOv
         const kept = outcome === 'failed' && approving.approved === true && approving.applied !== true
         if (outcome === 'failed' && approving.approved !== true) dropped.push(`Dropped ${JSON.stringify(item.title)}: it failed before asking you; to queue it again, an agent runs ${formatShellCommand([`./node_modules/${installedPackageMetadata.name}/bin/cockpit.mjs`, ...item.argv])}`)
         // Answered: a declined step is not asked again until an agent's run records it anew.
-        const removed = read.items.includes(item) && !kept ? await removePendingApproval(root, item.argv) : undefined
+        let removed = read.items.includes(item) && !kept ? await removePendingApproval(root, item.argv) : undefined
+        if (isUpgrade(item) && outcome === 'approved' && changeWaits) {
+            // An upgrade the person said yes to synced the change. One already installed asked nothing and synced nothing,
+            // so once no other upgrade is left to cover the change, it is a step of its own.
+            if (approving.approved) {
+                for (const sync of syncs) removed ??= await removePendingApproval(root, sync.argv)
+                changeWaits = false
+            } else if (!items.slice(index + 1).some(isUpgrade)) items.push(...syncs.length ? syncs : [configSync])
+        }
         if (removed) return refused('PENDING_APPROVALS_INVALID', `the answered step could not be removed: ${removed}`,
             'make .cockpit/local in the cockpit root a plain directory you can write, then run `cd <the cockpit root> && npx --no cockpit approve` again in a terminal outside the agent', { steps })
         steps.push({ title: item.title, outcome, ...kept ? { kept: true as const } : {} })
     }
     const count = (outcome: string) => steps.filter(step => step.outcome === outcome).length
     const kept = steps.filter(step => step.kept).length
-    const after = [...kept ? [`${kept} failed ${kept === 1 ? 'step still waits' : 'steps still wait'}: fix what ${kept === 1 ? 'it' : 'they'} reported, then run npx --no cockpit approve again, or answer n there to drop ${kept === 1 ? 'it' : 'them'}.`] : [], ...dropped]
+    const after = [...kept ? [`${kept} failed ${kept === 1 ? 'step still waits' : 'steps still wait'}: fix what ${kept === 1 ? 'it' : 'they'} reported, then run \`${approveLine}\` again, or answer n there to drop ${kept === 1 ? 'it' : 'them'}.`] : [], ...dropped]
     return { artifact: `\nApproved ${count('approved')}, declined ${count('declined')}, failed ${count('failed')}.\n${after.map(line => `${line}\n`).join('')}`, destination: null, diagnostics: [],
         result: { steps }, status: count('failed') ? 2 : 0 }
 }
@@ -1695,8 +1656,6 @@ export async function runCli(
                 catch (error) { outcome = usageOutcome('CLI_INTERNAL_ERROR', `the scaffold failed unexpectedly (${errorCause(error)})`, '--scaffold-compose') }
             } else if (!('handler' in decoded)) {
                 outcome = decoded
-            } else if (decoded.handler === 'logs' && decoded.input.follow && !runtime.signal) {
-                outcome = usageOutcome('CLI_USAGE_INVALID', '--follow requires a cancellation signal', '--follow')
             } else {
                 try {
                     const invoke = () => decoded.handler === 'approve'
@@ -1745,6 +1704,7 @@ export async function runCli(
     const reclaimed = takeAllStateLockReclaims().map(stateLockReclaimed)
     if (reclaimed.length > 0) outcome = { ...outcome!, diagnostics: [...outcome!.diagnostics, ...reclaimed] }
 
+    outcome = await withApproveCommand(outcome!, runtime.env ?? process.env)
     if (jsonRequested) {
         return finish(outcome!.status, outcome!)
     }

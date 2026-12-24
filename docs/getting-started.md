@@ -38,9 +38,8 @@ lockfile and writes the matching commands.
 `opencode`, or list several, yours first (`--target claudecode,opencode`). Without it `init` proposes
 those of the three it finds on `PATH`, or all three when it finds none. One tool is a complete setup,
 grading included ([Choose the tools](harness-surfaces.md#choose-the-tools)). `init` records them as
-`[surfaces] tools` and installs the `cockpit-setup` skill for each. `cursor` and `grokcli` are written
-only when listed, and nobody has confirmed they load the files ([capability
-matrix](capability-matrix.md)). `cockpit tool add|remove <tool>` changes the list later.
+`[surfaces] tools` and installs the `cockpit-setup` skill for each. Edit that list to
+change tools later, then run `sync`.
 
 A single product repository gets an in-repo cockpit: `cockpit.toml`, the instructions and the guard
 live in the repository itself, with `siblings_root = "."`. `init` previews every file, then asks
@@ -56,8 +55,8 @@ outside-write = "allow"
 ```
 
 To adopt the instructions and guards before the runtime, answer `environment.compose_files` with
-`[]`, even if the repository has Compose files. `init` skips the machine floor and runtime posture
-questions and records the choice and who made it. Runtime commands refuse until you
+`[]`, even if the repository has Compose files. `init` skips the machine floor question
+and records the choice and who made it. Runtime commands refuse until you
 [add the Compose stack](#chapter-2-several-repositories-and-a-compose-stack).
 
 ### Generate, check and commit
@@ -120,10 +119,9 @@ The agent follows these rules for the whole setup:
    hosts of production, staging and shared environments. Variable names come from env templates,
    never values; each host comes from the human.
 6. **Defaults never reach into a product repository.** "Use sensible defaults" covers `init` answers
-   only. A pointer in a sibling's **AGENTS.md** or a change to its `package.json` still needs an
-   explicit yes to that exact change, and a product file goes on a branch as rule 1 says. Every
-   answer the agent chose itself is marked `"agent-default"` (below), and its report ends with each
-   default, its field and its value.
+   only. A change to a sibling's **AGENTS.md** or `package.json` still needs an
+   explicit yes to that exact change, and a product file goes on a branch as rule 1 says. The
+   agent's report ends with each default it chose, its field and its value.
 7. **A person reviews the diff before the commit.** Then the agent stages and commits the cockpit
    itself. `init` writes only inside the cockpit root. A widening of what agents may do waits for the
    person's `npx --no cockpit approve` yes ([Safety and autonomy](safety-and-autonomy.md#who-decides)).
@@ -146,28 +144,10 @@ commands; see [Safety and autonomy](safety-and-autonomy.md).
   its generated files are checked, and nothing verified a running environment. `doctor` reports its
   schema status.
 
-### Mark the answers you chose
+### Accept what init read
 
-When the human delegates a decision ("pick sensible defaults"), say so per field in the answers file
-so the value is never recorded as theirs:
-
-```toml
-[provenance]
-"environment.machine" = "agent-default"
-guards = "agent-default"
-```
-
-Each such field is named in a `# Not stated by a person: …; review it in this diff.` comment in
-`cockpit.toml`, so the person who reviews the diff sees which values nobody chose. An
-`environment.machine` floor the file does not attribute is recorded as unattributed, because no
-file records its free disk or cold start time.
-
-An agent can write an answers file, so the file cannot show that a person made a trust decision. Every
-trust answer it supplies (`sibling`, `environment.install_policies`, `environment.posture`,
-`testing`, `guards`, `outside_write`, `work.grading`) is named in the same comment whatever its `[provenance]` says.
-
-A field whose `interview.outstanding` entry says `confirmedBy = "agent"` can instead be marked
-`"derived"`, with or without a value: `init` answers it with the value it read, refuses
+A field whose `interview.outstanding` entry says `confirmedBy = "agent"` can be marked `"derived"` in
+the answers file, with or without a value. `init` answers it with the value it read, refuses
 (`DOCUMENT_CONFIGURATION_ANSWER_NOT_DERIVED`) a value that differs or a field it read no complete
 value for, and writes a `# Derived:` comment naming the source:
 
@@ -177,6 +157,8 @@ value for, and writes a `# Derived:` comment naming the source:
 "ports.bases" = "derived"
 "environment.compose_files" = "derived"
 ```
+
+Every other answer is the file's own, and the person reviews it in the `cockpit.toml` diff.
 
 ### Walk through readiness
 
@@ -231,7 +213,7 @@ invalidates earlier answers. What you get depends on what it finds:
 - **Nothing runnable** (an empty directory, or a repository of documents) gets a configuration with
   no `[environment]`; runtime commands refuse with `ENVIRONMENT_NOT_DECLARED`, which is expected.
   `init` proposes the root itself as the first sibling (`dir = "."`, `mount = "none"`).
-- **A declared runtime** adds questions about the machine floor and posture the product needs.
+- **A declared runtime** adds a question about the machine floor the product needs.
 
 Each outstanding field lists its `proposals`, and `confirmedBy` says who settles it: `"agent"` when
 a `derived` proposal answers the whole field (today `surfaces.tools`, `cockpit.name`, `ports.bases` and
@@ -273,8 +255,7 @@ the answers as a file instead.
 ./node_modules/@b00dea/cockpit/bin/cockpit.mjs init "$(pwd)" --target <tool> --answers ./answers.toml --json
 ```
 
-The person reviews the written diff before committing; answers no person stated are named in
-`# Not stated by a person: …` comments in it.
+The person reviews the written diff before committing.
 
 For a directory with one library and nothing runnable, the whole answers file is:
 
@@ -306,28 +287,26 @@ grading = "independent"
 | Field | Answer |
 |---|---|
 | `cockpit.root` | `"dedicated"` or `"in-repo"`; asked only where both are possible, and an answers file without it takes `"in-repo"` |
-| `surfaces.tools` | the agent tools to set up, such as `["codexcli"]`; proposed only without `--target`, which wins over it. Left out, `init` takes the ones it proposed; `[provenance]` accepts only `"derived"` for it |
+| `surfaces.tools` | the agent tools to set up, such as `["codexcli"]`; proposed only without `--target`, which wins over it. Left out, `init` takes the ones it proposed |
 | `cockpit.name` | always asked; the root directory's name is proposed. It scopes Compose projects, state and generated files ([Rename a cockpit](#rename-a-cockpit)) |
 | `sibling` | one `[[sibling]]` table per repository |
 | `estate.runnable` | one table per repository whose run command was unknown, keyed by its slug |
 | `ports.bases` | the host-published base port map; `{}` means none |
 | `environment.install_policies` | asked when a sibling declares a toolchain other than `"none"`; the lockfiles to watch that are not a common name at the sibling root, one row per toolchain and lockfile, `[]` for none |
-| `environment.test_data` | exactly the boolean keys `seeded_data` and `signed_in_users`; `false` states it is not needed |
+| `environment.test_data` | exactly the boolean key `seeded_data`; `false` states it is not needed |
 | `environment.compose_files` | the Compose files that run the product, relative to the cockpit root; `[]` defers runtime adoption as in [chapter 1](#chapter-1-one-repository-one-tool-no-docker) |
 | `environment.machine` | asked when Compose files are declared; the runtime floor: `runtime_memory_mb`, `runtime_cpus`, `free_disk_mb`, `cold_start_seconds` |
-| `environment.posture` | asked when Compose files are declared; `addressing` and `authentication` ([Declare environment postures](environment.md#declare-environment-postures)) |
 | `testing` | the product's `[testing]` stages and gates; `"none"` records that it has no tests yet, so no work can be graded PASS and `doctor` warns (`TESTING_GATE_UNDECLARED`) |
 | `guards` | `hosted_db_hosts` and `vendor_endpoint_hosts` of every non-local environment; `[]` for both records that none exists |
 | `outside_write` | always asked; may agents write outside this cockpit, such as in another repository, `true` or `false`? `true` writes `outside-write = "allow"` under [`[guards.rules]`](safety-and-autonomy.md#writes-outside-the-roots); `false` writes nothing, and those writes stay refused. Reads are not asked about: the agent tool's own permissions already decide them |
-| `work.grading` | always asked; how an order earns done ([the choices](work-and-browser.md#how-grading-can-run)). Init proposes `independent` when a listed tool is on `PATH` (with only one, a separate run of it, warned where the running tool is detected) and `checks`, which needs no agent tool, when none is. A person's decision: `off` is reasonable when tracking matters but grading is not wanted. An existing cockpit keeps its value |
-| `provenance` | optional; `"human"` (the default), `"agent-default"` or `"derived"` per field ([Mark the answers you chose](#mark-the-answers-you-chose)) |
+| `work.grading` | always asked; how an order earns done ([the choices](work-and-grading.md#how-grading-can-run)). Init proposes `independent` when a listed tool is on `PATH` (with only one, a separate run of it, warned where the running tool is detected) and `checks`, which needs no agent tool, when none is. A person's decision: `off` is reasonable when tracking matters but grading is not wanted. An existing cockpit keeps its value |
+| `provenance` | optional; `"derived"` per field the agent accepts as read ([Accept what init read](#accept-what-init-read)) |
 
 A key that names no field is refused. Recorded answers are kept, so the same file can be passed on
-every run; a different value for a recorded field is refused (`INIT_ANSWER_CONFLICT`) before
-anything is published. Preview resetting one, and every later dependent answer, with
-`cockpit init <root> --target <tool> --reset-answer <field> --json`, then repeat with
-`--accept-reset <previewSha256>`. Once `cockpit.toml` is written, recorded answers can no longer be
-reset: edit the value in `cockpit.toml` and rerun `init` with the same answers file.
+every run. Until `cockpit.toml` is written, a changed value in the file replaces the recorded one; the
+answers after it are dropped too and taken from the file again. Once `cockpit.toml` is written, a
+changed value is refused (`INIT_ANSWER_CONFLICT`): edit the value in `cockpit.toml` and rerun `init`
+with the same answers file.
 
 ## Chapter 2: several repositories and a Compose stack
 
@@ -390,8 +369,8 @@ cold-start time of the services it started.
 
 For teams that already run a multi-repository product with their own scripts,
 moving one layer at a time. Keep the old path runnable until the cockpit path passes the
-same checks. To carry over an existing PreToolUse guard with its test cases, or a stack run with
-`make up`, `make down` and `make reset`, follow
+same checks. To carry over an existing PreToolUse guard, or a stack run with `make up`, `make down`
+and `make reset`, follow
 [Migrating an existing setup](migrating-an-existing-setup.md).
 
 ### Start from init
@@ -516,21 +495,6 @@ repository: it prints the `gh repo create` command to run and the `--remote` cal
 result (with `--json`, `result.publish.command` and `result.publish.recordRemote`). `--from` never
 moves, modifies or deletes the original checkout, and refuses one with no `origin` remote.
 
-`--instruction-pointer` opts a separate sibling into a marked link from its **AGENTS.md** to the
-cockpit instructions. That changes what agents in that repository load, so `setup` reports the
-proposal first and writes it only when asked
-([Lifecycle and ownership](environment.md#lifecycle-and-ownership) has the rules):
-
-```sh
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling add api --config ./cockpit.toml --from ~/code/api \
-  --purpose "HTTP API for orders" --instruction-pointer
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config ./cockpit.toml --json
-# after a human approves the exact AGENTS.md block
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config ./cockpit.toml --write-instruction-pointers
-```
-
-The root sibling (`dir = "."`) cannot opt in: its guide is the cockpit guide.
-
 ```sh
 ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sibling remove api --config ./cockpit.toml
 ```
@@ -589,15 +553,8 @@ fixed once per run ([Choose the Docker daemon](environment.md#choose-the-docker-
 
 ## Upgrade cockpit
 
-```sh
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config ./cockpit.toml --dry-run
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config ./cockpit.toml
-```
-
-`upgrade` installs nothing itself: it records the install, and `npx --no cockpit approve` in your terminal
-installs it on your yes. Then follow the `next:` lines it prints, or add `--commit` to commit exactly the
-files it changed. A first sync that widens what agents may do waits for that yes too. [Upgrade cockpit](harness-surfaces.md#upgrade-cockpit) has
-the details.
+Run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs upgrade --config ./cockpit.toml`, then the approve line
+it prints. [Upgrade cockpit](harness-surfaces.md#upgrade-cockpit) has the steps.
 
 ## Install from source
 

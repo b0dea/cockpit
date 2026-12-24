@@ -59,12 +59,15 @@ import { type OwnershipState, expectedOutputExists, ownershipFrom, prepare, read
 import { type UnfinishedInit, authenticatedBootstrapPriorSurfaces, unfinishedInitSurfaces } from './bootstrap-skill.js'
 import { prepareSurfaces, type SurfacePreflight } from './surfaces.js'
 
+// The declared MCP and overlay source files; a guide is observed again by its own reader.
+const fileEvidence = (prepared: PreparedEnvironment): readonly SurfaceInputEvidence[] => prepared.sourceEvidence.filter(row => row.kind !== 'guide')
+
 /** The anchored reads that show a prepared environment's inputs are still the ones it was rendered from. */
 export function inputSourceReads(prepared: PreparedEnvironment): readonly AnchoredRootedReadRequest[] {
     const handler = prepared.guardHandler
     return [
         ...handler ? [{ root: dirname(handler.module), path: basename(handler.module), maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const }] : [],
-        ...prepared.sourceEvidence.filter((row): row is Extract<SurfaceInputEvidence, { kind: 'mcp' }> => row.kind === 'mcp')
+        ...fileEvidence(prepared)
             .map(row => ({ root: row.root, path: row.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const })),
         { root: prepared.root, path: prepared.configSource.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const },
         ...prepared.adoptedSources.map(source => ({ root: prepared.root, path: source.path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const })),
@@ -135,8 +138,8 @@ export async function inputSourcesCurrent(
             const [module] = take(1)
             if (module?.kind !== 'complete' || module.sha256 !== prepared.guardHandler.moduleSha256) return false
         }
-        const mcp = prepared.sourceEvidence.filter((row): row is Extract<SurfaceInputEvidence, { kind: 'mcp' }> => row.kind === 'mcp')
-        if (!take(mcp.length).every((read, index) => sameSource(read, mcp[index]!.sha256, mcp[index]!.identity))) return false
+        const files = fileEvidence(prepared)
+        if (!take(files.length).every((read, index) => sameSource(read, files[index]!.sha256, files[index]!.identity))) return false
         const [source] = take(1)
         const expected = prepared.configSourceIdentity
         if (source?.kind !== 'complete' || source.sha256 !== prepared.configSource.sha256
@@ -164,7 +167,7 @@ export async function ownedInputOverlap(
         prepared.configPath,
         resolve(prepared.root, prepared.configSource.path),
         ...prepared.guideSources.observations.flatMap(observation => [observation.sourcePath, observation.contentPath]),
-        ...prepared.sourceEvidence.filter((row): row is Extract<SurfaceInputEvidence, { kind: 'mcp' }> => row.kind === 'mcp')
+        ...fileEvidence(prepared)
             .map(evidence => resolve(evidence.root, evidence.path)),
         ...prepared.adoptedSources.map(source => resolve(prepared.root, source.path)),
     ]
@@ -370,7 +373,7 @@ export function planObservedSurfaces(
     priorOwned: readonly SurfacePriorOwnedEntry[],
     state: SurfaceState,
 ): SurfaceChangePlanResult {
-    const plan = planSurfaceChanges({ configuredHarnesses: [...new Set([...prepared.configuredHarnesses, ...priorOwned.flatMap(row => row.harnesses)])].sort(),
+    const plan = planSurfaceChanges({ configuredHarnesses: [...prepared.configuredHarnesses].sort(),
         desired: prepared.surfaces.filter(row => !state.opaque.has(row.path)),
         priorOwned: priorOwned.filter(row => !state.opaque.has(row.path)), observed: state.observed })
     if (plan.kind !== 'complete') return plan

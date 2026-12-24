@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parse, TomlError } from 'smol-toml'
+import { z } from 'zod'
 import {
     RefusalError,
     ENVIRONMENT_CODES,
@@ -12,13 +13,10 @@ import {
     type SourceProvenance,
     snapshotJson,
 } from '../environment/contract.js'
-import { browserDataQualifies, CockpitConfig, EVALUATOR_COMMANDS, runtimeDeclarationSha256, type EvaluatorTool, type WorkGrading } from '../schema.js'
-
-/** An explicit request_preapproval wins; otherwise preapproval follows the declared data posture. */
-export const browserPreapprovalRequested = (browser: Readonly<{ request_preapproval?: boolean | undefined; data: Parameters<typeof browserDataQualifies>[0] }>): boolean =>
-    browser.request_preapproval ?? browserDataQualifies(browser.data)
+import { CockpitConfig, EVALUATOR_COMMANDS, isRetiredGradeMode, runtimeDeclarationSha256, type EvaluatorTool, type WorkGrading } from '../schema.js'
 import { formatShellCommand } from '../fix-catalogue.js'
 import { readBoundedFile, type BoundedRead } from '../bounded-read.js'
+import { OVERLAY_SOURCE_ROOT } from '../surfaces/contract.js'
 
 export const STRUCTURED_INPUT_BYTE_LIMIT = 1_048_576
 
@@ -74,52 +72,11 @@ export interface ConsumedWorkEnvironmentConfig {
     readonly source: SourceProvenance
     readonly siblings: readonly Readonly<{ slug: string; dir: string; environmentFiles: readonly Readonly<{ template: string; instance: string }>[] }>[]
     readonly grading: WorkGrading
-    readonly wipCap: number
-    readonly attemptCap: number
-    readonly verificationTimeoutSeconds: number
-    readonly evaluatorTimeoutSeconds: number
     readonly evaluators: readonly EvaluatorTool[]
-    /** False when the order is the surfaces.tools default, which the command may reorder for the tool running it. */
-    readonly evaluatorsDeclared: boolean
-    readonly generatedHostPaths: readonly string[]
-    readonly browser?: ReturnType<typeof projectBrowserConfig>
     readonly testing?: ReturnType<typeof projectTestingConfig>
-    readonly docs?: Readonly<{ decisions?: string; decisionsIndex?: string }>
+    readonly docs?: Readonly<{ decisions?: string }>
 }
 const issuedWorkEnvironmentConfigProjections = new WeakMap<object, ConsumedWorkEnvironmentConfig>()
-
-function projectBrowserConfig(declaredBrowser: NonNullable<CockpitConfig['browser']>) {
-    return {
-        engine: declaredBrowser.engine,
-        networkExposure: declaredBrowser.network_exposure,
-        ...(declaredBrowser.network_exposure_reason === undefined ? {} : { networkExposureReason: declaredBrowser.network_exposure_reason }),
-        harnesses: declaredBrowser.harnesses.map((row) => ({ ...row })),
-        images: { mcp: { reference: declaredBrowser.images.mcp.reference, driverVersion: declaredBrowser.images.mcp.driver_version } },
-        project: { lockfile: declaredBrowser.project.lockfile, sha256: declaredBrowser.project.sha256, driverVersion: declaredBrowser.project.driver_version,
-            ...(declaredBrowser.project.manifest === undefined ? {} : { manifest: declaredBrowser.project.manifest, manifestSha256: declaredBrowser.project.manifest_sha256! }) },
-        ...(declaredBrowser.endpoint === undefined ? {} : { endpoint: declaredBrowser.endpoint }),
-        maxClients: declaredBrowser.max_clients,
-        proxy: {
-            ...(declaredBrowser.proxy.host_variable === undefined ? {} : { hostVariable: declaredBrowser.proxy.host_variable }),
-            serverPort: declaredBrowser.proxy.server_port,
-            proxyPort: declaredBrowser.proxy.proxy_port,
-            allowedHosts: [...declaredBrowser.proxy.allowed_hosts],
-            bind: declaredBrowser.proxy.bind,
-        },
-        resolver: declaredBrowser.resolver.map((row) => ({ ...row })),
-        authentication: {
-            policy: declaredBrowser.authentication.policy,
-            states: declaredBrowser.authentication.states.map((row) => ({ ...row })),
-        },
-        data: {
-            mode: declaredBrowser.data.mode,
-            isolated: declaredBrowser.data.isolated,
-            reachesProduction: declaredBrowser.data.reaches_production,
-        },
-        requestPreapproval: browserPreapprovalRequested(declaredBrowser),
-        artifacts: { ...declaredBrowser.artifacts },
-    }
-}
 
 function projectTestingConfig(declaredTesting: NonNullable<CockpitConfig['testing']>) {
     return {
@@ -148,10 +105,6 @@ export function projectWorkEnvironmentConfig(
 ): WorkEnvironmentConfigProjection | undefined {
     const loaded = configuration && typeof configuration === 'object' ? issuedConfigProjections.get(configuration) : undefined
     if (!loaded) return undefined
-    const declaredBrowser = loaded.config.browser
-    const browser = declaredBrowser === undefined ? undefined : projectBrowserConfig(declaredBrowser)
-    if (browser && (new Set(Object.values(browser.artifacts)).size !== loaded.config.environment.generated_host_paths.length
-        || loaded.config.environment.generated_host_paths.some((path) => !Object.values(browser.artifacts).includes(path)))) return undefined
     const testing = loaded.config.testing === undefined ? undefined : projectTestingConfig(loaded.config.testing)
     const result = { kind: 'work-environment-config-projection' as const }
     issuedWorkEnvironmentConfigProjections.set(result, Object.freeze({
@@ -163,18 +116,10 @@ export function projectWorkEnvironmentConfig(
             environmentFiles: (environment_files ?? []).map(row => ({ template: row.template, instance: row.instance })),
         }))),
         grading: loaded.config.work.grading,
-        wipCap: loaded.config.work.wip_cap,
-        attemptCap: loaded.config.work.attempt_cap,
-        verificationTimeoutSeconds: loaded.config.work.verification_timeout_seconds,
-        evaluatorTimeoutSeconds: loaded.config.work.evaluator_timeout_seconds,
         evaluators: Object.freeze([...evaluatorTools(loaded.config)]),
-        evaluatorsDeclared: loaded.config.work.evaluators !== undefined,
-        generatedHostPaths: Object.freeze([...loaded.config.environment.generated_host_paths]),
-        ...(browser === undefined ? {} : { browser }),
         ...(testing === undefined ? {} : { testing }),
-        ...(loaded.config.docs === undefined ? {} : { docs: Object.freeze({
-            ...(loaded.config.docs.decisions === undefined ? {} : { decisions: loaded.config.docs.decisions }),
-            ...(loaded.config.docs.decisions_index === undefined ? {} : { decisionsIndex: loaded.config.docs.decisions_index }) }) }),
+        ...(loaded.config.docs === undefined ? {} : { docs: Object.freeze(
+            loaded.config.docs.decisions === undefined ? {} : { decisions: loaded.config.docs.decisions }) }),
     }))
     return result
 }
@@ -292,22 +237,69 @@ function tomlErrorSummary(error: unknown): string {
 
 const SCHEMA_ISSUES_SHOWN = 3
 
-// Keys a release removed, by where they sit, with what replaced them; a file that still holds one is
-// refused like any unknown key, but named. `*` stands for any one row of a list.
+// Keys a release removed, by where they sit, with what replaced them; `*` stands for any one row of a list. Reading
+// cockpit.toml, or the record of it a guard was generated from, drops them, so an upgrade works with the file as the older
+// release needed it. Both are read alike, so dropping one never shows as a change to what agents may do.
 const REMOVED_KEYS: Readonly<Record<string, string>> = {
     autonomy: 'an agent may do everything except apply a change that widens what agents may do, which a person approves with `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent; declare [environment] seed to let an agent reset',
+    'work.attempt_cap': 'every order may be graded unmet 8 times before it only closes',
+    'work.wip_cap': 'at most 3 accepted orders may be open at once',
+    'work.verification_timeout_seconds': 'a criterion\'s check command may run for 30 minutes; for another limit, have the criterion check a [testing] gate, whose stages set timeout_seconds',
+    'work.evaluator_timeout_seconds': 'one grading run may take 15 minutes',
+    'work.evaluators': 'the tools [surfaces] tools lists grade, one other than the tool doing the work first; --evaluator <tool> names one for a run',
     'work.gates': 'work-order steps are the agent\'s, except the few fixed ones that would let it lower the bar its own work is held to',
     unconfirmed: 'a person reviews the answers init wrote in the cockpit.toml diff',
-    'environment.posture_requirements': 'addressing and authentication say how the product is reached and signed in to',
+    browser: 'cockpit no longer drives a browser; use the product\'s own browser tests, or a browser MCP server listed in a sibling\'s derives.mcp_sources',
+    'environment.addressing': 'only the removed browser commands read it',
+    'environment.authentication': 'only the removed browser commands read it',
+    'environment.posture_requirements': 'nothing reads how the product is reached or signed in to',
+    'ports.count': '27 stacks can always run side by side',
+    'environment.entrypoint_derivatives': 'every leased [ports.bases] port already has its local URL as COCKPIT_ENTRYPOINT_<NAME>',
     'environment.install_policies.*.build': 'cockpit never ran it, and the guard allows the command without it',
     'environment.install_policies.*.test': 'cockpit never ran it, and the guard allows the command without it; [testing] stages declare what test-run runs',
+    'guards.rules.cockpit-install': 'only a person installs a cockpit release, at approve',
+    'sibling.*.instruction_pointer': 'sync copies a sibling guide into the root AGENTS.md, and setup --write-instruction-files makes the sibling\'s own guide load in every tool',
+    'testing.stages.*.select.spec': 'select by file or test',
+    'testing.stages.*.select.route': 'select by file or test',
+    'docs.decisions_index': 'a link checker covers the index, and the agent that records a decision links it there',
+    'guards.cases': 'guard prove, the only command that read it, was removed; check still reports a changed guard file',
+    'sibling.*.host_reason': 'nothing read it; a comment beside the row says why the sibling stays out of the stack',
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
+    'guards.allow': 'a command runs unless a rule of the guard refuses it, and a person moves a whole rule under [guards.rules], such as git-clean = "allow"',
+    'guards.approve': 'have the agent tool ask with its own permission rules, or refuse the command with [[guards.deny]]',
+    'guards.external_reads': 'the agent tool\'s own permissions decide every read outside the cockpit',
+    'guards.read_paths': 'the agent tool\'s own permissions decide every read outside the cockpit, listed or not',
+    'guards.related_checkouts': 'the agent tool\'s own permissions decide reads and Git in another checkout, and a write there stays refused unless write_paths lists it or outside-write is "allow" under [guards.rules]',
+    'surfaces.overlays.*.sources.*.bytes': `sync reads the text from ${OVERLAY_SOURCE_ROOT}/<path> beside cockpit.toml, so save it there first`,
+    'surfaces.overlays.*.source': 'the overlay is named by its source files',
 }
 
 /** Whether `path` lies where `pattern` says, `*` standing for any one segment. */
 const matches = (pattern: string, path: readonly string[]) => {
     const parts = pattern.split('.')
     return parts.length === path.length && parts.every((part, index) => part === '*' || part === path[index])
+}
+
+const removedKeyLine = (pattern: string) =>
+    `${pattern.replaceAll('.*', '[]')} was removed; delete it${pattern.includes('*') ? ' from every row' : ''}: ${REMOVED_KEYS[pattern]}`
+
+/**
+ * Deletes every removed key from `parsed`, in place, and returns where each sat, once however many rows held it. A table left
+ * empty goes too, as a person deleting the key would delete it, so the file and its record still read alike.
+ */
+function dropRemovedKeys(parsed: unknown): readonly string[] {
+    const drop = (node: unknown, [segment, ...rest]: readonly string[]): boolean => {
+        if (node === null || typeof node !== 'object' || segment === undefined) return false
+        const record = node as Record<string, unknown>
+        if (rest.length === 0) return Object.hasOwn(record, segment) && delete record[segment]
+        return (segment === '*' ? Object.keys(record) : [segment]).filter(name => {
+            const child = record[name]
+            if (!drop(child, rest)) return false
+            if (!Array.isArray(record) && Object.keys(child as object).length === 0) delete record[name]
+            return true
+        }).length > 0
+    }
+    return Object.keys(REMOVED_KEYS).filter(pattern => drop(parsed, pattern.split('.')))
 }
 
 export function schemaIssueSummary(
@@ -323,7 +315,7 @@ export function schemaIssueSummary(
         for (const pattern of patterns) if (pattern !== undefined) removed.add(pattern)
         return patterns.includes(undefined)
     })
-    const shown = [...[...removed].map(pattern => `${pattern.replaceAll('.*', '[]')} was removed; delete it${pattern.includes('*') ? ' from every row' : ''}: ${REMOVED_KEYS[pattern]}`),
+    const shown = [...[...removed].map(removedKeyLine),
         ...others.slice(0, limit).map(issue => `${issue.path.length === 0 ? '(root)' : issue.path.map(String).join('.')}: ${issue.message}`)]
     const more = others.length - limit
     return `${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''}`
@@ -360,47 +352,57 @@ async function syncedConfigName(directory: string): Promise<string | undefined> 
 /** Where sync keeps the configuration the guards were generated from, below the cockpit root. */
 export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
 
-// Settings a release removed that a guard record written before the removal may still name. A person approved the
-// configuration a record holds, and without the setting the record grants the same or less, never more, so dropping it
-// keeps the record readable and comparable. A cockpit.toml that still names one is refused with the line to delete.
-const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements',
-    'environment.install_policies.*.build', 'environment.install_policies.*.test',
-    'sibling.*.derives.mcp_sources.*.provenance']
-
-function dropRemovedSettings(parsed: unknown): void {
-    const drop = (node: unknown, [segment, ...rest]: readonly string[]): void => {
-        if (node === null || typeof node !== 'object' || segment === undefined) return
-        const record = node as Record<string, unknown>
-        if (rest.length === 0) delete record[segment]
-        else for (const child of segment === '*' ? Object.values(record) : [record[segment]]) drop(child, rest)
-    }
-    for (const path of REMOVED_FROM_RECORDS) drop(parsed, path.split('.'))
+/**
+ * Reads each value a release removed from a guard record as the nearest one left, in place. Nobody edits the record, and it
+ * grants no more read this way; cockpit.toml is refused instead, because there a person picks the value that takes its place.
+ */
+function replaceRemovedRecordValues(parsed: unknown): void {
+    const { sibling, surfaces, work } = parsed as { sibling?: unknown; surfaces?: { tools?: unknown }; work?: { grading?: unknown } }
+    // Neither tool ever had a guard, so a record without them guards the same tools.
+    if (Array.isArray(surfaces?.tools)) surfaces.tools = surfaces.tools.filter(tool => tool !== 'cursor' && tool !== 'grokcli')
+    // Without its removed grading mode the record reads as the default, which is the strictest one.
+    if (isRetiredGradeMode(work?.grading)) delete work!.grading
+    // The mount value "host" behaved as "none" does.
+    for (const row of Array.isArray(sibling) ? sibling : []) if (row?.mount === 'host') row.mount = 'none'
 }
 
-function parseConfigBytes(bytes: Uint8Array, recorded = false): Readonly<{ parsed: unknown; config: CockpitConfig }> | undefined {
-    let parsed: unknown
-    try { parsed = parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
+/** Parses cockpit.toml text against the schema without the keys a release removed; text that is not TOML throws a `TomlError`. */
+export function parseCockpitConfigText(text: string, recorded = false) {
+    const parsed: unknown = parse(text)
+    dropRemovedKeys(parsed)
+    if (recorded) replaceRemovedRecordValues(parsed)
+    return CockpitConfig.safeParse(parsed)
+}
+
+function parseConfigBytes(bytes: Uint8Array, recorded: boolean): CockpitConfig | undefined {
+    try { return parseCockpitConfigText(new TextDecoder('utf-8', { fatal: true }).decode(bytes), recorded).data }
     catch (error) {
         // Invalid UTF-8 or TOML is the answer; anything else is a fault to surface.
         if (error instanceof TypeError || error instanceof TomlError) return undefined
         throw error
     }
-    if (recorded) dropRemovedSettings(parsed)
-    const validated = CockpitConfig.safeParse(parsed)
-    return validated.success ? { parsed, config: validated.data } : undefined
 }
 
-/** The configuration `bytes` declare, or undefined when they are not UTF-8 TOML the schema accepts. */
+/** The configuration `bytes` declare without the keys a release removed, or undefined when they are not UTF-8 TOML the schema accepts. */
 export function parseCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | undefined {
-    return parseConfigBytes(bytes)?.config
+    return parseConfigBytes(bytes, false)
 }
+
+/** The configuration a guard record holds, read as {@link parseCockpitConfigBytes} reads cockpit.toml but for the values a release removed. */
+export function parseRecordedCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | undefined {
+    return parseConfigBytes(bytes, true)
+}
+
+const RecordedOverlayText = z.object({ surfaces: z.object({ overlays: z.array(
+    z.object({ sources: z.array(z.object({ path: z.string(), bytes: z.string() })) })) }) })
 
 /**
- * The configuration a guard record sync kept holds, read as {@link parseCockpitConfigBytes} reads cockpit.toml but
- * without the settings a later release removed, or undefined when it does not load.
+ * The overlay text in a guard record written by a release whose cockpit.toml repeated each source file's text, for a
+ * record that {@link parseRecordedCockpitConfigBytes} reads. Its first sync after the upgrade compares the files with it.
  */
-export function parseRecordedCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | undefined {
-    return parseConfigBytes(bytes, true)?.config
+export function recordedOverlayText(bytes: Uint8Array): readonly Readonly<{ path: string; bytes: string }>[] {
+    const recorded = RecordedOverlayText.safeParse(parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
+    return recorded.success ? recorded.data.surfaces.overlays.flatMap(overlay => overlay.sources) : []
 }
 
 function issueLoadedConfig(parsed: unknown, config: CockpitConfig, provenance: SourceProvenance): LoadedCockpitConfig | undefined {
@@ -425,7 +427,7 @@ function issueLoadedConfig(parsed: unknown, config: CockpitConfig, provenance: S
     return result
 }
 
-/** The configuration at `inputPath`; the record a guard judges by is read as {@link parseRecordedCockpitConfigBytes} reads it. */
+/** The configuration at `inputPath`, without the keys a release removed, which one warning names unless it is the record a guard judges by. */
 export async function loadCockpitConfig(
     inputPath: string,
 ): Promise<EnvironmentCommandOutcome<LoadedCockpitConfig>> {
@@ -474,7 +476,9 @@ export async function loadCockpitConfig(
             'correct the TOML at the line and column named, then retry')
     }
 
-    if (path.endsWith(`/${RECORDED_CONFIG_PATH}`)) dropRemovedSettings(parsed)
+    const removed = dropRemovedKeys(parsed)
+    const recorded = path.endsWith(`/${RECORDED_CONFIG_PATH}`)
+    if (recorded) replaceRemovedRecordValues(parsed)
     const validated = CockpitConfig.safeParse(parsed)
     if (!validated.success) {
         return refusal(ENVIRONMENT_CODES.CONFIG_SCHEMA_INVALID,
@@ -490,15 +494,19 @@ export async function loadCockpitConfig(
     return {
         kind: 'complete',
         status: 0,
-        diagnostics: [],
+        // Nobody edits the record, so what it still holds is nobody's to delete.
+        diagnostics: removed.length === 0 || recorded ? [] : [{ severity: 'warning' as const,
+            code: ENVIRONMENT_CODES.CONFIG_KEYS_REMOVED, target: path,
+            message: `the configuration holds keys this release ignores: ${removed.map(removedKeyLine).join('; ')}`,
+            fix: 'delete each key the message names from cockpit.toml, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>' }],
         result,
     }
 }
 
 /**
- * The evaluators work grade and cockpit grade try, in order. Left unset, they are the listed agent
- * tools that can evaluate, so a team on one tool is never told to install another to grade.
+ * The evaluators work grade and cockpit grade may try: the listed agent tools that can evaluate, so a
+ * team on one tool is never told to install another to grade.
  */
-export function evaluatorTools(config: Pick<CockpitConfig, 'work' | 'surfaces'>): readonly EvaluatorTool[] {
-    return config.work.evaluators ?? config.surfaces.tools.filter((tool): tool is EvaluatorTool => Object.hasOwn(EVALUATOR_COMMANDS, tool))
+export function evaluatorTools(config: Pick<CockpitConfig, 'surfaces'>): readonly EvaluatorTool[] {
+    return config.surfaces.tools.filter((tool): tool is EvaluatorTool => Object.hasOwn(EVALUATOR_COMMANDS, tool))
 }

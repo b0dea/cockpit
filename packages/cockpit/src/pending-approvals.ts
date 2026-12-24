@@ -19,7 +19,7 @@ export const PENDING_APPROVALS_PATH = `${GUARD_LOCAL_PATHS.directory}/${NAME}`
 const MAX_ITEMS = 20
 const MAX_BYTES = 262_144
 /** The commands approve runs; any other in the record means cockpit did not write it. */
-// A list an earlier release wrote may still hold this one, which an agent now runs itself.
+// A list an earlier release wrote may still hold this one, which no longer exists.
 const RETIRED = 'work retry'
 const APPROVABLE = new Set([RETIRED, 'sync', 'reset', 'stacks', 'upgrade', 'work accept', 'work signoff', 'work acknowledge'])
 

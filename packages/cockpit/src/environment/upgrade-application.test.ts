@@ -9,7 +9,7 @@ import { runUpgrade } from './upgrade-application.js'
 import { execFileSync } from 'node:child_process'
 import { runCli, type CliIo } from '../cli.js'
 import type { Approval } from '../operator-confirmation.js'
-import { PENDING_APPROVALS_PATH } from '../pending-approvals.js'
+import { PENDING_APPROVALS_PATH, recordPendingApproval } from '../pending-approvals.js'
 import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from '../guards/local-identity.js'
 import type { OperatorPolicy } from './operator-application.js'
 
@@ -240,12 +240,12 @@ function repository(options: { branch?: string } = {}) {
     const calls = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []
     const pendingPath = join(project, PENDING_APPROVALS_PATH)
     const pending = () => existsSync(pendingPath) ? JSON.parse(readFileSync(pendingPath, 'utf8')).items as { argv: string[] }[] : []
-    const loadPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
+    const loadPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
     // One run of the CLI in the given environment, with what it printed.
-    const cli = async (args: readonly string[], runEnv: Record<string, string> = env, io: Partial<CliIo> = {}) => {
+    const cli = async (args: readonly string[], runEnv: Record<string, string> = env, io: Partial<CliIo> = {}, overrides: Parameters<typeof runCli>[2] = {}) => {
         let stdout = '', stderr = ''
         const status = await runCli(args, { stdout: { write: text => ((stdout += text), true) }, stderr: { write: text => ((stderr += text), true) }, ...io },
-            { loadPolicy }, { env: runEnv })
+            { loadPolicy, ...overrides }, { env: runEnv })
         return { status, stdout, stderr, json: () => JSON.parse(stdout) }
     }
     // A person's upgrade: the run that queues it, then approve, which installs it once they answer yes.
@@ -360,7 +360,7 @@ describe('cockpit upgrade for an agent and a person', () => {
         writeFileSync(join(bound, 'dist/cli.js'), '')
         mkdirSync(join(f.project, GUARD_LOCAL_PATHS.directory), { recursive: true })
         writeFileSync(join(f.project, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ root: f.project, rootInode: '1', configPath: f.config,
-            configSha256: 'a'.repeat(64), configInode: '1', node: '/opt/sdk/node/bin/node', nodeSha256: 'a'.repeat(64), nodeFingerprint: 'synthetic',
+            configSha256: 'a'.repeat(64), configInode: '1', overlaysSha256: 'a'.repeat(64), node: '/opt/sdk/node/bin/node', nodeSha256: 'a'.repeat(64), nodeFingerprint: 'synthetic',
             nodeStat: '1 1 1 1 1', module: join(bound, 'dist/cli.js'), moduleSha256: 'a'.repeat(64) }))
         const worktree = join(f.project, '..', 'project-feature')
         f.git('worktree', 'add', '--quiet', worktree)
@@ -371,13 +371,36 @@ describe('cockpit upgrade for an agent and a person', () => {
         const agent = (await f.cli(['upgrade', '--config', config, '--json'], { ...f.env, CLAUDECODE: '1' })).json()
         expect(agent.result.next).toContain(line)
         expect(agent.diagnostics[0].message).toContain(`For the person: run \`${line}\``)
+        // Every line that names the approve names that one, an approve the agent tried itself included.
+        expect(agent.guidance[0].text).toBe(`in a terminal outside the agent, run \`${line}\``)
+        const tried = (await f.cli(['approve', '--config', config, '--json'], { ...f.env, CLAUDECODE: '1' })).json()
+        expect(tried.guidance[0].text).toContain(line)
+        expect(JSON.stringify([agent, tried])).not.toContain('npx --no cockpit approve')
         const person = await f.cli(['approve', '--config', config], f.env, { confirm: async () => true })
         expect(person.status).toBe(2)
         expect(person.stderr).toContain('APPROVE_COCKPIT_UNBOUND')
         expect(person.stderr).toContain(line)
+        // The line names the configuration the command was given, not the one the main checkout's guard was synced from.
+        const other = join(worktree, 'other.toml')
+        writeFileSync(other, '')
+        const otherLine = line.replace(config, other)
+        expect((await f.cli(['upgrade', '--config', other, '--json'], { ...f.env, CLAUDECODE: '1' })).json().guidance[0].text).toBe(`in a terminal outside the agent, run \`${otherLine}\``)
+        expect((await f.cli(['approve', '--config', other], f.env, { confirm: async () => true })).stderr).toContain(otherLine)
+        // An identity the previous release wrote, without the digest of the overlay text, binds the worktree the same.
+        const identity = join(f.project, GUARD_LOCAL_PATHS.identity)
+        const lines = readFileSync(identity, 'utf8').split('\n')
+        const { overlaysSha256: _, ...previous } = JSON.parse(lines[3]!) as Record<string, string>
+        writeFileSync(identity, [...lines.slice(0, 3), JSON.stringify(previous), ''].join('\n'))
+        const upgrading = await f.cli(['approve', '--config', config], f.env, { confirm: async () => true })
+        expect(upgrading.stderr).toContain('APPROVE_COCKPIT_UNBOUND')
+        expect(upgrading.stderr).toContain(line)
         expect(f.calls().filter(call => call.startsWith('npm install'))).toEqual([])
         // The main checkout's own approve runs its installed cockpit, as before.
-        expect((await f.cli(['upgrade', '--config', f.config, '--json'], { ...f.env, CLAUDECODE: '1' })).json().result.next).toContain(`cd ${f.project} && npx --no cockpit approve`)
+        const main = async (path: string) => (await f.cli(['upgrade', '--config', path, '--json'], { ...f.env, CLAUDECODE: '1' })).json()
+        expect((await main(f.config)).result.next).toContain(`cd ${f.project} && npx --no cockpit approve\``)
+        writeFileSync(join(f.project, 'other.toml'), '')
+        const named = await main(join(f.project, 'other.toml'))
+        for (const text of [named.result.next, named.diagnostics[0].message, named.guidance[0].text]) expect(text).toContain('&& npx --no cockpit approve --config other.toml`')
     })
 
     // A person who ran the step at their own terminal is told what to run, not to leave an agent they are not in.
@@ -432,7 +455,8 @@ describe('cockpit upgrade for an agent and a person', () => {
         expect(agent.diagnostics[0].message).toContain(`For the person: run \`${line}\` in a terminal outside the agent`)
         // An agent that runs approve itself is told the same line to hand over.
         const refusedApprove = await f.cli(['approve', '--config', f.config, '--json'], { ...underSafeChain, CLAUDECODE: '1' })
-        expect(refusedApprove.json().diagnostics[0]).toMatchObject({ code: 'APPROVE_TERMINAL_REQUIRED', message: expect.stringContaining(line) })
+        expect(refusedApprove.json().diagnostics[0]).toMatchObject({ code: 'APPROVE_TERMINAL_REQUIRED' })
+        expect(refusedApprove.json().guidance[0].text).toContain(`run \`${line}\``)
 
         // The filter hides the new release, so the package manager finds no matching version.
         writeFileSync(join(wrapped, 'npm'), '#!/bin/sh\necho "npm error code ETARGET" >&2\necho "npm error notarget No matching version found for @b00dea/cockpit@9.9.9." >&2\nexit 1\n')
@@ -482,6 +506,65 @@ describe('cockpit upgrade for an agent and a person', () => {
         expect(run.stderr).toContain('UPGRADE_SYNC_FAILED')
         expect(f.pending()).toEqual([])
         expect(run.stdout).not.toMatch(/still waits|Dropped/)
+    })
+
+    // A sync step left beside the upgrade ran in the old version's process after the install moved the pin, so it was
+    // refused before asking, and a finished upgrade read as a failed approval.
+    it('covers a waiting cockpit.toml change with the upgrade\'s one yes', async () => {
+        const f = repository({ branch: 'topic' })
+        const upgraded = () => f.calls().some(call => call.startsWith('npm install'))
+        const applied: unknown[] = []
+        const sync = async (input: { dryRun?: boolean }) => {
+            if (upgraded()) return { status: 2, result: null, diagnostics: [{ severity: 'error' as const, code: 'COCKPIT_VERSION_MISMATCH', message: 'package.json pins 9.9.9' }] }
+            if (!input.dryRun) applied.push(input)
+            return { status: 0, diagnostics: [], result: { action: 'sync', dryRun: input.dryRun === true, sourceSha256: 'a'.repeat(64), changes: [] } }
+        }
+        const policy = (widened: string[]) => async (): Promise<OperatorPolicy> =>
+            ({ configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64), widened, unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
+        const queue = async () => {
+            await f.cli(['upgrade', '--config', f.config, '--json'], { ...f.env, CLAUDECODE: '1' })
+            await recordPendingApproval(f.project, { argv: ['sync', '--config', f.config], config: f.config, title: 'Apply the cockpit.toml change', at: 'now' })
+        }
+        const person = async (widened: string[], answer: boolean) => {
+            const shown: Approval[] = []
+            const run = await f.cli(['approve', '--config', f.config], f.env, { confirm: async approval => (shown.push(approval), answer) }, { sync, loadPolicy: policy(widened) })
+            return { run, shown }
+        }
+        await queue()
+        // A no applies neither, and the change still waits on its own.
+        const declined = await person(['guards.write_paths'], false)
+        expect(declined.shown).toHaveLength(1)
+        expect(applied).toEqual([])
+        expect(f.pending().map(item => item.argv[0])).toEqual(['sync'])
+
+        await queue()
+        const widening = await person(['guards.write_paths'], true)
+        expect(widening.run.stdout).toContain('Approved 1, declined 0, failed 0.\n')
+        expect(widening.shown).toHaveLength(1)
+        expect(widening.shown[0]).toMatchObject({ title: `Upgrade cockpit from ${installedPackageMetadata.version} to 9.9.9`, details: expect.arrayContaining(['Widens guards.write_paths']) })
+        // The upgrade's own sync has nobody to ask, so what the person read is applied before the install.
+        expect(applied).toEqual([expect.objectContaining({ guardWidening: { configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64) } })])
+        expect(f.pending()).toEqual([])
+
+        // An edit that widens nothing is left to the upgrade's sync, with nothing more to read.
+        writeFileSync(join(f.project, '..', 'calls.log'), '')
+        applied.length = 0
+        await queue()
+        const plain = await person([], true)
+        expect(plain.run.stdout).toContain('Approved 1, declined 0, failed 0.\n')
+        expect(plain.shown[0]!.details).toHaveLength(2)
+        expect(applied).toEqual([])
+        expect(f.pending()).toEqual([])
+
+        // A release already installed syncs nothing, so the change it would have covered is asked and applied on its own.
+        writeFileSync(join(f.project, '..', 'calls.log'), '')
+        await recordPendingApproval(f.project, { argv: ['upgrade', installedPackageMetadata.version, '--config', f.config], config: f.config, title: 'Upgrade cockpit', at: 'now' })
+        await recordPendingApproval(f.project, { argv: ['sync', '--config', f.config], config: f.config, title: 'Apply the cockpit.toml change', at: 'now' })
+        const current = await person(['guards.write_paths'], true)
+        expect(current.run.stdout).toContain('Approved 2, declined 0, failed 0.\n')
+        expect(current.shown).toHaveLength(1)
+        expect(applied).toHaveLength(1)
+        expect(f.pending()).toEqual([])
     })
 
     // A step that fails before the person is asked would fail the same way on every approve, so it is

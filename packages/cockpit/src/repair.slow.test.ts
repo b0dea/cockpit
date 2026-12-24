@@ -122,11 +122,11 @@ describe('canonical mechanical repair', { timeout: 180_000 }, () => {
         const approve = (confirm: (approval: Approval) => Promise<boolean>) =>
             runCli(['approve', '--config', configPath], { stdout: { write: () => true }, stderr: { write: () => true }, confirm } as CliIo, {}, { env: {} })
         const synced = await generatedFrom()
-        await writeFile(configPath, `${original}\n[[guards.allow]]\nargv = ["cat", "notes.md"]\ncwd = "."\nreason = "Read the selected input."\n`)
+        await writeFile(configPath, `${original}\n[[guards.write_paths]]\npath = "/workspace/notes"\nreason = "Shared files."\n`)
         const refused = await sync(['--json'])
         expect(refused.status).toBe(2)
         const envelope = JSON.parse(refused.stdout)
-        expect(envelope.diagnostics).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('(guards.allow)') })])
+        expect(envelope.diagnostics).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('(guards.write_paths)') })])
         expect(envelope.guidance).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', text: expect.stringContaining('npx --no cockpit approve') })])
         expect(await generatedFrom()).toBe(synced)
         // A no applies nothing; a yes to the screen applies exactly this edit, recorded or not.
@@ -134,7 +134,7 @@ describe('canonical mechanical repair', { timeout: 180_000 }, () => {
         expect(await generatedFrom()).toBe(synced)
         const shown: Approval[] = []
         expect(await approve(async approval => { shown.push(approval); return true })).toBe(0)
-        expect(shown).toEqual([expect.objectContaining({ why: 'these changes widen what agents may do: guards.allow', details: ['Widens guards.allow'] })])
+        expect(shown).toEqual([expect.objectContaining({ why: 'these changes widen what agents may do: guards.write_paths', details: ['Widens guards.write_paths'] })])
         expect(await generatedFrom()).toBe(await digestOf())
         await writeFile(configPath, original)
         expect((await sync(['--json'])).status).toBe(0)
@@ -146,10 +146,10 @@ describe('canonical mechanical repair', { timeout: 180_000 }, () => {
             confirm: async () => { throw new Error('nothing widened when sync classified the file') } } as CliIo
         expect(await runCli(['sync', '--config', configPath], io, { loadPolicy: async path => {
             const classified = await loadOperatorPolicy(path)
-            await writeFile(configPath, `${original}\n[[guards.allow]]\nargv = ["cat", "late.md"]\ncwd = "."\nreason = "Read the selected input."\n`)
+            await writeFile(configPath, `${original}\n[[guards.write_paths]]\npath = "/workspace/late"\nreason = "Shared files."\n`)
             return classified
         } }, { env: {}, approving: { progress: '1 of 1', stopped: false } })).toBe(2)
-        expect(stdout).toMatch(/GUARD_CONFIG_WIDENED .*\(guards\.allow\); nothing was written/)
+        expect(stdout).toMatch(/GUARD_CONFIG_WIDENED .*\(guards\.write_paths\); nothing was written/)
         expect(await generatedFrom()).toBe(narrowed)
     })
 

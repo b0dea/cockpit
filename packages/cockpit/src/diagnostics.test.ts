@@ -55,7 +55,7 @@ describe('diagnostic envelope', () => {
             { kind: 'container', identity: 'demo-1a2b-api-1', declaration: 'demo-1a2b-api-1' },
         ] })).toBe(`Reset would remove 2 targets (${stackId}); plan ${'d'.repeat(64)}:\n`
             + '  volume demo-1a2b_data (data)\n  container demo-1a2b-api-1\n'
-            + 'Nothing was changed. To apply it, run the same command with --apply; without a declared seed it waits for a person, who runs npx --no cockpit approve in the cockpit root.\n')
+            + 'Nothing was changed. To apply it, run the same command with --apply; without a declared seed it waits for a person, who runs `cd <the cockpit root> && npx --no cockpit approve`.\n')
         expect(review('reset', { stackId, change: 'reset', targets: [{ kind: 'volume', identity: 'demo-1a2b_data', declaration: 'data' }] }))
             .toBe(`Reset removed 1 target (${stackId}):\n  volume demo-1a2b_data (data)\n`
                 + 'The next up recreates the removed volumes and, where environment.seed is declared, runs the seed to fill them.\n')
@@ -64,12 +64,11 @@ describe('diagnostic envelope', () => {
         expect(review('up', { stackId, change: 'invented' })).toBe('')
     })
 
-    it('prints the result of a work, grade, browser or test command, including one that did not meet its bar', () => {
+    it('prints the result of a work, grade or test command, including one that did not meet its bar', () => {
         const review = (command: string, status: number, result: unknown) => renderHumanDiagnostics([], { command, outcome: { status, result } })
         expect(review('test-run', 0, { verdict: 'PASS', satisfiesGate: true })).toBe('satisfiesGate: true\nverdict: PASS\n')
         expect(review('work grade', 2, { criteria: [{ id: 'AC1', verdict: 'unmet' }] })).toBe('criteria:\n  -\n    id: AC1\n    verdict: unmet\n')
         expect(review('grade', 0, { criteria: [{ id: 'AC1', verdict: 'met' }] })).toBe('criteria:\n  -\n    id: AC1\n    verdict: met\n')
-        expect(review('browser drive', 0, { kind: 'complete' })).toBe('kind: complete\n')
         expect(review('sync', 2, { dryRun: true, changes: [] })).toBe('')
     })
 

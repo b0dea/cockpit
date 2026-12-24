@@ -15,7 +15,6 @@ import {
     defaultAdapters,
     issuedApplicationProjections,
     issuedWorkApplicationAuthorities,
-    projectedWorkApplicationAuthorities,
     readSurfaceAsset,
     sha256,
 } from './shared.js'
@@ -24,18 +23,6 @@ import { commandInput } from './prepare.js'
 export function generatedApplicationProjection(value: unknown): GeneratedApplicationProjection | undefined {
     return value !== null && typeof value === 'object' && issuedApplicationProjections.has(value)
         ? value as GeneratedApplicationProjection : undefined
-}
-
-export function projectWorkApplicationAuthorities(
-    application: GeneratedApplicationProjection,
-): WorkApplicationAuthoritiesProjection | undefined {
-    if (application === null || typeof application !== 'object' || projectedWorkApplicationAuthorities.has(application)) return undefined
-    const record = issuedApplicationProjections.get(application)
-    if (!record?.workApplication) return undefined
-    const projection: WorkApplicationAuthoritiesProjection = { kind: 'work-application-authorities' }
-    projectedWorkApplicationAuthorities.add(application)
-    issuedWorkApplicationAuthorities.set(projection, record.workApplication)
-    return projection
 }
 
 export function consumeWorkApplicationAuthorities(
@@ -70,7 +57,6 @@ export async function prepareWorkApplicationAuthorities(
         workEnvironment,
         evaluator: Object.freeze({ path: resolve(SURFACE_ROOT, evaluator.path), bytes: evaluator.bytes,
             sha256: evaluator.sha256, identity: evaluator.identity, restriction: 'instructed' as const }),
-        installedSkills: Object.freeze([]),
         testing: Object.freeze({ registry: workEnvironment.testing ? createGateRegistry(workEnvironment.testing.declarations) : TESTING_GUIDE_REGISTRY }),
     }))
     return projection

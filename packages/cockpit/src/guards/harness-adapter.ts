@@ -1,14 +1,14 @@
 import { posix } from 'node:path'
 import { exactKeys } from '../exact-keys.js'
 import { snapshotJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
-import { GUARD_SURFACE_TARGETS, type GuardSurfaceTarget } from '../surfaces/harness-registry.js'
+import { SURFACE_TARGETS, type SurfaceTarget } from '../surfaces/harness-registry.js'
 import type { GuardDecision } from './evaluator.js'
 import { GUARD_INPUT_LIMITS } from './invocation-parser.js'
 import { isGuardRuleName } from './rules.js'
 
 export const GUARD_HANDLER_ARGV = Object.freeze(['guard-evaluate'] as const)
 export interface NativeGuardOutput {
-    readonly target: GuardSurfaceTarget | null
+    readonly target: SurfaceTarget | null
     readonly capability: 'instructed'
     readonly decision: GuardDecision['decision']
     readonly exitCode: 0 | 2
@@ -16,7 +16,7 @@ export interface NativeGuardOutput {
     readonly stderr: string
 }
 
-function target(value: unknown): value is GuardSurfaceTarget { return typeof value === 'string' && GUARD_SURFACE_TARGETS.some((item) => item === value) }
+function target(value: unknown): value is SurfaceTarget { return typeof value === 'string' && SURFACE_TARGETS.some((item) => item === value) }
 function record(value: JsonSnapshot | undefined): value is JsonSnapshotObject { return value !== null && typeof value === 'object' && !Array.isArray(value) }
 function text(value: unknown, limit: number): value is string { return typeof value === 'string' && Buffer.byteLength(value) <= limit && !/[\uD800-\uDFFF]/u.test(value) }
 function absolute(value: unknown): value is string {

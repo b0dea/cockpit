@@ -1,10 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-import { compileDraft04Schema, draft04Validator } from '../test-support/draft04-validator.js'
+import { compileDraft04Schema } from '../test-support/draft04-validator.js'
 import {
-    AddressingPosture,
-    AuthPosture,
     CockpitConfig,
     EnvironmentFile,
     GeneratedHostPath,
@@ -20,37 +18,9 @@ import { renderCockpitSchema } from './schema-json.js'
 const publishedCockpitValidator = compileDraft04Schema(JSON.parse(renderCockpitSchema()))
 
 describe('guard command scalar schema parity', () => {
-    it('enforces every string format emitted by the published schema', () => {
-        const ajv = draft04Validator()
-        const cases = [
-            ['uri', ['https://example.invalid/%20?x=y#part', 'urn:isbn:978'], [
-                'not a URI', ' https://example.invalid/', 'https://example.invalid/\n',
-                'https://example.invalid/%zz', 'https://exämple.invalid/',
-            ]],
-            ['ipv4', ['192.0.2.1'], ['999.999.999.999', '192.0.2.01']],
-            ['ipv6', ['2001:db8::1'], ['not-an-ip-address', '2001:db8:::1']],
-        ] as const
-        const emittedFormats = new Set<string>()
-        const visit = (value: unknown) => {
-            if (Array.isArray(value)) return value.forEach(visit)
-            if (!value || typeof value !== 'object') return
-            for (const [key, nested] of Object.entries(value)) {
-                if (key === 'format' && typeof nested === 'string') emittedFormats.add(nested)
-                else visit(nested)
-            }
-        }
-        visit(JSON.parse(renderCockpitSchema()))
-        expect([...emittedFormats].sort()).toEqual(cases.map(([format]) => format).sort())
-        for (const [format, accepted, rejected] of cases) {
-            const validate = ajv.compile({ type: 'string', format })
-            for (const valid of accepted) expect(validate(valid), `${format}: ${valid}`).toBe(true)
-            for (const invalid of rejected) expect(validate(invalid), `${format}: ${invalid}`).toBe(false)
-        }
-    })
-
     it('uses the same scalar pattern through runtime, emitted draft-04 and checked-in draft-04 schemas', () => {
         const schemas = [JSON.parse(renderCockpitSchema()), JSON.parse(readFileSync(new URL('../cockpit.schema.json', import.meta.url), 'utf8'))]
-        const validators = schemas.map(schema => compileDraft04Schema(schema.properties.guards.properties.allow.items))
+        const validators = schemas.map(schema => compileDraft04Schema(schema.properties.guards.properties.deny.items))
         const cases: Array<[string[], boolean]> = [
             [['a'.repeat(127)], true], [['a'.repeat(128)], true], [['a'.repeat(129)], false],
             [['😀'.repeat(127)], true], [['😀'.repeat(128)], true], [['😀'.repeat(129)], false],
@@ -59,9 +29,9 @@ describe('guard command scalar schema parity', () => {
             [['a\x7f'], false], [['a\x80'], false], [['a\x9f'], false],
         ]
         for (const [argv, expected] of cases) {
-            const allow = { argv, reason: 'Synthetic reason.' }
-            expect(Guards.safeParse({ allow: [allow] }).success, JSON.stringify(allow)).toBe(expected)
-            for (const validate of validators) expect(validate(allow), JSON.stringify({ allow, errors: validate.errors })).toBe(expected)
+            const deny = { prefix: argv, reason: 'Synthetic reason.' }
+            expect(Guards.safeParse({ deny: [deny] }).success, JSON.stringify(deny)).toBe(expected)
+            for (const validate of validators) expect(validate(deny), JSON.stringify({ deny, errors: validate.errors })).toBe(expected)
         }
     })
 })
@@ -75,7 +45,6 @@ const surfaceRuntimeChecks = [
     { path: 'surfaces.overlays[].name', rule: 'unique' },
     { path: 'surfaces.overlays[].sources[].path', rule: 'unique' },
         { path: 'surfaces.overlays[].sources', rule: 'feature_namespace_and_complete_skill_definitions' },
-    { path: 'surfaces.overlays[].sources[].bytes', rule: 'utf8_byte_length_at_most_65536' },
     { path: 'surfaces.overlays[].replaces.name', rule: 'matches_declaration_name' },
     { path: 'guards.rules', rule: 'each_rule_takes_only_its_actions' },
 ]
@@ -143,11 +112,11 @@ describe('the published cockpit schema', () => {
         const schemas = [JSON.parse(renderCockpitSchema()), JSON.parse(readFileSync(new URL('../cockpit.schema.json', import.meta.url), 'utf8'))]
         const validators = schemas.map(schema => compileDraft04Schema(schema))
         for (const [guards, accepted] of [
-            [{ allow: [{ argv: ['make', 'verify'], reason: 'Repository verification is safe.', cwd: '.' }],
+            [{ write_paths: [{ path: '~/Downloads', reason: 'Inputs land there.' }],
                 deny: [{ contains: ['--environment', 'shared'], reason: 'Shared environments require an operator.', fix: 'Use local.' }] }, true],
-            [{ allow: [{ argv: [], reason: 'Empty.' }] }, false],
+            [{ deny: [{ prefix: [], reason: 'Empty.' }] }, false],
             [{ deny: [{ prefix: ['make'], contains: ['release'], reason: 'Ambiguous.' }] }, false],
-            [{ allow: [{ argv: ['make'], reason: 'Escapes.', cwd: '../outside' }] }, false],
+            [{ write_paths: [{ path: '../outside', reason: 'Escapes.' }] }, false],
         ] as Array<[Record<string, unknown>, boolean]>) {
             const config = { ...validConfig, guards }
             expect(CockpitConfig.safeParse(config).success, JSON.stringify(guards)).toBe(accepted)
@@ -160,8 +129,8 @@ describe('the published cockpit schema', () => {
             ...structuredClone(validConfig),
             surfaces: {
                 overlays: [{
-                    name: 'consumer-guide', feature: 'rules', source: 'surfaces/consumer-guide.json',
-                    sources: [{ path: 'rules/consumer-guide.md', bytes: '# Consumer guide\n' }],
+                    name: 'consumer-guide', feature: 'rules',
+                    sources: [{ path: 'rules/consumer-guide.md' }],
                 }],
             },
         }
@@ -176,8 +145,8 @@ describe('the published cockpit schema', () => {
 
     it('names the runtime-only source namespace relation for editors', () => {
         const config = { ...structuredClone(validConfig), surfaces: { overlays: [{
-            name: 'mixed', feature: 'rules', source: 'surfaces/mixed.json',
-            sources: [{ path: 'skills/mixed/SKILL.md', bytes: 'Mixed source' }],
+            name: 'mixed', feature: 'rules',
+            sources: [{ path: 'skills/mixed/SKILL.md' }],
         }] } }
         expect(CockpitConfig.safeParse(config).success).toBe(false)
         expect(editorAccepts(config)).toBe(true)
@@ -191,8 +160,8 @@ describe('the published cockpit schema', () => {
 
     it.each(['mcp', 'permissions'])('rejects raw %s overlays in runtime and editor schemas', (feature) => {
         const config = { ...structuredClone(validConfig), surfaces: { overlays: [{
-            name: 'raw-control', feature, source: 'surfaces/raw-control.json',
-            sources: [{ path: feature === 'mcp' ? 'mcp.jsonc' : 'permissions.jsonc', bytes: '{}\n' }],
+            name: 'raw-control', feature,
+            sources: [{ path: feature === 'mcp' ? 'mcp.jsonc' : 'permissions.jsonc' }],
         }] } }
         expect(CockpitConfig.safeParse(config).success).toBe(false)
         expect(editorAccepts(config)).toBe(false)
@@ -210,8 +179,7 @@ describe('the published cockpit schema', () => {
             ...structuredClone(validConfig),
             ports: {
                 step: 100,
-                count: 65,
-                bases: Object.fromEntries(Array.from({ length: 64 }, (_, index) => [`PORT_${index}`, 1_000 + index])),
+                bases: Object.fromEntries(Array.from({ length: 152 }, (_, index) => [`PORT_${index}`, 1_000 + index])),
             },
         }
         expect(CockpitConfig.safeParse(config).success).toBe(false)
@@ -223,19 +191,12 @@ describe('the published cockpit schema', () => {
         })
     })
 
-    it('keeps addressing, authentication, mount, and acquisition independent', () => {
-        expect(AddressingPosture.options).toEqual(['hostname', 'port'])
-        expect(AuthPosture.options).toEqual(['real', 'bypassed', 'none'])
-
-        for (const addressing of AddressingPosture.options) {
-            for (const authentication of AuthPosture.options) {
-                for (const mount of ['always', 'none'] as const) {
-                    for (const acquire of ['auto', 'manual'] as const) {
-                        const config = { ...structuredClone(validConfig), environment: { addressing, authentication } }
-                        Object.assign(config.sibling[0], { mount, acquire })
-                        expect(CockpitConfig.safeParse(config).success).toBe(true)
-                    }
-                }
+    it('keeps mount and acquisition independent', () => {
+        for (const mount of ['always', 'none'] as const) {
+            for (const acquire of ['auto', 'manual'] as const) {
+                const config = structuredClone(validConfig)
+                Object.assign(config.sibling[0], { mount, acquire })
+                expect(CockpitConfig.safeParse(config).success).toBe(true)
             }
         }
     })
@@ -291,24 +252,6 @@ describe('the published cockpit schema', () => {
         ['remote compose shorthand', { compose_files: ['git+ssh:compose.yml'] }],
         ['SCP-style remote compose file', { compose_files: ['git@example.invalid:compose.yml'] }],
         ['control character in compose path', { compose_files: ['compose\n.yml'] }],
-        ['dot segment in entrypoint path', {
-            entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/../admin' }],
-        }],
-        ['encoded dot segment in entrypoint path', {
-            entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/%2e%2e/admin' }],
-        }],
-        ['mixed encoded dot segment in entrypoint path', {
-            entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/.%2E/admin' }],
-        }],
-        ['backslash in entrypoint path', {
-            entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/api\\next' }],
-        }],
-        ['control character in entrypoint path', {
-            entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/api\nnext' }],
-        }],
-        ['query in path-only entrypoint field', {
-            entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/api?next=/' }],
-        }],
         ['a command on a lockfile row, which nothing runs', {
             install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json', test: ['npm', 'test'] }],
         }],
@@ -348,7 +291,6 @@ describe('the published cockpit schema', () => {
             generated_host_paths: [],
             compose_files: [],
             profiles: [],
-            entrypoint_derivatives: [],
             install_policies: [],
         })
         expect(editorAccepts({ ...structuredClone(validConfig), environment: {} })).toBe(true)
@@ -363,17 +305,6 @@ describe('the published cockpit schema', () => {
 
         expect(CockpitConfig.safeParse(config).success).toBe(false)
         expect(editorAccepts(config)).toBe(false)
-    })
-
-    it.each([
-        ['entrypoint derivative name', {
-            entrypoint_derivatives: [
-                { name: 'web', kind: 'origin', port: 'WEB_PORT', path: '/' },
-                { name: 'web', kind: 'callback_url', port: 'WEB_PORT', path: '/callback' },
-            ],
-        }],
-    ])('rejects duplicate %s declarations at runtime', (_label, environment) => {
-        expect(CockpitConfig.safeParse({ ...structuredClone(validConfig), environment }).success).toBe(false)
     })
 
     it('requires a non-none toolchain and rejects duplicate toolchain-lockfile selectors', () => {
@@ -404,18 +335,6 @@ describe('the published cockpit schema', () => {
         expect(CockpitConfig.safeParse(config).success).toBe(false)
     })
 
-    it('rejects entrypoint derivatives that have no leased port source', () => {
-        const config = {
-            ...structuredClone(validConfig),
-            environment: {
-                entrypoint_derivatives: [{ name: 'web', kind: 'origin', port: 'TYPO_PORT', path: '/' }],
-            },
-        }
-
-        expect(CockpitConfig.safeParse(config).success).toBe(false)
-        expect(editorAccepts(config)).toBe(true)
-    })
-
     it('renders deterministic Draft 4 input-schema bytes with one final newline', () => {
         const first = renderCockpitSchema()
         const second = renderCockpitSchema()
@@ -434,22 +353,10 @@ describe('the published cockpit schema', () => {
         const mount = object(object(sibling.properties).mount)
 
         expect(mount.anyOf).toEqual([
-            { type: 'string', enum: ['always', 'host', 'none'] },
+            { type: 'string', enum: ['always', 'none'] },
             { type: 'string', pattern: '^profile:[a-z0-9-]+$' },
         ])
         expect(Mount.safeParse('prof1le:web').success).toBe(false)
-    })
-
-    it('publishes addressing and authentication as separate cockpit postures', () => {
-        const schema = object(JSON.parse(renderCockpitSchema()))
-        const properties = object(schema.properties)
-        const environmentProperties = object(object(properties.environment).properties)
-        const siblingProperties = object(object(object(properties.sibling).items).properties)
-
-        expect(environmentProperties.addressing).toMatchObject({ enum: ['hostname', 'port'] })
-        expect(environmentProperties.authentication).toMatchObject({ enum: ['real', 'bypassed', 'none'] })
-        expect(siblingProperties).not.toHaveProperty('addressing')
-        expect(siblingProperties).not.toHaveProperty('authentication')
     })
 
     it('publishes the exact non-none install-policy toolchain contract', () => {
@@ -462,21 +369,6 @@ describe('the published cockpit schema', () => {
             'node', 'python', 'ruby', 'go', 'rust', 'dotnet',
         ])
         expect(policy.required).toEqual(['toolchain', 'lockfile'])
-    })
-
-    it('publishes the host-lane implication instead of an advisory gate field', () => {
-        const schema = object(JSON.parse(renderCockpitSchema()))
-        const sibling = object(object(object(schema.properties).sibling).items)
-
-        expect((sibling.allOf as unknown[])[1]).toEqual({
-            anyOf: [
-                {
-                    properties: { mount: { enum: ['host'] }, gate: { enum: ['operator'] } },
-                    required: ['host_reason', 'gate'],
-                },
-                { properties: { mount: { not: { enum: ['host'] } } } },
-            ],
-        })
     })
 
     it('does not require fields that Zod supplies while parsing author input', () => {
@@ -500,7 +392,6 @@ describe('the published cockpit schema', () => {
         ['guards', (config: JsonObject) => object(config.guards)],
         ['mcp', (config: JsonObject) => object(config.mcp)],
         ['work', (config: JsonObject) => object(config.work)],
-        ['browser', (config: JsonObject) => object(config.browser)],
         ['testing', (config: JsonObject) => object(config.testing)],
         ['environment', (config: JsonObject) => object(config.environment)],
     ])('rejects unknown keys at the %s config boundary', (_name, select) => {
@@ -509,14 +400,6 @@ describe('the published cockpit schema', () => {
             guards: {},
             mcp: {},
             work: {},
-            browser: {
-                harnesses: [{ target: 'codexcli', version: '0.149.0' }],
-                images: { mcp: { reference: `synthetic.invalid/mcp@sha256:${'b'.repeat(64)}`, driver_version: '1.2.3' } },
-                project: { lockfile: 'package-lock.json', sha256: 'c'.repeat(64), driver_version: '1.2.3' }, max_clients: 1,
-                proxy: { server_port: 3000, proxy_port: 3001, allowed_hosts: ['localhost:3001'] }, resolver: [],
-                authentication: { policy: 'none', states: [] }, data: { mode: 'empty', isolated: true, reaches_production: false },
-                artifacts: { mcp: '.browser/mcp', cli: '.browser/cli', auth: '.browser/auth' },
-            },
             testing: { stages: [{ id: 'unit', command: ['npm', 'test'], requires_stack: false }], gates: [{ id: 'focused', tier: 'targeted', stages: ['unit'], changes: 'Isolated behavior' }] },
             environment: {},
         }) as JsonObject
@@ -541,12 +424,10 @@ describe('the published cockpit schema', () => {
             object(properties.guards),
             object(properties.mcp),
             object(properties.work),
-            object(properties.browser),
             object(properties.testing),
             environment,
             object(environmentProperties.machine),
             object(object(siblingProperties.environment_files).items),
-            object(object(environmentProperties.entrypoint_derivatives).items),
             object(object(environmentProperties.install_policies).items),
         ]) {
             expect(closed.additionalProperties).toBe(false)
@@ -572,31 +453,16 @@ describe('the published cockpit schema', () => {
         }
     })
 
-    it('publishes bounded work, browser and testing contracts with runtime-only relations named', () => {
+    it('names the runtime-only relation between testing gates and stages', () => {
         const schema = object(JSON.parse(renderCockpitSchema()))
-        const properties = object(schema.properties)
-        const work = object(object(properties.work).properties)
-        const browserProperties = object(object(properties.browser).properties)
-
-        expect(work.wip_cap).toMatchObject({ type: 'integer', minimum: 1, maximum: 3, default: 3 })
-        expect(object(browserProperties.artifacts).additionalProperties).toBe(false)
-        expect(schema['x-cockpit-runtime-checks']).toContainEqual({ path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' })
         expect(schema['x-cockpit-editor-limitations']).toContainEqual({ path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' })
-    })
-
-    it('rejects duplicate browser authorities', () => {
-        const schema = object(JSON.parse(renderCockpitSchema()))
-        const properties = object(schema.properties)
-        const browserProperties = object(object(properties.browser).properties)
-        const proxyProperties = object(object(browserProperties.proxy).properties)
-        expect(object(proxyProperties.allowed_hosts).uniqueItems).toBe(true)
     })
 
     it.each([
         ['acquire none with a remote', { remote: 'https://example.invalid/service.git', acquire: 'none' }],
         ['auto acquisition without a remote', { remote: undefined, acquire: 'auto' }],
         ['manual acquisition without a remote', { remote: undefined, acquire: 'manual' }],
-        ['host mount without a reason', { mount: 'host', host_reason: undefined }],
+        ['the removed host mount', { mount: 'host' }],
     ])('rejects %s through both runtime and editor schemas', (_name, siblingPatch) => {
         const config = structuredClone(validConfig)
         Object.assign(config.sibling[0], siblingPatch)
@@ -605,28 +471,6 @@ describe('the published cockpit schema', () => {
 
         expect(CockpitConfig.safeParse(config).success).toBe(false)
         expect(validate(config), JSON.stringify(validate.errors)).toBe(false)
-    })
-
-    it('requires the operator gate for a host mount in both runtime and editor schemas', () => {
-        const schema = JSON.parse(renderCockpitSchema())
-        const validate = compileDraft04Schema(schema)
-        const missingGate = structuredClone(validConfig)
-        Object.assign(missingGate.sibling[0], { mount: 'host', host_reason: 'requires a host display' })
-        const invalidGate = structuredClone(missingGate) as typeof missingGate & {
-            sibling: Array<(typeof missingGate.sibling)[number] & { gate?: string }>
-        }
-        invalidGate.sibling[0].gate = 'automatic'
-        const operatorGated = structuredClone(missingGate) as typeof missingGate & {
-            sibling: Array<(typeof missingGate.sibling)[number] & { gate?: string }>
-        }
-        operatorGated.sibling[0].gate = 'operator'
-
-        expect(CockpitConfig.safeParse(missingGate).success).toBe(false)
-        expect(validate(missingGate), JSON.stringify(validate.errors)).toBe(false)
-        expect(CockpitConfig.safeParse(invalidGate).success).toBe(false)
-        expect(validate(invalidGate), JSON.stringify(validate.errors)).toBe(false)
-        expect(CockpitConfig.safeParse(operatorGated).success).toBe(true)
-        expect(validate(operatorGated), JSON.stringify(validate.errors)).toBe(true)
     })
 
     it.each(['Live chat widget', 'Production dashboard', 'Hardware shop storefront', 'Flight simulator game'])(
@@ -662,12 +506,7 @@ describe('the published cockpit schema', () => {
                 { path: 'environment.resettable_volumes[]', rule: 'declared_compose_volume_key' },
                 { path: 'environment.generated_host_paths[]', rule: 'unique' },
                 { path: 'environment.compose_files[]', rule: 'unique' },
-                { path: 'environment.entrypoint_derivatives[].name', rule: 'unique' },
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-                { path: 'environment.entrypoint_derivatives[].port', rule: 'declared_in_ports.bases' },
-                { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
-                { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
-                { path: 'browser.images', rule: 'mcp_driver_shares_major_minor_with_project_driver' },
                 { path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' },
                 { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },
                 ...derivedRowAndSeedRuntimeChecks,
@@ -682,12 +521,7 @@ describe('the published cockpit schema', () => {
                 { path: 'sibling[].environment_files[].instance', rule: 'unique' },
                 { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },
                 ...derivedRowAndSeedRuntimeChecks,
-                { path: 'environment.entrypoint_derivatives[].name', rule: 'unique' },
-                { path: 'environment.entrypoint_derivatives[].port', rule: 'declared_in_ports.bases' },
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-                { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
-                { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
-                { path: 'browser.images', rule: 'mcp_driver_shares_major_minor_with_project_driver' },
                 { path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' },
                 ...surfaceRuntimeChecks,
             ])
@@ -700,14 +534,14 @@ describe('the published cockpit schema', () => {
         expect(artifact).toBe(renderCockpitSchema())
     })
 
-    it('keeps attempt bounds and removed age control identical in runtime and editor schemas', () => {
+    it('accepts and refuses the same work settings in the runtime and editor schemas', () => {
         const validate = publishedCockpitValidator
-        for (const attempt_cap of [1, 2]) {
-            const config = { ...validConfig, work: { attempt_cap } }
+        for (const grading of ['independent', 'checks', 'off']) {
+            const config = { ...validConfig, work: { grading } }
             expect(CockpitConfig.safeParse(config).success).toBe(true)
             expect(validate(config), JSON.stringify(validate.errors)).toBe(true)
         }
-        for (const work of [{ attempt_cap: 3 }, { attempt_cap: 0 }, { attempt_cap: 1.5 }, { stale_park_days: 14 }]) {
+        for (const work of [{ grading: 'self' }, { attempt_cap: 2 }, { stale_park_days: 14 }]) {
             const config = { ...validConfig, work }
             expect(CockpitConfig.safeParse(config).success).toBe(false)
             expect(validate(config), JSON.stringify(validate.errors)).toBe(false)

@@ -38,18 +38,18 @@ not the thinking: reuse the planning skills the harness already has.
 0. **Is this a work order?** If nobody else sets the criteria and nothing must carry on in a later
    session, stop and use the cockpit-fix skill. Otherwise read
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work status --config cockpit.toml --json`: `result.wip` says how many
-   accepted orders are open against `work.wip_cap`, and
+   accepted orders are open against the cap, and
    `result.grading` how an order earns done (under `off`, skip steps 5 and 6: nothing grades, and step 8
-   closes the order without a grade, though an open question, a stale contract, an unresolved decision
-   or an unfinished dependency still holds it). If the order already exists, resume it at the step its
+   closes the order without a grade, though a stale contract, a decision record not filled in or an
+   unfinished dependency still holds it). If the order already exists, resume it at the step its
    state names: draft at step 2, accepted at step 3, checked at step 5, graded at step 8; **stale**
    (its file or a source changed since acceptance) goes back to step 2 to accept the change, and
-   **blocked** waits on the answer or decision step 3 or step 7 describes. Done when you can say who
+   **blocked** has used its attempts, which step 7 describes. Done when you can say who
    grades and which step you start at.
 1. **Write the order.** Create `workorders/WO-001.md`, using an ID `work status` does not list in
    place of `WO-001` here and below, whose YAML front-matter holds `id`, `objective`, `scope`, `depends_on`, `gates`, `criteria`
    and `non_goals`, as the *Write a work order* section of
-   `./node_modules/@b00dea/cockpit/docs/work-and-browser.md` shows. Take the criteria from the
+   `./node_modules/@b00dea/cockpit/docs/work-and-grading.md` shows. Take the criteria from the
    person who sets them; when one is unclear, ask rather than write your own reading. Give each
    criterion a `text` an independent reviewer could not read two ways and, wherever a command can
    show it, a `check`. The body below the front-matter is free for your notes and plan. Done when
@@ -57,29 +57,28 @@ not the thinking: reuse the planning skills the harness already has.
 2. **Accept it** with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work accept --config cockpit.toml --work-order WO-001`.
    Acceptance records the commit each repository stands at, and grading counts every change since
    then against `scope`, so first ask the person what to do with uncommitted changes already in the
-   checkout. Past
-   `work.wip_cap` it refuses until an open order closes. Done when `work status` reports it accepted.
+   checkout. While `result.wip` is at its cap it refuses until an open order closes. Done when
+   `work status` reports it accepted.
 3. **Work test-first inside scope.** Write the failing test for a criterion, run `work check` (step 4)
    before writing its code so the record shows its check failing before it passes, then write the code, changing
    only what `scope` names; a file outside it that the change needs (a lockfile, a regenerated
    reference, a changeset) is judged at grading, so change nothing else. Build the behaviour the
    criterion names for every input: code that recognises a test's inputs, returns its expected values
-   or branches on a test run is graded unmet, so when a criterion cannot be met as written, ask as
-   below instead of making its check pass. If the work needs more, edit
+   or branches on a test run is graded unmet, so when a criterion cannot be met as written, ask
+   the person instead of making its check pass. If the work needs more, edit
    the order and run `work accept` again to accept the amendment: dropping a criterion or gate always
    needs a person, a rewritten criterion or widened scope needs one under `checks` grading, and
    otherwise the next grade judges whether your amendment lowered the bar. A person's step answers
    `WORK_PERSON_REQUIRED`: stop, and ask the person to run `npx --no cockpit approve`. When you
-   need a person's input, run
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work note --config cockpit.toml --work-order WO-001 --ask --text "<question>"`
-   and stop: the order is blocked until it is answered with `work answer`. When `work accept` or `work status` lists `relatedDecisions`,
+   need a person's input, ask them, and record the question with
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work note --config cockpit.toml --work-order WO-001 --text "<question>"`
+   when a later session must see it. When `work accept` or `work status` lists `relatedDecisions`,
    read those decision records before changing the code they name. When the work makes a lasting
    decision (a format, a boundary, a dependency, an option rejected), record it with
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work note --config cockpit.toml --work-order WO-001 --decision --text "<title>"`
-   and resolve it with `work decide --decision <n> --record` (adding `--supersedes <number>` when it
-   replaces an older record), then replace every placeholder in the record it writes;
-   `--record-file <path>` cites a record that already exists, and `--none --reason "<why>"` resolves
-   one that turned out not to last. Update the documentation that describes behaviour you change.
+   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work decide --config cockpit.toml --work-order WO-001 --text "<title>" --record`
+   (adding `--supersedes <number>` when it replaces an older record), then replace every placeholder in
+   the record it writes; `--record-file <path>` in place of `--record` cites a record that already
+   exists. Update the documentation that describes behaviour you change.
    This needs `[docs] decisions` in `cockpit.toml`, and nothing enforces it under
    `[work] grading = "checks"`. Done when every criterion has code and a test that passes.
 4. **Check** with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work check --config cockpit.toml --work-order WO-001 --json`.
@@ -103,16 +102,7 @@ not the thinking: reuse the planning skills the harness already has.
    rate-limited or timed out), the refusal names each tool's cause and the command that fixes it: report
    that to the person instead of retrying. A warning `EVALUATOR_FELL_BACK_TO_RUNNING_TOOL` means the
    tool doing the work graded it; pass it on. Under `checks`, the checks decide, and any change outside
-   scope fails. Under `self`, pass `--verdict met` or `unmet` and a `--note` saying what you checked,
-   naming each path in `result.outOfScope` and each flagged test file with why its change is needed; the
-   checks still run and a failed one fails the grade. Under `subagent`, spawn the generated `evaluator`
-   subagent read-only with the order's objective, criteria, scope, the `work check` results and the diff
-   since acceptance, and none of your own account of the work. Then submit what it answered with
-   `--from-subagent --verdict met|unmet --note <what it checked>`: `met` only when every verdict it
-   returned is `met`, and the note names what `self`'s must. Report that cockpit cannot verify a
-   subagent answered. If you cannot spawn one, run `work grade` with none of those flags: cockpit runs
-   the separate evaluator, which is stronger, and the record says so. Never submit your own verdict as a
-   subagent's. Cockpit adds standing criteria for changes outside scope (`scope-changes-necessary`),
+   scope fails. Cockpit adds standing criteria for changes outside scope (`scope-changes-necessary`),
    flagged test changes (`test-changes-justified`) and your amendments (`amendments-hold-bar`), and with
    `[docs]` declared for recorded decisions (`decisions-recorded`) and updated documentation
    (`docs-updated`). Anything short of passing (`WORK_GRADE_UNSATISFIED`) lists each criterion's verdict
@@ -126,24 +116,20 @@ not the thinking: reuse the planning skills the harness already has.
    session; only that tool runs, with no fallback. Done when the grade passes.
 7. **Attempt cap.** Each grade that reaches a failing verdict on the product counts an attempt; one that
    answers `WORK_GRADE_INTERRUPTED` hit a cockpit error before any verdict and counts none: follow the
-   fix it names, rerun, and report it if it returns. At `work.attempt_cap` the order is blocked. When
-   the contract is right and the cause is fixed, run
-   `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work retry --config cockpit.toml --work-order WO-001 --note "<cause>"`
-   yourself, naming the root cause: it records it and gives fresh attempts at once, a limited number of
-   times per order. Otherwise, or when it answers that no retry is left, close the order with
-   `work signoff --partial` or `--abandon` and report what keeps failing. An amendment you accept keeps
-   the count. Done when the order has fresh attempts or is closed.
+   fix it names, rerun, and report it if it returns. After eight the order is blocked: close it with
+   `work signoff --partial` or `--abandon` and report what keeps failing. An amendment you accept
+   keeps the count, and one a person accepts resets it. Done when the order passes or is closed.
 8. **Close** with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work signoff --config cockpit.toml --work-order WO-001`
    once graded, or under `off` when the work is finished: it closes as `ungraded`, listing any check that
    failed or never ran, so report those, and pass a `--note` saying why if one failed (expected, not
    enforced). A grade made under a weaker mode than the one now in force does not close as done:
    grade again. After an `amendments-hold-bar` finding, or where it would leave another order's
    changes ungraded, it answers `WORK_PERSON_REQUIRED` as step 3 describes.
-   It refuses while a recorded decision is unresolved or its record still holds placeholders.
+   It refuses while a recorded decision's record is missing or still holds placeholders.
    An order that cannot be finished closes with `--partial --note <what is left>` or
-   `--abandon --note <why>`. A command refused because another holds the order's lock: when that
-   command crashed, run `work recover --work-order WO-001 --apply`, which removes the lock only once it
-   has shown the holder gone and otherwise names what it could not check. Done when `work status` names how it closed.
+   `--abandon --note <why>`. A command refused because another holds the order's lock: rerun it
+   once that command ends. cockpit takes over the lock of a command that crashed; when it cannot check
+   the holder, the refusal names the file a person removes. Done when `work status` names how it closed.
 
 Report each criterion's verdict and note, how the order closed (`work status` names it), and any
 step you could not run.

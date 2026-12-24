@@ -873,6 +873,9 @@ const yarnCommands = new Set(['access', 'add', 'audit', 'autoclean', 'bin', 'cac
     'generate-lock-entry', 'global', 'help', 'import', 'info', 'init', 'install', 'licenses', 'link', 'list', 'login', 'logout', 'outdated', 'owner', 'pack',
     'patch', 'patch-commit', 'plugin', 'policies', 'prune', 'publish', 'rebuild', 'remove', 'restart', 'search', 'set', 'stage', 'start', 'stop', 'tag', 'team',
     'test', 'unlink', 'unplug', 'up', 'upgrade', 'upgrade-interactive', 'version', 'versions', 'why', 'workspace', 'workspaces'])
+// The commands of bun's own, long-standing ones only, as with pnpm's. It runs any other word as yarn does.
+const bunCommands = new Set(['add', 'a', 'audit', 'build', 'completions', 'create', 'c', 'discord', 'exec', 'help', 'info', 'init', 'install', 'i', 'link', 'outdated',
+    'patch', 'patch-commit', 'pm', 'publish', 'remove', 'rm', 'repl', 'test', 'unlink', 'update', 'upgrade', 'why'])
 // The package manager binaries Corepack runs by name, at a version or not.
 const COREPACK = /^(npm|npx|pnpm|pnpx|yarn|yarnpkg)(?:@.+)?$/
 
@@ -894,15 +897,16 @@ function pythonInstaller(words: readonly string[], at: number): { readonly index
 /**
  * Where the program a launcher at `at` runs starts, or undefined when the words there launch nothing the guard unwraps;
  * `program` is its name where the word there spells more. A cockpit launcher stays whole: the evaluator reads which of its
- * words are cockpit's own.
+ * words are cockpit's own. `directory` is where the launcher moves before it runs the program.
  */
-function launchedCommand(args: readonly Token[], at: number): { readonly index: number; readonly dropped?: number; readonly program?: string } | undefined {
+function launchedCommand(args: readonly Token[], at: number): { readonly index: number; readonly dropped?: number; readonly program?: string; readonly directory?: string } | undefined {
     const words = args.map((token) => token.value)
     const manager = posix.basename(words[at]!).replace(/^yarnpkg$/, 'yarn')
     let index = at + 1
     if (manager === 'yarn') while (['-s', '--silent'].includes(words[index]!)) index++
-    // Another option before `exec` or `dlx` is refused with every manager's.
-    const launches = (word: string | undefined) => word === 'exec' || word === 'dlx'
+    let movedTo: string | undefined
+    // Another option before `exec`, `dlx`, `x` or bun's `run` is refused with every manager's.
+    const launches = (word: string | undefined) => word !== undefined && launcherVerbs.get(manager)?.has(word) === true
     if (manager === 'corepack') {
         const program = COREPACK.exec(words[index] ?? '')?.[1]
         return program === undefined ? undefined : { index, program }
@@ -935,13 +939,20 @@ function launchedCommand(args: readonly Token[], at: number): { readonly index: 
         if (verb === 'exec' || verb === 'dlx') spelling = `pnpm ${verb}`
         // Any other word is the program itself.
         if (spelling) index++
-    } else if (manager === 'yarn' && !launches(words[index]) && !(words[index]?.startsWith('-') && words.slice(index).some(launches))) {
+    } else if ((manager === 'yarn' || manager === 'bun') && !launches(words[index]) && !(words[index]?.startsWith('-') && words.slice(index).some(launches))) {
+        for (; words[index]?.startsWith('-'); index++) {
+            const [flag, attached] = words[index]!.split(/=(.*)/s)
+            if (flag === '--cwd') movedTo = attached ?? words[++index]
+            else if (!(manager === 'yarn' ? ['-s', '--silent'] : launchers['bun run']!.plain!).includes(words[index]!)) return undefined
+        }
         if (words[index] === 'run') index++
         const name = words[index]
         // A name such as `watch` or `export` is a script's, not the program or shell word the guard does not read. A bare
         // `yarn run env` stays whole: with no script of that name yarn prints its environment itself.
-        if (name === 'env' && index === words.length - 1) return undefined
-        if (name === undefined || name.startsWith('-') || args[index]!.dynamic || [yarnCommands, dynamicExecutables, reserved, SHELL_BUILTINS].some(names => names.has(name))) return undefined
+        if (manager === 'yarn' && name === 'env' && index === words.length - 1) return undefined
+        // bun runs a word that names a file as that script.
+        if (manager === 'bun' && /[./]/.test(name ?? '')) return undefined
+        if (name === undefined || name.startsWith('-') || args[index]!.dynamic || [manager === 'yarn' ? yarnCommands : bunCommands, dynamicExecutables, reserved, SHELL_BUILTINS].some(names => names.has(name))) return undefined
     } else if (spelling === undefined) {
         const verbs = launcherVerbs.get(manager)
         if (!verbs) return undefined
@@ -970,8 +981,9 @@ function launchedCommand(args: readonly Token[], at: number): { readonly index: 
     }
     const command = args[index]
     if (command === undefined) return undefined
-    const hidden = args.slice(at + 1, index).find((token) => token.dynamic)
+    const hidden = args.slice(at + 1, index).find((token) => token.dynamic || token.status)
     if (hidden) refuse(`${name} option ${shown(hidden.value)} holds an expansion the guard cannot see. Write it out.`)
+    if (movedTo !== undefined && climbsOutOfName(movedTo)) refuse(`${name} --cwd ${shown(movedTo)} climbs out of a named directory with .., which resolves from wherever a link there leads. Write the directory without it.`)
     // A program named through an expansion is refused where the executable is read.
     if (command.dynamic) return { index }
     if (posix.basename(command.value.replace(/(.)@[^/]*$/, '$1')) === 'cockpit') return undefined
@@ -984,7 +996,7 @@ function launchedCommand(args: readonly Token[], at: number): { readonly index: 
     if (launcher.anywhere && !separated && words.slice(index + 1, separator).some((word) => word.startsWith('-'))) {
         refuse(`${name} reads an option anywhere before \`--\`, so the guard cannot tell its options from the program's. Write \`${name} -- ${command.value} …\`.`)
     }
-    return separator === undefined ? { index } : { index, dropped: separator }
+    return { index, ...separator === undefined ? {} : { dropped: separator }, ...movedTo === undefined ? {} : { directory: movedTo } }
 }
 
 /** Why git refuses here: these run a shell command from the top of the working tree or in each submodule, not where git runs. */
@@ -1204,7 +1216,8 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
     const launched = executableToken && !executableToken.dynamic ? launchedCommand(args, cursor) : undefined
     if (launched !== undefined) {
         const [first, ...operands] = args.slice(launched.index).filter((_, at) => launched.index + at !== launched.dropped)
-        const [program, ...rest] = invocation([...assigned, { ...first!, value: launched.program ?? first!.value }, ...operands], cwd, context)
+        const [program, ...rest] = invocation([...assigned, { ...first!, value: launched.program ?? first!.value }, ...operands],
+            launched.directory === undefined ? cwd : path(posix.resolve(cwd, launched.directory)), context)
         const launcherWords = args.slice(cursor + 1, launched.index).map((token) => ({ role: 'wrapper-option-value' as const, value: token.value }))
         nested = [{ ...program!, wrapped: true, words: [...launcherWords, ...program!.words] }, ...rest]
     }

@@ -31,7 +31,7 @@ turns it into the environment every agent works in:
   checkouts the agent is editing, on its own ports so parallel agents do not collide.
 - **Work graded by something other than the agent that did it.** Optional work orders hold a change to
   criteria you set; a fresh read-only agent run grades it by default, and the grader itself is
-  optional ([the choices](docs/work-and-browser.md#how-grading-can-run)).
+  optional ([the choices](docs/work-and-grading.md#how-grading-can-run)).
 
 It holds none of your product code, and it is not a sandbox.
 
@@ -122,7 +122,7 @@ switches on when you declare Compose files (Docker), and agent-run grading when 
 |---|---|
 | The same rules in every tool, for one repository | [One repository, no Docker](docs/getting-started.md#chapter-1-one-repository-one-tool-no-docker) |
 | Agents across several repositories, with the product running | [Several repositories and a stack](docs/getting-started.md#chapter-2-several-repositories-and-a-compose-stack) |
-| Changes held to criteria you set | [Work orders](docs/work-and-browser.md#write-a-work-order) |
+| Changes held to criteria you set | [Work orders](docs/work-and-grading.md#write-a-work-order) |
 | Your agent to do the setup | [Set up with an agent](docs/getting-started.md#set-up-with-an-agent) |
 | To join a team that already uses it | [Joining a team's cockpit](docs/joining-a-team.md) |
 | To move an existing scripted setup over, in layers | [Adopt an existing setup](docs/getting-started.md#adopt-an-existing-setup) |
@@ -136,10 +136,9 @@ switches on when you declare Compose files (Docker), and agent-run grading when 
 | **[Parallel work in worktrees](docs/environment.md#serve-a-sibling-from-a-worktree)** | `use` serves a repository from a worktree, so each agent runs the whole product on its own branch. `check` refuses a fixed `container_name` that would make two stacks collide, and `stacks prune` removes what a deleted worktree's stack left behind. |
 | **[One guard in every tool](docs/safety-and-autonomy.md)** | The same script lets agents run what it does not refuse, never prompts, and refuses a blocked list, each refusal naming the spelling that works: secrets and credentials, writes outside the cockpit unless you allow them, protected branches and unleased force pushes, production hosts you declare, and changes to the guard itself. |
 | **[Secrets kept out of the agent's context](docs/environment.md#secret-sources-and-environment-schemas)** | The guard refuses `.env` reads; `cockpit env keys` gives an agent the variable names instead, and [Varlock](https://varlock.dev) `.env.schema` files are validated without reading a value. |
-| **[Test gates that cannot fake a pass](docs/work-and-browser.md#choose-the-proving-test-tier)** | `test-run` runs your own gate (Vitest, Jest, pytest, Bazel and others) and reports PASS only for a complete, stable run whose checks all passed. A change that deletes, skips or loosens tests is flagged. |
-| **[Judged, not just gated](docs/work-and-browser.md#how-an-order-earns-done)** | Optional work orders hold a change to an objective, a scope and criteria. The grader is optional: another agent tool (the default), the same tool in a separate run, a subagent of the working agent, the checks alone, the agent's own report, or none ([how grading can run](docs/work-and-browser.md#how-grading-can-run)). The record always says which. |
-| **[Proof in a real browser](docs/work-and-browser.md#browser-evidence)** | `browser drive` and `browser screenshot` visit every declared route through your own [Playwright](https://playwright.dev) project, signed in as a declared role if you ask, and record each screenshot's digest and each route's console errors. |
-| **[Skills for driving it](docs/harness-surfaces.md#skills)** | Each listed tool gets cockpit's skills for fixing a bug with proof, running a work order, explaining a refusal and, once a browser is declared, checking the app in it. They call cockpit's own commands, so the stack, tests and grading work the same way in every tool. |
+| **[Test gates that cannot fake a pass](docs/work-and-grading.md#choose-the-proving-test-tier)** | `test-run` runs your own gate (Vitest, Jest, pytest, Bazel and others) and reports PASS only for a complete, stable run whose checks all passed. A change that deletes, skips or loosens tests is flagged. |
+| **[Judged, not just gated](docs/work-and-grading.md#how-an-order-earns-done)** | Optional work orders hold a change to an objective, a scope and criteria. The grader is optional: another agent tool (the default), the same tool in a separate run, the checks alone, or none ([how grading can run](docs/work-and-grading.md#how-grading-can-run)). The record always says which. |
+| **[Skills for driving it](docs/harness-surfaces.md#skills)** | Each listed tool gets cockpit's skills for fixing a bug with proof, running a work order and explaining a refusal. They call cockpit's own commands, so the stack, tests and grading work the same way in every tool. |
 | **[Agents that unblock themselves](docs/safety-and-autonomy.md#who-decides)** | An agent runs what only reads, fast-forwards or repairs cockpit's own state without asking. Widening what agents may do, lowering the grading bar and deleting data without a declared seed stay a person's, each with one yes. |
 | **[MCP servers you approve](docs/harness-surfaces.md#mcp-servers-and-restrictions)** | A server reaches an agent only after a person approves it with one yes at `npx --no cockpit approve`; a changed declaration needs approval again. `[mcp.allowed_tools]` limits it to exact tools in Claude Code and Codex; a tool that cannot enforce that does not get the server. |
 | **[Decisions and docs kept true](docs/docs-check.md)** | A work order cannot sign off while a recorded decision is unresolved, and `docs check` reports documents citing removed paths. |
@@ -209,7 +208,7 @@ criteria:
 `work signoff` closes it. By default the grader is a fresh, read-only run of an agent tool that starts
 outside the repository and never sees the session that did the work; run from inside Claude Code or
 Codex, another listed tool grades first. It also judges what a fixed rule cannot: whether a change outside `scope` was
-needed and whether a test change was justified. Switching to a weaker mode waits for a person's `npx --no cockpit approve` yes. [How an order earns done](docs/work-and-browser.md#how-an-order-earns-done) has the
+needed and whether a test change was justified. Switching to a weaker mode waits for a person's `npx --no cockpit approve` yes. [How an order earns done](docs/work-and-grading.md#how-an-order-earns-done) has the
 modes.
 
 ## The guard
@@ -267,7 +266,7 @@ settings, and the FAQ says [when not to use cockpit](docs/faq.md#when-should-i-n
 - **Codex** runs the guard hook only after a person trusts it once per machine; `cockpit doctor`
   warns until then.
 - **Measured, per tool.** The [capability matrix](docs/capability-matrix.md) says what each tool
-  enforces, measured on which date and version. Cursor and Grok Build get files but no guard.
+  enforces, measured on which date and version.
 - Enabling an MCP server and widening what agents may do need a person's one yes at
   `npx --no cockpit approve`; so does `reset` where no seed is declared
   ([Who decides](docs/safety-and-autonomy.md#who-decides)).
@@ -278,7 +277,6 @@ settings, and the FAQ says [when not to use cockpit](docs/faq.md#when-should-i-n
 |---|---|
 | Claude Code, Codex, OpenCode | The agent tools it writes configuration and guard hooks for, and that run independent grading. |
 | Docker Compose | Runs your own stack, per checkout. |
-| Playwright | Drives browser checks, through a project of your own. |
 | Varlock | Validates `.env.schema` files in `preflight` and `doctor`, from the copy on your `PATH`. |
 | [Rulesync](https://github.com/dyoshikawa/rulesync) | Bundled, to spell each tool's generated files. Its [notice](packages/cockpit/libexec/rulesync-generator.NOTICE.md) ships with the package. |
 

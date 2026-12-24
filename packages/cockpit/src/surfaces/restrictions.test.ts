@@ -10,6 +10,7 @@ import { encodeOwnershipManifest } from './ownership.js'
 import { publicationCockpitId } from '../environment/identity.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { encodeGuardLocalIdentity, nodeStatLine, type GuardHandlerIdentity } from '../guards/local-identity.js'
+import { overlaySourcesSha256 } from './overlay-sources.js'
 import { fileFingerprint } from '../environment-exec/verified-digest.js'
 import { GUARD_RECOVERY_SHELL } from './guard-recovery.js'
 import { GUARD_INPUT_LIMITS, parseGuardInput } from '../guards/invocation-parser.js'
@@ -19,11 +20,8 @@ import { GUARD_CHECK_PROTOCOL } from '../guards/guard-record.js'
 import { afterAll, describe, expect, it } from 'vitest'
 
 import {
-    compareRestrictionOutputs,
     expandRestrictions,
-    inspectShippedRestrictionCapabilities,
     RESTRICTION_OUTPUT_LIMITS,
-    validateGuardRegistration,
     type RestrictionExpansionComplete,
     type RestrictionExpansionInput,
 } from './restrictions.js'
@@ -55,11 +53,7 @@ async function fixture(name: string): Promise<string> {
 }
 
 async function shippedInputs() {
-    return {
-        guardTemplate: await fixture('bash-guard.sh'),
-        adapters: await Promise.all(['claude', 'codex', 'opencode'].map(async (name) =>
-            JSON.parse(await fixture(`${name}.adapter.json`)) as unknown)),
-    }
+    return { guardTemplate: await fixture('bash-guard.sh') }
 }
 
 function pureInput(shipped: Awaited<ReturnType<typeof shippedInputs>>): RestrictionExpansionInput {
@@ -71,9 +65,7 @@ function pureInput(shipped: Awaited<ReturnType<typeof shippedInputs>>): Restrict
         instances: [{ kind: 'instance', name: 'service-instance', path: 'env/service.env' }],
         policy: {
             hosted_db_hosts: ['db.example.test'], protected_branches: ['main'],
-            readonly: { kind: 'agent', name: 'evaluator' },
         },
-        adapters: shipped.adapters,
         configFile: 'cockpit.toml',
     }
 }
@@ -92,10 +84,7 @@ async function input(overrides: Partial<RestrictionExpansionInput> = {}): Promis
         policy: {
             hosted_db_hosts: ['db.example.test'],
             protected_branches: ['main'],
-            readonly: { kind: 'agent', name: 'evaluator' },
         },
-        adapters: await Promise.all(['claude', 'codex', 'opencode'].map(async (name) =>
-            JSON.parse(await fixture(`${name}.adapter.json`)) as unknown)),
         configFile: 'cockpit.toml',
         ...overrides,
     }
@@ -132,7 +121,7 @@ async function input(overrides: Partial<RestrictionExpansionInput> = {}): Promis
     const configStat = lstatSync(configPath)
     const hash = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
     const handler = { root: canonical, rootInode: String(rootStat.ino), configPath,
-        configInode: String(configStat.ino), configSha256: hash(configPath),
+        configInode: String(configStat.ino), configSha256: hash(configPath), overlaysSha256: overlaySourcesSha256([]),
         node, nodeSha256: hash(node), nodeFingerprint: fileFingerprint(node, lstatSync(node)), nodeStat: nodeStatLine(node), module, moduleSha256: hash(module) }
     pendingContext = { root: canonical, alias, api, source, configPath, handler }
     return { ...value, canonicalProjectRoot: canonical, allowedProjectRoots: roots, instances }
@@ -200,83 +189,10 @@ function edit(path: string) {
 }
 
 describe('restriction expansion', () => {
-    it('issues shipped restriction facts from the same template and adapter validation as expansion', async () => {
-        const shipped = await shippedInputs()
-        const inspected = inspectShippedRestrictionCapabilities({
-            guardTemplate: shipped.guardTemplate,
-            adapters: shipped.adapters,
-        })
-        expect(inspected).toEqual({
-            kind: 'complete',
-            targets: [
-                { target: 'claudecode', capability: 'instructed', evidenceStatus: 'pending_evidence', measuredOn: '2026-08-25', measuredVersion: '2.1.220', provenance: 'paired native PreToolUse payload and decision probe' },
-                { target: 'codexcli', capability: 'instructed', evidenceStatus: 'pending_evidence', measuredOn: '2026-08-24', measuredVersion: '0.149.0', provenance: 'paired native PreToolUse payload, apply_patch and ask-decision probe' },
-                { target: 'opencode', capability: 'instructed', evidenceStatus: 'pending_evidence', measuredOn: '2026-08-24', measuredVersion: '1.18.15', provenance: 'paired native tool.execute.before payload, apply_patch and thrown-refusal probe' },
-            ],
-        })
-
-        const expanded = complete(expandRestrictions(pureInput(shipped)))
-        const matcher = new RegExp(JSON.parse(target(expanded, 'claudecode').files[0]!.bytes).hooks.PreToolUse[0].matcher)
-        expect(matcher.test('Bash')).toBe(true)
-        expect(matcher.test('mcp__unrestricted__Write')).toBe(false)
-        expect(expanded.targets.map(({ target, capability, evidenceStatus, measuredOn, measuredVersion, provenance }) =>
-            ({ target, capability, evidenceStatus, measuredOn, measuredVersion, provenance })))
-            .toEqual(inspected.kind === 'complete' ? inspected.targets : [])
-    })
-
-    it('refuses shipped facts when the actual template or measured adapters are incomplete or changed', async () => {
-        const captured = await shippedInputs()
-        expect(inspectShippedRestrictionCapabilities({
-            guardTemplate: captured.guardTemplate.replace('__COCKPIT_GUARD_CONFIG__', ''),
-            adapters: captured.adapters,
-        })).toMatchObject({ kind: 'refusal', code: 'RESTRICTION_TEMPLATE_INVALID' })
-        expect(inspectShippedRestrictionCapabilities({
-            guardTemplate: captured.guardTemplate,
-            adapters: captured.adapters.slice(0, 2),
-        })).toMatchObject({ kind: 'refusal', code: 'RESTRICTION_EVENT_UNADAPTED' })
-        expect(inspectShippedRestrictionCapabilities({
-            guardTemplate: captured.guardTemplate,
-            adapters: [{ ...captured.adapters[0] as object, measuredVersion: '2.1.221' }, ...captured.adapters.slice(1)],
-        })).toMatchObject({ kind: 'refusal', code: 'RESTRICTION_ADAPTER_INVALID' })
-        const unavailable = [...captured.adapters]
-        unavailable[1] = {
-            format: 'cockpit-restriction-adapter/v1', target: 'codexcli', mechanism: 'unavailable',
-            measuredOn: '2026-08-24', measuredVersion: null,
-            provenance: 'paired source measurement found no applicable hook mechanism',
-            reason: 'source measurement did not identify a harness version',
-        }
-        const unavailableResult = inspectShippedRestrictionCapabilities({
-            guardTemplate: captured.guardTemplate,
-            adapters: unavailable,
-        })
-        expect(unavailableResult.kind).toBe('complete')
-        expect(unavailableResult.kind === 'complete'
-            && unavailableResult.targets.find(row => row.target === 'codexcli')).toMatchObject({
-            target: 'codexcli', capability: 'unavailable', evidenceStatus: 'not_applicable', measuredVersion: null,
-        })
-        const expanded = complete(expandRestrictions({ ...pureInput(captured), adapters: unavailable }))
-        expect(target(expanded, 'codexcli')).toMatchObject({
-            capability: 'unavailable', evidenceStatus: 'not_applicable', measuredVersion: null, files: [],
-        })
-    })
-
-    it('validates staged handler registration as bytes and exact argv without replacing legacy output', async () => {
-        const captured = await input()
-        const legacy = complete(expandRestrictions(captured))
-        const staged = { target: 'codexcli', handler: '/workspace/bin/cockpit', cwd: '/workspace/product',
-            argv: ['guard-evaluate', '--harness', 'codexcli'],
-            registration: { path: '.codex/hooks.json', bytes: 'synthetic candidate bytes' } }
-        expect(validateGuardRegistration(staged)).toMatchObject({ kind: 'complete', registration: {
-            ...staged.registration, sha256: createHash('sha256').update(staged.registration.bytes).digest('hex'),
-        } })
-        for (const changed of [
-            { ...staged, argv: ['guard-evaluate', '--harness', 'claudecode'] },
-            { ...staged, argv: ['internal', 'guard', '--harness', 'codexcli'] },
-            { ...staged, registration: { path: '../hooks.json', bytes: 'bytes' } },
-            { ...staged, registration: { ...staged.registration, bytes: 'x'.repeat(65_537) } },
-        ]) expect(validateGuardRegistration(changed).kind).toBe('refusal')
-        expect(complete(expandRestrictions(captured))).toEqual(legacy)
-        expect(RESTRICTION_OUTPUT_LIMITS).toEqual({ scalarBytes: 65_536, aggregateBytes: 102_400, fileCount: 8 })
+    it('refuses a guard template missing a marker', async () => {
+        const value = pureInput(await shippedInputs())
+        expect(expandRestrictions({ ...value, guardTemplate: value.guardTemplate.replace('__COCKPIT_GUARD_CONFIG__', '') }))
+            .toMatchObject({ kind: 'refusal', code: 'RESTRICTION_TEMPLATE_INVALID' })
     })
 
     it('rejects restricted server names that could broaden the native hook matcher', async () => {
@@ -568,27 +484,16 @@ describe('restriction expansion', () => {
         expect(result.sharedGuard.bytes).toContain(`so ${GUARD_HELD_CALLS} are refused.`)
     })
 
-    it('renders every neutral policy field through versioned transport-only adapters', async () => {
+    it('renders every policy field for each guarded tool', async () => {
         const baseInput = await input()
         const result = complete(expandRestrictions(baseInput))
 
-        expect(result.targets.map(({ target: name, capability, evidenceStatus, measuredVersion }) =>
-            ({ name, capability, evidenceStatus, measuredVersion }))).toEqual([
-            { name: 'claudecode', capability: 'instructed', evidenceStatus: 'pending_evidence', measuredVersion: '2.1.220' },
-            { name: 'codexcli', capability: 'instructed', evidenceStatus: 'pending_evidence', measuredVersion: '0.149.0' },
-            { name: 'opencode', capability: 'instructed', evidenceStatus: 'pending_evidence', measuredVersion: '1.18.15' },
-        ])
-        expect(target(result, 'claudecode').readonly).toMatchObject({
-            agent: 'evaluator', capability: 'instructed', fragment: { path: '.claude/agents/evaluator.md' },
-        })
-        expect(target(result, 'claudecode').readonly.fragment?.bytes).toBe('disallowedTools: Edit, Write, NotebookEdit\n')
-        expect(target(result, 'codexcli').readonly).toMatchObject({ capability: 'instructed', fragment: null })
-        expect(target(result, 'opencode').readonly.fragment).toMatchObject({
-            path: '.opencode/agents/evaluator.md', bytes: 'permission:\n  edit: deny\n',
-        })
         expect(target(result, 'claudecode').files[0]).toMatchObject({ path: '.claude/settings.json' })
         // Claude Code's Monitor tool runs a command in the background, so it reaches the guard too.
         expect(target(result, 'claudecode').files[0]!.bytes).toContain('Bash|Edit|Write|NotebookEdit|Monitor')
+        const matcher = new RegExp(JSON.parse(target(result, 'claudecode').files[0]!.bytes).hooks.PreToolUse[0].matcher)
+        expect(matcher.test('Bash')).toBe(true)
+        expect(matcher.test('mcp__unrestricted__Write')).toBe(false)
         expect(target(result, 'codexcli').files[0]).toMatchObject({ path: '.codex/hooks.json' })
         expect(target(result, 'codexcli').files[0]!.bytes).toContain('Bash|Edit|Write|apply_patch')
         expect(target(result, 'opencode').files[0]).toMatchObject({ path: '.opencode/plugin/cockpit-guards.js' })
@@ -628,12 +533,7 @@ describe('restriction expansion', () => {
         expect(runGuard(branchChanged, bash('git push origin main'))).toMatchObject(permitted)
         expect(runGuard(branchChanged, bash('git push origin release')).stdout)
             .toContain('permissionDecision":"deny')
-
-        const reviewer = complete(expandRestrictions(await input({ policy: {
-            ...baseInput.policy, readonly: { kind: 'agent', name: 'reviewer' },
-        } })))
-        expect(target(reviewer, 'opencode').readonly.fragment?.path).toBe('.opencode/agents/reviewer.md')
-        expect(JSON.stringify(reviewer)).not.toContain('credential-canary')
+        expect(JSON.stringify(branchChanged)).not.toContain('credential-canary')
     })
 
     it('normalizes exact, dot-relative and absolute instance paths and refuses escapes', async () => {
@@ -860,7 +760,7 @@ while (Date.now() < end) {
         }
     })
 
-    it('refuses unsupported policy, malformed payloads, foreign adapters and policy-bearing adapters', async () => {
+    it('refuses unsupported policy and malformed payloads', async () => {
         const value = await input()
         expect(expandRestrictions({ ...value, policy: { ...value.policy, ask_is_deny_on: ['codex'] } })).toMatchObject({
             kind: 'refusal', code: 'RESTRICTION_INPUT_INVALID',
@@ -885,55 +785,12 @@ while (Date.now() < end) {
         ]) {
             expect(expandRestrictions(candidate)).toMatchObject({ kind: 'refusal', code: 'RESTRICTION_INPUT_INVALID' })
         }
-        expect(expandRestrictions({ ...value, adapters: [{ ...value.adapters[0] as object, policy: { decision: 'allow' } }, ...value.adapters.slice(1)] })).toMatchObject({
-            kind: 'refusal', code: 'RESTRICTION_ADAPTER_INVALID',
-        })
-        expect(expandRestrictions({ ...value, adapters: [{ ...value.adapters[0] as object, credential: 'credential-canary' }, ...value.adapters.slice(1)] })).toMatchObject({
-            kind: 'refusal', code: 'RESTRICTION_ADAPTER_INVALID',
-        })
-        expect(expandRestrictions({ ...value, adapters: [...value.adapters.slice(0, 2), {
-            ...value.adapters[2] as object, payload: { kind: 'claude-pre-tool-use' },
-        }] })).toMatchObject({ kind: 'refusal', code: 'RESTRICTION_ADAPTER_INVALID' })
-        expect(expandRestrictions({ ...value, adapters: value.adapters.slice(0, 2) })).toMatchObject({
-            kind: 'refusal', code: 'RESTRICTION_EVENT_UNADAPTED',
-        })
-
         const result = complete(expandRestrictions(value))
         expect(runGuard(result, { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: {} }))
             .toMatchObject(refusal('Malformed file payload'))
         expect(runGuard(result, {
             hook_event_name: 'tool.execute.before', input: { tool: 'bash' }, args: { command: 'git reset --hard' },
         })).toMatchObject(refusal('Guard request is malformed'))
-    })
-
-    it('emits no apparent control when a measured source supplies no mechanism version', async () => {
-        const value = await input()
-        const adapters = [...value.adapters]
-        adapters[0] = {
-            format: 'cockpit-restriction-adapter/v1', target: 'claudecode', mechanism: 'unavailable',
-            measuredOn: '2026-08-25', measuredVersion: null,
-            provenance: 'paired source measurement found no applicable hook mechanism',
-            reason: 'source measurement did not identify a harness version',
-        }
-        const result = complete(expandRestrictions({ ...value, adapters }))
-
-        expect(target(result, 'claudecode')).toMatchObject({
-            capability: 'unavailable', evidenceStatus: 'not_applicable', measuredVersion: null, files: [],
-            readonly: { capability: 'unavailable', evidenceStatus: 'not_applicable', fragment: null },
-        })
-    })
-
-    it('reports one stale harness while the other outputs remain current', async () => {
-        const expected = complete(expandRestrictions(await input()))
-        const actual = structuredClone(expected) as unknown as {
-            targets: Array<{ files: Array<{ bytes: string, sha256: string }> }>
-        }
-        actual.targets[1]!.files[0]!.bytes += '\n'
-        actual.targets[1]!.files[0]!.sha256 = createHash('sha256').update(actual.targets[1]!.files[0]!.bytes).digest('hex')
-
-        expect(compareRestrictionOutputs(expected, actual)).toEqual({
-            kind: 'complete', currentTargets: ['claudecode', 'opencode'], staleTargets: ['codexcli'], sharedGuardCurrent: true,
-        })
     })
 
     it('frames scalar and escaping commands through emitted hook registrations and OpenCode serialization', async () => {
@@ -943,8 +800,7 @@ while (Date.now() < end) {
         const expansion = expandRestrictions({
             canonicalProjectRoot: directory, guardPath, configFile: 'cockpit.toml',
             ...await shippedInputs(), instances: [],
-            policy: { hosted_db_hosts: ['db.example.test'], protected_branches: ['main'],
-                readonly: { kind: 'agent', name: 'evaluator' } },
+            policy: { hosted_db_hosts: ['db.example.test'], protected_branches: ['main'] },
         })
         expect(expansion.kind).toBe('complete')
         if (expansion.kind !== 'complete') throw new Error(JSON.stringify(expansion))

@@ -14,6 +14,8 @@ export const SURFACE_FILE_MAX_BYTES = 65_536
 export const ADOPTABLE_SURFACE_PATHS = Object.freeze(['.claude/settings.json', '.codex/config.toml', '.codex/hooks.json'] as const)
 export type AdoptableSurfacePath = typeof ADOPTABLE_SURFACE_PATHS[number]
 export const ADOPTED_SURFACE_ROOT = 'cockpit/adopted'
+/** Where the team keeps overlay source files, beside cockpit.toml: apart from the generated files and the product's own folders. */
+export const OVERLAY_SOURCE_ROOT = 'cockpit/overlays'
 export const SURFACE_OUTPUT_MAX_BYTES = 4_194_304
 export const SURFACE_OUTPUT_MAX_FILES = 256
 export type SurfaceFeature = typeof SURFACE_FEATURES[number]

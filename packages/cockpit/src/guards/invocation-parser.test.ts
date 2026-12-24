@@ -356,7 +356,8 @@ describe('guard invocation capture', () => {
             ['pnpm exec git push --force origin main', ['exec']], ['pnpm dlx --package=some-pkg git push --force origin main', ['dlx', '--package=some-pkg']],
             // pnpm runs a word that names none of its own commands as pnpm exec does.
             ['pnpm git push --force origin main', []], ['yarn exec -- git push --force origin main', ['exec', '--']], ['bunx --bun git push --force origin main', ['--bun']],
-            ['bun run git push --force origin main', ['run']], ['uvx --from some-pkg git push --force origin main', ['--from', 'some-pkg']],
+            ['bun run git push --force origin main', ['run']], ['bun git push --force origin main', []], ['bun --silent git push --force origin main', ['--silent']],
+            ['yarn --cwd web git push --force origin main', ['--cwd', 'web']], ['yarn --cwd=web -s run git push --force origin main', ['--cwd=web', '-s', 'run']], ['uvx --from some-pkg git push --force origin main', ['--from', 'some-pkg']],
             ['uv run -- git push --force origin main', ['run', '--']], ['poetry run git push --force origin main', ['run']],
             ['timeout 60 pnpm exec nice git push --force origin main', ['exec']],
             // Workspace selection runs the program in packages below the workspace root, which is still the program.
@@ -368,7 +369,8 @@ describe('guard invocation capture', () => {
         }
         // The application proves which cockpit launcher spellings start the installed cockpit, so each stays whole.
         for (const command of ['npx --no cockpit doctor', 'npx --no -- cockpit check', 'npx cockpit doctor', 'pnpm exec cockpit check --config cockpit.toml',
-            'npx @b00dea/cockpit@latest doctor', 'pnpm install', 'pnpm --version', 'pnpm --filter web run build', 'pnpm -r test', 'npm run build', 'bun install', 'uv sync']) {
+            'npx @b00dea/cockpit@latest doctor', 'pnpm install', 'pnpm --version', 'pnpm --filter web run build', 'pnpm -r test', 'npm run build', 'bun install', 'uv sync',
+            'bun test git', 'bun index.ts', 'bun ./tools/git push', 'bun -e git', 'yarn --cwd web install', 'yarn --cwd web', 'yarn --cwd web --version']) {
             const [executable, ...argv] = command.split(' ')
             expect(run(command), command).toEqual([[executable, argv, false, []]])
         }
@@ -378,6 +380,7 @@ describe('guard invocation capture', () => {
             ['npm exec git push --force origin main', 'npm exec -- git'], ['yarn exec git push --force origin main', 'yarn exec -- git'],
             ['pnpm --filter web exec rm -rf ../.cockpit', 'workspace packages'], ['pnpm -C ./web build', 'workspace packages'],
             ['pnpm with 9 git push --force origin main', 'pnpm with'], ['npm --prefix ./x exec -- git push origin main', 'before its exec'], ['yarn --cwd web exec -- git push origin main', 'before its exec'],
+            ['yarn --cwd web/../api git push origin main', 'climbs out'], ['yarn --cwd "$D" git push origin main', 'expansion'],
             ['npx https://example.test/tool.tgz', 'fetched from a URL'], ['npx someone/tool', 'fetched from a URL'], ['uvx --from git+https://example.test/r tool', 'fetched from a URL'],
             ["pnpm exec 'git push -f; ls'", 'shell syntax']] as const) {
             expect(run(command), command).toEqual(expect.stringContaining(reason))

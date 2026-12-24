@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { createReadCommandAdapters } from './read-composition.js'
 import { createLifecycleCommandAdapters } from './lifecycle-composition.js'
-import { runLogs } from './application/logs.js'
+import { runServiceLogs } from './application/services.js'
 
 const sha = (value: string) => value.padEnd(64, value[0] ?? 'a').slice(0, 64)
 const stackId = `stack:${sha('a')}`
@@ -91,7 +91,6 @@ vi.mock('./lifecycle-composition.js', () => ({
             stackId,
             holderId,
             ports: { step: 10, count: 1, bases: { APP_PORT: 61000 } },
-            entrypointDerivatives: [],
         } })),
         withRuntimeReadiness: vi.fn(async (_context, use, ports, refuse) => {
             if (controls.readinessRefusal) return refuse?.(controls.readinessRefusal)
@@ -244,40 +243,6 @@ describe('production read command composition', () => {
         controls.readinessRefusal = undefined
     })
 
-    it('returns public cancellation while runtime authentication is blocked', async () => {
-        controls.executePreparation = true
-        const controller = new AbortController()
-        let releaseStarted: () => void = () => { throw new Error('runtime preparation did not start') }
-        const started = new Promise<void>(resolve => { releaseStarted = resolve })
-        const options: Array<{ signal?: AbortSignal } | undefined> = []
-        const stepIds: string[] = []
-        const execute = vi.fn(async (step: { id: string }, supplied?: { signal?: AbortSignal }) => {
-            stepIds.push(step.id)
-            options.push(supplied)
-            if (step.id === 'inspect:api') {
-                releaseStarted()
-                if (!controller.signal.aborted) {
-                    await new Promise<void>(resolve => controller.signal.addEventListener('abort', () => resolve(), { once: true }))
-                }
-                return { kind: 'refusal' }
-            }
-            return { kind: 'complete' }
-        })
-        const adapters = createReadCommandAdapters({ configPath: source.path, env: { PATH: '/synthetic' },
-            sessionId: 'cockpit-cli', timeoutMs: 5_000, signal: controller.signal }, execute as never)
-        const outcome = runLogs({ configPath: source.path, service: 'api', since: '5m', tail: 100,
-            follow: true, json: true }, adapters.logs)
-
-        await started
-        controller.abort()
-
-        await expect(outcome).resolves.toEqual({
-            kind: 'cancelled', status: 130, diagnostics: [], result: { json: true, records: [], truncated: false },
-        })
-        expect(stepIds).toEqual(['runtime:prepare', 'status:api', 'identity:api', 'inspect:api'])
-        expect(options.every(option => option?.signal === controller.signal)).toBe(true)
-    })
-
     it('reports the runtime readiness refusal itself, such as a Compose below the floor, instead of a generic observation failure', async () => {
         const unmeasured = Object.freeze({ severity: 'error', code: 'RUNTIME_UNAVAILABLE', target: stackId,
             message: 'Docker Compose 2.34.0 is older than 2.35.0, the oldest Compose cockpit runs' })
@@ -285,75 +250,8 @@ describe('production read command composition', () => {
         const adapters = createReadCommandAdapters({ configPath: source.path, env: { PATH: '/synthetic' },
             sessionId: 'cockpit-cli', timeoutMs: 5_000 }, vi.fn(async () => ({ kind: 'complete' })) as never)
 
-        await expect(runLogs({ configPath: source.path, service: 'api', since: '5m', tail: 100, follow: false, json: true },
-            adapters.logs)).resolves.toEqual({ kind: 'refusal', status: 2, result: null, diagnostics: [unmeasured] })
-    })
-
-    it('returns public cancellation before observing an already aborted request', async () => {
-        const controller = new AbortController()
-        controller.abort()
-        const observe = vi.fn()
-
-        const outcome = await runLogs({ configPath: source.path, service: 'api', since: '5m', tail: 100,
-            follow: true, json: false }, { observe, execute: vi.fn(), signal: controller.signal })
-
-        expect(outcome).toEqual({
-            kind: 'cancelled', status: 130, diagnostics: [], result: { json: false, records: [], truncated: false },
-        })
-        expect(observe).not.toHaveBeenCalled()
-    })
-
-    it('transfers retained port and sibling authority through compose-first logs', async () => {
-        controls.composeSource = 'services:\n  api:\n    image: busybox\n    ports: ["${APP_HOST_PORT:-4100}:3000"]\n    volumes: ["${APP_DIR}:/app"]\n'
-        const adapters = createReadCommandAdapters({
-            configPath: source.path,
-            env: { PATH: '/synthetic' },
-            sessionId: 'cockpit-cli',
-            timeoutMs: 5_000,
-        }, vi.fn(async () => ({ kind: 'complete' })) as never)
-
-        const observation = await adapters.logs.observe({ configPath: source.path, service: 'api' })
-        expect(observation.ownComposeAuthority).toMatchObject({
-            ownComposeFiles: true,
-            cockpitId: lifecycleRecord.cockpitId,
-            stackId,
-            portLeaseProjection: { lease: { ports: { APP_HOST_PORT: 4100 } } },
-            siblingDirectories: { APP_DIR: '/synthetic/app' },
-        })
-
-        // A worktree `use` recorded serves the sibling, so logs read the stack that mounts it.
-        controls.siblingCheckouts = JSON.stringify({ format: 'cockpit-sibling-checkouts/v1', checkouts: { app: '/synthetic/app-feature' } })
-        const served = await adapters.logs.observe({ configPath: source.path, service: 'api' })
-        expect(served.ownComposeAuthority).toMatchObject({ siblingDirectories: { APP_DIR: '/synthetic/app-feature' } })
-    })
-
-    it('derives the log authority from configuration, topology, and persisted lifecycle state', async () => {
-        const execute = vi.fn(async () => ({ kind: 'complete' }))
-        const adapters = createReadCommandAdapters({
-            configPath: source.path,
-            env: { PATH: '/synthetic' },
-            sessionId: 'cockpit-cli',
-            timeoutMs: 5_000,
-        }, execute as never)
-
-        const observation = await adapters.logs.observe({ configPath: source.path, service: 'api' })
-
-        expect(observation.request).toMatchObject({
-            stackId,
-            configSha256: source.sha256,
-            batchId: controls.readinessBatchIds.at(-1),
-            service: 'api',
-            containerId,
-            services: ['api'],
-            runtimeVersion: '27.1.2',
-            composeVersion: '2.39.2',
-        })
-        // A service the stack does not declare is a wrong name, not a runtime that failed to measure.
-        expect(await runLogs({ configPath: source.path, service: 'worker', since: '10m', tail: 20, follow: false, json: false },
-            adapters.logs)).toMatchObject({ kind: 'refusal', status: 2, diagnostics: [{
-                code: 'SERVICE_NOT_DECLARED', target: 'worker',
-                message: 'this stack declares no service worker; it declares api',
-            }] })
+        await expect(runServiceLogs({ configPath: source.path, service: 'api', since: '5m', tail: 100 },
+            adapters.services)).resolves.toEqual({ kind: 'refusal', status: 2, result: null, diagnostics: [unmeasured] })
     })
 
     it('captures a complete runtime cohort as environment evidence and its snapshot', async () => {
@@ -403,13 +301,8 @@ describe('production read command composition', () => {
         controls.stateChanged = true
         controls.lifecycleReads = 0
         // A change while readiness is observed, such as a down marking teardown, is caught before any service is read.
-        await expect(adapters.logs.observe({ configPath: source.path, service: 'api' })).rejects.toThrow(
+        await expect(adapters.services.observe({ configPath: source.path })).rejects.toThrow(
             'lifecycle state changed during runtime observation',
-        )
-        controls.lifecycleReads = 0
-        controls.changedFromRead = 3
-        await expect(adapters.logs.observe({ configPath: source.path, service: 'api' })).rejects.toThrow(
-            'lifecycle state changed during log observation',
         )
     })
 })

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
-import { hostname, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runCli, type CliIo } from '../cli.js'
@@ -82,7 +82,7 @@ const record = (root: string, id: string) => JSON.parse(readFileSync(join(root, 
 
 describe('work-order lifecycle', () => {
     it('grades a criteria file against the uncommitted change without counting the file itself as outside scope', async () => {
-        const root = await cockpit('[work]\nevaluators = ["claudecode", "codexcli"]')
+        const root = await cockpit('[surfaces]\ntools = ["claudecode", "codexcli"]')
         // Only the synthetic Claude Code answers: a Codex installed on this machine is left off PATH.
         const tools = syntheticEvaluator()
         const env = { ...process.env, CLAUDECODE: undefined, CODEX_THREAD_ID: undefined, PATH: [tools, ...(process.env.PATH ?? '').split(':').filter(dir => dir && !existsSync(join(dir, 'codex')))].join(':') }
@@ -203,111 +203,88 @@ describe('work-order lifecycle', () => {
             result: { state: 'graded', outOfScope: [], otherOrders: { 'WO-40': ['lib/helper.mjs'] } } })
     }, 120_000)
 
-    it('records a self-reported closure only with the agent\'s verdict and a note that names each change outside scope, and still fails a failed check', async () => {
-        const root = await cockpit('[work]\ngrading = "self"')
-        writeFileSync(join(root, 'workorders/WO-2.md'), order('WO-2', '  - id: AC1\n    text: The change reads well.\n  - id: AC2\n    text: add(2, 3) returns 5.\n    check: [node, test/add.test.mjs]'))
-        expect((await work(root, ['work', 'accept', '--work-order', 'WO-2'])).status).toBe(0)
-        expect((await work(root, ['work', 'grade', '--work-order', 'WO-2'])).diagnostics[0]?.message).toMatch(/pass --verdict met\|unmet and --note/)
-        // A check cockpit can run is a fact, not the agent's judgement: its own `met` does not cover it.
-        writeFileSync(join(root, 'README.md'), 'outside the scope\n')
-        const grade = (note: string) => work(root, ['work', 'grade', '--work-order', 'WO-2', '--verdict', 'met', '--note', note])
-        // Whether a change outside scope was needed is the agent's verdict, so its note must at least name it.
-        expect((await grade('read the diff')).diagnostics[0]?.message).toMatch(/--note must name each path changed outside scope .* it does not name README\.md/)
-        writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a - b\n')
-        expect(await grade('read the diff; README.md documents add')).toMatchObject({ status: 2,
-            diagnostics: [{ code: 'WORK_GRADE_UNSATISFIED' }], result: { state: 'accepted', mode: 'self', checks: [{ criterion: 'AC2', passed: false }], outOfScope: ['README.md'] } })
-        // The refused grade had already seen the check pass, so this failure did not come before the first pass.
-        expect(record(root, 'WO-2')).toMatchObject({ seenPassing: ['AC2'], failedBeforePass: [] })
-        writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a + b\n')
-        expect((await grade('read the diff; README.md documents add')).result).toMatchObject({ state: 'graded', mode: 'self', outOfScope: ['README.md'],
-            criteria: [{ id: 'AC1' }, { id: 'AC2' }, { id: 'scope-changes-necessary', verdict: 'met', note: 'read the diff; README.md documents add' }] })
-        expect((await work(root, ['work', 'signoff', '--work-order', 'WO-2'])).result).toMatchObject({ closedAs: 'self-reported' })
-    }, 120_000)
-
-    it('records a relayed subagent verdict as subagent-reported, saying cockpit cannot verify it, under the same rules as a self-reported one', async () => {
-        const root = await cockpit('[work]\ngrading = "subagent"')
-        writeFileSync(join(root, 'workorders/WO-2.md'), order('WO-2', '  - id: AC1\n    text: The change reads well.\n  - id: AC2\n    text: add(2, 3) returns 5.\n    check: [node, test/add.test.mjs]'))
-        expect((await work(root, ['work', 'accept', '--work-order', 'WO-2'])).status).toBe(0)
-        const grade = (...extra: string[]) => work(root, ['work', 'grade', '--work-order', 'WO-2', ...extra])
-        // A submission states all of it or none of it: a verdict that does not say where it came from is refused.
-        expect((await grade('--verdict', 'met', '--note', 'read the diff')).diagnostics[0]?.message).toMatch(/--from-subagent, --verdict met\|unmet and --note/)
-        expect((await grade('--from-subagent')).diagnostics[0]?.message).toMatch(/--from-subagent, --verdict met\|unmet and --note/)
-        const submit = (note: string) => grade('--from-subagent', '--verdict', 'met', '--note', note)
-        writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a - b\n')
-        writeFileSync(join(root, 'README.md'), 'outside the scope\n')
-        expect((await submit('read the diff')).diagnostics[0]?.message).toMatch(/\[work\] grading = "subagent": --note must name each path changed outside scope .* it does not name README\.md/)
-        expect(await submit('read the diff; README.md documents add')).toMatchObject({ status: 2,
-            diagnostics: [{ code: 'WORK_GRADE_UNSATISFIED' }], result: { state: 'accepted', mode: 'subagent', checks: [{ criterion: 'AC2', passed: false }] } })
-        writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a + b\n')
-        const passed = await submit('read the diff; README.md documents add')
-        expect(passed.result).toMatchObject({ state: 'graded', mode: 'subagent', criteria: [{ id: 'AC1' }, { id: 'AC2' }, { id: 'scope-changes-necessary', verdict: 'met' }],
-            answeredBy: expect.stringMatching(/relayed .* cannot verify that one did, and read-only is instructed there, not enforced/) })
-        expect(record(root, 'WO-2').grade).toMatchObject({ mode: 'subagent' })
-        expect(record(root, 'WO-2').grade.evaluator).toBeUndefined()
-        // A grade weaker than the mode now in force does not close the order as done.
+    it('closes no order as done on a grade weaker than the mode now in force, and names each evaluator that cannot run', async () => {
+        const root = await cockpit('[work]\ngrading = "checks"\n\n[surfaces]\ntools = ["claudecode"]')
+        for (const id of ['WO-2', 'WO-3']) {
+            writeFileSync(join(root, `workorders/${id}.md`), order(id))
+            expect((await work(root, ['work', 'accept', '--work-order', id])).status).toBe(0)
+            expect((await work(root, ['work', 'grade', '--work-order', id])).result).toMatchObject({ state: 'graded', mode: 'checks' })
+        }
+        expect((await work(root, ['work', 'signoff', '--work-order', 'WO-2'])).result).toMatchObject({ closedAs: 'checks-passed' })
         const toml = readFileSync(join(root, 'cockpit.toml'), 'utf8')
-        writeFileSync(join(root, 'cockpit.toml'), toml.replace('grading = "subagent"', 'grading = "independent"'))
-        expect((await work(root, ['work', 'signoff', '--work-order', 'WO-2'])).diagnostics[0]?.message)
-            .toMatch(/WO-2 was graded under subagent, weaker than the current \[work\] grading = "independent"; grade it again under the current mode/)
-        writeFileSync(join(root, 'cockpit.toml'), toml)
-        expect((await work(root, ['work', 'signoff', '--work-order', 'WO-2'])).result).toMatchObject({ closedAs: 'subagent-reported' })
-        expect((await work(root, ['work', 'status'])).result).toMatchObject({ grading: 'subagent', orders: [{ id: 'WO-2', closedAs: 'subagent-reported', grade: { mode: 'subagent' } }] })
-        expect((await work(root, ['work', 'verify'])).status).toBe(0)
-        writeFileSync(join(root, 'cockpit.toml'), toml.replace('grading = "subagent"', 'grading = "independent"'))
+        writeFileSync(join(root, 'cockpit.toml'), toml.replace('grading = "checks"', 'grading = "independent"'))
+        expect((await work(root, ['work', 'signoff', '--work-order', 'WO-3'])).diagnostics[0]?.message)
+            .toMatch(/WO-3 was graded under checks, weaker than the current \[work\] grading = "independent"; grade it again under the current mode/)
         expect(await work(root, ['work', 'verify'])).toMatchObject({ status: 2,
-            result: { problems: [expect.stringMatching(/^WO-2 is done on a subagent grade, weaker than the current \[work\] grading = "independent"/)] } })
-        writeFileSync(join(root, 'cockpit.toml'), toml)
-        // Other modes take no such statement.
-        const other = await cockpit('[work]\ngrading = "self"')
-        writeFileSync(join(other, 'workorders/WO-3.md'), order('WO-3'))
-        await work(other, ['work', 'accept', '--work-order', 'WO-3'])
-        expect((await work(other, ['work', 'grade', '--work-order', 'WO-3', '--from-subagent', '--verdict', 'met', '--note', 'n'])).diagnostics[0]?.message).toMatch(/--from-subagent applies only under/)
-        expect((await work(other, ['work', 'grade', '--work-order', 'WO-3', '--evaluator', 'claudecode', '--verdict', 'met', '--note', 'n'])).diagnostics[0]?.message).toMatch(/--evaluator .* cannot accompany a submitted --verdict/)
+            result: { problems: [expect.stringMatching(/^WO-2 is done on a checks grade, weaker than the current \[work\] grading = "independent"/)] } })
+        const unavailable = await work(root, ['work', 'grade', '--work-order', 'WO-3'], { ...process.env, PATH: '/usr/bin:/bin' })
+        expect(unavailable).toMatchObject({ status: 2, result: null })
+        expect(unavailable.diagnostics[0]?.message).toMatch(/^EVALUATOR_UNAVAILABLE: Claude Code \(claude\) is not on PATH.*sign in.*--evaluator <tool>; or have a person move \[work\] grading to checks or off/)
+        // Moving to off leaves a grade already made standing: the order closes as what it was.
+        writeFileSync(join(root, 'cockpit.toml'), toml.replace('grading = "checks"', 'grading = "off"'))
+        expect((await work(root, ['work', 'signoff', '--work-order', 'WO-3'])).result).toMatchObject({ closedAs: 'checks-passed' })
     }, 120_000)
 
-    it('moves a subagent grade with nothing submitted up to a separate process, and refuses rather than falling to anything weaker, naming each cause and each choice', async () => {
-        const root = await cockpit('[work]\ngrading = "subagent"\nevaluators = ["claudecode"]')
+    it('reads the records earlier releases wrote, reports each by what it says, and lets an open one go on', async () => {
+        const root = await cockpit('[surfaces]\ntools = ["claudecode"]\n\n[docs]\ndecisions = "docs/adr"')
         const tools = syntheticEvaluator()
         const env = { ...process.env, CLAUDECODE: undefined, CODEX_THREAD_ID: undefined, PATH: [tools, process.env.PATH].join(':') }
-        writeFileSync(join(tools, 'verdict'), 'met')
-        writeFileSync(join(root, 'workorders/WO-4.md'), order('WO-4'))
-        expect((await work(root, ['work', 'accept', '--work-order', 'WO-4'], env)).status).toBe(0)
+        const run = (...args: string[]) => work(root, args, env)
+        mkdirSync(join(root, 'docs/adr'), { recursive: true })
+        writeFileSync(join(root, 'docs/adr/0001-sum.md'), '# 0001. Sum\n\nStatus: accepted\nWork order: WO-70\n')
+        const at = '2026-11-10T10:00:00.000Z'
+        const earlier = async (id: string, fields: (digest: string) => Record<string, unknown>) => {
+            writeFileSync(join(root, `workorders/${id}.md`), order(id))
+            expect((await run('work', 'accept', '--work-order', id)).status).toBe(0)
+            const accepted = record(root, id)
+            writeFileSync(join(root, `.cockpit/work-orders/${id}.json`), JSON.stringify({ ...accepted, ...fields(accepted.accepted.digest) }))
+        }
+        const grade = (digest: string, mode: string) => ({ at, digest, mode, passed: true, criteria: [{ id: 'AC1', verdict: 'met', note: 'read the diff' }], outOfScope: [], note: 'read the diff' })
+        const retries = [{ at, by: 'agent', attempts: 2, note: 'the sum was a difference', failed: [{ id: 'AC1', text: 'unmet: add subtracts' }] }]
+        await earlier('WO-70', () => ({ state: 'partial', attempts: 2, retries, recoveries: [{ at, holder: '{}', checked: ['process 1 is gone'] }], evaluatorFailed: { at },
+            notes: [{ at, by: 'agent', kind: 'question', text: 'Which operator?' }, { at, by: 'agent', kind: 'answer', text: 'plus', answers: 1 },
+                { at, by: 'agent', kind: 'decision', text: 'Sum with +' }, { at, by: 'agent', kind: 'resolution', text: 'recorded', resolves: 3, record: 'docs/adr/0001-sum.md' }],
+            closure: { at, by: 'agent', how: 'partial', note: 'the rest is later work' } }))
+        await earlier('WO-71', digest => ({ state: 'done', grade: grade(digest, 'subagent'), closure: { at, by: 'agent', how: 'subagent-reported' } }))
+        // Still open: an unanswered question, a decision nobody resolved, attempts past the old cap and a grade the agent gave itself.
+        await earlier('WO-72', digest => ({ state: 'graded', attempts: 2, retries, grade: grade(digest, 'self'),
+            notes: [{ at, by: 'agent', kind: 'question', text: 'Which operator?' }, { at, by: 'agent', kind: 'decision', text: 'Sum with +' }] }))
+
+        expect(await run('work', 'status')).toMatchObject({ status: 0, result: { orders: [{ id: 'WO-70', state: 'partial', closedAs: 'partial' },
+            { id: 'WO-71', state: 'done', closedAs: 'subagent-reported', grade: { mode: 'subagent', passed: true } },
+            { id: 'WO-72', state: 'graded', attempts: 2, openDecisions: [], grade: { mode: 'self', passed: true } }] } })
+        expect((await run('doctor')).diagnostics).toEqual(expect.arrayContaining([
+            expect.objectContaining({ code: 'WORK_ORDER_CLOSED', message: 'WO-70 closed as partial, signed off by agent: the rest is later work' }),
+            expect.objectContaining({ code: 'WORK_ORDER_CLOSED', message: 'WO-71 closed as subagent-reported, signed off by agent' })]))
+        expect(await run('work', 'verify')).toMatchObject({ status: 0, result: { problems: [] } })
+
+        expect((await run('work', 'signoff', '--work-order', 'WO-72')).diagnostics[0]?.message).toMatch(/was graded under self, weaker than the current .* grade it again/)
+        expect((await run('work', 'note', '--work-order', 'WO-72', '--text', 'going on')).result).toMatchObject({ note: 3 })
+        expect(record(root, 'WO-72')).toMatchObject({ retries })
         writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => b + a\n')
-        const empty = { ...env, PATH: '/usr/bin:/bin' }
-        // Nothing can answer: the order stays open, and the refusal says why and what can be done.
-        const unavailable = await work(root, ['work', 'grade', '--work-order', 'WO-4'], empty)
-        expect(unavailable).toMatchObject({ status: 2, result: null })
-        expect(unavailable.diagnostics[0]?.message).toMatch(/^EVALUATOR_UNAVAILABLE: Claude Code \(claude\) is not on PATH.*sign in.*or list one you have in work\.evaluators; or have a person move \[work\] grading to checks, self or off/)
-        expect(record(root, 'WO-4')).toMatchObject({ state: 'accepted' })
-        expect(record(root, 'WO-4').grade).toBeUndefined()
-        // A tool that starts and fails, as one refused by a sandbox or signed out does, names its cause too.
-        const broken = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-work-broken-')))
-        roots.push(broken)
-        symlinkSync(process.execPath, join(broken, 'node'))
-        writeFileSync(join(broken, 'claude'), readFileSync(join(tools, 'claude'), 'utf8').replace("const request = JSON.parse", "process.stderr.write('sandbox refused a nested run\\n'); process.exit(1)\nconst request = JSON.parse"), { mode: 0o700 })
-        const failed = await work(root, ['work', 'grade', '--work-order', 'WO-4'], { ...env, PATH: [broken, process.env.PATH].join(':') })
-        expect(failed.diagnostics[0]?.message).toMatch(/^EVALUATOR_RUN_FAILED: .*sandbox refused a nested run.*sign in to it.*list another tool in work\.evaluators.*have a person move \[work\] grading to checks, self or off/)
-        expect(record(root, 'WO-4').grade).toBeUndefined()
-        // Once the evaluator found the work unmet, a relayed pass cannot replace that.
-        writeFileSync(join(tools, 'verdict'), 'unclear')
-        expect(await work(root, ['work', 'grade', '--work-order', 'WO-4'], env)).toMatchObject({ status: 2, result: { state: 'accepted', mode: 'independent' } })
-        expect((await work(root, ['work', 'grade', '--work-order', 'WO-4', '--from-subagent', '--verdict', 'met', '--note', 'read the diff'], env)).diagnostics[0]?.message)
-            .toMatch(/a separate evaluator already found WO-4's accepted contract unmet, and a relayed verdict cannot replace that/)
-        // Rewording the criterion and accepting that itself does not let the agent's relayed pass through.
-        writeFileSync(join(root, 'workorders/WO-4.md'), order('WO-4', '  - id: AC1\n    text: add(2, 3) returns 5 when called.\n    check: [node, test/add.test.mjs]'))
-        expect((await work(root, ['work', 'accept', '--work-order', 'WO-4'], env)).result).toMatchObject({ amended: true, by: 'agent' })
-        expect((await work(root, ['work', 'grade', '--work-order', 'WO-4', '--from-subagent', '--verdict', 'met', '--note', 'read the diff'], env)).diagnostics[0]?.message)
-            .toMatch(/a relayed verdict cannot replace that, nor after an amendment the agent accepted/)
         writeFileSync(join(tools, 'verdict'), 'met')
-        // The record says what answered: the process, never the subagent the mode names.
-        const graded = await work(root, ['work', 'grade', '--work-order', 'WO-4'], env)
-        expect(graded.result).toMatchObject({ state: 'graded', mode: 'independent', evaluator: { tool: 'claudecode' }, answeredBy: expect.stringContaining('a separate claudecode process') })
-        expect(record(root, 'WO-4').grade).toMatchObject({ mode: 'independent', evaluator: { tool: 'claudecode' } })
-        expect((await work(root, ['work', 'signoff', '--work-order', 'WO-4'], env)).result).toMatchObject({ closedAs: 'graded' })
+        expect((await run('work', 'grade', '--work-order', 'WO-72')).result).toMatchObject({ state: 'graded', mode: 'independent' })
+        expect((await run('work', 'signoff', '--work-order', 'WO-72')).result).toMatchObject({ closedAs: 'graded' })
+
+        // A check that selects by a kind this release dropped: the record still reads, and an open order says what to amend.
+        const selecting = (select: string) => ({ criteria: [{ id: 'AC1', text: 'add(2, 3) returns 5.', check: { gate: 'unit', select } }] })
+        await earlier('WO-73', () => ({ state: 'done', closure: { at, by: 'agent', how: 'ungraded' } }))
+        await earlier('WO-74', () => ({}))
+        for (const [id, select] of [['WO-73', 'route:/sum'], ['WO-74', 'spec:sum']] as const) {
+            const stored = record(root, id)
+            writeFileSync(join(root, `.cockpit/work-orders/${id}.json`), JSON.stringify({ ...stored, accepted: { ...stored.accepted, order: { ...stored.accepted.order, ...selecting(select) } } }))
+            writeFileSync(join(root, `workorders/${id}.md`), order(id, `  - id: AC1\n    text: add(2, 3) returns 5.\n    check: { gate: unit, select: "${select}" }`))
+        }
+        expect((await run('work', 'status')).result).toMatchObject({ orders: expect.arrayContaining([expect.objectContaining({ id: 'WO-73', state: 'done' }), expect.objectContaining({ id: 'WO-74', state: 'stale' })]) })
+        for (const step of ['check', 'grade']) {
+            expect((await run('work', step, '--work-order', 'WO-74')).diagnostics[0]?.message, step).toMatch(/AC1 selects spec:sum.*amend workorders\/WO-74\.md to select file:<path> or test:<name>.*work accept/)
+        }
+        writeFileSync(join(root, 'workorders/WO-74.md'), order('WO-74', '  - id: AC1\n    text: add(2, 3) returns 5.\n    check: { gate: unit, select: "file:test/add.test.mjs" }'))
+        expect((await run('work', 'accept', '--work-order', 'WO-74')).result).toMatchObject({ amended: true })
     }, 120_000)
 
     it('warns when the only evaluator is the tool running the command, as a separate process cockpit read', async () => {
-        const root = await cockpit('[work]\nevaluators = ["claudecode"]')
+        const root = await cockpit('[surfaces]\ntools = ["claudecode"]')
         const tools = syntheticEvaluator()
         const env = { ...process.env, CLAUDECODE: undefined, CODEX_THREAD_ID: undefined, PATH: [tools, process.env.PATH].join(':') }
         writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => b + a\n')
@@ -315,12 +292,12 @@ describe('work-order lifecycle', () => {
         const grade = (extra: NodeJS.ProcessEnv) => work(root, ['grade', '--criteria', 'criteria.md'], { ...env, ...extra })
         const sameTool = await grade({ CLAUDECODE: '1' })
         expect(sameTool.diagnostics).toContainEqual(expect.objectContaining({ severity: 'warning', code: 'EVALUATOR_IS_RUNNING_TOOL', message: expect.stringContaining('as a separate process') }))
-        expect(sameTool.guidance).toContainEqual(expect.objectContaining({ code: 'EVALUATOR_IS_RUNNING_TOOL', text: expect.stringContaining('list a second tool in work.evaluators') }))
+        expect(sameTool.guidance).toContainEqual(expect.objectContaining({ code: 'EVALUATOR_IS_RUNNING_TOOL', text: expect.stringContaining('grade with another agent tool through --evaluator <tool>') }))
         expect((await grade({})).diagnostics.map(row => row.code)).not.toContain('EVALUATOR_IS_RUNNING_TOOL')
     }, 120_000)
 
     it('tracks an order with the grader off: it closes as ungraded whatever its checks showed, and says so', async () => {
-        const root = await cockpit('[work]\ngrading = "off"\nattempt_cap = 1')
+        const root = await cockpit('[work]\ngrading = "off"')
         const criteria = '  - id: AC1\n    text: The change reads well.\n  - id: AC2\n    text: add(2, 3) returns 5.\n    check: [node, test/add.test.mjs]'
         writeFileSync(join(root, 'workorders/WO-8.md'), order('WO-8', criteria))
         expect((await work(root, ['work', 'accept', '--work-order', 'WO-8'])).status).toBe(0)
@@ -334,13 +311,13 @@ describe('work-order lifecycle', () => {
         expect((await work(root, ['work', 'status'])).result).toMatchObject({ grading: 'off', orders: [{ id: 'WO-8', state: 'done', closedAs: 'ungraded' }] })
         expect((await work(root, ['work', 'verify'])).status).toBe(0)
 
-        // A check that failed does not block, attempt cap included.
+        // A check that failed does not block.
         writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a - b\n')
         writeFileSync(join(root, 'workorders/WO-9.md'), order('WO-9'))
         await work(root, ['work', 'accept', '--work-order', 'WO-9'])
         expect(await work(root, ['work', 'check', '--work-order', 'WO-9'])).toMatchObject({ status: 2, diagnostics: [{ code: 'WORK_CHECK_FAILED' }] })
         expect((await work(root, ['work', 'status', '--work-order', 'WO-9'])).result).toMatchObject({ orders: [{ id: 'WO-9', state: 'accepted', attempts: 0 }] })
-        // Nor does it count against the cap once a stronger mode is in force.
+        // Nor does it once a stronger mode is in force.
         const offToml = readFileSync(join(root, 'cockpit.toml'), 'utf8')
         writeFileSync(join(root, 'cockpit.toml'), offToml.replace('grading = "off"', 'grading = "checks"'))
         expect((await work(root, ['work', 'status', '--work-order', 'WO-9'])).result).toMatchObject({ orders: [{ id: 'WO-9', state: 'accepted' }] })
@@ -378,43 +355,14 @@ describe('work-order lifecycle', () => {
         for (const args of [['work', 'status'], ['test-run', '--gate', 'quick']]) {
             expect((await work(root, args)).diagnostics[0]?.message, args.join(' ')).toMatch(/cockpit\.toml changes testing\S* since the guards were generated/)
         }
-        // [browser] decides what a browser command reaches, so browser commands wait for that sync as well.
-        const browserToml = [checksToml, '[environment]', 'addressing = "port"', 'authentication = "bypassed"',
-            'generated_host_paths = [".browser/mcp", ".browser/cli", ".browser/auth"]', '', '[browser]',
-            'harnesses = [{ target = "codexcli", version = "0.149.0" }]',
-            `images = { mcp = { reference = "synthetic.invalid/mcp@sha256:${'b'.repeat(64)}", driver_version = "1.2.3" } }`,
-            `project = { lockfile = "package-lock.json", sha256 = "${'c'.repeat(64)}", driver_version = "1.2.3" }`,
-            'max_clients = 1', 'proxy = { server_port = 3000, proxy_port = 3001, allowed_hosts = ["localhost:3001"] }', 'resolver = []',
-            'authentication = { policy = "none", states = [] }', 'data = { mode = "empty", isolated = true, reaches_production = false }',
-            'request_preapproval = true', 'artifacts = { mcp = ".browser/mcp", cli = ".browser/cli", auth = ".browser/auth" }', ''].join('\n')
-        writeFileSync(join(root, 'cockpit.toml'), browserToml)
-        for (const args of [['browser', 'drive'], ['browser', 'screenshot']]) {
-            expect((await work(root, args)).diagnostics[0]?.message, args.join(' ')).toMatch(/cockpit\.toml changes .*\bbrowser\b.* since the guards were generated/)
-        }
         writeFileSync(join(root, 'cockpit.toml'), checksToml)
         expect((await work(root, ['work', 'status'])).result).toMatchObject({ grading: 'checks' })
     }, 120_000)
 
-    it('closes an order an earlier mode capped once the grader is off, and an earlier real grade closes as what it was', async () => {
-        // An order the attempt cap blocked under a stricter mode is not left stuck by moving to off.
-        const capped = await cockpit('[work]\ngrading = "self"\nattempt_cap = 1')
-        writeFileSync(join(capped, 'workorders/WO-15.md'), order('WO-15'))
-        await work(capped, ['work', 'accept', '--work-order', 'WO-15'])
-        await work(capped, ['work', 'grade', '--work-order', 'WO-15', '--verdict', 'unmet', '--note', 'not done'])
-        expect((await work(capped, ['work', 'status', '--work-order', 'WO-15'])).result).toMatchObject({ orders: [{ state: 'blocked' }] })
-        writeFileSync(join(capped, 'cockpit.toml'), readFileSync(join(capped, 'cockpit.toml'), 'utf8').replace('grading = "self"', 'grading = "off"'))
-        expect((await work(capped, ['work', 'signoff', '--work-order', 'WO-15'])).result).toMatchObject({ closedAs: 'ungraded' })
-
-        const graded = await cockpit('[work]\ngrading = "self"')
-        writeFileSync(join(graded, 'workorders/WO-14.md'), order('WO-14'))
-        await work(graded, ['work', 'accept', '--work-order', 'WO-14'])
-        await work(graded, ['work', 'grade', '--work-order', 'WO-14', '--verdict', 'met', '--note', 'read it'])
-        writeFileSync(join(graded, 'cockpit.toml'), readFileSync(join(graded, 'cockpit.toml'), 'utf8').replace('grading = "self"', 'grading = "off"'))
-        expect((await work(graded, ['work', 'signoff', '--work-order', 'WO-14'])).result).toMatchObject({ closedAs: 'self-reported' })
-    }, 120_000)
-
-    it('holds an order with a recorded decision open until its record is written and filled in, and verifies the record still cites it', async () => {
-        const root = await cockpit('[work]\ngrading = "self"\n\n[docs]\ndecisions = "docs/adr"\ndecisions_index = "docs/adr/README.md"')
+    it('holds an order with a recorded decision open until its record is filled in, and verifies the record still cites it', async () => {
+        const root = await cockpit('[surfaces]\ntools = ["claudecode"]\n\n[docs]\ndecisions = "docs/adr"')
+        const tools = syntheticEvaluator()
+        writeFileSync(join(tools, 'verdict'), 'met')
         mkdirSync(join(root, 'docs/adr'), { recursive: true })
         writeFileSync(join(root, 'docs/adr/README.md'), '# Decisions\n\n- [0001. Keep add pure](0001-keep-add-pure.md)\n')
         writeFileSync(join(root, 'docs/adr/0001-keep-add-pure.md'), '# 0001. Keep add pure\n\nStatus: accepted\n\n`src/add.mjs` has no side effects.\n')
@@ -424,13 +372,7 @@ describe('work-order lifecycle', () => {
         // Earlier decisions about the code an order may change are put in front of the agent.
         expect((await work(root, ['work', 'accept', '--work-order', 'WO-6'])).result).toMatchObject({ relatedDecisions: ['docs/adr/0001-keep-add-pure.md'] })
 
-        expect((await work(root, ['work', 'note', '--work-order', 'WO-6', '--decision', '--text', 'Sum with the + operator'])).result).toMatchObject({ decision: 1 })
-        expect((await work(root, ['work', 'status'])).result).toMatchObject({ orders: [{ id: 'WO-6', openDecisions: [expect.stringContaining('decision 1 (Sum with the + operator) is unresolved')] }] })
-        expect((await work(root, ['work', 'grade', '--work-order', 'WO-6', '--verdict', 'met', '--note', 'read the diff'])).result).toMatchObject({ state: 'graded',
-            criteria: [{ id: 'AC1' }, { id: 'decisions-recorded', verdict: 'met' }, { id: 'docs-updated', verdict: 'met' }] })
-        const signoff = () => work(root, ['work', 'signoff', '--work-order', 'WO-6'])
-        expect((await signoff()).diagnostics[0]?.message).toMatch(/cannot close while decision 1 \(Sum with the \+ operator\) is unresolved/)
-
+        const decide = ['work', 'decide', '--work-order', 'WO-6', '--text', 'Sum with the + operator', '--record', '--supersedes', '1']
         // A decisions directory swapped for a link while the record is opened does not redirect the write outside the repository.
         const outside = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-work-outside-')))
         roots.push(outside)
@@ -440,25 +382,29 @@ describe('work-order lifecycle', () => {
             renameSync(join(root, 'docs/adr'), join(root, 'docs/adr-held')); symlinkSync(outside, join(root, 'docs/adr'))
             return () => { unlinkSync(join(root, 'docs/adr')); renameSync(join(root, 'docs/adr-held'), join(root, 'docs/adr')) }
         }
-        expect((await work(root, ['work', 'decide', '--work-order', 'WO-6', '--decision', '1', '--record', '--supersedes', '1'])).diagnostics[0]?.message)
+        expect((await work(root, decide)).diagnostics[0]?.message)
             .toMatch(/changed while it was opened for writing; nothing was written/)
         expect(readdirSync(outside).map(name => readFileSync(join(outside, name), 'utf8')).join('')).toBe('')
 
-        expect((await work(root, ['work', 'decide', '--work-order', 'WO-6', '--decision', '1', '--record', '--supersedes', '1'])).result)
+        expect((await work(root, decide)).result)
             .toMatchObject({ record: 'docs/adr/0003-sum-with-the-operator.md' })
         const written = join(root, 'docs/adr/0003-sum-with-the-operator.md')
         expect(readFileSync(written, 'utf8')).toMatch(/^# 0003\. Sum with the \+ operator\n\nStatus: accepted\nWork order: WO-6\nSupersedes: 0001\n/)
         expect(readFileSync(join(root, 'docs/adr/0001-keep-add-pure.md'), 'utf8')).toContain('Status: superseded by 0003\n')
-        expect(readFileSync(join(root, 'docs/adr/README.md'), 'utf8')).toMatch(/\n- \[0003\. Sum with the \+ operator\]\(0003-sum-with-the-operator\.md\)\n$/)
-        // A record that is still the template does not resolve the decision.
+        expect((await work(root, ['work', 'grade', '--work-order', 'WO-6'], { ...process.env, CLAUDECODE: undefined, CODEX_THREAD_ID: undefined, PATH: [tools, process.env.PATH].join(':') })).result)
+            .toMatchObject({ state: 'graded', criteria: [{ id: 'AC1' }, { id: 'decisions-recorded', verdict: 'met',
+                note: expect.stringContaining('Recorded on this order: Sum with the + operator in docs/adr/0003-sum-with-the-operator.md.') }, { id: 'docs-updated', verdict: 'met' }] })
+        // A record that is still the template keeps the order open.
+        expect((await work(root, ['work', 'status'])).result).toMatchObject({ orders: [{ id: 'WO-6', openDecisions: [expect.stringMatching(/^decision "Sum with the \+ operator": its record .* still holds the template's placeholders/)] }] })
+        const signoff = () => work(root, ['work', 'signoff', '--work-order', 'WO-6'])
         expect((await signoff()).diagnostics[0]?.message).toMatch(/still holds the template's placeholders/)
         writeFileSync(written, readFileSync(written, 'utf8').replace(/<!-- cockpit: replace this with ([^>]*) -->/g, 'Written: $1'))
-        expect((await signoff()).result).toMatchObject({ state: 'done', closedAs: 'self-reported' })
+        expect((await signoff()).result).toMatchObject({ state: 'done', closedAs: 'graded' })
 
         expect((await work(root, ['work', 'verify'])).status).toBe(0)
         writeFileSync(written, readFileSync(written, 'utf8').replace('Work order: WO-6\n', ''))
         expect(await work(root, ['work', 'verify'])).toMatchObject({ status: 2,
-            diagnostics: [{ code: 'WORK_VERIFY_FAILED', message: expect.stringContaining('WO-6 decision 1: its record docs/adr/0003-sum-with-the-operator.md does not cite WO-6') }] })
+            diagnostics: [{ code: 'WORK_VERIFY_FAILED', message: expect.stringContaining('WO-6 decision "Sum with the + operator": its record docs/adr/0003-sum-with-the-operator.md does not cite WO-6') }] })
     }, 120_000)
 
     it('passes a person step only on a person\'s yes, and never weakens a criterion on an agent\'s word', async () => {
@@ -532,7 +478,7 @@ describe('work-order lifecycle', () => {
         writeFileSync(join(root, 'test/later.test.mjs'), "test.skip('later', () => {})\n")
         // An acknowledgement the agent recorded where a model grades neither passes checks once they are back in force nor stands in for a person's.
         const config = readFileSync(join(root, 'cockpit.toml'), 'utf8')
-        writeFileSync(join(root, 'cockpit.toml'), config.replace('grading = "checks"', 'grading = "self"'))
+        writeFileSync(join(root, 'cockpit.toml'), config.replace('grading = "checks"', 'grading = "independent"'))
         const later = ['work', 'acknowledge', '--work-order', 'WO-4', '--note', 'the later test is not written yet']
         expect(await work(root, later)).toMatchObject({ status: 0, result: { by: 'agent' } })
         writeFileSync(join(root, 'cockpit.toml'), config)
@@ -542,8 +488,8 @@ describe('work-order lifecycle', () => {
 
     }, 120_000)
 
-    it('has the evaluator judge changes outside scope, flagged test changes and an agent\'s rewording, and leaves a lowered bar and fresh attempts to a person', async () => {
-        const root = await cockpit(['[work]', 'evaluators = ["claudecode"]', 'attempt_cap = 1', '', '[testing]', '', '[[testing.stages]]', 'id = "unit"',
+    it('has the evaluator judge changes outside scope, flagged test changes and an agent\'s rewording, and leaves a lowered bar to a person', async () => {
+        const root = await cockpit(['[surfaces]', 'tools = ["claudecode"]', '', '[testing]', '', '[[testing.stages]]', 'id = "unit"',
             'command = ["node", "test/add.test.mjs"]', 'requires_stack = false', '', '[[testing.gates]]', 'id = "quick"', 'tier = "targeted"', 'stages = ["unit"]', 'changes = "any change"'].join('\n'))
         writeFileSync(join(root, 'test/extra.test.mjs'), "console.log('extra')\n")
         writeFileSync(join(root, 'src/notes'), 'notes\n')
@@ -589,9 +535,6 @@ describe('work-order lifecycle', () => {
         writeFileSync(join(tools, 'verdict'), 'unmet')
         expect(await run(['work', 'grade', '--work-order', 'WO-7'])).toMatchObject({ status: 2, diagnostics: [{ code: 'WORK_TEST_WEAKENED' },
             { code: 'WORK_GRADE_UNSATISFIED', message: expect.stringContaining('the next amendment of WO-7 is a person\'s') }] })
-        // The agent may retry a capped order or close it as partial or abandoned. Its own amendment keeps the count, so it is not offered.
-        expect((await run(['work', 'check', '--work-order', 'WO-7'])).diagnostics[0]?.message)
-            .toMatch(/attempt cap \(1\); fix the root cause and take fresh attempts with .*work retry .*--note <the root cause>, or close it with .*--partial\|--abandon --note <why>$/)
         // A grade that found the agent's amendments lower the bar makes the next amendment a person's.
         writeFileSync(join(root, 'workorders/WO-7.md'), order('WO-7'))
         expect((await run(['work', 'accept', '--work-order', 'WO-7'])).diagnostics[0]?.code).toBe('WORK_PERSON_REQUIRED')
@@ -603,7 +546,7 @@ describe('work-order lifecycle', () => {
     }, 120_000)
 
     it('keeps the next amendment a person\'s after a grade finds the agent\'s amendments lower the bar, until a person amends', async () => {
-        const root = await cockpit('[work]\nevaluators = ["claudecode"]')
+        const root = await cockpit('[surfaces]\ntools = ["claudecode"]')
         const tools = syntheticEvaluator()
         const env = { ...process.env, CLAUDECODE: undefined, CODEX_THREAD_ID: undefined, PATH: [tools, ...(process.env.PATH ?? '').split(':')].join(':') }
         const run = (args: readonly string[]) => work(root, args, env)
@@ -628,7 +571,7 @@ describe('work-order lifecycle', () => {
     }, 120_000)
 
     it('shows the evaluator the files under workorders/ an order\'s scope names, and no other order\'s', async () => {
-        const root = await cockpit('[work]\nevaluators = ["claudecode"]')
+        const root = await cockpit('[surfaces]\ntools = ["claudecode"]')
         const tools = syntheticEvaluator()
         const env = { ...process.env, CLAUDECODE: undefined, CODEX_THREAD_ID: undefined, PATH: [tools, ...(process.env.PATH ?? '').split(':')].join(':') }
         const run = (args: readonly string[]) => work(root, args, env)
@@ -647,7 +590,7 @@ describe('work-order lifecycle', () => {
 
     // Several orders open in one tree: a long-lived order's grade failed on test files a later order deleted as its own work.
     it('leaves a change inside another open order\'s scope to that order\'s grade, unless this order\'s scope names it or that order\'s base already holds it', async () => {
-        const root = await cockpit(['[work]', 'grading = "checks"', 'evaluators = ["claudecode"]', '', '[testing]', '', '[[testing.stages]]', 'id = "unit"',
+        const root = await cockpit(['[work]', 'grading = "checks"', '', '[surfaces]', 'tools = ["claudecode"]', '', '[testing]', '', '[[testing.stages]]', 'id = "unit"',
             'command = ["node", "test/add.test.mjs"]', 'requires_stack = false', '', '[[testing.gates]]', 'id = "quick"', 'tier = "targeted"', 'stages = ["unit"]', 'changes = "any change"'].join('\n'))
         mkdirSync(join(root, 'lib'))
         writeFileSync(join(root, 'lib/legacy.mjs'), 'export const legacy = true\n')
@@ -723,9 +666,13 @@ describe('work-order lifecycle', () => {
         expect(record(root, 'WO-32')).toMatchObject({ state: 'abandoned', closure: { by: 'person' } })
     }, 120_000)
 
-    it('counts only a grade whose verdict is unmet toward the attempt cap, and records only how a check failed before it passed', async () => {
-        const root = await cockpit('[work]\ngrading = "self"\nattempt_cap = 1')
-        const run = (args: readonly string[]) => work(root, args)
+    it('counts only a grade whose verdict is unmet toward the attempt cap, past which an order only closes', async () => {
+        const root = await cockpit('[work]\ngrading = "independent"\n\n[surfaces]\ntools = ["claudecode"]')
+        const tools = syntheticEvaluator()
+        const env = { ...process.env, CLAUDECODE: undefined, CODEX_THREAD_ID: undefined, PATH: [tools, process.env.PATH].join(':') }
+        const run = (args: readonly string[]) => work(root, args, env)
+        const status = async () => (await run(['work', 'status', '--work-order', 'WO-16'])).result
+        const grade = ['work', 'grade', '--work-order', 'WO-16']
         writeFileSync(join(root, 'workorders/WO-16.md'), order('WO-16'))
         expect((await run(['work', 'accept', '--work-order', 'WO-16'])).status).toBe(0)
         // A failed check, or a grade failed only by a check, may be cockpit's own bug, so neither spends an attempt.
@@ -738,14 +685,32 @@ describe('work-order lifecycle', () => {
         expect(await run(['work', 'check', '--work-order', 'WO-16'])).toMatchObject({ status: 2, result: { results: [{ criterion: 'AC1', failedBeforePass: { at: expect.any(String) } }] } })
         expect(record(root, 'WO-16')).toMatchObject({ state: 'accepted', attempts: 0, failedBeforePass: [{ criterion: 'AC1' }] })
         expect(record(root, 'WO-16').checks).toBeUndefined()
-        expect((await run(['work', 'grade', '--work-order', 'WO-16', '--verdict', 'met', '--note', 'read it'])).status).toBe(2)
-        expect((await run(['work', 'status', '--work-order', 'WO-16'])).result).toMatchObject({ orders: [{ state: 'accepted', attempts: 0 }] })
-        expect((await run(['work', 'grade', '--work-order', 'WO-16', '--verdict', 'unmet', '--note', 'add subtracts'])).status).toBe(2)
-        expect((await run(['work', 'status', '--work-order', 'WO-16'])).result).toMatchObject({ orders: [{ state: 'blocked', attempts: 1 }] })
+        // The evaluator's met does not cover a check that failed.
+        writeFileSync(join(tools, 'verdict'), 'met')
+        expect(await run(grade)).toMatchObject({ status: 2, result: { state: 'accepted', criteria: [{ id: 'AC1', verdict: 'met' }], checks: [{ passed: false }] } })
+        expect(await status()).toMatchObject({ orders: [{ state: 'accepted', attempts: 0 }] })
+        writeFileSync(join(tools, 'verdict'), 'unmet')
+        expect((await run(grade)).status).toBe(2)
+        expect(await status()).toMatchObject({ orders: [{ state: 'accepted', attempts: 1 }] })
+
+        // The last attempt the order has.
+        writeFileSync(join(root, '.cockpit/work-orders/WO-16.json'), JSON.stringify({ ...record(root, 'WO-16'), attempts: 7 }))
+        expect((await run(grade)).status).toBe(2)
+        expect(await status()).toMatchObject({ orders: [{ state: 'blocked', attempts: 8 }] })
+        const capped = /^WO-16 reached the attempt cap \(8\); close it with .*work signoff .*--partial\|--abandon --note <why> and report what keeps failing$/
+        expect((await run(['work', 'check', '--work-order', 'WO-16'])).diagnostics[0]?.message).toMatch(capped)
+        expect((await run(['work', 'accept', '--work-order', 'WO-16'])).diagnostics[0]?.message).toMatch(/there is nothing to amend; it is at its attempt cap \(8\): close it with/)
+        // Rewording its contract does not hand the agent its attempts back.
+        writeFileSync(join(root, 'workorders/WO-16.md'), order('WO-16').replace('scope: [src/, test/]', 'scope: [test/, src/]'))
+        expect((await run(['work', 'accept', '--work-order', 'WO-16'])).result).toMatchObject({ amended: true, by: 'agent' })
+        expect((await run(grade)).diagnostics[0]?.message).toMatch(capped)
+        // With the grader off nothing judges, so the cap no longer holds the order.
+        writeFileSync(join(root, 'cockpit.toml'), readFileSync(join(root, 'cockpit.toml'), 'utf8').replace('grading = "independent"', 'grading = "off"'))
+        expect((await run(['work', 'signoff', '--work-order', 'WO-16'])).result).toMatchObject({ closedAs: 'ungraded' })
     }, 120_000)
 
     it('shows the evaluator how each check last failed before it first passed, until an amendment changes the check', async () => {
-        const root = await cockpit('[work]\nevaluators = ["claudecode"]')
+        const root = await cockpit('[surfaces]\ntools = ["claudecode"]')
         const tools = syntheticEvaluator()
         const env = { ...process.env, CLAUDECODE: undefined, CODEX_THREAD_ID: undefined, PATH: [tools, ...(process.env.PATH ?? '').split(':')].join(':') }
         writeFileSync(join(tools, 'verdict'), 'met')
@@ -795,7 +760,7 @@ describe('work-order lifecycle', () => {
     }, 120_000)
 
     it('spends no attempt on an independent grader\'s met read as unclear for its quote, and one on its own unclear', async () => {
-        const root = await cockpit('[work]\nevaluators = ["claudecode"]\nattempt_cap = 2')
+        const root = await cockpit('[surfaces]\ntools = ["claudecode"]')
         const tools = syntheticEvaluator()
         const env = { ...process.env, CLAUDECODE: undefined, CODEX_THREAD_ID: undefined, PATH: [tools, ...(process.env.PATH ?? '').split(':')].join(':') }
         writeFileSync(join(root, 'workorders/WO-17.md'), order('WO-17'))
@@ -813,7 +778,7 @@ describe('work-order lifecycle', () => {
     }, 120_000)
 
     it('spends no attempt on a grade a cockpit error ended, and records it with the error, while a product that fails still spends one', async () => {
-        const root = await cockpit('[work]\nevaluators = ["claudecode"]\nattempt_cap = 1')
+        const root = await cockpit('[surfaces]\ntools = ["claudecode"]')
         const tools = syntheticEvaluator()
         const env = { ...process.env, CLAUDECODE: undefined, CODEX_THREAD_ID: undefined, PATH: [tools, ...(process.env.PATH ?? '').split(':')].join(':') }
         const grade = (id: string, environment = env) => work(root, ['work', 'grade', '--work-order', id], environment)
@@ -858,7 +823,7 @@ describe('work-order lifecycle', () => {
     it('spends no attempt on a gate the environment kept from running, but one on a stage that timed out or checkouts changed under the gate', async () => {
         const stage = (id: string, command: string, extra: readonly string[] = []) => ['[[testing.stages]]', `id = "${id}"`, `command = ${command}`, ...extra, '',
             '[[testing.gates]]', `id = "${id}"`, 'tier = "targeted"', `stages = ["${id}"]`, 'changes = "any change"', '']
-        const root = await cockpit(['[work]', 'evaluators = ["claudecode"]', 'attempt_cap = 1', '', '[testing]', '',
+        const root = await cockpit(['[surfaces]', 'tools = ["claudecode"]', '', '[testing]', '',
             ...stage('stacked', '["node", "--version"]', ['requires_stack = true']),
             ...stage('absent', '["cockpit-absent-tool"]', ['requires_stack = false']),
             ...stage('unit', '["node", "--version"]', ['requires_stack = false']),
@@ -876,12 +841,12 @@ describe('work-order lifecycle', () => {
             writeFileSync(join(root, `workorders/${id}.md`), order(id, gated(check)))
             expect((await work(root, ['work', 'accept', '--work-order', id], env)).status).toBe(0)
         } }
-        await accept({ 'WO-60': '{ gate: stacked }', 'WO-61': '{ gate: absent }', 'WO-62': '{ gate: unit, select: "spec:add" }' })
+        await accept({ 'WO-60': '{ gate: stacked }', 'WO-61': '{ gate: absent }', 'WO-62': '{ gate: unit, select: "file:add" }' })
         const grade = (id: string) => work(root, ['work', 'grade', '--work-order', id], env)
         // No running stack, a command not on cockpit's search path and an undeclared selection are the environment's.
         expect(await grade('WO-60')).toMatchObject(interrupted(/^EVIDENCE_UNAVAILABLE: check AC1 gate stacked: DEGRADED[\s\S]*stack unavailable/))
         expect(await grade('WO-61')).toMatchObject(interrupted(/^EVIDENCE_UNAVAILABLE: check AC1 gate absent: DEGRADED[\s\S]*cockpit-absent-tool/))
-        expect(await grade('WO-62')).toMatchObject(interrupted(/^EVIDENCE_UNAVAILABLE: check AC1 gate unit: DEGRADED[\s\S]*declares no spec selection/))
+        expect(await grade('WO-62')).toMatchObject(interrupted(/^EVIDENCE_UNAVAILABLE: check AC1 gate unit: DEGRADED[\s\S]*declares no file selection/))
         for (const id of ['WO-60', 'WO-61', 'WO-62']) expect(record(root, id)).toMatchObject({ attempts: 0, interrupted: { code: 'EVIDENCE_UNAVAILABLE' } })
         expect(existsSync(join(tools, 'request.json'))).toBe(false)
         for (const id of ['WO-60', 'WO-61', 'WO-62']) expect((await work(root, ['work', 'signoff', '--work-order', id, '--abandon', '--note', 'environment'], env)).status).toBe(0)
@@ -894,66 +859,6 @@ describe('work-order lifecycle', () => {
         for (const id of ['WO-63', 'WO-64']) expect(record(root, id)).toMatchObject({ attempts: 1 })
         // Neither reached a result of its own, so neither shows the check failing.
         for (const id of ['WO-63', 'WO-64']) expect(record(root, id).failedBeforePass).toBeUndefined()
-    }, 120_000)
-
-    it('gives a capped order fresh attempts a bounded number of times, keeping what failed, and an agent\'s amendment keeps the count', async () => {
-        const root = await cockpit('[work]\ngrading = "self"\nattempt_cap = 1')
-        const run = (args: readonly string[]) => work(root, args)
-        writeFileSync(join(root, 'workorders/WO-14.md'), order('WO-14'))
-        expect((await run(['work', 'accept', '--work-order', 'WO-14'])).status).toBe(0)
-        writeFileSync(join(root, 'src/add.mjs'), 'export const add = (a, b) => a - b\n')
-        expect((await run(['work', 'grade', '--work-order', 'WO-14', '--verdict', 'unmet', '--note', 'add subtracts'])).status).toBe(2)
-        expect((await run(['work', 'check', '--work-order', 'WO-14'])).diagnostics[0]?.message).toMatch(/^WO-14 reached the attempt cap \(1\); fix the root cause and take fresh attempts with .*work retry /)
-        expect((await run(['work', 'accept', '--work-order', 'WO-14'])).diagnostics[0]?.message)
-            .toMatch(/^WO-14 is already accepted and workorders\/WO-14\.md has not changed since, so there is nothing to amend; it is at its attempt cap \(1\): /)
-        const retry = ['work', 'retry', '--work-order', 'WO-14', '--note', 'add subtracted; fixed in src/add.mjs']
-        expect((await run(retry)).result).toMatchObject({ attempts: 0, failedBefore: 1, by: 'agent', retriesLeft: 2 })
-        expect(record(root, 'WO-14')).toMatchObject({ attempts: 0, retries: [{ by: 'agent', attempts: 1, note: 'add subtracted; fixed in src/add.mjs', failed: [{ id: 'AC1', text: 'unmet: add subtracts' }, { id: 'check AC1', text: 'exit 1' }] }] })
-        expect((await run(retry)).diagnostics[0]?.message).toBe('WO-14 has 1 of its 1 attempts left; work retry is for an order at its attempt cap')
-        // Rewording its contract does not hand the agent its attempts back.
-        expect((await run(['work', 'grade', '--work-order', 'WO-14', '--verdict', 'unmet', '--note', 'add subtracts'])).status).toBe(2)
-        writeFileSync(join(root, 'workorders/WO-14.md'), order('WO-14').replace('scope: [src/, test/]', 'scope: [test/, src/]'))
-        expect((await run(['work', 'accept', '--work-order', 'WO-14'])).result).toMatchObject({ amended: true, by: 'agent' })
-        expect((await run(['work', 'check', '--work-order', 'WO-14'])).diagnostics[0]?.message).toMatch(/^WO-14 reached the attempt cap \(1\)/)
-        // Retries end: past the bound the order can only close, and the record names each one.
-        for (const left of [1, 0]) {
-            expect((await run(retry)).result).toMatchObject({ retriesLeft: left })
-            expect((await run(['work', 'grade', '--work-order', 'WO-14', '--verdict', 'unmet', '--note', 'add subtracts'])).status).toBe(2)
-        }
-        expect((await run(retry)).diagnostics[0]?.message).toMatch(/^WO-14 was already given fresh attempts 3 times; close it with .*work signoff /)
-        expect(record(root, 'WO-14')).toMatchObject({ attempts: 1, retries: [{ by: 'agent' }, { by: 'agent' }, { by: 'agent' }] })
-    }, 120_000)
-
-    it('removes a crashed command\'s lock only once its holder is shown gone, and records what it checked', async () => {
-        const root = await cockpit('[work]\ngrading = "checks"')
-        writeFileSync(join(root, 'workorders/WO-8.md'), order('WO-8'))
-        expect((await work(root, ['work', 'accept', '--work-order', 'WO-8'])).status).toBe(0)
-        // No Docker client on PATH: no container on this machine runs cockpit, which the record says.
-        const env = { ...process.env, PATH: (process.env.PATH ?? '').split(':').filter(dir => dir && !existsSync(join(dir, 'docker'))).join(':') }
-        const lock = join(root, '.cockpit/work-orders/WO-8.lock')
-        const recover = (apply: boolean) => work(root, ['work', 'recover', '--work-order', 'WO-8', ...apply ? ['--apply'] : []], env)
-        const exited = Number(execFileSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))']).toString())
-        // The control: on another host a pid that has exited here says nothing, so the lock stays.
-        writeFileSync(lock, JSON.stringify({ pid: exited, host: 'elsewhere.example.test', container: false }))
-        expect(await recover(true)).toMatchObject({ status: 2, diagnostics: [{ message: expect.stringContaining('was left in place: its holder cannot be shown gone') }] })
-        expect(existsSync(lock)).toBe(true)
-        // On this machine, outside a container, it is gone.
-        writeFileSync(lock, JSON.stringify({ pid: exited, host: hostname(), container: false }))
-        expect((await recover(false)).result).toMatchObject({ lock: 'dead' })
-        expect(existsSync(lock)).toBe(true)
-        // A Docker that is installed but cannot be read might hide the holder, so nothing is removed.
-        const broken = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-work-docker-')))
-        roots.push(broken)
-        writeFileSync(join(broken, 'docker'), '#!/bin/sh\nexit 1\n')
-        chmodSync(join(broken, 'docker'), 0o700)
-        expect(await work(root, ['work', 'recover', '--work-order', 'WO-8', '--apply'], { ...env, PATH: `${broken}:${env.PATH}` })).toMatchObject({ status: 2,
-            diagnostics: [{ message: expect.stringContaining('Docker could not be read') }] })
-        expect(existsSync(lock)).toBe(true)
-        expect((await recover(true)).result).toMatchObject({ lock: 'removed', recorded: true })
-        expect(existsSync(lock)).toBe(false)
-        expect(record(root, 'WO-8').recoveries).toEqual([expect.objectContaining({ checked: [`the lock was written by process ${exited} on host ${hostname()}`,
-            `this machine is host ${hostname()}`, expect.stringMatching(/^no Docker client is installed/), `process ${exited} on this machine is gone`] })])
-        expect((await recover(true)).result).toEqual({ id: 'WO-8', lock: 'none' })
     }, 120_000)
 
     it('judges tests by the declared test_files, and holds a passing test-run to the same protection', async () => {

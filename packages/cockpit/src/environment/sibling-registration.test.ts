@@ -246,21 +246,11 @@ describe('sibling add', () => {
         expect(explicit).toMatchObject({ status: 0, result: { sibling: { mount: 'profile:jobs' }, sources: { mount: '--mount' } } })
 
         const before = await readFile(configPath, 'utf8')
-        for (const [mount, message] of [['sometimes', 'always, none or profile:<name>'], ['host', 'host_reason']] as const) {
+        for (const [mount, message] of [['sometimes', 'always, none or profile:<name>'], ['host', 'always, none or profile:<name>']] as const) {
             expect(await add({ configPath, slug: 'cache', create: true, purpose: 'Synthetic cache', mount })).toMatchObject({
                 status: 2, diagnostics: [{ code: 'CLI_USAGE_INVALID', target: '--mount', message: expect.stringContaining(message) }] })
         }
         expect(await readFile(configPath, 'utf8')).toBe(before)
-    })
-
-    it('records an explicitly approved instruction pointer for setup to fulfill', async () => {
-        const { configPath, siblings } = await estate()
-        await mkdir(join(siblings, 'worker'))
-
-        const outcome = await add({ configPath, slug: 'worker', purpose: 'Synthetic worker', instructionPointer: true })
-
-        expect(outcome).toMatchObject({ status: 0, result: { sibling: { instruction_pointer: true } } })
-        expect(await readFile(configPath, 'utf8')).toContain('instruction_pointer = true')
     })
 
     it('--create refuses a path that already has content and changes nothing', async () => {

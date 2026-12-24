@@ -95,8 +95,8 @@ export const READINESS_CATALOGUE: readonly ReadinessEntry[] = [
         needs: 'Codex must discover matching generated hooks in the original checkout, and a person on this machine must trust that source',
         fix: 'review any discovery mismatch in the original checkout first, then a person trusts the reported hook source from codex in a terminal' },
     { id: 'work-evaluator', level: 'recommended', appliesTo: BOTH, codes: [C.EVALUATOR_UNAVAILABLE],
-        needs: 'under [work] grading = "independent", work grade and cockpit grade run the first agent tool work.evaluators lists that can run, as the evaluator independent of the agent that did the work; under "subagent" that process is the stronger path when no subagent can be spawned, and each listed tool must have the generated evaluator definition. Only PATH and the listed tools are observed here, not sign-in, network, a sandbox or whether a subagent can spawn. Doctor checks this once workorders/ exists or cockpit.toml sets [work] grading. Checks, self and off grade orders without an evaluator, so doctor says nothing there, but cockpit grade --criteria runs one in every mode',
-        fix: 'install and sign in to an evaluator tool work.evaluators lists, list one you have, or have a person move [work] grading to checks, self or off' },
+        needs: 'under [work] grading = "independent", work grade and cockpit grade run the first agent tool [surfaces] tools lists that can evaluate and run, as the evaluator independent of the agent that did the work. Only PATH and the listed tools are observed here, not sign-in, network or a sandbox. Doctor checks this once workorders/ exists or cockpit.toml sets [work] grading. Checks and off need no evaluator for an order, so doctor says nothing there, but cockpit grade --criteria runs one in every mode',
+        fix: 'install and sign in to an evaluator tool [surfaces] tools lists, grade with one you have through --evaluator <tool>, or have a person move [work] grading to checks or off' },
 ]
 
 export interface ReadinessFinding {

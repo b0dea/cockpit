@@ -461,6 +461,13 @@ export function gitPrintedFiles(verb: string, args: readonly string[]): readonly
         // later option undoes them, and `--no-index` is judged as a search of its trees.
         if (gitGrepReadsIgnored(args) || !chosen.some(arg => /^-[^-efABCm]*O|^--(?:no-(?:files|na|cou|q)|op)/.test(arg))
             && chosen.some(arg => /^-[^-efABCmO]*[lLcq]/.test(arg) || /^--(?:files-with|name-only|count|quiet)/.test(arg))) return undefined
+        // Patterns the command reads from standard input or a descriptor are not here to ask with, so it is asked for every file
+        // it searches, which an empty pattern matches.
+        const words = args.slice(0, operands)
+        if (words.some((arg, at) => { const value = /^-[^-efABCmO]*f(.*)$/s.exec(arg)?.[1]; return value !== undefined && /^(?:-$|\/dev\/|<\()/.test(value || (words[at + 1] ?? '')) })) {
+            const where = chosen.filter(arg => abbreviates(arg, '--cached', 4) || abbreviates(arg, '--untracked', 3) || abbreviates(arg, '--recurse-submodules', 9))
+            return ['grep', ...where, '-l', '-z', '--full-name', '--no-color', '--no-textconv', '-e', '', ...args.slice(operands)]
+        }
         // The last of two options that disagree wins, so these follow the command's own, and no pager or filter starts.
         return ['grep', ...args.slice(0, operands), '-l', '-z', '--full-name', '--no-color', '--no-textconv', '--no-open-files-in-pager', ...args.slice(operands)]
     }
@@ -480,6 +487,22 @@ export function gitPrintedFiles(verb: string, args: readonly string[]): readonly
     // `show` prints each commit it names as `log --cc` does; given a blob, it would print the content itself.
     const listing = stash ? ['stash', 'show'] : verb === 'show' && !piped ? ['log', '--no-walk=unsorted', '--cc'] : ['show', 'whatchanged'].includes(verb) ? ['log'] : verb === 'diff-tree' ? ['diff-tree', '-r'] : [verb]
     return [...listing, ...GIT_LISTING, ...kept.map(arg => piped && arg === '--stdin' ? '--all' : arg), ...end < 0 ? [] : args.slice(end)]
+}
+
+/**
+ * What a diff's one `--relative` option leaves of the files it prints: those whose path from the work tree's top starts
+ * with `prefix`, or without one those below the working directory. Undefined where the options do not say so plainly:
+ * another spelling of the option, or one that may be the value of the option before it.
+ */
+export function gitRelativePrefix(args: readonly string[]): Readonly<{ prefix?: string }> | undefined {
+    const end = args.indexOf('--')
+    const options = end < 0 ? args : args.slice(0, end)
+    const [at, ...more] = options.flatMap((arg, index) => /^--(?:no-)?r(?:e|el.*)?(?:=|$)/s.test(arg) ? [index] : [])
+    if (at === undefined || more.length) return undefined
+    const [name, prefix] = options[at]!.split(/=(.*)/s)
+    const before = options[at - 1] ?? ''
+    if (name !== '--relative' || prefix === '' || before.startsWith('-') && !/^(?:-[pubw]|-U\d+|--(?:patch|cached|staged|stat|color|no-color|no-renames|no-ext-diff)|--.*=.*)$/s.test(before)) return undefined
+    return prefix === undefined ? {} : { prefix }
 }
 
 // Git discovers an implicit bare repository in any directory holding HEAD, objects and refs, and runs

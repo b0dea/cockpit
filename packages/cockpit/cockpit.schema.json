@@ -72,7 +72,6 @@
                 "type": "string",
                 "enum": [
                   "always",
-                  "host",
                   "none"
                 ]
               },
@@ -81,7 +80,7 @@
                 "pattern": "^profile:[a-z0-9-]+$"
               }
             ],
-            "description": "How the stack uses the checkout: always mounted, mounted under a profile, host only, or not mounted."
+            "description": "How the stack uses the checkout: always mounted, mounted under a profile, or not mounted."
           },
           "acquire": {
             "type": "string",
@@ -118,11 +117,6 @@
               "operator"
             ]
           },
-          "host_reason": {
-            "description": "Why the sibling cannot join the stack; required when mount is host.",
-            "type": "string",
-            "minLength": 1
-          },
           "guides": {
             "default": [
               "CLAUDE.md",
@@ -134,11 +128,6 @@
               "type": "string",
               "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$"
             }
-          },
-          "instruction_pointer": {
-            "default": false,
-            "description": "Let setup add a pointer to the cockpit guide in this sibling, when the command line also approves it.",
-            "type": "boolean"
           },
           "purpose": {
             "type": "string",
@@ -250,39 +239,6 @@
                 ]
               }
             ]
-          },
-          {
-            "anyOf": [
-              {
-                "properties": {
-                  "mount": {
-                    "enum": [
-                      "host"
-                    ]
-                  },
-                  "gate": {
-                    "enum": [
-                      "operator"
-                    ]
-                  }
-                },
-                "required": [
-                  "host_reason",
-                  "gate"
-                ]
-              },
-              {
-                "properties": {
-                  "mount": {
-                    "not": {
-                      "enum": [
-                        "host"
-                      ]
-                    }
-                  }
-                }
-              }
-            ]
           }
         ]
       },
@@ -294,14 +250,6 @@
         "step": {
           "default": 100,
           "description": "Offset between consecutive stacks' published ports.",
-          "type": "integer",
-          "minimum": 0,
-          "exclusiveMinimum": true,
-          "maximum": 9007199254740991
-        },
-        "count": {
-          "default": 27,
-          "description": "Number of stacks that can run side by side.",
           "type": "integer",
           "minimum": 0,
           "exclusiveMinimum": true,
@@ -360,64 +308,6 @@
           "type": "array",
           "items": {
             "type": "string"
-          }
-        },
-        "allow": {
-          "default": [],
-          "description": "Exact commands to admit that the guard otherwise refuses: git clean of untracked files, a git config read that can print a credential and, under external_reads = \"grant\", a read of a named file outside the cockpit. Every other built-in refusal stands whatever an entry says.",
-          "maxItems": 64,
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "argv": {
-                "minItems": 1,
-                "maxItems": 32,
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\uD800-\\uDFFF]{1,128}(?![\\s\\S])"
-                },
-                "description": "Command prefix, as an argument list, that is allowed."
-              },
-              "reason": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512,
-                "allOf": [
-                  {
-                    "type": "string",
-                    "pattern": "\\S"
-                  },
-                  {
-                    "type": "string",
-                    "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
-                  }
-                ],
-                "description": "Why the command is allowed."
-              },
-              "cwd": {
-                "description": "Allow only when run from this directory, relative to the cockpit.",
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "."
-                    ]
-                  },
-                  {
-                    "type": "string",
-                    "maxLength": 4096,
-                    "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "argv",
-              "reason"
-            ],
-            "additionalProperties": false
           }
         },
         "deny": {
@@ -534,88 +424,6 @@
             ]
           }
         },
-        "approve": {
-          "default": [],
-          "description": "Commands the guard leaves to the agent tool's own approval, so Claude Code prompts and Codex asks through its approval policy; a built-in or declared denial still refuses them.",
-          "maxItems": 64,
-          "type": "array",
-          "items": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "prefix": {
-                    "minItems": 1,
-                    "maxItems": 32,
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\uD800-\\uDFFF]{1,128}(?![\\s\\S])"
-                    },
-                    "description": "Command prefix, as an argument list, that the agent tool asks a person about."
-                  },
-                  "reason": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 512,
-                    "allOf": [
-                      {
-                        "type": "string",
-                        "pattern": "\\S"
-                      },
-                      {
-                        "type": "string",
-                        "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
-                      }
-                    ],
-                    "description": "Why a person approves the command."
-                  }
-                },
-                "required": [
-                  "prefix",
-                  "reason"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "contains": {
-                    "minItems": 1,
-                    "maxItems": 32,
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\uD800-\\uDFFF]{1,128}(?![\\s\\S])"
-                    },
-                    "description": "Argument sequence that makes the agent tool ask a person wherever it appears in a command."
-                  },
-                  "reason": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 512,
-                    "allOf": [
-                      {
-                        "type": "string",
-                        "pattern": "\\S"
-                      },
-                      {
-                        "type": "string",
-                        "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
-                      }
-                    ],
-                    "description": "Why a person approves the command."
-                  }
-                },
-                "required": [
-                  "contains",
-                  "reason"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          }
-        },
         "rules": {
           "description": "The action of each built-in guard rule: \"allow\", \"approve\" (left to the agent tool, which asks the person) or \"deny\". Unset rules keep their default. The rules are secrets, credential-stores, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, mcp-tools, cockpit-person-commands, guard-integrity; secrets and guard-integrity are fixed at \"deny\". Moving a rule toward allow waits for a person at approve.",
           "type": "object",
@@ -631,44 +439,6 @@
             }
           }
         },
-        "read_paths": {
-          "default": [],
-          "description": "Files and directories outside the cockpit whose named files agents may read, list and search; never written, searched recursively or used as a working directory.",
-          "maxItems": 64,
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "path": {
-                "type": "string",
-                "maxLength": 4096,
-                "pattern": "^(?:\\/|~\\/)[^\\x00-\\x1f\\x7f]+$",
-                "description": "File or directory outside the cockpit, absolute or starting with ~/ for the home directory of whoever runs the agent."
-              },
-              "reason": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 512,
-                "allOf": [
-                  {
-                    "type": "string",
-                    "pattern": "\\S"
-                  },
-                  {
-                    "type": "string",
-                    "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
-                  }
-                ],
-                "description": "Why agents may read it."
-              }
-            },
-            "required": [
-              "path",
-              "reason"
-            ],
-            "additionalProperties": false
-          }
-        },
         "secret_paths": {
           "default": [],
           "description": "Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code's own file tools are denied them too.",
@@ -678,17 +448,6 @@
             "type": "string",
             "maxLength": 1024,
             "pattern": "^(?!(?:[a-z0-9][a-z0-9-]{0,63}:)?(?:.*\\/)?\\.\\.?(?:\\/|$))(?:[a-z0-9][a-z0-9-]{0,63}:)?(?![/])[A-Za-z0-9._@+\\-/]*[A-Za-z0-9._@+-]$"
-          }
-        },
-        "related_checkouts": {
-          "default": [],
-          "description": "Other checkouts agents may read, search and inspect with read-only Git, such as the upstream of a tool this cockpit installs: an absolute path, a ~/ path or a path relative to the cockpit. Writes there and Git commands that change them are refused unless [guards.rules] outside-write allows them; secret names and agent settings are always refused.",
-          "maxItems": 16,
-          "type": "array",
-          "items": {
-            "type": "string",
-            "maxLength": 4096,
-            "pattern": "^(?:\\/|~\\/|(?:\\.\\.\\/)*)[^\\x00-\\x1f\\x7f]+$"
           }
         },
         "write_paths": {
@@ -728,22 +487,6 @@
             ],
             "additionalProperties": false
           }
-        },
-        "external_reads": {
-          "default": "native",
-          "description": "Who admits a shell read outside the cockpit, of a named file or by a read-only Git command run alone in another repository: grant needs its complete command under allow; native leaves it to the agent tool's own permissions. Secret names, recursive searches and writes stay guarded either way.",
-          "type": "string",
-          "enum": [
-            "grant",
-            "native"
-          ]
-        },
-        "cases": {
-          "description": "A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow or refuse and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do.",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096,
-          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
         }
       },
       "additionalProperties": false
@@ -805,445 +548,16 @@
       "properties": {
         "grading": {
           "default": "independent",
-          "description": "How an order earns done: independent (a separate agent tool process grades it and cockpit reads that process directly), subagent (the working agent relays the verdict of a read-only subagent it spawned, which cockpit cannot verify), checks (cockpit ran every criterion's check and all passed), self (the agent reports met or unmet with a note) or off (the grader is optional: nothing judges and nothing blocks on grading, and the order closes as ungraded).",
+          "description": "How an order earns done: independent (a separate agent tool process grades it and cockpit reads that process directly), checks (cockpit ran every criterion's check and all passed) or off (the grader is optional: nothing judges and nothing blocks on grading, and the order closes as ungraded).",
           "type": "string",
           "enum": [
             "independent",
-            "subagent",
             "checks",
-            "self",
             "off"
           ]
-        },
-        "evaluators": {
-          "description": "Agent tools that run the independent grader for work grade and cockpit grade, tried in order: codexcli, claudecode, opencode. Defaults to the tools surfaces.tools lists that can evaluate, in that order, with the tool running the command moved last when it is detected (Claude Code or Codex), so another tool grades first. A list given here is used exactly as written.",
-          "minItems": 1,
-          "maxItems": 3,
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "codexcli",
-              "claudecode",
-              "opencode"
-            ]
-          }
-        },
-        "attempt_cap": {
-          "default": 2,
-          "description": "Grades with an unmet verdict before an order is blocked; failed checks do not count, and grading modes that judge nothing have no cap. May be lowered but not raised.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 2
-        },
-        "wip_cap": {
-          "default": 3,
-          "description": "Accepted orders that may be unfinished at once; may be lowered but not raised.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 3
-        },
-        "verification_timeout_seconds": {
-          "default": 1800,
-          "description": "Seconds one criterion's check command may run before it is stopped and reported as not run.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 7200
-        },
-        "evaluator_timeout_seconds": {
-          "default": 900,
-          "description": "Seconds one independent grading run may take before it is stopped.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 7200
         }
       },
       "additionalProperties": false
-    },
-    "browser": {
-      "description": "Browser automation for the stack.",
-      "type": "object",
-      "properties": {
-        "engine": {
-          "default": "chromium",
-          "description": "Browser engine to drive.",
-          "type": "string",
-          "enum": [
-            "chromium",
-            "firefox",
-            "webkit"
-          ]
-        },
-        "network_exposure": {
-          "default": "<loopback>",
-          "description": "Network rules the browser may reach beyond loopback; the default is loopback only.",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512,
-          "pattern": "^[a-z0-9.*:<>\\[\\],-]+$"
-        },
-        "network_exposure_reason": {
-          "description": "Why the browser needs wider network access; required when network_exposure is wider than loopback.",
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512
-        },
-        "harnesses": {
-          "minItems": 1,
-          "maxItems": 3,
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "target": {
-                "type": "string",
-                "enum": [
-                  "claudecode",
-                  "codexcli",
-                  "opencode"
-                ],
-                "description": "Agent tool the browser is wired to."
-              },
-              "version": {
-                "type": "string",
-                "pattern": "^\\d+\\.\\d+\\.\\d+$",
-                "description": "Version of the agent tool the wiring was checked against."
-              }
-            },
-            "required": [
-              "target",
-              "version"
-            ],
-            "additionalProperties": false
-          },
-          "description": "Agent tools, with versions, that are wired to the browser.",
-          "uniqueItems": true
-        },
-        "images": {
-          "type": "object",
-          "properties": {
-            "mcp": {
-              "type": "object",
-              "properties": {
-                "reference": {
-                  "type": "string",
-                  "pattern": "^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$",
-                  "description": "Image reference pinned by sha256 digest."
-                },
-                "driver_version": {
-                  "type": "string",
-                  "maxLength": 128,
-                  "pattern": "^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?$",
-                  "description": "Playwright driver version the image carries."
-                }
-              },
-              "required": [
-                "reference",
-                "driver_version"
-              ],
-              "additionalProperties": false,
-              "description": "Image that serves the browser MCP server."
-            }
-          },
-          "required": [
-            "mcp"
-          ],
-          "additionalProperties": false,
-          "description": "Pinned container images for the browser."
-        },
-        "project": {
-          "type": "object",
-          "properties": {
-            "manifest": {
-              "description": "package.json for the project; omit to use the one beside the lockfile.",
-              "type": "string",
-              "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$"
-            },
-            "manifest_sha256": {
-              "description": "SHA-256 of the manifest; required when manifest is set.",
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
-            },
-            "lockfile": {
-              "type": "string",
-              "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$",
-              "description": "Lockfile that pins the Playwright driver the browser commands load."
-            },
-            "sha256": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$",
-              "description": "SHA-256 of the lockfile."
-            },
-            "driver_version": {
-              "type": "string",
-              "maxLength": 128,
-              "pattern": "^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?$",
-              "description": "Playwright driver version the lockfile pins."
-            }
-          },
-          "required": [
-            "lockfile",
-            "sha256",
-            "driver_version"
-          ],
-          "additionalProperties": false,
-          "description": "Node project the browser commands load their Playwright driver from."
-        },
-        "endpoint": {
-          "description": "WebSocket address of the browser server, using an allowed loopback host.",
-          "type": "string",
-          "format": "uri"
-        },
-        "max_clients": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 64,
-          "description": "Most browser clients that may connect at once."
-        },
-        "proxy": {
-          "type": "object",
-          "properties": {
-            "host_variable": {
-              "description": "Port variable in [ports.bases] that leases the proxy port.",
-              "type": "string",
-              "maxLength": 128,
-              "pattern": "^[A-Z][A-Z0-9_]*$"
-            },
-            "server_port": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 65535,
-              "description": "Port the browser server listens on."
-            },
-            "proxy_port": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 65535,
-              "description": "Port the proxy listens on; differs from server_port."
-            },
-            "allowed_hosts": {
-              "minItems": 1,
-              "maxItems": 64,
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 260
-              },
-              "description": "Host and port pairs the proxy allows.",
-              "uniqueItems": true
-            },
-            "bind": {
-              "default": "127.0.0.1",
-              "description": "Loopback address the proxy binds to.",
-              "type": "string",
-              "enum": [
-                "127.0.0.1",
-                "::1"
-              ]
-            }
-          },
-          "required": [
-            "server_port",
-            "proxy_port",
-            "allowed_hosts"
-          ],
-          "additionalProperties": false,
-          "description": "Proxy the browser reaches the application through."
-        },
-        "resolver": {
-          "default": [],
-          "description": "Fixed host name to address mappings the browser uses.",
-          "maxItems": 64,
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "hostname": {
-                "type": "string",
-                "pattern": "^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z][a-z0-9-]*$",
-                "description": "Host name to resolve."
-              },
-              "address": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "format": "ipv4",
-                    "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$"
-                  },
-                  {
-                    "type": "string",
-                    "format": "ipv6",
-                    "pattern": "^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$"
-                  }
-                ],
-                "description": "Address the host name resolves to."
-              }
-            },
-            "required": [
-              "hostname",
-              "address"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "authentication": {
-          "type": "object",
-          "properties": {
-            "policy": {
-              "type": "string",
-              "enum": [
-                "none",
-                "serialized",
-                "per-worker"
-              ],
-              "description": "Whether sessions share no sign-in, take turns on one, or each keep their own."
-            },
-            "states": {
-              "default": [],
-              "description": "Saved sign-in states, one per worker.",
-              "maxItems": 64,
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "worker": {
-                    "type": "string",
-                    "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-                    "description": "Name of the worker the state belongs to."
-                  },
-                  "path": {
-                    "type": "string",
-                    "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$",
-                    "description": "Saved sign-in state file under the auth artifact root."
-                  }
-                },
-                "required": [
-                  "worker",
-                  "path"
-                ],
-                "additionalProperties": false
-              }
-            }
-          },
-          "required": [
-            "policy"
-          ],
-          "additionalProperties": false,
-          "description": "How browser sessions sign in to the application."
-        },
-        "data": {
-          "type": "object",
-          "properties": {
-            "mode": {
-              "type": "string",
-              "enum": [
-                "empty",
-                "seeded",
-                "restored"
-              ],
-              "description": "What the data is: empty, seeded by the product, or restored from real data."
-            },
-            "isolated": {
-              "type": "boolean",
-              "description": "True when the data is separate from anyone else's."
-            },
-            "reaches_production": {
-              "type": "boolean",
-              "description": "True when browser actions can affect production."
-            }
-          },
-          "required": [
-            "mode",
-            "isolated",
-            "reaches_production"
-          ],
-          "additionalProperties": false,
-          "description": "Statement about the data the browser touches; cockpit cannot observe it."
-        },
-        "request_preapproval": {
-          "description": "Run browser tools without prompts; allowed only on isolated, non-production, non-restored data. Defaults to true when data qualifies and false otherwise.",
-          "type": "boolean"
-        },
-        "artifacts": {
-          "type": "object",
-          "properties": {
-            "mcp": {
-              "type": "string",
-              "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$",
-              "description": "Generated host path for the browser MCP server's files."
-            },
-            "cli": {
-              "type": "string",
-              "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$",
-              "description": "Generated host path for command-line browser output."
-            },
-            "auth": {
-              "type": "string",
-              "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$",
-              "description": "Generated host path for saved sign-in state."
-            }
-          },
-          "required": [
-            "mcp",
-            "cli",
-            "auth"
-          ],
-          "additionalProperties": false,
-          "description": "Generated host paths for browser output."
-        }
-      },
-      "required": [
-        "harnesses",
-        "images",
-        "project",
-        "max_clients",
-        "proxy",
-        "authentication",
-        "data",
-        "artifacts"
-      ],
-      "additionalProperties": false,
-      "anyOf": [
-        {
-          "properties": {
-            "request_preapproval": {
-              "enum": [
-                false
-              ]
-            }
-          }
-        },
-        {
-          "properties": {
-            "data": {
-              "required": [
-                "mode",
-                "isolated",
-                "reaches_production"
-              ],
-              "properties": {
-                "mode": {
-                  "enum": [
-                    "empty",
-                    "seeded"
-                  ]
-                },
-                "isolated": {
-                  "enum": [
-                    true
-                  ]
-                },
-                "reaches_production": {
-                  "enum": [
-                    false
-                  ]
-                }
-              }
-            }
-          }
-        }
-      ]
     },
     "testing": {
       "description": "Test stages and gates.",
@@ -1299,17 +613,6 @@
                 "description": "Arguments appended to the command when test-run --select names that kind; {value} becomes the selected value.",
                 "type": "object",
                 "properties": {
-                  "spec": {
-                    "description": "Arguments that select tests by spec; {value} becomes the selection.",
-                    "minItems": 1,
-                    "maxItems": 32,
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 4096
-                    }
-                  },
                   "file": {
                     "description": "Arguments that select tests by file; {value} becomes the selection.",
                     "minItems": 1,
@@ -1323,17 +626,6 @@
                   },
                   "test": {
                     "description": "Arguments that select tests by test name; {value} becomes the selection.",
-                    "minItems": 1,
-                    "maxItems": 32,
-                    "type": "array",
-                    "items": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 4096
-                    }
-                  },
-                  "route": {
-                    "description": "Arguments that select tests by route; {value} becomes the selection.",
                     "minItems": 1,
                     "maxItems": 32,
                     "type": "array",
@@ -1411,27 +703,10 @@
       "additionalProperties": false
     },
     "environment": {
-      "description": "How the stack is reached, signed in to, built and kept.",
+      "description": "How the stack is built, addressed and kept.",
       "default": {},
       "type": "object",
       "properties": {
-        "addressing": {
-          "description": "How the product is reached locally: by host name or by leased port.",
-          "type": "string",
-          "enum": [
-            "hostname",
-            "port"
-          ]
-        },
-        "authentication": {
-          "description": "How the product signs in locally: real sign-in, bypassed, or none.",
-          "type": "string",
-          "enum": [
-            "real",
-            "bypassed",
-            "none"
-          ]
-        },
         "machine": {
           "description": "Least the container runtime must offer before the stack starts.",
           "type": "object",
@@ -1522,64 +797,6 @@
             "pattern": "^[a-z0-9][a-z0-9_.-]*$"
           }
         },
-        "entrypoint_derivatives": {
-          "default": [],
-          "description": "Addresses derived from leased ports, such as application origins and callback URLs.",
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9-]*$",
-                "description": "Name that identifies this entrypoint in command output."
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "entrypoint",
-                  "origin",
-                  "callback_url",
-                  "advertised_listener",
-                  "cors_origin",
-                  "public_base_url"
-                ],
-                "description": "What the address is used for, such as an application origin or a callback URL."
-              },
-              "port": {
-                "type": "string",
-                "pattern": "^[A-Z][A-Z0-9_]*$",
-                "description": "Port-base variable from [ports.bases] whose leased port this address uses."
-              },
-              "path": {
-                "type": "string",
-                "pattern": "^\\/(?!\\/)(?!\\.{1,2}(?:\\/|$))(?!.*\\/\\.{1,2}(?:\\/|$))(?!.*[%\\\\?#\\x00-\\x20\\x7f]).*$",
-                "description": "Absolute URL path appended to the origin."
-              },
-              "hostname": {
-                "description": "Named local URL host, a subdomain of .localhost; omit to use 127.0.0.1.",
-                "type": "string",
-                "maxLength": 253,
-                "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+localhost(?![\\s\\S])"
-              },
-              "scheme": {
-                "description": "URL scheme, http or https; omit to use http.",
-                "type": "string",
-                "enum": [
-                  "http",
-                  "https"
-                ]
-              }
-            },
-            "required": [
-              "name",
-              "kind",
-              "port",
-              "path"
-            ],
-            "additionalProperties": false
-          }
-        },
         "install_policies": {
           "default": [],
           "description": "Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale.",
@@ -1653,18 +870,16 @@
             "codexcli",
             "opencode"
           ],
-          "description": "Agent tools whose instructions, skills and settings sync writes and check compares. Defaults to the tools whose guard is measured (claudecode, codexcli, opencode); the other shipped targets are written only when listed.",
+          "description": "Agent tools whose instructions, skills and settings sync writes and check compares. Defaults to all of them (claudecode, codexcli, opencode); sync removes the files of a tool taken off the list.",
           "minItems": 1,
-          "maxItems": 5,
+          "maxItems": 3,
           "type": "array",
           "items": {
             "type": "string",
             "enum": [
               "claudecode",
               "codexcli",
-              "opencode",
-              "cursor",
-              "grokcli"
+              "opencode"
             ]
           }
         },
@@ -1711,35 +926,15 @@
                           "pattern": "^(?!.*(?:^|\\/)(?:\\.git|internal|node_modules)(?:\\/|$)).+$"
                         }
                       ],
-                      "description": "Path of the source file."
-                    },
-                    "bytes": {
-                      "type": "string",
-                      "maxLength": 65536,
-                      "description": "Full text of the source."
+                      "description": "Path of the source file below cockpit/overlays/ beside cockpit.toml. Sync reads its text there: UTF-8, at most 65536 bytes."
                     }
                   },
                   "required": [
-                    "path",
-                    "bytes"
+                    "path"
                   ],
                   "additionalProperties": false
                 },
                 "description": "Files that make up the declaration."
-              },
-              "source": {
-                "allOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$"
-                  },
-                  {
-                    "type": "string",
-                    "maxLength": 4096,
-                    "pattern": "^(?!.*(?:^|\\/)(?:\\.git|internal|node_modules)(?:\\/|$)).+$"
-                  }
-                ],
-                "description": "Where the declaration was read from."
               },
               "replaces": {
                 "description": "Core declaration this overlay replaces; required when the name matches a core one.",
@@ -1767,8 +962,7 @@
             "required": [
               "name",
               "feature",
-              "sources",
-              "source"
+              "sources"
             ],
             "additionalProperties": false
           }
@@ -1793,12 +987,6 @@
         },
         "decisions": {
           "description": "Directory of decision records, such as docs/adr. Work orders record their lasting decisions there, and docs check reports duplicate numbers, missing statuses and broken supersedes links.",
-          "type": "string",
-          "maxLength": 1024,
-          "pattern": "^(?!(?:[a-z0-9][a-z0-9-]{0,63}:)?(?:.*\\/)?\\.\\.?(?:\\/|$))(?:[a-z0-9][a-z0-9-]{0,63}:)?(?![/])[A-Za-z0-9._@+\\-/]*[A-Za-z0-9._@+-]$"
-        },
-        "decisions_index": {
-          "description": "Index file that links every decision record; a record cockpit writes is appended to it, and docs check reports records it omits and links to records that do not exist.",
           "type": "string",
           "maxLength": 1024,
           "pattern": "^(?!(?:[a-z0-9][a-z0-9-]{0,63}:)?(?:.*\\/)?\\.\\.?(?:\\/|$))(?:[a-z0-9][a-z0-9-]{0,63}:)?(?![/])[A-Za-z0-9._@+\\-/]*[A-Za-z0-9._@+-]$"
@@ -1847,28 +1035,8 @@
       "rule": "unique"
     },
     {
-      "path": "environment.entrypoint_derivatives[].name",
-      "rule": "unique"
-    },
-    {
       "path": "environment.install_policies[].toolchain+lockfile",
       "rule": "unique"
-    },
-    {
-      "path": "environment.entrypoint_derivatives[].port",
-      "rule": "declared_in_ports.bases"
-    },
-    {
-      "path": "browser.artifacts",
-      "rule": "exact_environment.generated_host_paths_coverage"
-    },
-    {
-      "path": "browser",
-      "rule": "matches_environment_addressing_authentication_and_client_cap"
-    },
-    {
-      "path": "browser.images",
-      "rule": "mcp_driver_shares_major_minor_with_project_driver"
     },
     {
       "path": "testing.gates[].stages[]",
@@ -1904,10 +1072,6 @@
       "rule": "feature_namespace_and_complete_skill_definitions"
     },
     {
-      "path": "surfaces.overlays[].sources[].bytes",
-      "rule": "utf8_byte_length_at_most_65536"
-    },
-    {
       "path": "surfaces.overlays[].replaces.name",
       "rule": "matches_declaration_name"
     },
@@ -1934,28 +1098,8 @@
       "rule": "requires_resettable_volumes"
     },
     {
-      "path": "environment.entrypoint_derivatives[].name",
-      "rule": "unique"
-    },
-    {
-      "path": "environment.entrypoint_derivatives[].port",
-      "rule": "declared_in_ports.bases"
-    },
-    {
       "path": "environment.install_policies[].toolchain+lockfile",
       "rule": "unique"
-    },
-    {
-      "path": "browser.artifacts",
-      "rule": "exact_environment.generated_host_paths_coverage"
-    },
-    {
-      "path": "browser",
-      "rule": "matches_environment_addressing_authentication_and_client_cap"
-    },
-    {
-      "path": "browser.images",
-      "rule": "mcp_driver_shares_major_minor_with_project_driver"
     },
     {
       "path": "testing.gates[].stages[]",
@@ -1972,10 +1116,6 @@
     {
       "path": "surfaces.overlays[].sources",
       "rule": "feature_namespace_and_complete_skill_definitions"
-    },
-    {
-      "path": "surfaces.overlays[].sources[].bytes",
-      "rule": "utf8_byte_length_at_most_65536"
     },
     {
       "path": "surfaces.overlays[].replaces.name",

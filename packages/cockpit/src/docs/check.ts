@@ -86,7 +86,7 @@ export async function runDocsCheck(input: DocsCheckInput, dependencies: Readonly
     if (docs === undefined) {
         return refusalOutcome('DOCS_NOT_DECLARED' satisfies typeof ENVIRONMENT_CODES.DOCS_NOT_DECLARED,
             `${source.path} has no [docs] table, so there are no living documents or decision records to check`, 'docs',
-            'add a [docs] table to cockpit.toml: living = ["README.md", "docs/**/*.md"] lists the documents that must stay true, and the optional decisions = "docs/adr" and decisions_index = "docs/adr/README.md" name the decision records and their index; then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs docs check --config <your cockpit.toml>')
+            'add a [docs] table to cockpit.toml: living = ["README.md", "docs/**/*.md"] lists the documents that must stay true, and the optional decisions = "docs/adr" names the directory of decision records; then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs docs check --config <your cockpit.toml>')
     }
     const search = observationEnvironment(input.env)
     const runner = search.state === 'available' ? await createGitRunner(search.env, dependencies.execute) : { unavailable: search.reason }
@@ -109,8 +109,7 @@ export async function runDocsCheck(input: DocsCheckInput, dependencies: Readonly
     const checked = await Promise.all(repositories.map(repository => checkRepository({
         repository, root: rootOf(repository), runner,
         globs: living.filter(entry => entry.repository === repository).map(entry => entry.path),
-        ...decisions?.repository === repository ? { decisions: { directory: decisions.path,
-            ...docs.decisions_index === undefined ? {} : { index: split(docs.decisions_index).path } } } : {},
+        ...decisions?.repository === repository ? { decisions: decisions.path } : {},
     })))
     // Joined in declaration order, so the report does not depend on which repository Git answered first.
     const findings = checked.flatMap(row => row.findings)
@@ -122,7 +121,8 @@ async function checkRepository(input: Readonly<{
     repository: string
     root: string
     globs: readonly string[]
-    decisions?: Readonly<{ directory: string; index?: string }>
+    /** The directory of decision records, relative to the repository root. */
+    decisions?: string
     runner: GitRunner
 }>): Promise<Readonly<{ summary: Readonly<Record<string, unknown>>; findings: Diagnostic[] }>> {
     const { repository, root, globs } = input
@@ -172,21 +172,17 @@ async function checkRepository(input: Readonly<{
             findings.push(...staleReferences({ repository: prefix, documents, files, targets: current, present: path => present(root, path),
                 history: { removed: removedPaths(names), targets: historicalMakeTargets(patch) } }))
         }
-        if (input.decisions) {
-            const directory = posix.normalize(input.decisions.directory).replace(/\/$/, '')
-            const index = input.decisions.index === undefined ? undefined : posix.normalize(input.decisions.index)
+        if (input.decisions !== undefined) {
+            const directory = posix.normalize(input.decisions).replace(/\/$/, '')
             const records = markdown.filter(file => posix.dirname(file) === directory)
-            const missing = records.length === 0 ? { target: directory, message: `[docs] decisions ${prefix}${directory} holds no Markdown file` }
-                : index !== undefined && !files.has(index) ? { target: index, message: `[docs] decisions_index ${prefix}${index} does not exist` } : undefined
-            if (missing) {
+            if (records.length === 0) {
                 findings.push({ severity: 'error', code: 'DOCS_DECLARATION_UNMATCHED' satisfies typeof ENVIRONMENT_CODES.DOCS_DECLARATION_UNMATCHED,
-                    target: `${prefix}${missing.target}`, message: `${missing.message}, so it checks nothing`,
-                    fix: 'correct decisions or decisions_index under [docs] in cockpit.toml to the directory of decision records and the file that lists them, or remove the key; then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs docs check --config <your cockpit.toml>' })
+                    target: `${prefix}${directory}`, message: `[docs] decisions ${prefix}${directory} holds no Markdown file, so it checks nothing`,
+                    fix: 'correct decisions under [docs] in cockpit.toml to the directory of decision records, or remove the key; then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs docs check --config <your cockpit.toml>' })
             } else {
                 decisionFiles = records.length
                 findings.push(...inspectDecisionRecords({ repository: prefix, directory,
-                    files: new Map(records.map(name => [posix.basename(name), read(root, name)])),
-                    ...index === undefined ? {} : { index: { path: index, body: read(root, index) } } }))
+                    files: new Map(records.map(name => [posix.basename(name), read(root, name)])) }))
             }
         }
     } catch (error) { unavailable(error) }

@@ -15,7 +15,7 @@ import type { ProjectionPlannerInput } from '../surfaces/projection.js'
 const registry = () => createGateRegistry({
     stages: [
         { id: 'unit', command: ['product-tool', 'unit'], requiresStack: false, timeoutSeconds: 60,
-            select: { spec: ['--spec', '{value}'], file: ['{value}'], test: ['-t', '{value}'], route: ['--route={value}'] } },
+            select: { file: ['--file={value}'], test: ['-t', '{value}'] } },
         { id: 'browser', command: ['product-tool', 'drive'], requiresStack: true, timeoutSeconds: 60 },
     ],
     gates: [
@@ -43,8 +43,8 @@ describe('product-owned gates', () => {
     it('delivers a selection as the stage\'s declared arguments, never as shell text, and never runs a stage unselected', async () => {
         expect(GATE_SELECTOR_OPTION).toBe('--select')
         const value = 'name with spaces; $(false)'
-        const expected = { spec: ['--spec', value], file: [value], test: ['-t', value], route: [`--route=${value}`] }
-        for (const kind of ['spec', 'file', 'test', 'route'] as const) {
+        const expected = { file: [`--file=${value}`], test: ['-t', value] }
+        for (const kind of ['file', 'test'] as const) {
             const select: GateSelector = { kind, value }
             const calls: ProductGateInvocation[] = []
             const result = await runGate(registry(), { gate: 'focused', select }, {
@@ -189,7 +189,7 @@ describe('product-owned gates', () => {
         expect(guide.bytes).toContain('add a characterization test at the nearest public boundary')
         expect(guide.bytes).toContain('do not add a test framework unasked')
         expect(guide.bytes).toContain('Never report work as verified or passing')
-        expect(guide.bytes).toContain('`./node_modules/@b00dea/cockpit/docs/work-and-browser.md`')
+        expect(guide.bytes).toContain('`./node_modules/@b00dea/cockpit/docs/work-and-grading.md`')
         // A tier table here would send agents to run a gate that does not exist.
         expect(guide.bytes).not.toMatch(/test-run|\| Tier \|/)
         expect(guide.costs.every(cost => cost.status === 'within_cap')).toBe(true)

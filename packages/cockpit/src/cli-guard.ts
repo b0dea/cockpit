@@ -3,7 +3,7 @@ import { isAbsolute, join } from 'node:path'
 import { EXIT_CODES } from './invocation.js'
 import { GUARD_INPUT_LIMITS } from './guards/invocation-parser.js'
 import { adaptGuardDecision, normalizeOpenCodeInput } from './guards/harness-adapter.js'
-import { isGuardSurfaceTarget, type GuardSurfaceTarget } from './surfaces/harness-registry.js'
+import { isSurfaceTarget, type SurfaceTarget } from './surfaces/harness-registry.js'
 import { renderJsonResponse } from './diagnostics.js'
 import { RefusalError, errorCause, hasErrorCode } from './environment/contract.js'
 import { readBoundedFile } from './bounded-read.js'
@@ -60,13 +60,13 @@ export async function runGuardCommand(
     env: Readonly<Record<string, string | undefined>>,
     deadlineMs = GUARD_DEADLINE_MS,
 ): Promise<number> {
-    let harness: GuardSurfaceTarget | undefined
+    let harness: SurfaceTarget | undefined
     let leavesSandbox = false
     type Response = Awaited<ReturnType<typeof runGuardEvaluationApplication>>
     const evaluate = async (): Promise<Response> => {
         try {
             if (commandArgs.length !== 2 || commandArgs[0] !== '--harness'
-                || !isGuardSurfaceTarget(commandArgs[1])) throw new RefusalError('Invalid private guard arguments.')
+                || !isSurfaceTarget(commandArgs[1])) throw new RefusalError('Invalid private guard arguments.')
             harness = commandArgs[1]
             if (!io.stdin) throw new RefusalError('Guard input stream is missing.')
             const chunks: Buffer[] = []

@@ -12,8 +12,8 @@ import { CockpitConfig, Guards, InstallPolicy, MachineFloor, Testing, Work, WORK
 import { toSiblingRows } from '../emit.js'
 import type { DocumentedSibling, Gap } from '../documented-sibling.js'
 import {
-    ANSWER_PROVENANCES, confirmedBy, INTERVIEW_ANSWERS, renderCompleteDocument, renderIncompleteDocument, unconfirmedReason,
-    type AnswerProvenance, type Attribution, type DerivedAnswer, type DocumentModel, type UnconfirmableAnswer, type UnconfirmedAnswer,
+    ANSWER_PROVENANCES, confirmedBy, INTERVIEW_ANSWERS, renderCompleteDocument, renderIncompleteDocument,
+    type AnswerProvenance, type Attribution, type DerivedAnswer, type DocumentModel,
 } from './render.js'
 import { COMPOSE_NAMES, NODE_LOCKFILE_NAMES, deriveInferredFacts, readDockerfileFacts, type InferenceResult } from './derive.js'
 import { productPackageManifest } from '../team-metadata.js'
@@ -57,7 +57,7 @@ interface OutcomeBase {
     artifact: string | null
     destination: string | null
     diagnostics: Diagnostic[]
-    result: { document: string; unconfirmed?: readonly UnconfirmedAnswer[]; derived?: readonly DerivedAnswer[] } | null
+    result: { document: string; derived?: readonly DerivedAnswer[] } | null
     status: number
     question?: DocumentConfigurationQuestion | null
 }
@@ -65,7 +65,7 @@ interface OutcomeBase {
 interface CompleteDocumentOutcome extends OutcomeBase {
     kind: 'complete'
     artifact: string
-    result: { document: string; unconfirmed?: readonly UnconfirmedAnswer[]; derived?: readonly DerivedAnswer[] }
+    result: { document: string; derived?: readonly DerivedAnswer[] }
     status: 0
 }
 
@@ -104,7 +104,7 @@ export interface DocumentCommandInput {
 
 type DocumentConfigurationField = 'cockpit.name' | 'sibling' | 'estate.runnable' | 'ports.bases'
     | 'environment.install_policies' | 'environment.test_data' | 'environment.compose_files' | 'environment.machine'
-    | 'environment.posture' | 'testing' | 'guards' | 'outside_write' | 'work.grading' | 'configuration.defaults'
+    | 'testing' | 'guards' | 'outside_write' | 'work.grading' | 'configuration.defaults'
 interface DocumentConfigurationQuestion {
     readonly id: `question:${string}`
     readonly field: DocumentConfigurationField
@@ -113,16 +113,7 @@ interface DocumentConfigurationQuestion {
     readonly expectedSha256?: string
 }
 export type { GradingProposal } from './derive.js'
-export type { AnswerProvenance, DerivedAnswer, UnconfirmedAnswer } from './render.js'
-
-// The answers that constrain what agents may do or what grades their work. An answers file cannot show
-// a person chose one, so cockpit.toml never presents one it supplied as a person's.
-const TRUST_DECISIONS: ReadonlySet<string> = new Set(['guards', 'outside_write', 'testing', 'environment.install_policies', 'sibling', 'work.grading', 'environment.posture'])
-
-/** Whether an interview field is a trust decision, which an answers file cannot show a person made. */
-export function isTrustDecision(field: string): boolean {
-    return TRUST_DECISIONS.has(field)
-}
+export type { AnswerProvenance, DerivedAnswer } from './render.js'
 
 export function isAnswerProvenance(value: unknown): value is AnswerProvenance {
     return (ANSWER_PROVENANCES as readonly unknown[]).includes(value)
@@ -623,15 +614,11 @@ function buildAttributions(
         ['cockpit.siblings_root', defaults.cockpit.siblings_root, 'the sibling checkout root'],
         ['cockpit.guide_cap', defaults.cockpit.guide_cap, 'the root guide line cap'],
         ['ports.step', defaults.ports.step, 'the stack port step'],
-        ['ports.count', defaults.ports.count, 'the available stack count'],
         // The guard hosts are not here: written, even as [], they record a decision that no
         // non-local host exists, and doctor stops warning GUARD_HOSTS_UNDECLARED.
         ['guards.protected_branches', defaults.guards.protected_branches, 'protected branches'],
-        ['guards.allow', defaults.guards.allow, 'allowed commands'],
         ['guards.deny', defaults.guards.deny, 'denied commands'],
         ['mcp.approved', defaults.mcp.approved, 'approved MCP servers'],
-        ['work.attempt_cap', defaults.work.attempt_cap, 'the work-order attempt cap'],
-        ['work.wip_cap', defaults.work.wip_cap, 'the work-order WIP cap'],
     ] as const) {
         attributions.push({ target, value, from: 'default', because: defaultReason(field) })
     }
@@ -708,22 +695,19 @@ const QUESTION_WHY = {
     siblingEstate: 'the source does not establish schema-shaped sibling declarations',
     ports: 'no source establishes the host-published base port map; an explicit empty map means none',
     policies: 'name each lockfile to watch behind a running stack that is not a common lockfile name at the sibling root, one row per toolchain and lockfile, such as { "toolchain": "node", "lockfile": "web/package-lock.json" }; answer [] when the common names cover them. Asked only when a sibling declares a toolchain other than "none"',
-    testData: 'answer with exactly { seeded_data: boolean, signed_in_users: boolean } to state whether this local setup needs seeded data and signed-in users; each false field records a precise not-declared decision, while true keeps the product-owned declaration work visible without claiming that data or authentication exists',
+    testData: 'answer with exactly { seeded_data: boolean } to state whether this local setup needs seeded data; false records a precise not-declared decision, while true keeps the product-owned declaration work visible without claiming that data exists',
     composeFiles: 'list the Compose files, relative to the cockpit root, that run the product, such as ["compose.yml"]; cockpit runs them as written. Answer [] to defer runtime adoption and publish harness surfaces first, even when the product is runnable. A small app with no Compose file gets a starting one, which it then owns, from ./node_modules/@b00dea/cockpit/bin/cockpit.mjs init <cockpit root> --scaffold-compose <app dir> --port <port>',
-    machine: 'declare the machine floor the product needs from the container runtime: runtime_memory_mb, runtime_cpus, free_disk_mb and cold_start_seconds; init proposes memory and CPUs from the Compose file\'s service limits, or from this machine\'s measured runtime where no limit records them; nothing records free disk or the cold start time, so a person states those, or the setup agent marks its choice "agent-default"',
-    posture: `say how the product is reached and signed in to locally; the browser commands read both. addressing is "port" (localhost:<port>) or "hostname"; authentication is "none" (no sign-in), "bypassed" (sign-in turned off locally) or "real". For a plain localhost stack with no sign-in, answer ${JSON.stringify({ addressing: 'port', authentication: 'none' })}`,
+    machine: 'declare the machine floor the product needs from the container runtime: runtime_memory_mb, runtime_cpus, free_disk_mb and cold_start_seconds; init proposes memory and CPUs from the Compose file\'s service limits, or from this machine\'s measured runtime where no limit records them; nothing records free disk or the cold start time, so a person states those',
     testing: 'declare the product\'s test commands as [testing] stages and gates: a targeted gate agents run while iterating and a full gate they run before handing back shared changes; init proposes them from test entry points it finds on disk. Answer "none" when the product has no tests yet: no work can then be graded PASS, and doctor warns until gates are declared',
     guards: 'name the database hosts and live vendor API hosts of every non-local environment the product has (production, staging, shared dev or QA): cockpit runs only locally, so the guard denies agent commands that reach them; answer { "hosted_db_hosts": [], "vendor_endpoint_hosts": [] } to record that none exists',
     outsideWrite: 'may agents write outside this cockpit, such as in another repository? Answer true or false. true writes outside-write = "allow" under [guards.rules], so the agent tool\'s own settings decide; false keeps those writes refused. Temporary directories are open either way',
-    grading: 'choose how an order earns done: independent (a separate agent tool process cockpit reads directly), subagent (the working agent relays a spawned subagent\'s verdict, unverifiable), checks (every criterion needs a check; nothing judges), self (the agent\'s own verdict) or off (the grader is optional; reasonable when tracking matters but grading is not wanted). Init proposes one from the listed tools on PATH',
+    grading: 'choose how an order earns done: independent (a separate agent tool process cockpit reads directly), checks (every criterion needs a check; nothing judges) or off (the grader is optional; reasonable when tracking matters but grading is not wanted). Init proposes one from the listed tools on PATH',
     defaults: 'a person confirms the values the draft lists under its person heading (protected branches, guard allow and deny lists, approved MCP servers, resettable volumes, generated host paths, and anything a registry left to a guess); expectedSha256 covers only those, and the setup agent accepts the schema defaults and the cockpit\'s own layout, which bring-up proves',
 } as const
 
-/** How a decision comment attributes an answer, so a value the agent chose never reads as one a person stated. */
+/** How a decision comment attributes an answer. */
 const STATED_BY: Readonly<Record<AnswerProvenance, string>> = {
-    'operator-confirmed': 'the operator stated that',
-    'agent-default': 'the setup agent assumed, as a default, that',
-    unattributed: 'the answers file, which cannot show who chose it, states that',
+    answered: 'the init answers state that',
     derived: 'init read from the product files that',
 }
 
@@ -732,7 +716,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => !!value &
 /** The complete answer init read for a field, and where from. */
 type DerivedValue = Readonly<{ value: unknown; source: string }>
 
-const DERIVED_FIX = 'answer the value init proposes for this field under interview.outstanding, whose provenance kind is "derived"; otherwise mark the answer "human" once a person states it, or "agent-default" when you chose it'
+const DERIVED_FIX = 'answer the value init proposes for this field under interview.outstanding, whose provenance kind is "derived"; otherwise delete its "derived" mark'
 const noGuardHostsDecision = (provenance: AnswerProvenance) =>
     `${STATED_BY[provenance]} no non-local environment (production, staging, shared) has a database or live vendor host for the guard to deny`
 
@@ -751,7 +735,7 @@ const runnableWhy = (gaps: EstateClassificationResult['gaps']) =>
  * The questions a greenfield estate interview can ask, in order. Init lists them before any answer
  * exists so an unattended caller can prepare every answer in one pass; the loop in
  * completeConfigurationDocument omits install policies when no sibling declares a toolchain, and
- * machine and posture when the Compose answer is empty.
+ * machine when the Compose answer is empty.
  */
 export function plannedGreenfieldQuestions(input: Readonly<{
     root: string
@@ -769,7 +753,6 @@ export function plannedGreenfieldQuestions(input: Readonly<{
             { field: 'environment.test_data' as const, why: QUESTION_WHY.testData },
             { field: 'environment.compose_files' as const, why: QUESTION_WHY.composeFiles },
             { field: 'environment.machine' as const, why: QUESTION_WHY.machine },
-            { field: 'environment.posture' as const, why: QUESTION_WHY.posture },
             { field: 'testing' as const, why: QUESTION_WHY.testing },
         ]),
         // Asked even with nothing to run: the guard governs the agent's commands, not the runtime.
@@ -942,11 +925,9 @@ async function completeConfigurationDocument(
     let siblingAnswerRows: readonly Record<string, unknown>[] = []
     // Every answer a person did not state is named in a comment in cockpit.toml, so it never reads as
     // theirs in the diff; one accepted as read names the file it was read from instead.
-    const unconfirmed: UnconfirmedAnswer[] = []
     const derived: DerivedAnswer[] = []
-    const record = (field: UnconfirmableAnswer, read: Readonly<{ provenance: AnswerProvenance; source?: string }>) => {
+    const record = (field: DerivedAnswer['field'], read: Readonly<{ provenance: AnswerProvenance; source?: string }>) => {
         if (read.provenance === 'derived') derived.push({ field, source: read.source! })
-        else if (read.provenance !== 'operator-confirmed') unconfirmed.push({ field, provenance: read.provenance })
     }
     const derivedFact = (target: string): DerivedValue | undefined => {
         const fact = inference?.facts.find(row => row.target === target && row.provenance.kind === 'derived')
@@ -1068,7 +1049,7 @@ async function completeConfigurationDocument(
     answerIndex += 1
 
     let environment = defaults.environment
-    let testData: Readonly<{ seeded_data: boolean; signed_in_users: boolean; provenance: AnswerProvenance }> | undefined
+    let testData: Readonly<{ seeded_data: boolean; provenance: AnswerProvenance }> | undefined
     let testing: Testing | undefined
     let testingNone: AnswerProvenance | undefined
     let runtimeDeferred: AnswerProvenance | undefined
@@ -1096,15 +1077,13 @@ async function completeConfigurationDocument(
         if (testDataRead.kind === 'refusal') return testDataRead.outcome
         const value = testDataRead.value
         if (!value || typeof value !== 'object' || Array.isArray(value)
-            || Object.keys(value).sort().join(',') !== 'seeded_data,signed_in_users'
-            || typeof (value as Record<string, unknown>).seeded_data !== 'boolean'
-            || typeof (value as Record<string, unknown>).signed_in_users !== 'boolean') return refusal(
+            || Object.keys(value).join(',') !== 'seeded_data'
+            || typeof (value as Record<string, unknown>).seeded_data !== 'boolean') return refusal(
             'DOCUMENT_CONFIGURATION_ANSWER_INVALID',
-            'the local test-data answer must be exactly { seeded_data: boolean, signed_in_users: boolean }',
+            'the local test-data answer must be exactly { seeded_data: boolean }',
             testDataQuestion.field,
         )
-        testData = { seeded_data: (value as { seeded_data: boolean }).seeded_data,
-            signed_in_users: (value as { signed_in_users: boolean }).signed_in_users, provenance: testDataRead.provenance }
+        testData = { seeded_data: (value as { seeded_data: boolean }).seeded_data, provenance: testDataRead.provenance }
         record('environment.test_data', testDataRead)
         answerIndex += 1
 
@@ -1139,22 +1118,6 @@ async function completeConfigurationDocument(
                 `the operator-confirmed machine floor does not match the schema: ${issueSummary(parsedMachine.error)}`, machineQuestion.field)
             environment = { ...environment, machine: parsedMachine.data }
             record('environment.machine', machineRead)
-            answerIndex += 1
-
-            const postureQuestion = configurationQuestion(context, 'environment.posture', QUESTION_WHY.posture)
-            const postureRead = readConfigurationAnswer(configuration.answers, answerIndex, postureQuestion)
-            if (postureRead.kind === 'pending') return pendingConfiguration({ name, defaults, siblings: previewRows,
-                attributions, gaps: [] }, destination, postureQuestion)
-            if (postureRead.kind === 'refusal') return postureRead.outcome
-            const postureAnswer = postureRead.value
-            const parsedPosture = postureAnswer && typeof postureAnswer === 'object' && !Array.isArray(postureAnswer)
-                && Object.keys(postureAnswer).sort().join(',') === 'addressing,authentication'
-                ? CockpitConfig.shape.environment.safeParse({ ...environment, ...postureAnswer }) : undefined
-            if (!parsedPosture?.success) return refusal('DOCUMENT_CONFIGURATION_ANSWER_INVALID',
-                `the operator-confirmed posture must be exactly { addressing, authentication }${parsedPosture
-                    ? `: ${issueSummary(parsedPosture.error)}` : ''}`, postureQuestion.field)
-            environment = parsedPosture.data
-            record('environment.posture', postureRead)
             answerIndex += 1
         }
 
@@ -1237,7 +1200,7 @@ async function completeConfigurationDocument(
     const defaultsQuestion = configurationQuestion(context, 'configuration.defaults', QUESTION_WHY.defaults, expectedSha256)
     const defaultsRead = readConfigurationAnswer(configuration.answers, answerIndex, defaultsQuestion)
     if (defaultsRead.kind === 'pending') return pendingConfiguration({ name, defaults, siblings: previewRows,
-        attributions, gaps: [], unconfirmed }, destination, defaultsQuestion, candidate.data)
+        attributions, gaps: [] }, destination, defaultsQuestion, candidate.data)
     if (defaultsRead.kind === 'refusal') return defaultsRead.outcome
     if (!defaultsRead.value || typeof defaultsRead.value !== 'object' || Array.isArray(defaultsRead.value)
         || Object.keys(defaultsRead.value).sort().join(',') !== 'confirmed,sha256'
@@ -1251,33 +1214,25 @@ async function completeConfigurationDocument(
         'configuration completion received an answer for no current question')
 
     const decisions = [
-        ...(runtimeDeferred ? [`runtime: ${STATED_BY[runtimeDeferred]} runtime adoption is deferred; declare environment.compose_files, environment.machine and the environment postures when adopting the runtime`] : []),
+        ...(runtimeDeferred ? [`runtime: ${STATED_BY[runtimeDeferred]} runtime adoption is deferred; declare environment.compose_files and environment.machine when adopting the runtime`] : []),
         ...(noGuardHosts ? [`guards: ${noGuardHostsDecision(guardRead.provenance)}; list those hosts under [guards] once one exists`] : []),
         ...(testingNone ? [`testing: no test gate is declared because ${STATED_BY[testingNone]} the product has no tests to run yet; declare [testing] once it does`] : []),
         ...(testData ? [testData.seeded_data
             ? candidate.data.environment.seed
                 ? 'seeded data: declared by environment.seed'
                 : 'seeded data: required but unresolved; declare environment.seed with the volumes it fills in environment.resettable_volumes before claiming a seeded local setup'
-            : `seeded data: not declared because ${STATED_BY[testData.provenance]} this local setup does not need it`,
-        testData.signed_in_users
-            ? candidate.data.browser?.authentication.states.length
-                ? 'signed-in users: declared by browser.authentication states backed by seeded personas'
-                : 'signed-in users: required but unresolved; declare seeded personas and browser authentication states before claiming signed-in testing'
-            : `signed-in users: not declared because ${STATED_BY[testData.provenance]} this local setup does not need them`] : []),
+            : `seeded data: not declared because ${STATED_BY[testData.provenance]} this local setup does not need it`] : []),
     ]
-    const artifact = renderCompleteDocument(candidate.data, SCHEMA_DIRECTIVE, decisions, unconfirmed, derived)
+    const artifact = renderCompleteDocument(candidate.data, SCHEMA_DIRECTIVE, decisions, derived)
     const diagnostics = diagnosticsFor(attributions, [])
-    for (const row of unconfirmed) diagnostics.push({ severity: 'warning', code: 'DOCUMENT_ANSWER_UNCONFIRMED', target: row.field,
-        message: `${unconfirmedReason(row)}, so cockpit.toml names it in a comment`,
-        fix: `a person reviews ${row.field} in the cockpit.toml diff and corrects it if it is wrong before committing` })
     if (noGuardHosts) diagnostics.push({ severity: 'info', code: 'DOCUMENT_GUARD_HOSTS_NONE', target: 'guards',
         message: `${noGuardHostsDecision(guardRead.provenance)}, so the guard denies no command by host`,
         fix: 'list the hosts in guards.hosted_db_hosts and guards.vendor_endpoint_hosts and run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> once a non-local environment exists' })
     if (surfacesOnly || runtimeDeferred) diagnostics.push({ severity: 'info', code: 'DOCUMENT_RUNTIME_NOT_DECLARED', target: 'environment',
         message: `${runtimeDeferred ? `${STATED_BY[runtimeDeferred]} runtime adoption is deferred` : 'no runnable product was observed'}, so this configuration declares no runtime environment and no Compose file: sync publishes the harness surfaces only, and up, logs and the other runtime commands refuse`,
-        fix: 'to adopt a runtime, declare environment.compose_files, environment.machine and the environment postures, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>' })
+        fix: 'to adopt a runtime, declare environment.compose_files and environment.machine, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>' })
     return { kind: 'complete', artifact, destination, diagnostics,
-        result: { document: artifact, ...(unconfirmed.length === 0 ? {} : { unconfirmed }), ...(derived.length === 0 ? {} : { derived }) },
+        result: { document: artifact, ...(derived.length === 0 ? {} : { derived }) },
         status: 0, question: null }
 }
 

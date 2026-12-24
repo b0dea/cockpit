@@ -23,9 +23,7 @@ async function fixture() {
     const rendered = expandRestrictions({ canonicalProjectRoot: root,
         guardTemplate: await readFile(new URL('bash-guard.sh', surfaces), 'utf8'),
         guardPath: '.cockpit/guards/bash-guard.sh', configFile, instances: [],
-        policy: { hosted_db_hosts: [], protected_branches: ['main'], readonly: { kind: 'agent', name: 'evaluator' } },
-        adapters: await Promise.all(['claude', 'codex', 'opencode'].map(async name =>
-            JSON.parse(await readFile(new URL(`${name}.adapter.json`, surfaces), 'utf8')) as unknown)),
+        policy: { hosted_db_hosts: [], protected_branches: ['main'] },
     })
     if (rendered.kind !== 'complete') throw new Error(rendered.message)
     const run = (harness: 'claudecode' | 'codexcli', command = 'git restore -- .cockpit/guards/bash-guard.sh', event: 'PreToolUse' | 'SessionStart' = 'PreToolUse') => {

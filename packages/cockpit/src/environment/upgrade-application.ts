@@ -29,7 +29,7 @@ import type { Approval } from '../operator-confirmation.js'
 import { compareVersions, EXACT_VERSION, installedPackageMetadata } from '../package-metadata.js'
 import { sha256Hex } from '../sha256.js'
 import { ENVIRONMENT_CODES, errorCause, hasErrorCode, tryParseJson, type ExecutionStep } from './contract.js'
-import { boundApproveArgv } from '../guards/linked-worktree.js'
+import { approveCommandFor } from '../guards/linked-worktree.js'
 import { GIT_CHILD_CONFIG, locateExecutable, resolveExecutable, resolveExecutablePath, type ResolvedExecutable } from './executable.js'
 
 export interface UpgradeInput {
@@ -239,13 +239,12 @@ async function branchesNotToCommitOn(configPath: string): Promise<readonly strin
 }
 
 /**
- * The approve a person runs at canonical `root`: `npx --no cockpit approve`, or in a linked worktree the cockpit its guard
- * is bound to, when npx would run one installed there that an agent may have written.
+ * The approve of the canonical `configPath` a person runs while an upgrade waits, which names the age exemption where
+ * Safe Chain would wrap it.
  */
-export async function personApproveCommand(env: Readonly<Record<string, string | undefined>>, root: string): Promise<string> {
-    const safeChain = await locateExecutable('safe-chain', env, root)
-    const bound = boundApproveArgv(root)
-    return `${safeChain.state === 'present' ? `${AGE_EXEMPTION}=${installedPackageMetadata.name} ` : ''}${bound ? formatShellCommand(bound) : 'npx --no cockpit approve'}`
+export async function personApproveCommand(env: Readonly<Record<string, string | undefined>>, configPath: string): Promise<string> {
+    const safeChain = await locateExecutable('safe-chain', env, dirname(configPath))
+    return `${safeChain.state === 'present' ? `${AGE_EXEMPTION}=${installedPackageMetadata.name} ` : ''}${approveCommandFor(configPath)}`
 }
 
 export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDependencies): Promise<UpgradeOutcome> {
@@ -333,7 +332,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
         ? `start a branch first: git switch -c cockpit-${target} ${typeof before !== 'string' && before.defaultRef || 'origin/<default branch>'}` : undefined
 
     // The install and its age exemption are a person's: any run but approve's leaves them for approve.
-    const approveCommand = await personApproveCommand(input.env, root)
+    const approveCommand = await personApproveCommand(input.env, configPath)
     const branchCommand = branch && `git switch -c cockpit-${target} ${typeof before !== 'string' && before.defaultRef || 'origin/<default branch>'}`
     const approve = branchCommand
         ? `in a terminal outside the agent, run \`${oneCommandLine([branchCommand, approveCommand], root)}\` to start a branch first and approve the upgrade`
@@ -371,8 +370,7 @@ export async function runUpgrade(input: UpgradeInput, dependencies: UpgradeDepen
         const safeChain = (await locateExecutable('safe-chain', input.env, root)).state === 'present'
         const ageRefused = AGE_FILTER_NOTICE.test(installOutput) || safeChain && NO_MATCHING_VERSION.test(installOutput)
         // Approve keeps the step after a failed install, so its rerun carries the exemption to the wrapper's filter.
-        const rerun = `cd ${formatShellCommand([root])} && ${AGE_EXEMPTION}=${name} `
-            + 'npx --no cockpit approve'
+        const rerun = oneCommandLine([approveCommand], root)
         const restoreCommand = `cd ${formatShellCommand([root])} && ${formatShellCommand([lockfile.manager, ...FROZEN_INSTALL[lockfile.manager]!])}`
         let restored: string
         try {

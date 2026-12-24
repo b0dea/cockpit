@@ -1,12 +1,11 @@
-// Owns current configuration posture and lifecycle context authentication for health and browser use.
-// Keeps producer declarations and verdict aggregation in observations.ts so browser preparation cannot
-// depend on the generated publication it is preparing.
+// Owns current configuration posture and lifecycle context authentication for health.
+// Producer declarations and verdict aggregation stay in observations.ts.
 import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, normalize, relative, sep } from 'node:path'
 import { loadCockpitConfig } from '../config/load.js'
-import { STRUCTURED_INPUT_ENTRY_LIMIT, type AddressingPosture, type AuthPosture } from '../schema.js'
+import { STRUCTURED_INPUT_ENTRY_LIMIT } from '../schema.js'
 import { ENVIRONMENT_CODES, errorCause, snapshotJson, type CockpitId, type EnvironmentObservation,
     RefusalError,
     type JsonSnapshot, type ObservationLifecycleStage, type StackId } from './contract.js'
@@ -67,10 +66,6 @@ export interface ResolvedPostureAuthority {
     readonly revision: string
     readonly source: string
     readonly postures: readonly string[]
-    readonly environmentPostures: Readonly<{
-        addressing: AddressingPosture | null
-        authentication: AuthPosture | null
-    }>
 }
 
 interface ObservationPostureInput {
@@ -136,11 +131,7 @@ async function issueObservationPostures(
     if (loaded.result.config.environment.machine) postures.add('machine-floor')
     if (loaded.result.config.environment.compose_files.length > 0) postures.add('running-stack')
     if (loaded.result.config.sibling.some(({ mount }) => mount === 'always')) postures.add('directory-grants')
-    for (const sibling of loaded.result.config.sibling) {
-        if (sibling.mount === 'none') continue
-        if (sibling.mount === 'host') postures.add('host')
-        else postures.add('mounted')
-    }
+    if (loaded.result.config.sibling.some(({ mount }) => mount !== 'none')) postures.add('mounted')
     return {
         cockpitId: identity.cockpitId as CockpitId,
         stackId: configuration.stackId,
@@ -150,10 +141,6 @@ async function issueObservationPostures(
         revision: loaded.result.source.sha256,
         source: loaded.result.source.path,
         postures: [...postures].sort(compareCodeUnits),
-        environmentPostures: {
-            addressing: loaded.result.config.environment.addressing ?? null,
-            authentication: loaded.result.config.environment.authentication ?? null,
-        },
     }
 }
 

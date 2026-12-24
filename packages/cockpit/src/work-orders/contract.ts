@@ -22,23 +22,23 @@ const text = z.string().trim().min(1).refine(value => Buffer.byteLength(value) <
 const repositoryPath = z.string().max(1_024).regex(REPOSITORY_PATH, 'a relative path, optionally <sibling slug>:path, without .. or a leading /')
 const sourcePath = repositoryPath.refine(value => !/[*?]/.test(value), 'a source names one file, without wildcards')
 const argument = z.string().min(1).refine(value => Buffer.byteLength(value) <= WORK_ORDER_LIMITS.argumentBytes && !/[\x00-\x1f\x7f]/.test(value), 'a bounded argument without control characters')
-const GateCheck = z.object({
+const checkSelecting = (select: z.ZodString) => z.union([z.object({
     gate: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/, 'a declared [testing] gate id'),
-    // A selected value that starts with `-` would reach the product's tool as an option of its own.
-    select: z.string().max(4_096).regex(/^(?:spec|file|test|route):[^-]/, 'spec|file|test|route:<value>').optional(),
-}).strict()
-const Check = z.union([GateCheck, z.array(argument).min(1).max(WORK_ORDER_LIMITS.arguments)])
-export type WorkOrderCheck = z.infer<typeof Check>
-const Criterion = z.object({
+    select: select.optional(),
+}).strict(), z.array(argument).min(1).max(WORK_ORDER_LIMITS.arguments)])
+const criteriaOf = (check: ReturnType<typeof checkSelecting>) => z.array(z.object({
     id: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/, 'a short identifier such as AC1'),
     text,
-    check: Check.optional(),
+    check: check.optional(),
     source: sourcePath.optional(),
-}).strict()
-const Criteria = z.array(Criterion).min(1).max(WORK_ORDER_LIMITS.criteria)
+}).strict()).min(1).max(WORK_ORDER_LIMITS.criteria)
     .refine(rows => new Set(rows.map(row => row.id)).size === rows.length, 'each criterion id is used once')
+// A selected value that starts with `-` would reach the product's tool as an option of its own.
+const Check = checkSelecting(z.string().max(4_096).regex(/^(?:file|test):[^-]/, 'file|test:<value>'))
+export type WorkOrderCheck = z.infer<typeof Check>
+const Criteria = criteriaOf(Check)
 
-export const WorkOrderFrontMatter = z.object({
+const WorkOrderFrontMatter = z.object({
     id: z.string().regex(WORK_ORDER_ID, 'letters, digits, dot, underscore or hyphen, at most 128'),
     objective: text,
     scope: z.array(repositoryPath).min(1).max(WORK_ORDER_LIMITS.scope).describe('Paths and globs the work may change.'),
@@ -49,6 +49,14 @@ export const WorkOrderFrontMatter = z.object({
 }).strict()
 export type WorkOrder = z.infer<typeof WorkOrderFrontMatter>
 export type WorkOrderCriterion = WorkOrder['criteria'][number]
+
+const RETIRED_SELECT = /^(?:spec|route):/
+/** The contract as a record keeps it: one accepted under an earlier release may select by a kind no check runs any more. */
+export const RecordedWorkOrder = WorkOrderFrontMatter.extend({ criteria: criteriaOf(checkSelecting(z.string().max(4_096).regex(/^(?:file|test|spec|route):[^-]/))) })
+/** Each criterion whose check selects by a kind an earlier release had, with what it selects. */
+export function retiredSelectors(order: WorkOrder): readonly string[] {
+    return order.criteria.flatMap(({ id, check }) => check && !Array.isArray(check) && check.select && RETIRED_SELECT.test(check.select) ? [`${id} selects ${check.select}`] : [])
+}
 
 export type ParsedFile<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; problems: readonly string[] }>
 

@@ -68,10 +68,9 @@ const CONFINED: readonly (readonly [capability: string, pattern: RegExp, allowed
     ['agent invocations are admitted through the command table', /\bagentMayRun\b/,
         [`${SRC}command-table.ts`, `${ENV}application/guard.ts`]],
     ['runtime guard policy is assembled once',
-        /\b(?:protectedBranches|hostedDatabaseHosts|vendorHosts|declaredAllows|declaredDenies|cockpitInvocations)\b/,
+        /\b(?:protectedBranches|hostedDatabaseHosts|vendorHosts|declaredDenies|cockpitInvocations)\b/,
         [`${SRC}guards/evaluator.ts`, `${ENV}application/guard.ts`]],
     ['guard policy is captured where it is evaluated or rendered', /\bcapturePolicy\b/, [`${SRC}guards/evaluator.ts`, `${SRC}surfaces/restrictions.ts`]],
-    ['one entrypoint-kind vocabulary', /\b(?:callback_url|advertised_listener|cors_origin|public_base_url)\b/, [`${SRC}entrypoint-kinds.ts`]],
 ]
 
 describe('product architecture', () => {
@@ -353,7 +352,7 @@ const ENVIRONMENT_IDENTITY_TABLES: readonly (readonly [site: string, why: string
     [`${ENV}lifecycle-composition.ts#bindings`, SIDE_TABLE],
     [`${ENV}generated-application/check.ts#issuedRepairs`, ISSUED],
     ...['consumedBootstrapStatePublications', 'issuedApplicationProjections', 'issuedSelectedBootstrapAuthorities',
-        'issuedWorkApplicationAuthorities', 'projectedWorkApplicationAuthorities']
+        'issuedWorkApplicationAuthorities']
         .map((name) => [`${ENV}generated-application/shared.ts#${name}`, ISSUED] as const),
     [`${ENV}lifecycle-stage.ts#issuedLifecycleStageProjections`, ISSUED],
     ...['admittedUpPlans', 'issuedPlans'].map((name) => [`${ENV}lifecycle.ts#${name}`, ISSUED] as const),
@@ -365,7 +364,7 @@ const ENVIRONMENT_IDENTITY_TABLES: readonly (readonly [site: string, why: string
         .map((name) => [`${ENV}runtime.ts#${name}`, ISSUED] as const),
     ...['issuedGeneratedCheckoutIdentities', 'issuedSetupCheckoutObservations', 'issuedSetupCheckoutProjections']
         .map((name) => [`${ENV}setup-observation.ts#${name}`, ISSUED] as const),
-    ...['issuedBootstrapAnswerResets', 'issuedBootstrapNamespaces', 'issuedBootstrapObservationRefreshes', 'issuedBootstrapPublicationRefreshes',
+    ...['issuedBootstrapAnswerDiscards', 'issuedBootstrapNamespaces', 'issuedBootstrapObservationRefreshes', 'issuedBootstrapPublicationRefreshes',
         'issuedBootstrapRestarts', 'issuedNamespacePaths', 'issuedNamespaces', 'issuedStatePublications']
         .map((name) => [`${ENV}state.ts#${name}`, ISSUED] as const),
     [`${ENV}state.ts#issuedScopedLocks`, 'the state lock\'s handles, which go with the state lock'],

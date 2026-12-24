@@ -3,7 +3,6 @@ import { initCommand } from '../fix-catalogue.js'
 import { canonicalJson } from '../canonical-json.js'
 import { SURFACE_TARGETS, type SurfaceTarget } from '../surfaces/contract.js'
 import {
-    isTrustDecision,
     runInitApplication,
     unsupportedInitPlatformOutcome,
     type CockpitRootQuestion,
@@ -24,7 +23,6 @@ interface InitCommandInput {
     readonly platform?: 'darwin' | 'linux'
     readonly home?: string
     readonly xdgStateHome?: string
-    readonly resetAnswer?: InitApplicationInput['resetAnswer']
 }
 
 /**
@@ -60,7 +58,7 @@ type AnswerProvenance = NonNullable<InitApplicationInput['greenfieldAnswer']>['p
 
 type InitApplicationHandler = (input: InitApplicationInput) => Promise<InitApplicationOutcome>
 
-// Real interviews ask up to fourteen questions; the bound only stops an application that never converges from looping forever.
+// Real interviews ask up to thirteen questions; the bound only stops an application that never converges from looping forever.
 const MAX_INTERVIEW_ANSWERS = 64
 
 // Settled before the interview, since bootstrap state is kept per target; cockpit.toml records the value, not who chose it.
@@ -69,21 +67,15 @@ const TOOLS_WHY = `which agent tools do you use? each one listed gets the instru
 
 const ANSWER_FIELDS = ['cockpit.root', TOOLS_FIELD, 'cockpit.name', 'sibling', 'estate.runnable', 'ports.bases',
     'environment.install_policies', 'environment.test_data', 'environment.compose_files',
-    'environment.machine', 'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading'] as const
+    'environment.machine', 'testing', 'guards', 'outside_write', 'work.grading'] as const
 
 /**
- * The answers file's optional [provenance] table says who chose an answer: "human" (the default, except
- * for a trust decision, which a file cannot show a person made),
- * "agent-default" when the setup agent picked it because the person let it choose, or "derived" when
- * the setup agent accepts the value init read from exact sources. Without it, every value an agent
- * invented was written into cockpit.toml as something the operator stated. A derived field needs no
- * value in the file: init answers it with what it read, and the document owner checks it either way.
+ * The answers file's optional [provenance] table marks a field "derived" when the setup agent accepts the
+ * value init read from exact sources. Such a field needs no value in the file: init answers it with what it
+ * read, and the document owner checks it either way. Every other answer is the file's own, which the person
+ * reviews in the cockpit.toml diff.
  */
 const PROVENANCE_TABLE = 'provenance'
-const PROVENANCE_VALUES: Readonly<Record<string, AnswerProvenance>> = { human: 'operator-confirmed', 'agent-default': 'agent-default', derived: 'derived' }
-// cockpit proposes at most part of the machine floor, since free disk and the cold start time have no
-// source; an answers file that does not attribute one is recorded as unattributed rather than as the person's.
-const UNATTRIBUTED_UNLESS_MARKED: readonly string[] = ['environment.machine']
 
 const isTable = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date)
@@ -105,44 +97,29 @@ function answersByField(answers: Readonly<Record<string, unknown>>): { fields: M
     return { fields, unknown }
 }
 
-/** Reads the [provenance] table into field -> provenance, or names what is wrong with it. */
-function answerProvenance(answers: Readonly<Record<string, unknown>>, answered: ReadonlyMap<string, unknown>):
-    { marks: Map<string, AnswerProvenance> } | { refusal: InitApplicationOutcome } {
-    const marks = new Map<string, AnswerProvenance>()
+/** The fields the [provenance] table marks derived, or what is wrong with the table. */
+function derivedFields(answers: Readonly<Record<string, unknown>>): { derived: ReadonlySet<string> } | { refusal: InitApplicationOutcome } {
+    const derived = new Set<string>()
     const table = answers[PROVENANCE_TABLE]
-    if (table === undefined) return { marks }
-    if (!isTable(table)) return { refusal: refusal('INIT_ANSWER_INVALID', `${PROVENANCE_TABLE} must be a table of answer field = "human", "agent-default" or "derived"`) }
+    if (table === undefined) return { derived }
+    if (!isTable(table)) return { refusal: refusal('INIT_ANSWER_INVALID', `${PROVENANCE_TABLE} must be a table of answer field = "derived"`) }
     const problems: string[] = []
     const walk = (current: Record<string, unknown>, prefix: string) => {
         for (const [key, value] of Object.entries(current)) {
             const path = prefix === '' ? key : `${prefix}.${key}`
             if (isTable(value)) { walk(value, path); continue }
-            if (!(ANSWER_FIELDS as readonly string[]).includes(path) || path === 'cockpit.root' || path === TOOLS_FIELD && value !== 'derived') {
+            if (!(ANSWER_FIELDS as readonly string[]).includes(path) || path === 'cockpit.root') {
                 problems.push(`provenance names no recorded interview answer: ${path}`)
-            } else if (typeof value !== 'string' || PROVENANCE_VALUES[value] === undefined) {
-                problems.push(`provenance.${path} must be "human", "agent-default" or "derived"`)
-            } else if (!answered.has(path) && value !== 'derived') {
-                problems.push(`provenance names ${path}, which the answers file does not answer`)
-            } else marks.set(path, PROVENANCE_VALUES[value]!)
+            } else if (value !== 'derived') problems.push(`provenance.${path} can only be "derived"; delete any other mark`)
+            else derived.add(path)
         }
     }
     walk(table, '')
-    return problems.length === 0 ? { marks }
-        : { refusal: refusal('INIT_ANSWER_INVALID', `${problems.join('; ')}; the [provenance] table says who chose each answer and is optional`) }
+    return problems.length === 0 ? { derived }
+        : { refusal: refusal('INIT_ANSWER_INVALID', `${problems.join('; ')}; the [provenance] table is optional`) }
 }
 
-/**
- * Who chose the answer to one question, as the answers file records it. An agent can write that file,
- * so its word is not evidence a person decided: a trust decision it supplies is never recorded as the
- * operator's, whatever its [provenance] says, and cockpit.toml names it in a comment for the person reviewing the diff.
- */
-function provenanceFor(field: string, marks: ReadonlyMap<string, AnswerProvenance>): AnswerProvenance {
-    if (field === 'configuration.defaults') return 'operator-confirmed'
-    const marked = marks.get(field)
-    // One marked derived is still checked against what init read, and refused where it read nothing.
-    if (isTrustDecision(field)) return marked === 'agent-default' || marked === 'derived' ? marked : 'unattributed'
-    return marked ?? (UNATTRIBUTED_UNLESS_MARKED.includes(field) ? 'unattributed' : 'operator-confirmed')
-}
+const provenanceFor = (field: string, derived: ReadonlySet<string>): AnswerProvenance => derived.has(field) ? 'derived' : 'answered'
 
 /** The defaults are written as drafted, so no caller has them to answer; listing them read as one more question. */
 function writtenAsDrafted(outcome: InitApplicationOutcome): InitApplicationOutcome {
@@ -181,46 +158,34 @@ function noteInterview(asked: Set<string>, outcome: InitApplicationOutcome): voi
  * so they are not outstanding: listing them read as if init had ignored them.
  */
 function leftOutstanding(outcome: InitApplicationOutcome, supplied: ReadonlyMap<string, unknown>,
-    marks: ReadonlyMap<string, AnswerProvenance>): InitApplicationOutcome {
+    derived: ReadonlySet<string>): InitApplicationOutcome {
     const interview = outcome.result?.interview
     if (!interview) return outcome
     const stopped = outcome.result?.question?.field
-    // The document owner asks for the machine floor and posture only when Compose files are declared.
+    // The document owner asks for the machine floor only when Compose files are declared.
     const compose = supplied.get('environment.compose_files')
     const runtimeDeferred = Array.isArray(compose) && compose.length === 0
-    const answered = (field: string) => field === 'configuration.defaults' || supplied.has(field) || marks.get(field) === 'derived'
-            || runtimeDeferred && (field === 'environment.machine' || field === 'environment.posture')
+    const answered = (field: string) => field === 'configuration.defaults' || supplied.has(field) || derived.has(field)
+            || runtimeDeferred && field === 'environment.machine'
     return { ...outcome, result: { ...outcome.result!, interview: { ...interview,
         outstanding: interview.outstanding.filter(row => row.field === stopped || !answered(row.field)) } } }
 }
 
 type UnattendedAnswer = { kind: 'answer'; bytes: string } | { kind: 'missing' } | { kind: 'refusal'; outcome: InitApplicationOutcome }
 
-/**
- * The value init read for a field from exact sources, as the pending run proposed it; "answered"
- * when an earlier run already recorded the field, whose recorded answer stays in force.
- */
-function derivedProposal(field: string, pending: InitApplicationOutcome): { value: unknown } | 'answered' | undefined {
-    const interview = pending.result?.interview
-    if (interview?.answered.includes(field)) return 'answered'
-    const proposal = interview?.outstanding.find(row => row.field === field)?.proposals
-        .find(row => row.target === field && row.provenance.kind === 'derived')
-    return proposal && { value: proposal.value }
-}
-
 function unattendedAnswer(
     field: string,
     supplied: ReadonlyMap<string, unknown>,
-    marks: ReadonlyMap<string, AnswerProvenance>,
+    derived: ReadonlySet<string>,
     pending: InitApplicationOutcome,
 ): UnattendedAnswer {
     let value = supplied.get(field)
-    if (value === undefined && marks.get(field) === 'derived') {
-        const derived = derivedProposal(field, pending)
-        if (derived === 'answered') return { kind: 'missing' }
-        if (derived === undefined) return { kind: 'refusal', outcome: refusal('INIT_ANSWER_INVALID',
-            `provenance.${field} is "derived", but init read no complete value for ${field} from an exact source; answer it in the answers file and mark it "human" once a person states it, or "agent-default" when you chose it`) }
-        value = derived.value
+    if (value === undefined && derived.has(field)) {
+        const proposal = pending.result?.interview?.outstanding.find(row => row.field === field)?.proposals
+            .find(row => row.target === field && row.provenance.kind === 'derived')
+        if (proposal === undefined) return { kind: 'refusal', outcome: refusal('INIT_ANSWER_INVALID',
+            `provenance.${field} is "derived", but init read no complete value for ${field} from an exact source; answer it in the answers file and delete the mark`) }
+        value = proposal.value
     }
     if (value === undefined) return { kind: 'missing' }
     try { return { kind: 'answer', bytes: JSON.stringify(value) } }
@@ -230,34 +195,29 @@ function unattendedAnswer(
     }
 }
 
-/**
- * An answer an earlier run recorded stays in force, so a different value in the file must not be
- * accepted quietly: the person approved the file's bytes, not the recorded ones.
- */
-function recordedAnswerConflict(
-    input: Pick<InitApplicationInput, 'root' | 'tools'>,
-    preview: InitApplicationOutcome,
-    supplied: ReadonlyMap<string, unknown>,
-    marks: ReadonlyMap<string, AnswerProvenance>,
-): InitApplicationOutcome | undefined {
+/** init does not move a cockpit it already created, so a different placement in the file is refused rather than ignored. */
+function placementConflict(preview: InitApplicationOutcome, supplied: ReadonlyMap<string, unknown>): InitApplicationOutcome | undefined {
     const placement = preview.result?.interview?.cockpitRoot
     const suppliedPlacement = supplied.get('cockpit.root')
-    if (placement !== undefined && suppliedPlacement !== undefined && suppliedPlacement !== placement) return refusal('INIT_ANSWER_CONFLICT',
+    if (placement === undefined || suppliedPlacement === undefined || suppliedPlacement === placement) return undefined
+    return refusal('INIT_ANSWER_CONFLICT',
         `the answers file gives cockpit.root = ${JSON.stringify(suppliedPlacement)}, but this cockpit was created ${placement === 'in-repo' ? 'inside the product repository' : 'in a dedicated folder'}; init does not move an existing cockpit, so drop cockpit.root from the answers file or set it to ${JSON.stringify(placement)}`)
-    const answered = preview.result?.interview?.answered ?? []
-    const recorded = preview.result?.estate?.answers ?? []
+}
+
+/** The first field an earlier run recorded with another answer than the file gives now; the file's answer replaces it. */
+function changedAnswer(
+    pending: InitApplicationOutcome,
+    supplied: ReadonlyMap<string, unknown>,
+    derived: ReadonlySet<string>,
+): string | undefined {
+    const answered = pending.result?.interview?.answered ?? []
+    const recorded = pending.result?.estate?.answers ?? []
     for (const [index, field] of answered.entries()) {
-        // The defaults are written as drafted, not taken from the answers file.
-        if (field === 'configuration.defaults') continue
-        const now = unattendedAnswer(field, supplied, marks, preview)
-        if (now.kind === 'refusal') return now.outcome
-        if (now.kind !== 'answer' || recorded[index] === undefined) continue
-        let same = false
-        // A recorded or supplied answer that is not JSON cannot match, which the conflict refusal below reports.
-        try { same = canonicalJson(JSON.parse(now.bytes)) === canonicalJson(JSON.parse(recorded[index]!.bytes)) } catch { same = false }
-        if (same && provenanceFor(field, marks) !== recorded[index]!.provenance) same = false
-        if (!same) return refusal('INIT_ANSWER_CONFLICT',
-            `the answers file gives a different value for ${field} than the answer an earlier run recorded; drop ${field} from the answers file to keep the recorded answer, or, before cockpit.toml is prepared, preview a reset with ${initCommand({ root: input.root, target: input.tools.join(','), args: `--reset-answer ${field} --json` })}`)
+        const before = recorded[index]
+        // A field marked derived with no value takes what init reads now, so only the mark is compared.
+        if (before === undefined || !supplied.has(field) && !derived.has(field)) continue
+        if (provenanceFor(field, derived) !== before.provenance) return field
+        if (supplied.has(field) && canonicalJson(supplied.get(field)) !== canonicalJson(JSON.parse(before.bytes))) return field
     }
     return undefined
 }
@@ -292,9 +252,9 @@ async function drive(
     const supplied = unattended ? answersByField(unattended.answers) : undefined
     if (supplied && supplied.unknown.length > 0) return refusal('INIT_ANSWER_FIELD_UNKNOWN',
         `the answers file names no interview field: ${supplied.unknown.join(', ')}; valid fields are ${ANSWER_FIELDS.join(', ')}, plus the optional [${PROVENANCE_TABLE}] table`)
-    const provenance = unattended && supplied ? answerProvenance(unattended.answers, supplied.fields) : { marks: new Map<string, AnswerProvenance>() }
-    if ('refusal' in provenance) return provenance.refusal
-    const { marks } = provenance
+    const marks = unattended ? derivedFields(unattended.answers) : { derived: new Set<string>() }
+    if ('refusal' in marks) return marks.refusal
+    const { derived } = marks
     let tools = input.tools ?? (input.target === undefined ? undefined : [input.target])
     let proposal: ToolsProposal | undefined
     if (tools === undefined) {
@@ -317,27 +277,6 @@ async function drive(
         platform: input.platform,
         home: input.home ?? process.env.HOME,
         ...(input.xdgStateHome === undefined ? {} : { xdgStateHome: input.xdgStateHome }),
-        ...(input.resetAnswer === undefined ? {} : { resetAnswer: input.resetAnswer }),
-    }
-    if (input.resetAnswer !== undefined) {
-        const resetPreview = { field: input.resetAnswer.field }
-        const direct = await application({ ...shared, resetAnswer: resetPreview, accepted: false })
-        if (direct.kind === 'pending' && direct.result?.resetAnswer?.field === input.resetAnswer.field) {
-            if (input.resetAnswer.acceptedPreviewSha256 === undefined) return direct
-            return application({ ...shared, accepted: false })
-        }
-        if (direct.kind !== 'refusal' || direct.diagnostics.length !== 1
-            || direct.diagnostics[0]?.code !== 'INIT_ANSWER_RESET_UNAVAILABLE') return direct
-        const { resetAnswer: _resetAnswer, ...discoveryInput } = shared
-        const discovery = await application({ ...discoveryInput, accepted: false })
-        const option = discovery.result?.cockpitRoot?.options.find(row => row.answer === 'dedicated')
-        if (!option || option.unavailable !== undefined) return direct
-        const routed = { ...shared, root: option.root,
-            cockpitRoot: { kind: 'dedicated' as const, firstSibling: option.firstSibling } }
-        const preview = await application({ ...routed, resetAnswer: resetPreview, accepted: false })
-        if (input.resetAnswer.acceptedPreviewSha256 === undefined || preview.kind !== 'pending'
-            || preview.result?.resetAnswer?.field !== input.resetAnswer.field) return preview
-        return application({ ...routed, accepted: false })
     }
     let preview = await application({ ...shared, accepted: false })
     noteInterview(asked, preview)
@@ -389,35 +328,39 @@ async function drive(
     // init writes only inside the cockpit root, and the person reviews what it wrote in the diff, so
     // asking for the preview runs, or with an answers file or at a terminal, writes it.
     const accepted = { ...shared, accepted: true, acceptedPreviewSha256: preview.result!.previewSha256 } as const
-    if (unattended && supplied) {
-        const conflict = recordedAnswerConflict(shared, preview, supplied.fields, marks)
-        if (conflict) return conflict
+    const conflict = supplied && placementConflict(preview, supplied.fields)
+    if (conflict) return conflict
+    let changed = supplied && changedAnswer(preview, supplied.fields, derived)
+    let outcome: InitApplicationOutcome = preview
+    if (changed === undefined && preview.result?.question === undefined) {
+        outcome = await application(accepted)
+        // A preview that republishes the setup skill lists no recorded answers, so they are first seen here.
+        changed = supplied && changedAnswer(outcome, supplied.fields, derived)
     }
-    let outcome = preview.result?.question === undefined ? await application(accepted) : preview
+    if (changed !== undefined) outcome = await application({ ...accepted, replaceAnswersFrom: changed })
     for (let answered = 0; outcome.kind === 'pending' && outcome.result?.question !== undefined; answered += 1) {
         if (answered >= MAX_INTERVIEW_ANSWERS) return refusal('INIT_INTERVIEW_LIMIT_EXCEEDED',
             `the interview still asks questions after ${MAX_INTERVIEW_ANSWERS} answers; rerun ${initCommand({ root: input.root, target: shared.tools.join(',') })} with the same options to resume from the persisted answers`)
         const question = outcome.result.question
         let bytes: string | undefined
-        // A person typing at the terminal states their own answer.
-        let answerProvenanceValue: AnswerProvenance = 'operator-confirmed'
+        let provenance: AnswerProvenance = 'answered'
         if (question.field === 'configuration.defaults') {
             // The defaults are written into cockpit.toml as drafted; the person reviews them in the diff.
             bytes = JSON.stringify({ confirmed: true, sha256: question.expectedSha256 })
         } else if (unattended && supplied) {
-            const resolved = unattendedAnswer(question.field, supplied.fields, marks, outcome)
+            const resolved = unattendedAnswer(question.field, supplied.fields, derived, outcome)
             if (resolved.kind === 'refusal') return resolved.outcome
             // An unanswered field is not a failure: the pending result lists what is still outstanding.
-            if (resolved.kind === 'missing') return leftOutstanding(outcome, supplied.fields, marks)
+            if (resolved.kind === 'missing') return leftOutstanding(outcome, supplied.fields, derived)
             bytes = resolved.bytes
-            answerProvenanceValue = provenanceFor(question.field, marks)
+            provenance = provenanceFor(question.field, derived)
         } else {
             if (!io.answerQuestion) return outcome
             bytes = await io.answerQuestion(question)
             if (bytes === undefined) return refusal('GREENFIELD_ANSWER_REQUIRED', 'greenfield init requires an explicit answer to the named question')
         }
         outcome = await application({ ...accepted, greenfieldAnswer: {
-            questionId: question.id, bytes, provenance: answerProvenanceValue,
+            questionId: question.id, bytes, provenance,
         } })
         noteInterview(asked, outcome)
     }

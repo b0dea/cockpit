@@ -21,9 +21,9 @@ it('applies a narrowing edit to cockpit.toml on an agent\'s sync, and a widening
 
     const settings = shop.read('.claude/settings.json')
     shop.write('cockpit.toml', `${shop.read('cockpit.toml')}
-[[guards.allow]]
-argv = ["make", "deploy-preview"]
-reason = "Deploys a throwaway preview"
+[[guards.write_paths]]
+path = "/workspace/previews"
+reason = "Throwaway previews land there"
 `)
     const check = shop.cockpit(['check'])
     expect(check.status).toBe(2)
@@ -36,7 +36,7 @@ reason = "Deploys a throwaway preview"
     // A person runs approve in a terminal of their own, reads what widens and answers y; no digest is typed.
     const confirmed = shop.cockpit(['approve'], { json: false, answer: 'y' })
     expect(confirmed.status, confirmed.stdout).toBe(0)
-    expect(confirmed.stdout).toContain('guards.allow')
+    expect(confirmed.stdout).toContain('guards.write_paths')
     expect(confirmed.stdout.match(/Approve\? \[y\/N/g)).toHaveLength(1)
     // check failed with GUARD_CONFIG_WIDENED before the yes; it passes once the edit is applied.
     ok(shop, ['check'])
@@ -47,7 +47,7 @@ reason = "Deploys a throwaway preview"
 // sync recorded it.
 function olderGuardRecord(product: Product, machine: Machine, config = product.read('.cockpit/local/guard-config')): void {
     const [format, node, module, fields] = product.read('.cockpit/local/guard-identity').split('\n') as [string, string, string, string]
-    const { nodeStat, ...previous } = JSON.parse(fields) as Record<string, string>
+    const { nodeStat, overlaysSha256: _later, ...previous } = JSON.parse(fields) as Record<string, string>
     expect(nodeStat).toEqual(expect.any(String))
     product.write('.cockpit/local/guard-config', config)
     const identity = `${format}\n${node}\n${module}\n${JSON.stringify({ ...previous, configSha256: createHash('sha256').update(config).digest('hex') })}\n`
@@ -71,6 +71,9 @@ it('upgrades through one approve a checkout whose guard identity an older releas
     // An agent's upgrade waits for the person; the npm on the person's PATH installs the new release in place.
     const queued = shop.cockpit(['upgrade', '9.9.9'], { env: { CLAUDECODE: '1' } })
     expect(queued.errors).toEqual(['UPGRADE_PERSON_REQUIRED'])
+    // A cockpit.toml edit that widens, which an agent's sync leaves for the person too, is part of the upgrade's one yes.
+    shop.write('cockpit.toml', `${shop.read('cockpit.toml')}\n[[guards.write_paths]]\npath = "~/Previews"\nreason = "Preview builds go here"\n`)
+    expect(shop.cockpit(['sync'], { env: { CLAUDECODE: '1' } }).errors).toEqual(['GUARD_CONFIG_WIDENED'])
     const bin = join(machine.home, '..', 'registry-bin')
     mkdirSync(bin)
     writeFileSync(join(bin, 'install.cjs'), `const fs = require('node:fs')
@@ -83,6 +86,7 @@ edit('node_modules/@b00dea/cockpit/package.json', manifest => ({ ...manifest, ve
     expect(approved.status, `${approved.stdout}${approved.stderr}`).toBe(0)
     expect(approved.stdout).toContain('Approved 1, declined 0, failed 0.')
     expect(approved.stdout).not.toContain('GUARD_CONFIG_WIDENED')
+    expect(approved.stdout).toContain('Widens guards.write_paths')
     // The upgrade's sync rewrote the identity in the current format, and nothing waits for a second approve.
     expect(JSON.parse(shop.read('.cockpit/local/guard-identity').split('\n')[3]!)).toHaveProperty('nodeStat')
     expect(shop.cockpit(['approve'], { json: false, answer: 'y' }).stdout).toContain('Nothing waits for a person.')
@@ -98,19 +102,20 @@ it('compares a new worktree with a main checkout\'s record that an older release
     shop.git('add', '--all')
     shop.git('commit', '--quiet', '--message', 'Adopt cockpit')
     const older = (config: string) => `${config}\n[guards.rules]\ncockpit-install = "allow"\n`
-        .replace('[environment]\n', '[environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]\ninstall_policies = [{ toolchain = "node", lockfile = "package-lock.json", test = ["npm", "test"] }]\n')
+        .replace('[environment]\n', '[environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]\nentrypoint_derivatives = []\ninstall_policies = [{ toolchain = "node", lockfile = "package-lock.json", test = ["npm", "test"] }]\n')
     olderGuardRecord(shop, machine, older(shop.read('cockpit.toml')))
     const feature = linkedWorktree(shop, 'legacy-record-feature', machine)
     feature.install()
     const check = feature.cockpit(['check'])
     expect(check.errors, explain(check)).not.toContain('GUARD_CONFIG_WIDENED')
     expect(check.json?.diagnostics?.map(row => row.code), explain(check)).toContain('GUARD_CONFIG_UNSYNCED')
-    // cockpit.toml itself is refused once while it holds them, naming each key and the rule to delete.
-    feature.write('cockpit.toml', older(feature.read('cockpit.toml')))
-    const refused = feature.cockpit(['check'])
-    expect(refused.errors, explain(refused)).toEqual(['CONFIG_SCHEMA_INVALID'])
-    expect(refused.stdout).toMatch(/cockpit-install was removed: .*Delete the line/)
-    for (const key of ['environment.posture_requirements', 'environment.install_policies[].test']) expect(refused.stdout, key).toContain(`${key} was removed; delete it`)
+    // cockpit.toml itself may still hold them: sync applies the rest and says so, while check fails and names each one.
+    shop.write('cockpit.toml', older(shop.read('cockpit.toml')))
+    const synced = ok(shop, ['sync'])
+    expect(synced.json?.diagnostics?.map(row => row.code), explain(synced)).toEqual(['CONFIG_KEYS_REMOVED'])
+    const leftover = shop.cockpit(['check'])
+    expect(leftover.errors, explain(leftover)).toEqual(['CONFIG_KEYS_REMOVED'])
+    for (const key of ['guards.rules.cockpit-install', 'environment.posture_requirements', 'environment.entrypoint_derivatives', 'environment.install_policies[].test']) expect(leftover.stdout, key).toContain(`${key} was removed; delete it`)
 }, JOURNEY_TIMEOUT)
 
 // An upgrade approved in a linked worktree installs the new cockpit there and runs its sync, which binds the worktree's

@@ -2,15 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { withStatus } from './decision-record.js'
 import { inspectDecisionRecords } from './decisions.js'
 
-const inspect = (files: Record<string, string>, index?: string) => inspectDecisionRecords({
+const inspect = (files: Record<string, string>) => inspectDecisionRecords({
     repository: '', directory: 'docs/adr', files: new Map(Object.entries(files)),
-    ...index === undefined ? {} : { index: { path: 'docs/adr/README.md', body: index } },
 }).map(row => `${row.code} ${row.message}`)
 
 describe('decision record integrity', () => {
-    // Two branches each took the next free number, two records landed without an index line, and
-    // an index line outlived the record it linked.
-    it('reports reused numbers, records the index omits and index links to records that do not exist', () => {
+    // Two branches each took the next free number.
+    it('reports reused numbers, and reads no index or template as a record', () => {
         expect(inspect({
             'README.md': '',
             '0001-store.md': '# Store\n\nStatus: Accepted\n',
@@ -18,16 +16,12 @@ describe('decision record integrity', () => {
             '0002-queue.md': '# Queue\n\nStatus: Accepted\n',
             '0003-retry.md': '# Retry\n\nStatus: Proposed\n',
             '0000-template.md': '# Title\n\nStatus: <one of the statuses>\n',
-        }, '# Decisions\n\n- [Store](0001-store.md)\n- [Cache](./0002-cache.md#context)\n- [Lost](0004-lost.md)\n- [Elsewhere](../guide.md)\n')).toEqual([
+        })).toEqual([
             'DECISION_NUMBER_REUSED decision records docs/adr/0002-cache.md and docs/adr/0002-queue.md share number 2',
-            'DECISION_INDEX_ENTRY_MISSING decision index docs/adr/README.md:5 links 0004-lost.md, which does not exist',
-            'DECISION_UNINDEXED decision record docs/adr/0002-queue.md is not linked from docs/adr/README.md',
-            'DECISION_UNINDEXED decision record docs/adr/0003-retry.md is not linked from docs/adr/README.md',
         ])
         // Dated names carry no number to reuse, and a date in a supersedes line is a file name, not a number.
         expect(inspect({ '2026-09-store.md': 'Status: Superseded by 2026-09-cache.md\n',
-            '2026-09-cache.md': 'Status: Accepted\n\nSupersedes 2026-09-store.md.\n' }, '[Store](2026-09-store.md) [Cache](2026-09-cache.md) [Budget](100%-budget.md)\n'))
-            .toEqual(['DECISION_INDEX_ENTRY_MISSING decision index docs/adr/README.md:1 links 100%-budget.md, which does not exist'])
+            '2026-09-cache.md': 'Status: Accepted\n\nSupersedes 2026-09-store.md.\n' })).toEqual([])
     })
 
     it('reads a status from front matter, a Status line or a Status heading, and reports one missing or unknown', () => {

@@ -1,46 +1,11 @@
 import { randomBytes } from 'node:crypto'
-import { isAbsolute, normalize } from 'node:path'
-import { admitLocalDockerEndpoint } from './docker-endpoint.js'
 import { composeProjectDirectory } from './compose-topology.js'
 import { authenticatedExecutionOutcome, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
-import { ENVIRONMENT_CODES, MAX_STEP_TIMEOUT_MS, snapshotExecutionStep, snapshotJson, type ExecutionFailureCode, type ExecutionStep, type StackId, RefusalError, errorCause } from './contract.js'
-import { isRuntimeEvidenceAuthentic, type CapturedRuntimeEvidence } from './evidence.js'
-import { consumeRuntimeServiceFailureForLogs, consumeRuntimeServiceObservationForFailureLogs, createRuntimeAdapter, observedVersionCore, type ComposeArtifact, type RuntimeAdapterAuthority, type RuntimeServiceFailureEvidence, type RuntimeServiceFailureLogContext, type RuntimeServiceObservation } from './runtime.js'
+import { snapshotExecutionStep, type ExecutionFailureCode, type ExecutionStep, type StackId, RefusalError } from './contract.js'
+import { consumeRuntimeServiceFailureForLogs, consumeRuntimeServiceObservationForFailureLogs, type RuntimeServiceFailureEvidence, type RuntimeServiceFailureLogContext, type RuntimeServiceObservation } from './runtime.js'
 import { redactSensitiveMessage } from './sensitive.js'
-import { isResolvedDockerExecutable, type ResolvedExecutable } from './executable.js'
-import { inspectPortLeaseProjection, type PortLeaseProjection } from './ports.js'
 import { exactKeys } from '../exact-keys.js'
 
-export interface LogRequest {
-    runtime: 'docker-compose'
-    executable: ResolvedExecutable
-    cwd: string
-    stackId: StackId
-    configSha256: string
-    batchId: string
-    containerId: string
-    runtimeVersion: string
-    composeVersion: string
-    restartBatches?: readonly [string, string]
-    projectName: string
-    composeFiles: readonly ComposeArtifact[]
-    services: readonly string[]
-    service: string
-    since: string
-    tail: number
-    follow: boolean
-    timeoutMs: number
-    outputLimitBytes: number
-    env: Readonly<Record<string, string>>
-}
-
-export type LogPlan = { kind: 'planned'; step: ExecutionStep }
-    | { kind: 'unavailable'; code: typeof ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE | typeof ENVIRONMENT_CODES.EVIDENCE_UNAVAILABLE; reason: string }
-
-const SERVICE = /^[a-z0-9][a-z0-9_.-]*$/
-const RELATIVE_SINCE = /^\d+(?:\.\d+)?[smhd]$/
-const SHA256 = /^[a-f0-9]{64}$/
-const STACK_ID = /^stack:[a-f0-9]{64}$/
 const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/
 
 function validInstant(value: string): boolean {
@@ -63,91 +28,6 @@ function captureOwnValues(value: unknown, keys: readonly string[]): Readonly<Rec
     const captured: Record<string, unknown> = {}
     for (const key of keys) captured[key] = (value as Record<string, unknown>)[key]
     return captured
-}
-
-function stringRecord(value: unknown): value is Readonly<Record<string, string>> {
-    return value !== null && typeof value === 'object' && !Array.isArray(value)
-        && Object.entries(value).every(([name, item]) => name.length > 0 && typeof item === 'string')
-}
-
-function logRequest(value: unknown): LogRequest | undefined {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
-    const input = value as Partial<LogRequest>
-    const keys = ['runtime', 'executable', 'cwd', 'stackId', 'configSha256', 'batchId', 'containerId', 'runtimeVersion', 'composeVersion',
-        'projectName', 'composeFiles', 'services', 'service', 'since', 'tail', 'follow', 'timeoutMs', 'outputLimitBytes', 'env']
-    if (!exactKeys(value, input.restartBatches === undefined ? keys : [...keys, 'restartBatches'])
-        || !isResolvedDockerExecutable(input.executable) || typeof input.runtime !== 'string' || typeof input.cwd !== 'string'
-        || typeof input.stackId !== 'string' || typeof input.configSha256 !== 'string' || typeof input.batchId !== 'string'
-        || typeof input.containerId !== 'string' || typeof input.runtimeVersion !== 'string' || typeof input.composeVersion !== 'string'
-        || typeof input.projectName !== 'string' || typeof input.service !== 'string' || typeof input.since !== 'string'
-        || typeof input.tail !== 'number' || typeof input.follow !== 'boolean' || typeof input.timeoutMs !== 'number'
-        || typeof input.outputLimitBytes !== 'number' || !stringRecord(input.env) || !Array.isArray(input.services)
-        || input.services.some((service) => typeof service !== 'string') || !Array.isArray(input.composeFiles)
-        || input.composeFiles.some((artifact) => artifact === null || typeof artifact !== 'object' || Array.isArray(artifact)
-            || !exactKeys(artifact, ['reference', 'canonicalPath', 'source', 'sha256'])
-            || Object.values(artifact).some((part) => typeof part !== 'string'))
-        || (input.restartBatches !== undefined && (!Array.isArray(input.restartBatches) || input.restartBatches.length !== 2
-            || input.restartBatches.some((batch) => typeof batch !== 'string')))) return undefined
-    return input as LogRequest
-}
-
-// Logs must read the daemon the lifecycle started, so they accept the same local selection: a named
-// context or a local Unix socket. TLS and remote endpoints stay refused.
-function localDockerSelection(name: string, value: string): boolean {
-    return name === 'DOCKER_HOST' ? admitLocalDockerEndpoint(value) !== undefined
-        : name === 'DOCKER_CONTEXT' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value)
-}
-
-export function planLogs(
-    rawInput: LogRequest,
-    ownComposeAuthority?: Extract<RuntimeAdapterAuthority, { ownComposeFiles: true }>,
-): LogPlan {
-    const input = logRequest(snapshotJson(rawInput))
-    if (input === undefined) return { kind: 'unavailable', code: ENVIRONMENT_CODES.EVIDENCE_UNAVAILABLE, reason: 'log request must be readable JSON data' }
-    if (input.runtime !== 'docker-compose') return { kind: 'unavailable', code: ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, reason: 'runtime does not expose a measured log adapter' }
-    if (!STACK_ID.test(input.stackId) || !SHA256.test(input.configSha256) || !SERVICE.test(input.projectName) || !SERVICE.test(input.service) || !input.services.includes(input.service) || input.services.some((service) => !SERVICE.test(service)) || !(RELATIVE_SINCE.test(input.since) || validInstant(input.since)) || !isAbsolute(input.cwd)
-        || !isResolvedDockerExecutable(input.executable)
-        || !SHA256.test(input.batchId) || !SERVICE.test(input.containerId) || observedVersionCore(input.runtimeVersion) === undefined || observedVersionCore(input.composeVersion) === undefined
-        || (input.restartBatches !== undefined && (input.restartBatches.length !== 2 || input.restartBatches.some((batch) => !SHA256.test(batch)) || input.restartBatches[0] === input.restartBatches[1]))
-        || !Number.isInteger(input.tail) || input.tail < 1 || input.tail > 10_000
-        || !Number.isInteger(input.timeoutMs) || input.timeoutMs <= 0 || input.timeoutMs > 300_000
-        || !Number.isInteger(input.outputLimitBytes) || input.outputLimitBytes <= 0 || input.outputLimitBytes > 16_777_216
-        || input.composeFiles.length === 0
-        || Object.entries(input.env).some(([name, value]) => name.startsWith('COMPOSE_') || name.includes('\0') || value.includes('\0')
-            || name.startsWith('DOCKER_') && !localDockerSelection(name, value))) {
-        return { kind: 'unavailable', code: ENVIRONMENT_CODES.EVIDENCE_UNAVAILABLE, reason: 'log request must be resolved and bounded' }
-    }
-    const suppliedPortProjection = ownComposeAuthority?.portLeaseProjection as PortLeaseProjection | undefined
-    const portProjection = suppliedPortProjection === undefined ? undefined : inspectPortLeaseProjection(suppliedPortProjection)
-    if (suppliedPortProjection !== undefined && portProjection === undefined) {
-        return { kind: 'unavailable', code: ENVIRONMENT_CODES.EVIDENCE_UNAVAILABLE, reason: 'compose-first log port authority is malformed' }
-    }
-    const projectedPorts = portProjection ? Object.values(portProjection.lease.ports) : []
-    const composeBoundary = createRuntimeAdapter({
-        runtime: { name: 'docker', version: input.runtimeVersion, executableSha256: input.executable.sha256 },
-        composeVersion: input.composeVersion, executable: input.executable, operation: 'validate', cwd: input.cwd,
-        composeFiles: input.composeFiles, projectName: input.projectName, env: input.env, ports: projectedPorts,
-        labels: {}, timeoutMs: input.timeoutMs,
-    }, ownComposeAuthority)
-    if (composeBoundary.kind === 'refusal') return { kind: 'unavailable', code: ENVIRONMENT_CODES.EVIDENCE_UNAVAILABLE, reason: composeBoundary.diagnostics[0].message }
-    const argv = [input.executable.canonicalPath, 'container', 'logs', '--timestamps', '--since', input.since, '--tail', String(input.tail), ...(input.follow ? ['--follow'] : []), input.containerId] as [string, ...string[]]
-    const step: ExecutionStep = {
-        id: `runtime:logs:${input.projectName}:${input.service}`, argv: argv as readonly [string, ...string[]], argv0: input.executable.invocationPath, cwd: input.cwd,
-        // A follow runs until it is cancelled, so the per-query budget would end it with nothing shown;
-        // it gets the longest step the executor accepts instead.
-        env: { ...input.env }, timeoutMs: input.follow ? MAX_STEP_TIMEOUT_MS : input.timeoutMs, stdoutLimitBytes: input.outputLimitBytes,
-        // The newest records are the ones asked for, so output past the limit drops the oldest bytes
-        // rather than the whole read.
-        stderrLimitBytes: Math.min(input.outputLimitBytes, 65_536), outputOverflow: 'retain-tail', paths: [], ports: [],
-        labels: { stackId: input.stackId, configSha256: input.configSha256, batchId: input.batchId, containerId: input.containerId, service: input.service, since: input.since, runtimeVersion: input.runtimeVersion, executableSha256: input.executable.sha256, ...(input.restartBatches === undefined ? {} : { restartBeforeBatch: input.restartBatches[0], restartAfterBatch: input.restartBatches[1] }) }, expected: [],
-        consumedFiles: [
-            { path: input.executable.canonicalPath, sha256: input.executable.sha256, maxBytes: 536_870_912, argvIndexes: [0], executable: true, executionMode: input.executable.executionMode },
-        ],
-        filesystemChecks: [], compensation: [],
-    }
-    const resolvedStep = snapshotExecutionStep(step)
-    if (resolvedStep === undefined) return { kind: 'unavailable', code: ENVIRONMENT_CODES.EVIDENCE_UNAVAILABLE, reason: 'log request did not produce a valid execution plan' }
-    return { kind: 'planned', step: resolvedStep }
 }
 
 export interface FailureLogRequest {
@@ -303,7 +183,6 @@ export type LogRecord = Readonly<{
     timestamp: string
     message: string
     stream: 'stdout' | 'stderr'
-    restart: boolean
 }>
 
 // Early-failure logs come from `docker compose logs`, which writes a container's stdout and stderr
@@ -370,7 +249,6 @@ export function admitFailureLogs(input: {
                     timestamp: match[1],
                     message,
                     stream: contract.evidence.containerId === null ? 'combined' : stream,
-                    restart: false,
                 } as FailureLogRecord)
             }
         }
@@ -410,10 +288,6 @@ export function failureLogExcerpt(service: string, records: readonly FailureLogR
     return `service ${service} wrote ${count} before it failed${lines.length > shown.length ? `; the last ${shown.length} distinct` : ''}: ${shown.join(' | ')}`
 }
 
-export interface RestartWindow { readonly before: CapturedRuntimeEvidence; readonly after: CapturedRuntimeEvidence }
-
-function instantMs(value: string): number { return Date.parse(value) }
-
 function instantNanoseconds(value: string): bigint {
     const match = RFC3339.exec(value)
     if (match === null) throw new RefusalError('invalid timestamp')
@@ -429,131 +303,4 @@ function compareInstants(left: string, right: string): number {
     const leftNanoseconds = instantNanoseconds(left)
     const rightNanoseconds = instantNanoseconds(right)
     return leftNanoseconds < rightNanoseconds ? -1 : leftNanoseconds > rightNanoseconds ? 1 : 0
-}
-
-function ownedRestartWindow(value: unknown): RestartWindow | undefined {
-    const snapshot = snapshotJson(value)
-    if (snapshot === undefined || snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)
-        || !exactKeys(snapshot, ['before', 'after'])) return undefined
-    const candidate = snapshot as unknown as Partial<RestartWindow>
-    return candidate.before !== null && typeof candidate.before === 'object'
-        && candidate.after !== null && typeof candidate.after === 'object'
-        ? candidate as RestartWindow : undefined
-}
-
-function ownedLogPlan(value: unknown): Extract<LogPlan, { kind: 'planned' }> | undefined {
-    const snapshot = snapshotJson(value)
-    if (snapshot === undefined || snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) return undefined
-    const plan = snapshot as unknown as Extract<LogPlan, { kind: 'planned' }>
-    const labels = plan.step?.labels
-    if (plan.kind !== 'planned' || labels === undefined || !STACK_ID.test(labels.stackId ?? '')
-        || !SHA256.test(labels.configSha256 ?? '') || !SHA256.test(labels.batchId ?? '')
-        || !SERVICE.test(labels.containerId ?? '') || !SERVICE.test(labels.service ?? '')
-        || !(RELATIVE_SINCE.test(labels.since ?? '') || validInstant(labels.since ?? '')) || observedVersionCore(labels.runtimeVersion ?? '') === undefined
-        || !SHA256.test(labels.executableSha256 ?? '')
-        || ((labels.restartBeforeBatch === undefined) !== (labels.restartAfterBatch === undefined))
-        || (labels.restartBeforeBatch !== undefined && (!SHA256.test(labels.restartBeforeBatch)
-            || !SHA256.test(labels.restartAfterBatch ?? '') || labels.restartBeforeBatch === labels.restartAfterBatch))) return undefined
-    return plan
-}
-
-// Collection failures are about the log read itself, never the runtime, so they name what failed
-// instead of sending the reader to fix a runtime that works.
-function unreadable(reason: string) {
-    return { kind: 'unavailable' as const, code: ENVIRONMENT_CODES.EVIDENCE_UNAVAILABLE, reason, records: [] }
-}
-
-export async function collectLogs(plan: Extract<LogPlan, { kind: 'planned' }>, execute: (step: ExecutionStep, options: { signal?: AbortSignal }) => Promise<LogExecution>, signal?: AbortSignal, restart?: RestartWindow) {
-    const resolvedPlan = ownedLogPlan(plan)
-    if (resolvedPlan === undefined) return unreadable('the log plan is malformed')
-    const resolvedRestart = restart === undefined ? undefined : ownedRestartWindow(restart)
-    if (restart !== undefined && resolvedRestart === undefined) return unreadable('the restart window is malformed')
-    let rawOutcome: unknown
-    try { rawOutcome = await execute(resolvedPlan.step, { signal }) } catch (error) {
-        return unreadable(`the log read could not run: ${errorCause(error)}`)
-    }
-    const outcome = authenticatedExecutionOutcome(rawOutcome, resolvedPlan.step)
-    const authority = resolvedPlan.step.labels
-    const restartBatches = authority.restartBeforeBatch === undefined ? undefined : [authority.restartBeforeBatch, authority.restartAfterBatch] as const
-    if (outcome === undefined) return unreadable('the log read returned an outcome cockpit did not issue')
-    const cancelled = outcome.kind === 'refusal' && outcome.code === ENVIRONMENT_CODES.EXECUTION_ABORTED
-    // A follow that reaches its budget has ended, as it does when the container stops: what it read is the result.
-    const followEnded = outcome.kind === 'refusal' && outcome.code === ENVIRONMENT_CODES.EXECUTION_TIMEOUT
-        && resolvedPlan.step.argv.includes('--follow')
-    if (outcome.kind === 'refusal' && !cancelled && !followEnded) return { kind: 'unavailable' as const, code: outcome.code, reason: `the log read failed (${outcome.code})`, records: [] }
-    if (cancelled && !outcome.execution.started) return { kind: 'cancelled' as const, records: [], truncated: false }
-    if (!outcome.receipt || outcome.receipt.stepId !== resolvedPlan.step.id
-        || !validInstant(outcome.receipt.startedAt) || !validInstant(outcome.receipt.finishedAt)
-        || instantMs(outcome.receipt.startedAt) > instantMs(outcome.receipt.finishedAt)) {
-        return unreadable('the log read has no valid execution receipt')
-    }
-    const records: LogRecord[] = []
-    const truncatedStreamStarts: string[] = []
-    for (const [stream, output, observedBytes] of [
-        ['stdout', outcome.stdout, outcome.execution.stdoutObservedBytes],
-        ['stderr', outcome.stderr, outcome.execution.stderrObservedBytes],
-    ] as const) {
-        const truncated = observedBytes > output.byteLength
-        // A retained tail starts inside a line, possibly inside a character, so its first newline is the
-        // first record boundary that can be trusted.
-        const firstNewline = truncated ? output.indexOf(0x0a) : -1
-        const whole = !truncated ? output : firstNewline === -1 ? Buffer.alloc(0) : output.subarray(firstNewline + 1)
-        let text: string
-        try { text = new TextDecoder('utf-8', { fatal: true }).decode(whole) } catch { /* Invalid UTF-8 is the only throw and is what the message names. */ return unreadable(`the container runtime returned ${stream} that is not UTF-8`) }
-        const streamStart = records.length
-        for (const line of text.split('\n').filter(Boolean)) {
-            const match = line.match(/^(\S+)\s+(.*)$/)
-            if (match === null || !validInstant(match[1])) return unreadable(`the container runtime returned a ${stream} line without a valid timestamp`)
-            const message = redactSensitiveMessage(match[2])
-            if (message === undefined) return unreadable(`a ${stream} record could not be redacted, so none are shown`)
-            records.push({
-                stackId: authority.stackId as StackId, configSha256: authority.configSha256,
-                batchId: authority.batchId, containerId: authority.containerId,
-                service: authority.service, runtimeVersion: authority.runtimeVersion,
-                executableSha256: authority.executableSha256,
-                timestamp: match[1], message, restart: false, stream,
-            })
-        }
-        if (truncated && records.length > streamStart) truncatedStreamStarts.push(records[streamStart].timestamp)
-    }
-    if (resolvedRestart !== undefined) {
-        const { before, after } = resolvedRestart
-        if (restartBatches === undefined || !isRuntimeEvidenceAuthentic(before) || !isRuntimeEvidenceAuthentic(after)
-            || before.stackId !== authority.stackId || after.stackId !== authority.stackId
-            || before.configSha256 !== authority.configSha256 || after.configSha256 !== authority.configSha256
-            || before.command.containerId !== authority.containerId || after.command.containerId !== authority.containerId
-            || before.runtime.name !== 'docker' || after.runtime.name !== 'docker'
-            || before.runtime.version !== authority.runtimeVersion || after.runtime.version !== authority.runtimeVersion
-            || before.runtime.executableSha256 !== authority.executableSha256 || after.runtime.executableSha256 !== authority.executableSha256
-            || before.command.batchId !== restartBatches[0] || after.command.batchId !== restartBatches[1]
-            || before.command.batchId === after.command.batchId || instantMs(before.observedAt) > instantMs(outcome.receipt.startedAt)
-            || instantMs(outcome.receipt.finishedAt) > instantMs(after.captureStartedAt)) {
-            return unreadable('the restart evidence does not bracket the log read')
-        }
-        if (before.stability.processIdentitySha256 !== after.stability.processIdentitySha256) {
-            records.push({
-                stackId: authority.stackId as StackId, configSha256: authority.configSha256,
-                batchId: authority.batchId, containerId: authority.containerId,
-                service: authority.service, runtimeVersion: authority.runtimeVersion,
-                executableSha256: authority.executableSha256,
-                timestamp: after.observedAt, message: 'runtime restart observed', stream: 'stdout', restart: true,
-            })
-        }
-    }
-    if (resolvedRestart === undefined && restartBatches !== undefined) {
-        return unreadable('the log plan expects restart evidence that was not supplied')
-    }
-    records.sort((left, right) => compareInstants(left.timestamp, right.timestamp)
-        || (left.stream === right.stream ? 0 : left.stream === 'stdout' ? -1 : 1))
-    // Each stream keeps its own newest bytes. Older records from the other stream would sit beside a
-    // stretch where the truncated one shows nothing, so the result starts where every stream is whole.
-    const wholeFrom = truncatedStreamStarts.reduce<string | undefined>((latest, start) =>
-        latest === undefined || compareInstants(start, latest) > 0 ? start : latest, undefined)
-    const shown = wholeFrom === undefined ? records : records.filter(({ timestamp }) => compareInstants(timestamp, wholeFrom) >= 0)
-    return {
-        kind: cancelled ? 'cancelled' as const : 'complete' as const,
-        records: shown,
-        truncated: outcome.execution.stdoutObservedBytes > outcome.stdout.byteLength
-            || outcome.execution.stderrObservedBytes > outcome.stderr.byteLength,
-    }
 }

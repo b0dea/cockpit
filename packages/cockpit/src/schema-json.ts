@@ -29,8 +29,6 @@ export function renderCockpitSchema(): string {
     const sibling = properties.sibling.items as JsonSchema
     const environment = properties.environment as JsonSchema
     const environmentProperties = environment.properties as Record<string, JsonSchema>
-    const browser = properties.browser as JsonSchema
-    const browserProperties = browser.properties as Record<string, JsonSchema>
     const mcpProperties = properties.mcp.properties as Record<string, JsonSchema>
     const toolLists = mcpProperties.allowed_tools
     toolLists.maxProperties = 256
@@ -39,17 +37,6 @@ export function renderCockpitSchema(): string {
     for (const field of ['resettable_volumes', 'generated_host_paths', 'compose_files']) {
         environmentProperties[field].uniqueItems = true
     }
-    ;(browserProperties.harnesses as JsonSchema).uniqueItems = true
-    const browserProxy = browserProperties.proxy as JsonSchema
-    const browserProxyProperties = browserProxy.properties as Record<string, JsonSchema>
-    browserProxyProperties.allowed_hosts.uniqueItems = true
-    browser.anyOf = [
-        { properties: { request_preapproval: { enum: [false] } } },
-        { properties: { data: { required: ['mode', 'isolated', 'reaches_production'], properties: {
-            mode: { enum: ['empty', 'seeded'] }, isolated: { enum: [true] }, reaches_production: { enum: [false] },
-        } } } },
-    ]
-
     sibling.allOf = [
         {
             oneOf: [
@@ -63,17 +50,6 @@ export function renderCockpitSchema(): string {
                 },
             ],
         },
-        {
-            anyOf: [
-                {
-                    properties: { mount: { enum: ['host'] }, gate: { enum: ['operator'] } },
-                    required: ['host_reason', 'gate'],
-                },
-                {
-                    properties: { mount: { not: { enum: ['host'] } } },
-                },
-            ],
-        },
     ]
     schema['x-cockpit-runtime-checks'] = [
         { path: 'sibling[].slug', rule: 'unique' },
@@ -84,12 +60,7 @@ export function renderCockpitSchema(): string {
         { path: 'environment.resettable_volumes[]', rule: 'declared_compose_volume_key' },
         { path: 'environment.generated_host_paths[]', rule: 'unique' },
         { path: 'environment.compose_files[]', rule: 'unique' },
-        { path: 'environment.entrypoint_derivatives[].name', rule: 'unique' },
         { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-        { path: 'environment.entrypoint_derivatives[].port', rule: 'declared_in_ports.bases' },
-        { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
-        { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
-        { path: 'browser.images', rule: 'mcp_driver_shares_major_minor_with_project_driver' },
         { path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' },
         { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },
         { path: 'sibling[].derives.mcp_sources[].path', rule: 'unique_within_sibling' },
@@ -102,7 +73,6 @@ export function renderCockpitSchema(): string {
         { path: 'surfaces.overlays[].name', rule: 'unique' },
         { path: 'surfaces.overlays[].sources[].path', rule: 'unique' },
         { path: 'surfaces.overlays[].sources', rule: 'feature_namespace_and_complete_skill_definitions' },
-        { path: 'surfaces.overlays[].sources[].bytes', rule: 'utf8_byte_length_at_most_65536' },
         { path: 'surfaces.overlays[].replaces.name', rule: 'matches_declaration_name' },
         // secrets and guard-integrity take only deny.
         { path: 'guards.rules', rule: 'each_rule_takes_only_its_actions' },
@@ -112,17 +82,11 @@ export function renderCockpitSchema(): string {
         { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },
         { path: 'sibling[].derives.mcp_sources[].path', rule: 'unique_within_sibling' },
         { path: 'environment.seed', rule: 'requires_resettable_volumes' },
-        { path: 'environment.entrypoint_derivatives[].name', rule: 'unique' },
-        { path: 'environment.entrypoint_derivatives[].port', rule: 'declared_in_ports.bases' },
         { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-        { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
-        { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
-        { path: 'browser.images', rule: 'mcp_driver_shares_major_minor_with_project_driver' },
         { path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' },
         { path: 'surfaces.overlays[].name', rule: 'unique' },
         { path: 'surfaces.overlays[].sources[].path', rule: 'unique' },
         { path: 'surfaces.overlays[].sources', rule: 'feature_namespace_and_complete_skill_definitions' },
-        { path: 'surfaces.overlays[].sources[].bytes', rule: 'utf8_byte_length_at_most_65536' },
         { path: 'surfaces.overlays[].replaces.name', rule: 'matches_declaration_name' },
         // secrets and guard-integrity take only deny.
         { path: 'guards.rules', rule: 'each_rule_takes_only_its_actions' },

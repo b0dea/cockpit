@@ -8,19 +8,18 @@ import {
     isAnswerProvenance,
     plannedGreenfieldQuestions,
     type AnswerProvenance, type DocumentCommandInput, type DocumentOutcome, type EstateClassificationOutcome, type EstateClassificationResult,
-    type DerivedAnswer, type GradingProposal, type UnconfirmedAnswer,
+    type DerivedAnswer, type GradingProposal,
     type EstateObservationInput,
 } from '../init/draft.js'
-export { isTrustDecision } from '../init/draft.js'
 import { SURFACE_TARGETS, surfaceOutputRoots, type SurfaceTarget } from '../surfaces/contract.js'
 import { ENVIRONMENT_CODES, snapshotJson, errorCause } from './contract.js'
 import { bootstrapHolderId } from './identity.js'
 import {
     authenticateStatePublication,
+    discardBootstrapAnswersFrom,
     readState,
     refreshBootstrapObservation,
     refreshBootstrapPublication,
-    resetBootstrapAnswer,
     restartBootstrapState,
     selectBootstrapStateRoot,
     transactState,
@@ -53,7 +52,11 @@ export interface InitApplicationInput {
         bytes: string
         provenance: AnswerProvenance
     }>
-    readonly resetAnswer?: Readonly<{ field: string; acceptedPreviewSha256?: string }>
+    /**
+     * A recorded answer the accepted run replaces: it and every later answer are dropped, and the run
+     * asks from that field again.
+     */
+    readonly replaceAnswersFrom?: string
     /**
      * The operator's answer to where the cockpit lives, required when root is a product repository.
      * For "dedicated", root is the new cockpit folder and firstSibling the product repository beside it.
@@ -256,9 +259,6 @@ export interface InitResult {
     readonly estate?: GreenfieldResult
     readonly interview?: InterviewPlan
     readonly cockpitRoot?: CockpitRootQuestion
-    readonly resetAnswer?: Readonly<{ field: string; revision: number; invalidatedFields: readonly string[]; previewSha256: string }>
-    /** Answers in cockpit.toml no person stated; each stays listed there, and doctor warns, until someone confirms it. */
-    readonly unconfirmed?: readonly UnconfirmedAnswer[]
     /** Answers the setup agent accepted as read from exact sources, each with the file and line it came from. */
     readonly derived?: readonly DerivedAnswer[]
     /** This run's findings grouped under the prerequisites cockpit depends on: what to do next. */
@@ -317,8 +317,7 @@ function result(
     projection: BootstrapProjection,
     ownerOutcome?: OwnerOutcome,
     greenfield?: Readonly<{ question?: GreenfieldQuestion; estate?: GreenfieldResult; interview?: InterviewPlan;
-        cockpitRoot?: CockpitRootQuestion; resetAnswer?: InitResult['resetAnswer']; unconfirmed?: InitResult['unconfirmed'];
-        derived?: InitResult['derived'] }>,
+        cockpitRoot?: CockpitRootQuestion; derived?: InitResult['derived'] }>,
 ): InitResult {
     return { stage, root: projection.root, target: projection.target,
         previewSha256: projection.previewSha256, files: [...projection.files],
@@ -327,8 +326,6 @@ function result(
         ...(greenfield?.estate === undefined ? {} : { estate: greenfield.estate }),
         ...(greenfield?.interview === undefined ? {} : { interview: greenfield.interview }),
         ...(greenfield?.cockpitRoot === undefined ? {} : { cockpitRoot: greenfield.cockpitRoot }),
-        ...(greenfield?.resetAnswer === undefined ? {} : { resetAnswer: greenfield.resetAnswer }),
-        ...(greenfield?.unconfirmed === undefined ? {} : { unconfirmed: greenfield.unconfirmed }),
         ...(greenfield?.derived === undefined ? {} : { derived: greenfield.derived }) }
 }
 
@@ -383,7 +380,7 @@ async function interviewPlan(
     }
     // Only an accepted empty JSON array defers runtime adoption; the estate still has runnable code.
     const runtimeDeferred = /^\[\s*\]$/.test(answers[planned.findIndex(row => row.field === 'environment.compose_files')]?.bytes ?? '')
-    if (runtimeDeferred) planned = planned.filter(row => row.field !== 'environment.machine' && row.field !== 'environment.posture')
+    if (runtimeDeferred) planned = planned.filter(row => row.field !== 'environment.machine')
     const answered = answers.length
     const outstanding = planned.slice(answered)
     const observedRoot = estateInput(input).root
@@ -586,9 +583,6 @@ async function runInitStages(
     if (input.tools[0] !== input.target || new Set(input.tools).size !== input.tools.length) {
         return refused('CLI_USAGE_INVALID', 'init requires distinct tools whose first is the target', '--target')
     }
-    if (input.resetAnswer !== undefined && (input.greenfieldAnswer !== undefined || input.accepted)) {
-        return refused('INIT_ANSWER_RESET_CONFLICT', 'resetting a recorded answer is a standalone operation')
-    }
     if (input.greenfieldAnswer !== undefined && !input.accepted) {
         return refused('GREENFIELD_ANSWER_UNEXPECTED', 'configuration answers require an accepted bootstrap preview')
     }
@@ -624,9 +618,6 @@ async function runInitStages(
     let restarted: Diagnostic | undefined
     let discarded: BootstrapStateRecord | undefined
     if (current !== null && current.value.stage !== 'surface-previewed' && await publicationGone(input.root, current, adapters)) {
-        // A reset would rewrite answers that the restart is about to discard.
-        if (input.resetAnswer !== undefined) return refused('INIT_ANSWER_RESET_UNAVAILABLE', `none of the files init published into ${input.root}, nor cockpit.toml, exist any more, so its recorded answers no longer apply`, address.path,
-            `run ${initCommand({ root: input.root, target: input.tools.join(','), args: '--json' })} without --reset-answer: init starts again from the preview`)
         restarted = { severity: 'info', code: 'INIT_STATE_RESTARTED', target: address.path,
             message: `none of the files init published into ${input.root}, nor cockpit.toml, exist any more (the directory was removed or recreated, or they were deleted), so init starts again from the preview; the answers recorded there are discarded once the fresh preview is accepted` }
         discarded = current
@@ -707,29 +698,10 @@ async function initStagesFrom(
             && current.value.target === projection.target && current.value.commandSha256 === expectedCommand
         : evidenceMatches(current, projection, expectedCommand)
     if (!stateMatches) {
-        return refused('INIT_STATE_STALE', 'bootstrap state does not match the current root, target, command, sources, or preview', address.path)
+        return refused('INIT_STATE_STALE', 'bootstrap state does not match the current root, target, command, sources, or preview', address.path, staleStateFix(input, address))
     }
     if (resumed?.kind === 'refresh' && !input.accepted) return { kind: 'pending', status: 0, artifact: null, destination: null,
         diagnostics: [...resumed.diagnostics], result: result('surface-published', projection) }
-    let appliedReset: InitResult['resetAnswer']
-    if (input.resetAnswer !== undefined) {
-        const reset = await resetBootstrapAnswer(namespace, address, {
-            ownerId: bootstrapHolderId({ checkoutId: namespace.checkoutId, sessionId: input.sessionId }),
-            field: input.resetAnswer.field, updatedAt: adapters.now(),
-            ...(input.resetAnswer.acceptedPreviewSha256 === undefined ? {}
-                : { acceptedPreviewSha256: input.resetAnswer.acceptedPreviewSha256 }),
-        })
-        if (reset.kind === 'refusal') {
-            const code = reset.code.replace('BOOTSTRAP_', 'INIT_')
-            const fix = code === 'INIT_ANSWER_RESET_UNAVAILABLE' ? resetUnavailableFix(input, current) : undefined
-            return refused(code, reset.message, reset.target, fix)
-        }
-        const publicPreview = { ...reset.preview }
-        if (reset.kind === 'pending') return { kind: 'pending', status: 0, artifact: null, destination: null,
-            diagnostics: [], result: result(current!.value.stage, projection, undefined, { resetAnswer: publicPreview }) }
-        current = reset.record
-        appliedReset = publicPreview
-    }
     // Questions are only asked after acceptance, but listing them now lets an unattended caller
     // prepare every answer before it consents. The observation is read-only.
     const previewInterview = async (bound: InitApplicationInput,
@@ -825,6 +797,21 @@ async function initStagesFrom(
     }
 
     const destination = resolve(input.root, 'cockpit.toml')
+    if (input.replaceAnswersFrom !== undefined) {
+        const rerun = initCommand({ root: input.root, target: input.tools.join(','), args: '--answers <your answers file>' })
+        const unwritten = current.value.stage === 'surface-published' || current.value.stage === 'draft-prepared'
+            && (await adapters.observeDestination({ path: destination, byteLimit: DRAFT_BYTE_LIMIT })).kind === 'absent'
+        if (!unwritten) return refused('INIT_ANSWER_CONFLICT',
+            `the answers file gives a different value for ${input.replaceAnswersFrom} than the one cockpit.toml was written from`, destination,
+            `restore the earlier value in the answers file and change it in cockpit.toml itself, then rerun ${rerun}`)
+        const reopened = await discardBootstrapAnswersFrom(namespace, address, { ownerId: bootstrapHolderId({
+            checkoutId: namespace.checkoutId, sessionId: input.sessionId,
+        }), expectedRevision: current.revision, field: input.replaceAnswersFrom, updatedAt: adapters.now() })
+        if (reopened.kind === 'stale') return refused('INIT_STATE_STALE',
+            `bootstrap state changed while init was replacing the recorded answer for ${input.replaceAnswersFrom}; rerun ${rerun}`, address.path)
+        if (reopened.kind !== 'complete') return stateFailure(reopened)
+        current = reopened.value
+    }
     if (current.value.stage === 'surface-published') {
         if (!adapters.classifyEstate) return { kind: 'pending-dependency', status: 2, artifact: null, destination: null,
             diagnostics: [diagnostic('GREENFIELD_DISCOVERY_UNAVAILABLE', 'greenfield init requires the public estate observation owner')],
@@ -870,7 +857,7 @@ async function initStagesFrom(
             }
             return ownerRefusal(documented, current.value.stage, projection)
         }
-        const draftRemedy = `shorten the answers; for a saved answer, from the cockpit root, preview its reset with ${initCommand({ root: input.root, target: input.tools.join(','), args: '--reset-answer <field> --json' })}, then repeat with --accept-reset <previewSha256> before answering again`
+        const draftRemedy = `shorten the answers in the answers file, then rerun ${initCommand({ root: input.root, target: input.tools.join(','), args: '--answers <your answers file>' })}`
         if (Buffer.byteLength(documented.artifact, 'utf8') > DRAFT_BYTE_LIMIT) {
             return refused('INIT_DRAFT_INVALID', `cockpit.toml exceeds the draft byte limit and cannot be offered for confirmation; ${draftRemedy}`, destination)
         }
@@ -886,8 +873,7 @@ async function initStagesFrom(
             const estate = classification ? greenfieldResult(classification, sourceObservationSha256, answers) : undefined
             const pendingResult = result('surface-published', projection, undefined,
                 { ...(staleSourceObservationSha256 !== undefined && !input.accepted ? {} : { question: surfacedQuestion }),
-                    ...(estate ? { estate } : {}), ...(interview ? { interview } : {}),
-                    ...(!input.accepted && appliedReset ? { resetAnswer: appliedReset } : {}) })
+                    ...(estate ? { estate } : {}), ...(interview ? { interview } : {}) })
             if (snapshotJson(pendingResult) === undefined) {
                 return refused('INIT_DRAFT_INVALID', `configuration review cannot be shown exactly within the bounded human output; ${draftRemedy}`, destination)
             }
@@ -952,7 +938,7 @@ async function initStagesFrom(
         current = persisted.value
         return { kind: 'artifact', status: 0, artifact: documented.artifact, destination,
             diagnostics: [...documented.diagnostics, ...await adapters.composeFindings?.({ root: dirname(destination), draft: documented.artifact }) ?? []],
-            result: result('draft-prepared', projection, undefined, unconfirmedOf(documented)) }
+            result: result('draft-prepared', projection, undefined, derivedOf(documented)) }
     }
 
     const persistedConfiguration = current.value.greenfield
@@ -987,7 +973,7 @@ async function initStagesFrom(
             diagnostics: observed.diagnostics, result: result(current.value.stage, projection) }
         if (observed.kind === 'absent') {
             return { kind: 'artifact', status: 0, artifact: current.value.artifactBytes!, destination,
-                diagnostics: [...await adapters.composeFindings?.({ root: dirname(destination), draft: current.value.artifactBytes! }) ?? []], result: result('draft-prepared', projection, undefined, unconfirmedOf(currentDocument)) }
+                diagnostics: [...await adapters.composeFindings?.({ root: dirname(destination), draft: current.value.artifactBytes! }) ?? []], result: result('draft-prepared', projection, undefined, derivedOf(currentDocument)) }
         }
         if (observed.sha256 !== current.value.artifactSha256) {
             return refused('INIT_DRAFT_CHANGED', 'existing cockpit.toml bytes differ from the persisted draft', destination)
@@ -1005,7 +991,7 @@ async function initStagesFrom(
             projection = resumed.result
             if (!evidenceMatches(current, projection, expectedCommand)
                 || projection.previewSha256 !== input.acceptedPreviewSha256) {
-                return refused('INIT_STATE_STALE', 'canonical bootstrap ownership does not match the accepted durable state', address.path)
+                return refused('INIT_STATE_STALE', 'canonical bootstrap ownership does not match the accepted durable state', address.path, staleStateFix(input, address))
             }
         }
     }
@@ -1022,12 +1008,12 @@ async function initStagesFrom(
         const authenticated = authenticateStatePublication({ publication: draftPublication, address })
         if (!authenticated) return refused('INIT_STATE_UNAUTHENTICATED', 'bootstrap state publication could not be authenticated', address.path)
     }
-    // From here cockpit.toml is on disk and the recorded answers can no longer be reset, so every stop
-    // says how to finish: an agent that met one tried --reset-answer, then ran sync by hand.
+    // From here cockpit.toml is on disk and the recorded answers can no longer change, so every stop
+    // says how to finish: an agent that met one ran sync by hand.
     const verificationStop = (outcome: OwnerOutcome): InitApplicationOutcome => {
-        const stopped = ownerRefusal(outcome, 'draft-observed', projection, unconfirmedOf(currentDocument))
+        const stopped = ownerRefusal(outcome, 'draft-observed', projection, derivedOf(currentDocument))
         return { ...stopped, diagnostics: [...stopped.diagnostics, { severity: 'info', code: 'INIT_VERIFICATION_INCOMPLETE', target: destination,
-            message: 'cockpit.toml is written, so its recorded answers can no longer be reset; init stopped while verifying it',
+            message: 'cockpit.toml is written, so its recorded answers can no longer change; init stopped while verifying it',
             fix: `correct what the errors above name, changing a cockpit.toml value in cockpit.toml itself, then rerun ${initCommand({ root: input.root,
                 target: input.tools.join(','), args: '--answers <your answers file>' })} to finish verifying it` }] } as InitApplicationOutcome
     }
@@ -1051,27 +1037,16 @@ async function initStagesFrom(
     if (verified.kind !== 'complete') return stateFailure(verified)
     return { kind: 'complete', status: 0, artifact: null, destination: null,
         diagnostics: runtimeAbsent ? preflight.diagnostics.map(row => ({ ...row, severity: 'info' as const })) : preflight.diagnostics,
-        result: result(finalStage, projection, undefined, unconfirmedOf(currentDocument)) }
+        result: result(finalStage, projection, undefined, derivedOf(currentDocument)) }
 }
 
-// A reset rewrites the interview, which only exists until cockpit.toml is written from it.
-function resetUnavailableFix(input: InitApplicationInput, current: BootstrapStateRecord | null): string {
-    const resume = (args: string) => initCommand({ root: input.root, target: input.tools.join(','), args })
-    switch (current?.value.stage) {
-        case 'draft-prepared':
-            return `cockpit.toml is already drafted from the recorded answers: rerun ${resume('--answers <your answers file>')} to write it, then change the value in cockpit.toml itself and rerun the same command`
-        case 'draft-observed':
-            return `cockpit.toml is already written from the recorded answers: change the value in cockpit.toml itself, then rerun ${resume('--answers <your answers file>')} to finish verifying it`
-        case 'surfaces-verified':
-        case 'environment-verified':
-            return `init has finished: change the value in cockpit.toml itself, then run ${cockpitCommand('sync', { config: join(input.root, 'cockpit.toml') })}`
-        default:
-            return `no answer is recorded yet: run ${resume('--json')} to preview, then answer the interview`
-    }
+/** How to go on when the recorded progress is not this command's: with the tools it was recorded for, or from the start. */
+function staleStateFix(input: InitApplicationInput, address: BootstrapStateAddress): string {
+    return `run ${initCommand({ root: input.root })} with the agent tools of the first run as <target>, in the same order: without --target, init takes the tools it finds on PATH, which may have changed since. To use ${input.tools.join(',')} instead, or if it still refuses, ask the person who owns this machine before you delete ${formatShellCommand([address.path])}, which holds only this init's progress, then run ${initCommand({ root: input.root, target: input.tools.join(',') })}`
 }
 
-/** How a finished interview's answers were established, beyond a person's word: chosen or unattributed, and derived. */
-function unconfirmedOf(document: DocumentOutcome): { unconfirmed?: InitResult['unconfirmed']; derived?: InitResult['derived'] } {
-    const { unconfirmed, derived } = document.kind === 'complete' ? document.result : {}
-    return { ...(unconfirmed?.length ? { unconfirmed } : {}), ...(derived?.length ? { derived } : {}) }
+/** The answers of a finished interview that were accepted as init read them. */
+function derivedOf(document: DocumentOutcome): Pick<InitResult, 'derived'> {
+    const derived = document.kind === 'complete' ? document.result.derived : undefined
+    return derived?.length ? { derived } : {}
 }

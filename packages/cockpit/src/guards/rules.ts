@@ -35,7 +35,7 @@ const DEFINITIONS = {
     'fetched-code': { default: 'deny', covers: 'running downloaded text as code, such as curl piped into a shell' },
     'gh-publish': { default: 'deny', covers: 'gh release, secret and variable changes, deletes on the host, and renaming, archiving, deleting or reconfiguring a repository' },
     'gh-merge-admin': { default: 'approve', covers: 'gh pr merge --admin and a gh api call that merges a pull request' },
-    'outside-write': { default: 'deny', covers: 'a write or removal outside the roots that no [guards] write_paths entry covers, a global install of a registry package by name, and changing a related checkout' },
+    'outside-write': { default: 'deny', covers: 'a write or removal outside the roots that no [guards] write_paths entry covers, and a global install of a registry package by name' },
     'outside-reach': { default: 'approve', covers: 'a call that reads or runs something outside the roots' },
     'git-environment': { default: 'deny', covers: 'writing Git metadata or configuration, and Git keys and options that choose a program, except one pager or editor program with literal arguments set with git -c' },
     'unread-shell': { default: 'approve', covers: 'shell the guard does not read, such as eval, case or an expanding heredoc, whose words name nothing it refuses' },

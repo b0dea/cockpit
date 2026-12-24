@@ -24,8 +24,6 @@ export type Verdict = Readonly<{ id: string; verdict: 'met' | 'unmet' | 'unclear
 export function gradingDocument(instruction: string, repositoryRoot: string, subject: GradingSubject): Readonly<Record<string, unknown>> {
     return {
         protocol: 'cockpit-independent-grade/v1', instruction, repositoryRoot,
-        // No evaluator command line wires a browser, so a criterion about what a person sees cannot be observed.
-        browser: 'unavailable',
         order: { objective: subject.objective ?? null, criteria: subject.criteria.map(row => ({ id: row.id, text: row.text, check: row.check ?? null })),
             nonGoals: subject.nonGoals, scope: subject.scope },
         checks: subject.checks, changes: subject.changes, outOfScope: subject.outOfScope,

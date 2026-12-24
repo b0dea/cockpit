@@ -47,7 +47,7 @@ files stay valid, but the guard needs a Git repository it can read and holds
 continue without a `sync` once the repository is readable. The guard reads a repository more
 strictly than `sync` and `check` do, so a repository-local `include.path` in Git's configuration
 raises nothing from them, and the first sign is the guard's refusal or the same reason from
-`doctor`. A declared runtime or browser still needs setup's stricter view of the checkout.
+`doctor`. A declared runtime still needs setup's stricter view of the checkout.
 
 ### Compose-first stacks
 
@@ -142,8 +142,8 @@ Write each published port with an explicit loopback binding, as in
 `"127.0.0.1:${API_HOST_PORT}:3000"`; use `::1` for IPv6, or `0.0.0.0` only when you intend that
 exposure. cockpit does not rewrite your published interfaces.
 
-Stack *n* publishes each `[ports.bases]` value plus *n* × `ports.step`, for up to `ports.count`
-stacks (defaults: step 100, count 27). `up` leases a whole port family under one lock shared by
+Stack *n* publishes each `[ports.bases]` value plus *n* × `ports.step`, for up to 27 stacks
+(`ports.step` defaults to 100). `up` leases a whole port family under one lock shared by
 every cockpit your user account runs with the same canonical
 [state root](troubleshooting.md#clear-cockpit-state). It skips any family holding a port another
 cockpit's active lease holds, then checks that no other program is listening. An overlap costs a
@@ -156,54 +156,6 @@ port, does not see a listener bound only to IPv6, and cannot stop another proces
 afterwards. If startup reports a bind failure, resolve the conflicting process and rerun
 `cockpit up --config cockpit.toml`. The lease stays reserved until cockpit has confirmed its
 cleanup, even when its holder is no longer running.
-
-### Named local URLs
-
-Entrypoint derivatives turn a port lease into application origins and other declared addresses. Add
-an optional `hostname` and `scheme` for a named local URL:
-
-```toml
-[ports.bases]
-APP_HOST_PORT = 8443
-
-[[environment.entrypoint_derivatives]]
-name = "application"
-kind = "origin"
-port = "APP_HOST_PORT"
-path = "/"
-hostname = "app.sample.localhost"
-scheme = "https"
-```
-
-`cockpit up --config cockpit.toml --json` returns `https://app.sample.localhost:<leased-port>/`.
-Omitting `hostname` uses `127.0.0.1`; omitting `scheme` uses `http`. These declarations set no
-environment variables in the application: configure the product's public origin and callback
-settings to match the returned address.
-
-Names must be lowercase DNS subdomains of `.localhost`, which
-[RFC 6761](https://www.rfc-editor.org/rfc/rfc6761.html#section-6.3) reserves for loopback. Arbitrary
-suffixes, bare `localhost`, wildcard names and embedded ports are refused. Use a distinct hostname
-per project, because
-[cookies are not isolated by port](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5).
-
-Inside a container, loopback is that container's own, so a product container calling the
-host-published URL needs its own `extra_hosts` mapping; service-to-service traffic normally uses
-Compose service names. `browser.resolver` supplies mappings only to the browser the `browser`
-commands launch, not to a remote browser, MCP server or other client.
-
-`scheme = "https"` only declares a URL; the product's stack must serve TLS on that leased port.
-cockpit does not install trust roots, change host DNS or start a shared HTTPS proxy. To set it up:
-
-1. Provision a certificate whose subjectAltName covers the exact hostname. Port offsets do not
-   change the certificate identity.
-2. Keep private keys outside tracked files and build contexts, and mount only the leaf key into the
-   TLS service.
-3. Explicitly trust the issuer in each runtime that connects. Clients need the public CA
-   certificate, never the CA signing key.
-4. Rerun `cockpit up --config cockpit.toml` and open the returned URL with certificate validation
-   enabled.
-
-[Compose patterns](compose-patterns.md#serve-tls) shows a TLS service in front of the app.
 
 ## Sibling and template paths
 
@@ -251,8 +203,6 @@ committed grants. For one outside it, `use` grants the tools that read a machine
   sibling.
 - **Codex** has no machine-local setting for extra writable roots: start it with
   `--add-dir <checkout>`.
-- **Cursor** and **Grok Build** have no measured grant, so `use` writes nothing and they may ask
-  before editing.
 
 `use` lists which tools got the grant (`agentGrants` with `--json`). Restart a running agent so it
 reads the new grant. [Harness surfaces](harness-surfaces.md#sibling-projection-and-standing-cost)
@@ -279,14 +229,6 @@ files; run `git fetch` in it, then `git merge --ff-only '@{upstream}'` in a call
 `setup` gets the declared sibling checkouts onto disk and wires them up. `mount` controls how the
 stack uses a checkout and `acquire` how it gets onto disk; the two are independent. Setup looks at
 declared secret-file paths but never reads or copies their contents.
-
-**Instruction pointers.** With `instruction_pointer = true`, plain
-`cockpit setup --config cockpit.toml` only reports the proposed path, so an agent cannot silently
-change the instructions later agents load. After a person reviews the exact block,
-`cockpit setup --config cockpit.toml --write-instruction-pointers` appends that marked block, which
-links to the **AGENTS.md** beside the selected `cockpit.toml`, and keeps every other byte. A missing
-guide is created only by this approved write. Edited, partial or duplicate marked blocks, redirected
-directories and invalid UTF-8 are refused.
 
 **Instruction files.** An agent started inside a sibling loads only what its own tool reads: Codex
 and OpenCode read **AGENTS.md**, Claude Code reads **CLAUDE.md**, as runs of each tool beside a
@@ -425,7 +367,7 @@ port and why, and the check still passes, since the stack runs without that port
 from another terminal or after a plain `up`, one another session or checkout started, one another
 user runs, and one that outlived its session. While a session holds the stack, a session or listener
 whose process cannot be read, because `lsof`, `ss` (from iproute2) or `ps` is missing or a sandbox
-refuses it, leaves the check unavailable; it never passes. A declared address, sibling placement or `mount = "host"` grants
+refuses it, leaves the check unavailable; it never passes. A declared address or sibling placement grants
 nothing here, and a leased port nothing listens on passes.
 
 Each is read once, so a listener that exits and whose process ID is reused between those reads is
@@ -535,8 +477,7 @@ A stack's identity is a digest of the Compose files and of the `cockpit.toml` de
 reach its containers, not of the bytes of `cockpit.toml`. Editing a sibling's `purpose`, the guards,
 MCP, skills, surfaces, comments or formatting leaves a running stack alone. So do the fields the
 host checks rather than the containers receive: `[environment.machine]` (including
-`cold_start_seconds`), `addressing`, `authentication`, `resettable_volumes`,
-`seed` and `entrypoint_derivatives`. Those need only `sync`.
+`cold_start_seconds`), `resettable_volumes` and `seed`. Those need only `sync`.
 
 A change to a Compose file, ports, mounts or anything else the containers receive gives the stack a
 new identity, and `up` refuses with `LIFECYCLE_PROGRESS_INVALID` rather than replace the running
@@ -895,19 +836,6 @@ that a sign-in succeeded. The shipped `cockpit-setup` skill carries an on-demand
   never embed one checkout layout as a constant.
 - Clean up by ownership, never by time window.
 
-## Declare environment postures
-
-Say how the product is reached locally (`addressing`: `port` for `localhost:<port>`, or `hostname`)
-and how sign-in works locally (`authentication`: `real`, `bypassed` or `none`):
-
-```toml
-[environment]
-addressing = "port"
-authentication = "none"
-```
-
-The [browser commands](work-and-browser.md) need both; nothing else reads them.
-
 ## Health and evidence
 
 `preflight` is the blocking gate; `doctor` reports the same checks. Neither repairs anything, runs
@@ -950,12 +878,8 @@ What the checks compare:
   compares current free space with an explicitly declared machine floor; without that declaration,
   host-floor checks do not apply.
 
-**Logs.** `logs` reads one declared service from the selected running stack, defaulting to
-`--tail 100 --since 15m`. `--tail` accepts 1 through 10000 records. A read without `--follow` has
-ten seconds and reports a timeout as a failure. `--follow` collects until you interrupt it (exit 130
-with the records collected), the container stops, or two hours pass. Output is limited to 1 MiB of
-stdout and 64 KiB of stderr; past that, `logs` keeps the newest whole records, sets `truncated` and
-warns with `LOGS_TRUNCATED`. It is returned after collection, not streamed.
+**Logs.** `logs` shows `docker compose logs` for one declared service of this checkout's stack, with
+secrets redacted, defaulting to `--tail 100 --since 15m`.
 
 ### Work on one service
 
@@ -968,7 +892,7 @@ started by `up` from this checkout; after `down` they refuse and name `up`.
   it as `up` does and reports its last log lines when it does not become healthy.
 - `rebuild --service <name>` builds the image, replaces the container and waits the same way, for a
   change baked into the image. It also works on a stack whose start stopped at that service, and
-  records the new container so `preflight` and `logs` follow it.
+  records the new container so `preflight` follows it.
 - `exec --service <name> -- <command> [args...]` runs the command inside the container and exits
   with its status. It gets a terminal only when cockpit runs in one.
 

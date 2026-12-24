@@ -47,16 +47,17 @@ function refuse(message: string, target?: string, fix?: string): SurfaceChangePl
         ...(target === undefined ? {} : { target }), ...(fix === undefined ? {} : { fix }) } }
 }
 
-function base(value: JsonSnapshotObject, configured: ReadonlySet<string>): boolean {
+// A prior row may name a tool that left the list, or one only an earlier release set up.
+function base(value: JsonSnapshotObject): boolean {
     const harnesses = value.harnesses
     return typeof value.path === 'string' && safePath(value.path) && Array.isArray(harnesses) && harnesses.length > 0
-        && harnesses.every((harness, index) => typeof harness === 'string' && configured.has(harness) && (index === 0 || harnesses[index - 1]! < harness))
+        && harnesses.every((harness, index) => typeof harness === 'string' && (index === 0 || harnesses[index - 1]! < harness))
         && (value.scope === 'always' || value.scope === 'scoped') && (value.capability === 'enforced' || value.capability === 'instructed')
         && value.writer === 'cockpit' && value.schemaVersion === 1
 }
 
-function priorEntry(value: JsonSnapshot, configured: ReadonlySet<string>): SurfacePriorOwnedEntry | undefined {
-    if (!object(value) || !base(value, configured) || typeof value.kind !== 'string' || typeof value.ownership !== 'string') return undefined
+function priorEntry(value: JsonSnapshot): SurfacePriorOwnedEntry | undefined {
+    if (!object(value) || !base(value) || typeof value.kind !== 'string' || typeof value.ownership !== 'string') return undefined
     if (value.kind === 'file') {
         return exactKeys(value, ['kind', 'path', 'harnesses', 'scope', 'capability', 'writer', 'schemaVersion', 'ownership', 'sha256'])
             && value.ownership === 'whole-file' && typeof value.sha256 === 'string' && SHA256.test(value.sha256)
@@ -100,12 +101,11 @@ export function planSurfaceChanges(input: unknown): SurfaceChangePlanResult {
         || !Array.isArray(captured.observed) || captured.observed.length > 257) return refuse('surface change input must be bounded exact data')
     const ownership = classifySurfaceOwnership({ configuredHarnesses: captured.configuredHarnesses, entries: captured.desired })
     if (ownership.kind === 'refusal') return ownership
-    const configured = new Set(captured.configuredHarnesses as readonly string[])
     const prior: SurfacePriorOwnedEntry[] = []
     const observed: SurfaceObservedEntry[] = []
     let priorPath = ''
     for (const candidate of captured.priorOwned) {
-        const entry = priorEntry(candidate, configured)
+        const entry = priorEntry(candidate)
         if (!entry || entry.path <= priorPath) return refuse('prior ownership rows must be valid, unique and sorted')
         priorPath = entry.path
         prior.push(entry)

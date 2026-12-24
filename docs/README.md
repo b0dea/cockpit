@@ -15,8 +15,8 @@ on cockpit itself, start with [CONTRIBUTING.md](../CONTRIBUTING.md).
 ## Guides
 
 - [Joining a team's cockpit](joining-a-team.md): install and verify a cockpit from a fresh clone.
-- [Migrating an existing setup](migrating-an-existing-setup.md): carry a PreToolUse guard and its
-  cases, and a Makefile-driven Compose stack, over to cockpit.
+- [Migrating an existing setup](migrating-an-existing-setup.md): carry a PreToolUse guard and
+  a Makefile-driven Compose stack over to cockpit.
 - [Environment lifecycle](environment.md): setup, bring-up, health, logs, reset and seeding;
   worktrees, Compose profiles, one-service commands and pruning stacks across the machine.
 - [Compose patterns](compose-patterns.md): vendor stubs, TLS and data restore in plain Compose.
@@ -24,8 +24,8 @@ on cockpit itself, start with [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [Extending cockpit](extending.md): supported extension points, what an upgrade replaces and the
   build-beside pattern.
 - [Safety and autonomy](safety-and-autonomy.md): what guards allow, deny and cannot evaluate.
-- [Work and browser workflows](work-and-browser.md): work orders, grading, test protection,
-  decisions, browser checks and test tiers.
+- [Work, grading and testing](work-and-grading.md): work orders, grading, test protection,
+  decisions and test tiers.
 - [Living documents and decision records](docs-check.md): find documents that cite removed paths or
   make targets, and decision records whose numbers, index or statuses disagree.
 

@@ -8,7 +8,7 @@ import { isAbsolute, join, normalize } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { parse } from 'smol-toml'
 import { executeProbe, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
-import { CockpitConfig } from '../schema.js'
+import { CockpitConfig, PORT_STACK_COUNT } from '../schema.js'
 import { loadCockpitConfig, projectMachineFloorConfig } from '../config/load.js'
 import { cockpitId, checkoutId, stackId } from './identity.js'
 import { ENVIRONMENT_CODES, OBSERVATION_REASON_BYTE_LIMIT, snapshotEnvironmentObservation } from './contract.js'
@@ -336,17 +336,17 @@ describe('runtime plan construction', () => {
             stackId: generatedInput.stackId,
             holderId: holder,
             checkoutId: checkout,
-            config: config.ports,
+            config: { ...config.ports, count: PORT_STACK_COUNT },
             now: leaseObservedAt,
             listenerTimeoutMs: 100,
-            listenerEvidence: Array.from({ length: config.ports.count }, (_, index) => ({
+            listenerEvidence: Array.from({ length: PORT_STACK_COUNT }, (_, index) => ({
                 ports: [config.ports.bases.APP_HOST_PORT! + index * config.ports.step],
                 observation: { state: 'available', value: [], observedAt: leaseObservedAt, producer: 'leased-runtime-port-listener' },
             })),
         })
         expect(lease.kind, JSON.stringify(lease)).toBe('complete')
         if (lease.kind !== 'complete') return
-        const entrypoints = deriveEntrypoints({ lease: lease.lease, declarations: [] })
+        const entrypoints = deriveEntrypoints({ lease: lease.lease })
         expect(entrypoints.kind).toBe('complete')
         if (entrypoints.kind !== 'complete') return
         const portLeaseProjection = projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })
@@ -364,19 +364,19 @@ describe('runtime plan construction', () => {
             holderId: `holder:${sha('hostile runtime holder')}:session` as HolderId,
             checkoutId: checkout,
             config: {
-                ...config.ports,
+                ...config.ports, count: PORT_STACK_COUNT,
                 bases: { LD_PRELOAD: config.ports.bases.APP_HOST_PORT! },
             },
             now: hostileObservedAt,
             listenerTimeoutMs: 100,
-            listenerEvidence: Array.from({ length: config.ports.count }, (_, index) => ({
+            listenerEvidence: Array.from({ length: PORT_STACK_COUNT }, (_, index) => ({
                 ports: [config.ports.bases.APP_HOST_PORT! + index * config.ports.step],
                 observation: { state: 'available', value: [], observedAt: hostileObservedAt, producer: 'hostile-runtime-port-listener' },
             })),
         })
         expect(hostileLease.kind, JSON.stringify(hostileLease)).toBe('complete')
         if (hostileLease.kind !== 'complete') return
-        const hostileEntrypoints = deriveEntrypoints({ lease: hostileLease.lease, declarations: [] })
+        const hostileEntrypoints = deriveEntrypoints({ lease: hostileLease.lease })
         expect(hostileEntrypoints.kind).toBe('complete')
         if (hostileEntrypoints.kind !== 'complete') return
         const hostileProjection = projectPortLeaseResult({ leaseResult: hostileLease, entrypointResult: hostileEntrypoints })
@@ -1184,16 +1184,16 @@ fi
                 stackId: stack,
                 holderId: `holder:${sha('runtime environment holder')}:session` as HolderId,
                 checkoutId: checkout,
-                config: config.ports,
+                config: { ...config.ports, count: PORT_STACK_COUNT },
                 now: leaseObservedAt,
                 listenerTimeoutMs: 100,
-                listenerEvidence: Array.from({ length: config.ports.count }, (_, index) => ({
+                listenerEvidence: Array.from({ length: PORT_STACK_COUNT }, (_, index) => ({
                     ports: [config.ports.bases.APP_HOST_PORT! + index * config.ports.step],
                     observation: { state: 'available' as const, value: [], observedAt: leaseObservedAt, producer: 'runtime-environment-listener' },
                 })),
             })
             if (lease.kind !== 'complete') throw new Error(JSON.stringify(lease))
-            const entrypoints = deriveEntrypoints({ lease: lease.lease, declarations: [] })
+            const entrypoints = deriveEntrypoints({ lease: lease.lease })
             if (entrypoints.kind !== 'complete') throw new Error(JSON.stringify(entrypoints))
             const portLeaseProjection = projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })
             if (!portLeaseProjection) throw new Error('runtime environment port authority unavailable')
@@ -1476,7 +1476,7 @@ fi
                 } }],
             })
             if (lease.kind !== 'complete') throw new Error(JSON.stringify(lease))
-            const entrypoints = deriveEntrypoints({ lease: lease.lease, declarations: [] })
+            const entrypoints = deriveEntrypoints({ lease: lease.lease })
             if (entrypoints.kind !== 'complete') throw new Error(JSON.stringify(entrypoints))
             const projection = projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })
             if (!projection) throw new Error('port projection unavailable')

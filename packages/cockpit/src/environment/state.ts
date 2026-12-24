@@ -41,7 +41,7 @@ const issuedNamespaces = new WeakSet<object>()
 const issuedNamespacePaths = new WeakMap<object, StateNamespace>()
 const issuedBootstrapNamespaces = new WeakSet<object>()
 const issuedScopedLocks = new WeakMap<object, Readonly<{ namespace: StateNamespace; path: string }>>()
-const issuedBootstrapAnswerResets = new WeakSet<object>()
+const issuedBootstrapAnswerDiscards = new WeakSet<object>()
 const issuedBootstrapObservationRefreshes = new WeakSet<object>()
 const issuedBootstrapPublicationRefreshes = new WeakSet<object>()
 const issuedBootstrapRestarts = new WeakSet<object>()
@@ -1249,18 +1249,21 @@ function validateRecordForAddress(
                     const delta = stages.indexOf(nextGreenfield.stage) - stages.indexOf(currentGreenfield.stage)
                     return delta === 0 || delta === 1
                 })()
-        const authorizedReset = currentBootstrap !== null
-            && (issuedBootstrapAnswerResets.has(value as object) || issuedBootstrapObservationRefreshes.has(value as object))
+        const authorizedObservationRefresh = currentBootstrap !== null && issuedBootstrapObservationRefreshes.has(value as object)
         const authorizedPublicationRefresh = currentBootstrap !== null && issuedBootstrapPublicationRefreshes.has(value as object)
         // A restart may only return to a fresh preview that carries no publication, draft or answers.
         const authorizedRestart = currentBootstrap !== null && issuedBootstrapRestarts.has(value as object)
             && record.value.stage === 'surface-previewed' && record.value.published.length === 0 && record.value.destination === null
             && record.value.artifactBytes === null && record.value.artifactSha256 === null && record.value.greenfield === undefined
+        // Answers may be dropped only before cockpit.toml is observed on disk; the publication they belong to stays.
+        const authorizedDiscard = currentBootstrap !== null && issuedBootstrapAnswerDiscards.has(value as object)
+            && ['surface-published', 'draft-prepared'].includes(currentBootstrap.value.stage) && record.value.stage === 'surface-published'
+            && immutableEvidenceMatches && publishedEvidenceMatches
         return record.checkoutId === address.checkoutId && record.target === address.target
             && record.value.checkoutRoot === address.checkoutRoot && record.value.target === address.target
-            && record.revision === expectedRevision && (authorizedRestart || stageAdvances
+            && record.revision === expectedRevision && (authorizedRestart || authorizedDiscard || stageAdvances
             && (immutableEvidenceMatches && publishedEvidenceMatches || authorizedPublicationRefresh)
-            && draftEvidenceMatches && (greenfieldEvidenceMatches || authorizedReset)) ? record : undefined
+            && draftEvidenceMatches && (greenfieldEvidenceMatches || authorizedObservationRefresh)) ? record : undefined
     }
     const validated = StateRecordSchema.safeParse(value)
     if (!validated.success) return undefined
@@ -1275,91 +1278,30 @@ function validateRecordForAddress(
     return record
 }
 
-interface BootstrapAnswerResetPreview {
-    readonly revision: number
-    readonly field: string
-    readonly invalidatedFields: readonly string[]
-    readonly previewSha256: string
-}
-
-type BootstrapAnswerResetResult =
-    | Readonly<{ kind: 'pending'; preview: BootstrapAnswerResetPreview }>
-    | Readonly<{ kind: 'complete'; preview: BootstrapAnswerResetPreview; record: BootstrapStateRecord }>
-    | Readonly<{ kind: 'refusal'; code: string; message: string; target: string }>
-
-function answerResetRefusal(code: string, message: string, target: string): BootstrapAnswerResetResult {
-    return { kind: 'refusal', code, message, target }
-}
-
-function bootstrapAnswerResetPreview(record: BootstrapStateRecord | null, field: string, target: string): BootstrapAnswerResetResult {
-    if (record === null || record.value.stage !== 'surface-published' || !record.value.greenfield) {
-        return answerResetRefusal('BOOTSTRAP_ANSWER_RESET_UNAVAILABLE',
-            'recorded answers can be reset only after surface publication and before configuration publication', target)
-    }
-    if (typeof field !== 'string' || field.length < 1 || field.length > 256) {
-        return answerResetRefusal('BOOTSTRAP_ANSWER_RESET_FIELD_INVALID', 'reset answer field is malformed', field)
-    }
-    const matches = record.value.greenfield.questions
-        .map((question, index) => ({ question, index }))
-        .filter(({ question, index }) => question.field === field && index < record.value.greenfield!.answers.length)
-    if (matches.length !== 1) {
-        return answerResetRefusal('BOOTSTRAP_ANSWER_RESET_FIELD_INVALID',
-            'reset answer field must name exactly one recorded answer', field)
-    }
-    const index = matches[0]!.index
-    const invalidatedFields = record.value.greenfield.questions.slice(index).map(question => question.field)
-    const previewSha256 = createHash('sha256').update(JSON.stringify({
-        checkoutId: record.checkoutId, target: record.target, revision: record.revision,
-        field, questionId: matches[0]!.question.id, invalidatedFields,
-    })).digest('hex')
-    return { kind: 'pending', preview: {
-        revision: record.revision, field, invalidatedFields, previewSha256,
-    } }
-}
-
-export async function resetBootstrapAnswer(
+/**
+ * Drops the recorded answer to `field` and every later one, which may depend on it, with any draft prepared
+ * from them, so the interview asks from there again. The caller proves cockpit.toml is not written yet; the
+ * expected revision keeps a concurrent init's answers from being dropped.
+ */
+export async function discardBootstrapAnswersFrom(
     namespace: BootstrapStateNamespace,
     address: BootstrapStateAddress,
-    input: Readonly<{ ownerId: BootstrapLockOwnerId; field: string; updatedAt: string; acceptedPreviewSha256?: string }>,
-): Promise<BootstrapAnswerResetResult> {
-    let stableInput: typeof input
-    try {
-        stableInput = { ownerId: input.ownerId, field: input.field, updatedAt: input.updatedAt,
-            ...(input.acceptedPreviewSha256 === undefined ? {} : { acceptedPreviewSha256: input.acceptedPreviewSha256 }) }
-    } catch (error) {
-        return answerResetRefusal('BOOTSTRAP_ANSWER_RESET_FIELD_INVALID',
-            `recorded answer reset input could not be read safely: ${errorCause(error)}`, 'recorded answer reset input')
-    }
-    let acceptedPreview: BootstrapAnswerResetPreview | undefined
-    const outcome = await transactState(namespace, address, { ownerId: stableInput.ownerId }, current => {
-        const preview = bootstrapAnswerResetPreview(current, stableInput.field, address.path)
-        if (preview.kind !== 'pending') return abortStateTransaction(stableInput.acceptedPreviewSha256 === undefined ? preview
-            : answerResetRefusal('BOOTSTRAP_ANSWER_RESET_STALE',
-                'recorded answer reset preview no longer matches the exact state revision', address.path))
-        if (stableInput.acceptedPreviewSha256 === undefined) return abortStateTransaction(preview)
-        if (stableInput.acceptedPreviewSha256 !== preview.preview.previewSha256) {
-            return abortStateTransaction(answerResetRefusal('BOOTSTRAP_ANSWER_RESET_STALE',
-                'recorded answer reset preview no longer matches the exact state revision', address.path))
+    input: Readonly<{ ownerId: BootstrapLockOwnerId; expectedRevision: number; field: string; updatedAt: string }>,
+): Promise<StateResult<BootstrapStateRecord> | Readonly<{ kind: 'stale' }>> {
+    const outcome = await transactState(namespace, address, { ownerId: input.ownerId }, current => {
+        const greenfield = current?.value.greenfield
+        const index = greenfield?.questions.findIndex(question => question.field === input.field) ?? -1
+        if (!current || !greenfield || current.revision !== input.expectedRevision || index < 0 || index >= greenfield.answers.length) {
+            return abortStateTransaction({ kind: 'stale' as const })
         }
-        acceptedPreview = preview.preview
-        const greenfield = current!.value.greenfield!
-        const index = greenfield.questions.findIndex((question, questionIndex) =>
-            question.field === stableInput.field && questionIndex < greenfield.answers.length)
-        const record: BootstrapStateRecord = {
-            ...current!, revision: current!.revision + 1, updatedAt: stableInput.updatedAt,
-            value: { ...current!.value, greenfield: { ...greenfield, stage: 'question-pending',
-                questions: greenfield.questions.slice(0, index + 1), answers: greenfield.answers.slice(0, index) } },
-        }
-        issuedBootstrapAnswerResets.add(record)
+        const record: BootstrapStateRecord = { ...current, revision: current.revision + 1, updatedAt: input.updatedAt,
+            value: { ...current.value, stage: 'surface-published', destination: null, artifactBytes: null, artifactSha256: null,
+                greenfield: { ...greenfield, stage: 'question-pending',
+                    questions: greenfield.questions.slice(0, index + 1), answers: greenfield.answers.slice(0, index) } } }
+        issuedBootstrapAnswerDiscards.add(record)
         return record
     })
-    if ('aborted' in outcome) return outcome.value as BootstrapAnswerResetResult
-    if (outcome.kind === 'refusal') return answerResetRefusal(outcome.code, outcome.message, outcome.target)
-    if (outcome.kind !== 'complete') return answerResetRefusal('BOOTSTRAP_ANSWER_RESET_INDETERMINATE',
-        'recorded answer reset durability could not be confirmed', address.path)
-    if (!acceptedPreview) return answerResetRefusal('BOOTSTRAP_ANSWER_RESET_STALE',
-        'recorded answer reset did not retain its authenticated preview', address.path)
-    return { kind: 'complete', preview: acceptedPreview, record: outcome.value }
+    return 'aborted' in outcome ? outcome.value : outcome
 }
 
 type BootstrapObservationRefreshRefusal = Readonly<{
@@ -1539,7 +1481,7 @@ async function currentPidNamespace(): Promise<string | undefined> {
 // What the holder writes about itself, read once per process. A pid alone cannot show a holder
 // gone once the pid is reused, so the start identity is recorded beside it (see observeProcessStart).
 let ownLockIdentity: Promise<Pick<StateLockOwner, 'host' | 'pidNamespace' | 'start' | 'command'>> | undefined
-function lockIdentity(): Promise<Pick<StateLockOwner, 'host' | 'pidNamespace' | 'start' | 'command'>> {
+export function lockIdentity(): Promise<Pick<StateLockOwner, 'host' | 'pidNamespace' | 'start' | 'command'>> {
     ownLockIdentity ??= (async () => {
         const [started, pidNamespace] = await Promise.all([
             observeProcessStart(process.pid, processHost(executeProbe)),
@@ -1566,7 +1508,10 @@ const REJUDGE_AFTER_MS = 1_000
 
 // Gone only when this host and pid namespace wrote the lock and the pid is gone or names another
 // process; anything that cannot be shown is unknown, and unknown keeps the lock held.
-async function judgeLockHolder(owner: StateLockOwner, observe: (pid: number) => Promise<ProcessStartObservation>): Promise<HolderJudgement> {
+export async function judgeLockHolder(
+    owner: Pick<StateLockOwner, 'pid' | 'host' | 'pidNamespace' | 'start'>,
+    observe: (pid: number) => Promise<ProcessStartObservation> = productionObserveProcess,
+): Promise<HolderJudgement> {
     const here = hostname()
     if (owner.host === undefined) return { state: 'unknown', reason: 'the lock does not name the host that wrote it' }
     if (owner.host !== here) return { state: 'unknown', reason: `the lock was written on host ${owner.host}, whose processes this host (${here}) cannot see` }

@@ -271,21 +271,19 @@ it('refuses non-own, oversized and stale-source input before returning servers',
 })
 
 it('writes a remote server only for the tools that can carry its credential, and says which it skipped', () => {
-    const everyTool = ['claudecode', 'codexcli', 'opencode', 'cursor', 'grokcli'] as const
     const headersOnly = { ...remote, name: 'headers-only', helper: null }
     const outcome = collectMcpDeclarations({ cockpitDirectory: '/synthetic/cockpit', declarations: [remote, headersOnly],
-        approved: { remote: mcpApprovalDigest(remote, '/synthetic/cockpit') }, targets: everyTool })
+        approved: { remote: mcpApprovalDigest(remote, '/synthetic/cockpit') }, targets: ['claudecode', 'codexcli', 'opencode'] })
     if (outcome.kind !== 'complete') throw new Error(JSON.stringify(outcome))
     expect(Object.fromEntries(outcome.result.harnesses.map(row => [row.target, row.servers.map(server => server.name)]))).toEqual({
-        claudecode: ['headers-only', 'remote'], codexcli: ['headers-only', 'remote'], opencode: ['headers-only'], cursor: [], grokcli: [],
+        claudecode: ['headers-only', 'remote'], codexcli: ['headers-only', 'remote'], opencode: ['headers-only'],
     })
     const claude = outcome.result.harnesses[0]!.servers.find(server => server.name === 'remote')!
     expect(claude).toEqual({ name: 'remote', url: remote.url, headers: remote.headers, enabled: true,
         headersHelper: `/bin/sh ${outcome.result.wrappers[0]!.path}` })
     expect(outcome.result.wrappers.map(row => row.path)).toEqual([expect.stringMatching(/^\.cockpit\/mcp\/[a-f0-9]{64}\.headers\.sh$/)])
     expect(outcome.diagnostics.filter(row => row.code === 'MCP_TRANSPORT_UNAVAILABLE')).toEqual([
-        expect.objectContaining({ server: 'headers-only', targets: ['cursor', 'grokcli'] }),
-        expect.objectContaining({ server: 'remote', targets: ['opencode', 'cursor', 'grokcli'], message: expect.stringContaining('no headers helper') }),
+        expect.objectContaining({ server: 'remote', targets: ['opencode'], message: expect.stringContaining('no headers helper') }),
     ])
     expect(outcome.result.servers.find(server => server.name === 'remote')).toMatchObject({ envNames: ['REMOTE_TOKEN', 'REMOTE_WORKSPACE'] })
     // A helper no listed tool runs gets no wrapper, which would otherwise be published for nothing.

@@ -1,23 +1,16 @@
-import { SURFACE_TARGETS } from './surfaces/contract.js'
 import { parseArgs, type ParseArgsConfig } from 'node:util'
 import { join, resolve } from 'node:path'
 import { isSensitiveGuardName, WRAPPING_COMMANDS } from './guards/evaluator.js'
 import { GUARD_HANDLER_ARGV } from './guards/harness-adapter.js'
 
-export function isRecordedAnswerField(value: string): boolean {
-    return value.length <= 256 && /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/.test(value)
-}
-
 export type WorkHandlerIdentifier =
-    | 'work-status' | 'work-accept' | 'work-check' | 'work-note' | 'work-decide' | 'work-answer' | 'work-acknowledge' | 'work-grade' | 'work-signoff' | 'work-retry' | 'work-recover' | 'work-verify' | 'grade-criteria'
-    | 'browser-drive' | 'browser-screenshot' | 'test-run'
+    | 'work-status' | 'work-accept' | 'work-check' | 'work-note' | 'work-decide' | 'work-acknowledge' | 'work-grade' | 'work-signoff' | 'work-verify' | 'grade-criteria'
+    | 'test-run'
 
 export type HandlerIdentifier = WorkHandlerIdentifier
-    | 'adopt'
     | 'approve'
     | 'check'
     | 'docs-check'
-    | 'guard-prove'
     | 'env-keys'
     | 'env-schema'
     | 'doctor'
@@ -32,7 +25,6 @@ export type HandlerIdentifier = WorkHandlerIdentifier
     | 'restart'
     | 'setup'
     | 'sibling'
-    | 'tool'
     | 'session'
     | 'sleep'
     | 'stacks'
@@ -60,10 +52,8 @@ export const commandStages: readonly Readonly<{ id: CommandStage; title: string 
  */
 export const commandGroups: readonly Readonly<{ name: string; summary: string }>[] = Object.freeze([
     { name: 'work', summary: 'Accept, check, grade and close work orders' },
-    { name: 'browser', summary: 'Drive, inspect and capture the declared application in a browser' },
     { name: 'docs', summary: 'Check living documents and decision records against the repositories' },
     { name: 'env', summary: 'Read what environment schemas declare with nothing resolved: variable names, or one schema\'s text' },
-    { name: 'guard', summary: 'Prove the generated guard hooks answer as expected' },
 ])
 
 /**
@@ -92,63 +82,45 @@ export interface CommandDefinition {
 }
 
 const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
-    'accept-reset': 'Accept the displayed answer reset with its exact SHA-256 digest',
     abandon: 'Close the order as abandoned; --note says why',
     'bind-worktree': 'Bind an unsynced linked worktree\'s guard to the cockpit and configuration its main checkout synced, writing no tracked file; a guard already bound is left as it is',
     clear: 'Serve the sibling from its declared checkout again',
     answers: 'Path to the init answers file',
-    cases: 'JSON array of guard cases, each {"id", "command", "cwd"?, "expect"?}, cwd relative to the cockpit root; guard prove uses it instead of [guards] cases',
-    ask: 'Record the note as an open question, which blocks the order until it is answered',
     apply: 'Apply the displayed reversible operation',
     command: 'With --scaffold-compose: the command that starts the app, as words separated by spaces',
     commit: 'Stage exactly the files the upgrade changed, by path, and commit them; refused while anything else is staged',
     config: 'Path to cockpit.toml',
     create: 'Create a new local sibling repository',
-    decision: 'With work note: record the text as a decision the order made, resolved with work decide before signoff. With work decide: number of the decision to resolve, as work status lists it',
     criteria: 'Path to a file whose YAML front-matter lists the criteria to grade',
     dir: 'Directory for the sibling checkout',
     evaluator: 'Grade with only this agent tool (codexcli, claudecode or opencode), with no fallback to another',
     'dry-run': 'Preview without writing or installing anything',
-    follow: 'Continue collecting logs until cancelled',
     from: 'Path to an existing local repository',
     gate: 'Declared product gate to run',
-    'import-guard': 'The existing PreToolUse hook program to compare with cockpit\'s guard; it is run once per case',
-    'instruction-pointer': 'Offer a marked AGENTS.md link for this separate sibling',
     interactive: 'Ask the init questions in a terminal',
     json: 'Emit one machine-readable JSON response',
     mount: 'How the stack uses the sibling: always, none or profile:<name>',
-    note: 'What was checked, or what was and was not done',
+    note: 'What was and was not done, or why a change to the tests is not a weakening',
     path: 'The schema to print: <slug>:<relative directory>/.env.schema in a sibling, or .env.schema in the cockpit root, as env keys prints it',
     partial: 'Close the order as partly done; --note says what is left',
     port: 'With --scaffold-compose: the port the app listens on inside its container',
     profile: 'Compose profile to activate beside environment.profiles; repeat it for several',
     purpose: 'Short purpose of the sibling repository',
-    question: 'Number of the open question to answer, as work status lists it',
-    reason: 'With --none: why the decision is not a lasting one',
-    'real-sessions': 'Also name the headless claude and codex sessions that would run each probe, which guard prove never runs itself',
     record: 'Write a new decision record under [docs] decisions for the decision',
     'record-file': 'An existing decision record under [docs] decisions that cites the order',
     supersedes: 'With --record: the number of the decision record the new one supersedes, which is marked superseded',
-    none: 'Resolve the decision as not lasting; --reason says why',
-    'reset-answer': 'Preview clearing one recorded init answer field',
     remote: 'Repository remote URL recorded for the sibling',
     'replace-from': 'With env schema: replace that schema with this draft file, or create it, instead of printing it',
-    role: 'Declared browser role',
-    'from-subagent': 'Under [work] grading = "subagent": states that --verdict and --note came from the evaluator subagent you spawned; cockpit cannot verify it',
-    'fail-on-findings': 'Exit 2 when a route has console errors, uncaught errors or failed requests, for a criterion that wants a clean route',
-    route: 'Declared browser route to visit, by name or path; every declared route when omitted',
     'scaffold-compose': 'Write a starting compose.yml for the app in this directory, relative to the root, once; it refuses when a Compose file exists',
     select: 'Optional subset of the gate to run',
     service: 'Declared Compose service the command acts on',
     since: 'Collect logs no older than this duration',
     tail: 'Maximum number of log records to collect',
     target: 'Agent tool to set up; comma-separate several (claudecode,opencode)',
-    text: 'Text of the note or answer',
+    text: 'Text of the note, or the title of the decision',
     var: 'Environment variable mapping for the sibling',
-    verdict: 'Under [work] grading = "self" or "subagent": met or unmet',
     with: 'With --scaffold-compose: backing services to add, from postgres and redis, separated by commas',
     'work-order': 'Work-order identifier',
-    'write-instruction-pointers': 'Write the reviewed instruction links into opted-in sibling guides',
     'write-instruction-files': 'Write the reviewed AGENTS.md and CLAUDE.md changes that let every agent tool load a sibling\'s instructions',
 })
 
@@ -166,11 +138,8 @@ export function describePublicOption(name: string): string {
 type AgentLimits = Readonly<{
     /** Why the command is never an agent's. */
     person?: string
-    // Admitted only where cockpit.toml grants it: browser preapproval, on by default for and allowed
-    // only on isolated data that cannot reach production, or the fixed rule: reset only where a seed is
-    // declared. A dry run writes nothing, so no grant gates it.
-    requires?: OrdinaryGrant
-    // These flags, which the command otherwise lets an agent run, are admitted where cockpit.toml grants it.
+    // These flags, which the command otherwise lets an agent run, are admitted only where cockpit.toml
+    // grants it: reset applies only where a seed is declared.
     flagGrant?: Readonly<{ flags: readonly string[]; grant: OrdinaryGrant }>
 }>
 
@@ -203,11 +172,9 @@ export function schemaFileReference(text: string): string | undefined {
     return SCHEMA_REFERENCE.test(file) ? file : undefined
 }
 
-const browserAdmission: AgentLimits = Object.freeze({ requires: 'browser-preapproval' })
-
 
 export function isWorkHandler(value: HandlerIdentifier): value is WorkHandlerIdentifier {
-    return value.startsWith('work-') || value.startsWith('browser-') || value === 'test-run' || value === 'grade-criteria'
+    return value.startsWith('work-') || value === 'test-run' || value === 'grade-criteria'
 }
 
 type CommandSource = Omit<CommandDefinition, 'options'> & { flags: Readonly<Record<string, Flag>> }
@@ -224,7 +191,6 @@ const sources = [
         flags: { target: str(),
             interactive: bool(), json: jsonFlag,
             answers: str(),
-            'reset-answer': str(), 'accept-reset': str(),
             'scaffold-compose': str(), command: str(), port: str(), with: str() },
     },
     {
@@ -233,7 +199,7 @@ const sources = [
         summary: 'Clone or locate the declared sibling repositories and link them',
         handler: 'setup',
         visibility: 'public',
-        flags: { config: configFlag, 'write-instruction-pointers': bool(), 'write-instruction-files': bool(), json: jsonFlag },
+        flags: { config: configFlag, 'write-instruction-files': bool(), json: jsonFlag },
     },
     {
         name: 'use',
@@ -244,15 +210,6 @@ const sources = [
         visibility: 'public',
         // use itself refuses a directory that is not a checkout of the sibling's repository.
         flags: { config: configFlag, clear: bool(), json: jsonFlag },
-    },
-    {
-        name: 'adopt',
-        stage: 'set-up',
-        summary: 'Replay guard cases through an existing PreToolUse hook and cockpit\'s guard, and propose deny rules for the gaps',
-        handler: 'adopt',
-        visibility: 'public',
-        // It runs the hook program it names, as the agent may run any script, and writes nothing.
-        flags: { config: configFlag, 'import-guard': str(), cases: str(), json: jsonFlag },
     },
     {
         name: 'pull',
@@ -270,19 +227,7 @@ const sources = [
         handler: 'sibling',
         visibility: 'public',
         // The agent's sync applies an edit that widens what agents may do only after a person approves it.
-        flags: { config: str(), create: bool(), from: str(), remote: str(), dir: str(), var: str(), purpose: str(), mount: str(),
-            'instruction-pointer': bool(), json: bool() },
-    },
-    {
-        name: 'tool',
-        stage: 'set-up',
-        summary: 'Add or remove an agent tool in cockpit.toml (tool add, tool remove)',
-        usage: `add|remove <${SURFACE_TARGETS.join('|')}> [options]`,
-        handler: 'tool',
-        visibility: 'public',
-        // Both edit only [surfaces] tools. Removing a tool deletes its guard, which widens, so sync leaves that
-        // removal for a person at approve.
-        flags: { config: configFlag, 'dry-run': bool(), json: jsonFlag },
+        flags: { config: str(), create: bool(), from: str(), remote: str(), dir: str(), var: str(), purpose: str(), mount: str(), json: bool() },
     },
     {
         name: 'upgrade',
@@ -322,16 +267,6 @@ const sources = [
         visibility: 'public',
         flags: configured,
     },
-    // Runs the generated hooks on probe calls in a scratch clone and writes one ignored report; the
-    // probes are judged, never run.
-    {
-        name: 'guard prove',
-        stage: 'generate-and-verify',
-        summary: 'Drive standard probes and the declared cases through each generated guard hook and report every answer that differs',
-        handler: 'guard-prove',
-        visibility: 'public',
-        flags: { ...configured, cases: str(), 'real-sessions': bool() },
-    },
     {
         name: 'up',
         stage: 'run-the-stack',
@@ -364,8 +299,7 @@ const sources = [
         summary: 'Show recent logs for one declared service',
         handler: 'logs',
         visibility: 'public',
-        flags: { config: configFlag, service: serviceFlag, tail: str('100'), since: str('15m'),
-            follow: bool(), json: jsonFlag },
+        flags: { config: configFlag, service: serviceFlag, tail: str('100'), since: str('15m'), json: jsonFlag },
     },
     {
         name: 'ps',
@@ -471,42 +405,21 @@ const sources = [
         flags: { ...configured, 'work-order': workOrderFlag } },
     { name: 'work check', handler: 'work-check', stage: 'test-and-grade', summary: "Run every criterion's check and the order's gates", visibility: 'public',
         flags: { ...configured, 'work-order': workOrderFlag } },
-    { name: 'work note', handler: 'work-note', stage: 'test-and-grade', summary: 'Record a note on an order, an open question with --ask, or a decision with --decision', visibility: 'public',
-        flags: { ...configured, 'work-order': workOrderFlag, text: str(), ask: bool(), decision: bool() } },
-    // Resolving a decision passes no gate of its own: a --none resolution is shown in the signoff prompt, which the signoff gate covers.
-    { name: 'work decide', handler: 'work-decide', stage: 'test-and-grade', summary: 'Resolve a recorded decision: write or cite its decision record, or say it is not lasting', visibility: 'public',
-        flags: { ...configured, 'work-order': workOrderFlag, decision: str(), record: bool(), 'record-file': str(),
-            supersedes: str(), none: bool(), reason: str() } },
-    { name: 'work answer', handler: 'work-answer', stage: 'test-and-grade', summary: 'Answer an open question on an order', visibility: 'public',
-        flags: { ...configured, 'work-order': workOrderFlag, question: str(), text: str() } },
+    { name: 'work note', handler: 'work-note', stage: 'test-and-grade', summary: 'Record a note on an order', visibility: 'public',
+        flags: { ...configured, 'work-order': workOrderFlag, text: str() } },
+    { name: 'work decide', handler: 'work-decide', stage: 'test-and-grade', summary: 'Record a lasting decision an order made, writing its decision record or citing one', visibility: 'public',
+        flags: { ...configured, 'work-order': workOrderFlag, text: str(), record: bool(), 'record-file': str(), supersedes: str() } },
     { name: 'work acknowledge', handler: 'work-acknowledge', stage: 'test-and-grade', summary: 'Acknowledge that an order weakened tests', visibility: 'public',
         flags: { ...configured, 'work-order': workOrderFlag, note: str() } },
-    // Grading hands the order to an evaluator running apart from the agent that did the work, unless
-    // [work] grading names checks or self, or the agent submits its subagent's verdict under subagent.
+    // Grading hands the order to an evaluator running apart from the agent that did the work, unless [work] grading names checks.
     { name: 'work grade', handler: 'work-grade', stage: 'test-and-grade', summary: 'Grade an accepted order the way [work] grading says', visibility: 'public',
-        flags: { ...configured, 'work-order': workOrderFlag, verdict: str(), note: str(), 'from-subagent': bool(), evaluator: str() } },
+        flags: { ...configured, 'work-order': workOrderFlag, evaluator: str() } },
     { name: 'work signoff', handler: 'work-signoff', stage: 'test-and-grade', summary: 'Close a graded order as done, or any open one as partial or abandoned', visibility: 'public',
         flags: { ...configured, 'work-order': workOrderFlag, partial: bool(), abandon: bool(), note: str() } },
-    // Its own bound keeps an agent's retries finite, and the record names each one and its cause.
-    { name: 'work retry', handler: 'work-retry', stage: 'test-and-grade', summary: 'Give an order at its attempt cap fresh attempts, recording the root cause of the failed ones', visibility: 'public',
-        flags: { ...configured, 'work-order': workOrderFlag, note: str() } },
-    // Inspection only reports the holder. --apply removes the lock only once the command has shown its
-    // holder gone where a pid probe cannot see: the lock's host and the containers cockpit labels.
-    { name: 'work recover', handler: 'work-recover', stage: 'test-and-grade', summary: "Inspect or remove a crashed command's work-order lock", visibility: 'public',
-        flags: { ...configured, 'work-order': workOrderFlag, apply: bool() } },
     { name: 'work verify', handler: 'work-verify', stage: 'test-and-grade', summary: 'Check every record against its order', visibility: 'public',
         flags: configured },
     { name: 'grade', handler: 'grade-criteria', stage: 'test-and-grade', summary: 'Independently grade uncommitted work against a criteria file, with no work order', visibility: 'public',
         flags: { ...configured, criteria: str(), evaluator: str() } },
-    // Driving signs in and captures the application, so it runs unprompted only on the data posture a
-    // person wrote down as safe for that.
-    { name: 'browser drive', handler: 'browser-drive', stage: 'test-and-grade', summary: 'Drive the declared application browser surfaces', visibility: 'public',
-        agent: browserAdmission,
-        // Findings are evidence by default; this makes them fail the command, for a criterion that wants a clean route.
-        flags: { ...configured, role: str(), route: str(), 'fail-on-findings': bool() } },
-    { name: 'browser screenshot', handler: 'browser-screenshot', stage: 'test-and-grade', summary: 'Capture the declared application surfaces', visibility: 'public',
-        agent: browserAdmission,
-        flags: { ...configured, role: str(), route: str() } },
     // Reads documents and runs read-only Git, like check; it writes nothing, so an agent runs it freely.
     { name: 'docs check', handler: 'docs-check', stage: 'test-and-grade', summary: 'Report removed paths and make targets living docs still cite, and broken decision records', visibility: 'public',
         flags: configured },
@@ -528,7 +441,7 @@ export const internalCommands: readonly InternalCommandDefinition[] = Object.fre
     argv: GUARD_HANDLER_ARGV, options: Object.freeze({ harness: Object.freeze({ type: 'string' }) }),
 })])
 
-export type OrdinaryGrant = 'browser-preapproval' | 'seeded-reset'
+export type OrdinaryGrant = 'seeded-reset'
 
 /**
  * The configuration file the cockpit command `args` spell would load, as the CLI resolves it from `cwd`:
@@ -567,7 +480,6 @@ export function agentMayRun(args: readonly string[], authority: Readonly<{ grant
     const profiles = values.profile === undefined ? [] : [values.profile].flat()
     return limits.person === undefined
         && (!WRAPPING_COMMANDS.has(definition.name) || separator >= 0 && positionals.length === 0)
-        && (limits.requires === undefined || values['dry-run'] === true || authority.grants.includes(limits.requires))
         && (limits.flagGrant === undefined || !limits.flagGrant.flags.some(name => values[name] !== undefined && values[name] !== false)
             || authority.grants.includes(limits.flagGrant.grant))
         && (!('profile' in definition.options) || profiles.every(profile => typeof profile === 'string' && !authority.operatorProfiles.includes(profile)))

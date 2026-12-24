@@ -55,7 +55,7 @@ describe('nested generated publication', () => {
         expect(parents).toEqual([
             '.', '.agents', '.agents/skills/cockpit-setup/references',
             '.claude', '.claude/skills/cockpit-setup/references', '.cockpit/guards',
-            '.codex', '.codex/agents', '.opencode', '.opencode/plugin',
+            '.codex', '.opencode', '.opencode/plugin',
             '.opencode/skills/cockpit-setup/references',
             '.cockpit',
         ])

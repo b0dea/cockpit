@@ -34,7 +34,6 @@ import type { HealthObservationProducers, HealthObservationSource, HealthObserva
 const application = vi.hoisted(() => ({
     runDoctor: vi.fn(),
     runDown: vi.fn(),
-    runLogs: vi.fn(),
     runPreflight: vi.fn(),
     runReset: vi.fn(),
     runSetup: vi.fn(),
@@ -48,7 +47,6 @@ vi.mock('./environment/application/destructive.js', () => ({ runDown: applicatio
 // The real doctor reads helpers from the health module, so these two keep every other export real.
 vi.mock('./environment/application/health.js', async importOriginal => ({ ...await importOriginal<object>(), runPreflight: application.runPreflight }))
 vi.mock('./environment/application/doctor.js', async importOriginal => ({ ...await importOriginal<object>(), runDoctor: application.runDoctor }))
-vi.mock('./environment/application/logs.js', () => ({ runLogs: application.runLogs }))
 
 afterEach(() => vi.clearAllMocks())
 

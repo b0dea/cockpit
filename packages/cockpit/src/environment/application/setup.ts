@@ -1,4 +1,4 @@
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import type { ExecutePlanOutcome } from '../../environment-exec/execute.js'
 import {
     ENVIRONMENT_CODES,
@@ -17,7 +17,6 @@ import {
     snapshotJson,
 } from '../contract.js'
 import { gitEnvironment, resolveLocalRemote, type SetupObservation, type SetupResult } from '../setup.js'
-import type { InstructionPointerResult } from '../instruction-pointer.js'
 import type { SiblingInstructionFilesResult } from '../sibling-instructions.js'
 import { resolvedGitExecutable, type ResolvedExecutable } from '../executable.js'
 import type { Sibling } from '../../schema.js'
@@ -37,7 +36,6 @@ import { consumeEffectiveConfiguration, registryRefusalMessage } from './lifecyc
 
 export interface SetupCommandInput {
     configPath: string
-    writeInstructionPointers?: boolean
     writeInstructionFiles?: boolean
     env?: Readonly<Record<string, string | undefined>>
     gitExecutable?: ResolvedExecutable
@@ -59,7 +57,6 @@ export interface SetupRunContext {
     readonly namespace: StateNamespace
     readonly stackId: StackId
     readonly holderId: HolderId
-    readonly writeInstructionPointers: boolean
     readonly writeInstructionFiles: boolean
 }
 
@@ -77,7 +74,6 @@ export interface SetupRunContextInput {
     readonly stackId: StackId
     readonly holderId: HolderId
     readonly sessionId: string
-    readonly writeInstructionPointers?: boolean
     readonly writeInstructionFiles?: boolean
 }
 
@@ -143,7 +139,6 @@ export function issueSetupRunContext(input: SetupRunContextInput): EnvironmentCo
             namespace,
             stackId: expectedStackId,
             holderId: expectedHolderId,
-            writeInstructionPointers: input.writeInstructionPointers === true,
             writeInstructionFiles: input.writeInstructionFiles === true,
         }
         return { kind: 'complete', status: 0, diagnostics: [], result: context }
@@ -167,7 +162,6 @@ export interface SetupCommandAdapters {
     observedAt(): string
     observeGit(input: SiblingOperationInput): Promise<SetupObservation>
     planGit(input: SiblingOperationInput & { readonly observation: SetupObservation }): Promise<EnvironmentCommandOutcome<SetupResult>>
-    syncInstructionPointer?(input: Readonly<{ cockpitRoot: string; siblingRoot: string; write: boolean }>): Promise<InstructionPointerResult>
     syncInstructionFiles(input: Readonly<{ siblingRoot: string; write: boolean }>): Promise<SiblingInstructionFilesResult>
     execute(plan: ExecutionPlan): Promise<ExecutePlanOutcome>
     observeSource(path: string): Promise<ConfigSourceSnapshot>
@@ -293,28 +287,6 @@ function exactSetupResult(
         action: action as SetupResult['action'],
         changed: result.changed,
     }
-}
-
-function exactInstructionPointerResult(
-    value: unknown,
-    cockpitRoot: string,
-    siblingRoot: string,
-): InstructionPointerResult | undefined {
-    const snapshot = snapshotJson(value)
-    if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return undefined
-    const result = snapshot as Record<string, unknown>
-    const path = resolve(siblingRoot, 'AGENTS.md')
-    if (result.kind === 'refusal') {
-        if (Object.keys(result).sort().join('\0') !== ['kind', 'path', 'reason'].join('\0')
-            || result.path !== path || typeof result.reason !== 'string' || result.reason.length === 0
-            || Buffer.byteLength(result.reason) > 4_096 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(result.reason)) return undefined
-        return { kind: 'refusal', path, reason: result.reason }
-    }
-    const target = relative(siblingRoot, resolve(cockpitRoot, 'AGENTS.md')).split(sep).join('/')
-    if (Object.keys(result).sort().join('\0') !== ['kind', 'path', 'target'].join('\0')
-        || !['offered', 'written', 'unchanged'].includes(result.kind as string)
-        || result.path !== path || result.target !== target) return undefined
-    return { kind: result.kind as 'offered' | 'written' | 'unchanged', path, target }
 }
 
 function exactInstructionFilesResult(value: unknown, siblingRoot: string): SiblingInstructionFilesResult | undefined {
@@ -739,47 +711,6 @@ export async function runSetup(
                 fix: 'review the proposed change with a person, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> --write-instruction-files',
             })
             mutationMayHaveOccurred ||= files.kind === 'written'
-        }
-
-        if (sibling.instruction_pointer) {
-            if (!adapters.syncInstructionPointer) {
-                return sequenceRefusal(context, adapters, [...diagnostics, ownerDiagnostic(
-                    ENVIRONMENT_CODES.SETUP_INSTRUCTION_POINTER_INVALID,
-                    'instruction pointer support is unavailable',
-                    siblingResult.target,
-                )], executionEvidence(completedStepIds, mutationMayHaveOccurred))
-            }
-            if (context.writeInstructionPointers) {
-                const sourceFailure = await refuseSourceDrift()
-                if (sourceFailure) return sourceFailure
-            }
-            const pointer = exactInstructionPointerResult(await adapters.syncInstructionPointer({
-                cockpitRoot: dirname(context.source.path),
-                siblingRoot: siblingResult.target,
-                write: context.writeInstructionPointers,
-            }), dirname(context.source.path), siblingResult.target)
-            if (!pointer) {
-                return sequenceRefusal(context, adapters, [...diagnostics, ownerDiagnostic(
-                    ENVIRONMENT_CODES.SETUP_INSTRUCTION_POINTER_INVALID,
-                    'instruction pointer result was not bound to the declared sibling guide',
-                    siblingResult.target,
-                )], executionEvidence(completedStepIds, mutationMayHaveOccurred))
-            }
-            if (pointer.kind === 'refusal') {
-                return sequenceRefusal(context, adapters, [...diagnostics, ownerDiagnostic(
-                    ENVIRONMENT_CODES.SETUP_INSTRUCTION_POINTER_INVALID,
-                    pointer.reason,
-                    pointer.path,
-                )], executionEvidence(completedStepIds, mutationMayHaveOccurred))
-            }
-            if (pointer.kind === 'offered') diagnostics.push({
-                severity: 'info',
-                code: ENVIRONMENT_CODES.SETUP_INSTRUCTION_POINTER_OFFERED,
-                message: 'the declared sibling has no cockpit instruction pointer',
-                target: pointer.path,
-                fix: 'review the proposed AGENTS.md block, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> --write-instruction-pointers',
-            })
-            mutationMayHaveOccurred ||= pointer.kind === 'written'
         }
 
         for (const [environmentFileIndex, environmentFile] of (sibling.environment_files ?? []).entries()) {

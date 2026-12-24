@@ -1,18 +1,16 @@
 import { compareEnvironmentSnapshot, type EnvironmentSnapshot, type RuntimeEvidence } from '../environment/evidence.js'
 import { planSiblingProjection, type ProjectionPlannerInput, type StandingCost } from '../surfaces/projection.js'
-import { GUARD_SURFACE_TARGETS } from '../surfaces/harness-registry.js'
+import { SURFACE_TARGETS } from '../surfaces/harness-registry.js'
 import { TESTING_STAGE_TIMEOUT_MAX_SECONDS } from '../schema.js'
 import { classifyRun, type RunClassification, type RunInput, type StageObservation, type StageResult } from './verdict.js'
 import { RefusalError, errorCause } from '../environment/contract.js'
 
 export const GATE_SELECTOR_OPTION = '--select'
-const SELECTOR_KINDS = Object.freeze(['spec', 'file', 'test', 'route'] as const)
+const SELECTOR_KINDS = Object.freeze(['file', 'test'] as const)
 const SELECTOR_VALUE = '{value}'
 export type GateSelector =
-    | Readonly<{ kind: 'spec'; value: string }>
     | Readonly<{ kind: 'file'; value: string }>
     | Readonly<{ kind: 'test'; value: string }>
-    | Readonly<{ kind: 'route'; value: string }>
 
 export interface GateStage {
     readonly id: string
@@ -175,7 +173,7 @@ const NO_GATE_GUIDE = '# Testing tiers\n\n'
     + 'This cockpit declares no product test gate, so no change can be graded PASS.\n\n'
     + 'Before changing behavior, add a characterization test at the nearest public boundary in the product\'s existing test runner and run it with that runner. If the product has no test runner, propose one to a person; do not add a test framework unasked. Comments or documentation changes that leave behavior unchanged need no test.\n\n'
     + 'Never report work as verified or passing: report which tests you ran and how they exited, and that no gate graded them.\n\n'
-    + 'Ask a person to declare `[testing]` stages and gates in cockpit.toml, as the *Choose the proving test tier* section of `./node_modules/@b00dea/cockpit/docs/work-and-browser.md` describes.\n'
+    + 'Ask a person to declare `[testing]` stages and gates in cockpit.toml, as the *Choose the proving test tier* section of `./node_modules/@b00dea/cockpit/docs/work-and-grading.md` describes.\n'
 
 export type TierGuideResult = Readonly<{ kind: 'complete'; bytes: string; lines: number; costs: readonly StandingCost[] }>
     | Readonly<{ kind: 'refusal'; reason: string; exceeded?: Readonly<{ target: string; value: number; cap: number }> }>
@@ -190,14 +188,14 @@ export function renderTierGuide(registry: GateRegistry, projection: ProjectionPl
     const bytes = registry.kind === 'unbound' ? NO_GATE_GUIDE : `# Testing tiers\n\nChoose the narrowest product-owned gate that proves the change.\n\n`
         + '| Tier | Change | Gate and ordered stages |\n| --- | --- | --- |\n' + rows.join('\n') + '\n\n'
         + 'Extend an existing behavior test at the nearest public boundary when it can prove the change; add a test only when no existing test owns that behavior. Each test must fail when that behavior regresses. Do not duplicate proof already supplied by a stronger test.\n\n'
-        + `Run a gate with \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs test-run --config cockpit.toml --gate <id>\`. Narrow it with \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs test-run --config cockpit.toml --gate <id> ${GATE_SELECTOR_OPTION} <kind>:<value>\`, where kind is spec, file, test, or route. Each stage receives the value through its declared \`select\` arguments in its own tool's spelling; a stage that declares none for that kind is reported unavailable rather than run unselected.\n\n`
+        + `Run a gate with \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs test-run --config cockpit.toml --gate <id>\`. Narrow it with \`./node_modules/@b00dea/cockpit/bin/cockpit.mjs test-run --config cockpit.toml --gate <id> ${GATE_SELECTOR_OPTION} <kind>:<value>\`, where kind is file or test. Each stage receives the value through its declared \`select\` arguments in its own tool's spelling; a stage that declares none for that kind is reported unavailable rather than run unselected.\n\n`
         + 'Use the targeted gate while iterating. When a stage runs the affected or changed-since selection of the product build or test tool, let that tool choose the tests instead of narrowing by hand. If the declared tier is Full, run the complete gate once after implementation and review stabilize, before handing back. A targeted tier ends with its declared targeted gate.\n\n'
         + 'Only the complete declared gate can PASS. A run narrowed with `' + GATE_SELECTOR_OPTION + '` is PARTIAL; unavailable checks are DEGRADED; changed subjects are VOID. Executed failures remain FAIL.\n\n'
         + 'All selected stages run. Stack-dependent stages name an unavailable stack. Generated hooks run no tests; call correctness gates explicitly or through CI.\n'
     const lines = bytes.trimEnd().split('\n').length
     const guidePath = 'packages/cockpit/surfaces/references/testing-tiers.md'
     const checked = planSiblingProjection({ ...projection, standingSources: [...projection.standingSources.filter(source => source.path !== guidePath),
-        ...GUARD_SURFACE_TARGETS.filter(target => projection.targets?.includes(target) ?? true).map(target => ({ target,
+        ...SURFACE_TARGETS.filter(target => projection.targets?.includes(target) ?? true).map(target => ({ target,
             path: guidePath, content: bytes, scope: 'always' as const }))] })
     if (checked.kind === 'refusal') return { kind: 'refusal', reason: checked.diagnostic.message }
     const exceeded = checked.costs.find(cost => cost.status === 'exceeded')

@@ -65,11 +65,11 @@ its schema and limits.
 The grader for a finished work order under the default `independent` grading: a fresh read-only run,
 in another listed agent tool when one is available, otherwise the same tool in a new run. It never
 sees the session that did the work and never edits code.
-[The independent evaluator](work-and-browser.md#the-independent-evaluator) has the details.
+[The independent evaluator](work-and-grading.md#the-independent-evaluator) has the details.
 
-### Enforced, instructed, generated and unavailable
+### Enforced, instructed and unavailable
 
-The four states of a harness feature. See
+The three states of a harness feature. See
 [Cockpit harness capability state](#cockpit-harness-capability-state).
 
 ## Cockpit checkout root
@@ -131,7 +131,7 @@ else.
 
 ## Cockpit harness capability state
 
-The confirmed status of one feature for one agent harness: `enforced`, `instructed`, `generated` or
+The confirmed status of one feature for one agent harness: `enforced`, `instructed` or
 `unavailable`. The [capability matrix](capability-matrix.md) defines each and holds the dated runs
 behind them. Generating a file never promotes a feature to `enforced`; only a run of the real tool
 does.

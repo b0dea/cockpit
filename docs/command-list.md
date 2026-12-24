@@ -9,10 +9,8 @@ This generated index is for users choosing the command that owns their next oper
 - `cockpit init`: Preview a first cockpit setup for one or more agent tools, then write it from answers.
 - `cockpit setup`: Clone or locate the declared sibling repositories and link them.
 - `cockpit use`: Serve a sibling from another of its checkouts, such as a worktree.
-- `cockpit adopt`: Replay guard cases through an existing PreToolUse hook and cockpit's guard, and propose deny rules for the gaps.
 - `cockpit pull`: Fast-forward the cockpit and its siblings to their upstreams.
 - `cockpit sibling`: Add or remove a repository in cockpit.toml (sibling add, sibling remove).
-- `cockpit tool`: Add or remove an agent tool in cockpit.toml (tool add, tool remove).
 - `cockpit upgrade`: Move the exact cockpit pin to a newer version and re-run sync.
 
 ## Generate and verify
@@ -20,7 +18,6 @@ This generated index is for users choosing the command that owns their next oper
 - `cockpit sync`: Write the Compose ownership override and agent files from cockpit.toml.
 - `cockpit approve`: Show each step that waits for a person, and apply the ones you approve.
 - `cockpit check`: Report generated files that no longer match cockpit.toml.
-- `cockpit guard prove`: Drive standard probes and the declared cases through each generated guard hook and report every answer that differs.
 
 ## Run the stack
 
@@ -49,16 +46,11 @@ This generated index is for users choosing the command that owns their next oper
 - `cockpit work status`: Report each work order, its state and how it closed.
 - `cockpit work accept`: Accept a work order, or a change to an accepted one.
 - `cockpit work check`: Run every criterion's check and the order's gates.
-- `cockpit work note`: Record a note on an order, an open question with --ask, or a decision with --decision.
-- `cockpit work decide`: Resolve a recorded decision: write or cite its decision record, or say it is not lasting.
-- `cockpit work answer`: Answer an open question on an order.
+- `cockpit work note`: Record a note on an order.
+- `cockpit work decide`: Record a lasting decision an order made, writing its decision record or citing one.
 - `cockpit work acknowledge`: Acknowledge that an order weakened tests.
 - `cockpit work grade`: Grade an accepted order the way [work] grading says.
 - `cockpit work signoff`: Close a graded order as done, or any open one as partial or abandoned.
-- `cockpit work retry`: Give an order at its attempt cap fresh attempts, recording the root cause of the failed ones.
-- `cockpit work recover`: Inspect or remove a crashed command's work-order lock.
 - `cockpit work verify`: Check every record against its order.
 - `cockpit grade`: Independently grade uncommitted work against a criteria file, with no work order.
-- `cockpit browser drive`: Drive the declared application browser surfaces.
-- `cockpit browser screenshot`: Capture the declared application surfaces.
 - `cockpit docs check`: Report removed paths and make targets living docs still cite, and broken decision records.

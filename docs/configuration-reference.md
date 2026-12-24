@@ -21,12 +21,10 @@ The values cockpit uses for a key the configuration leaves out.
     "guides": [
       "CLAUDE.md",
       "AGENTS.md"
-    ],
-    "instruction_pointer": false
+    ]
   },
   "ports": {
-    "step": 100,
-    "count": 27
+    "step": 100
   },
   "guards": {
     "hosted_db_hosts": [],
@@ -35,15 +33,10 @@ The values cockpit uses for a key the configuration leaves out.
       "main",
       "master"
     ],
-    "allow": [],
     "deny": [],
-    "approve": [],
     "rules": {},
-    "read_paths": [],
     "secret_paths": [],
-    "related_checkouts": [],
-    "write_paths": [],
-    "external_reads": "native"
+    "write_paths": []
   },
   "mcp": {
     "allowed_tools": {},
@@ -51,18 +44,13 @@ The values cockpit uses for a key the configuration leaves out.
     "starts_stack": {}
   },
   "work": {
-    "grading": "independent",
-    "attempt_cap": 2,
-    "wip_cap": 3,
-    "verification_timeout_seconds": 1800,
-    "evaluator_timeout_seconds": 900
+    "grading": "independent"
   },
   "environment": {
     "resettable_volumes": [],
     "generated_host_paths": [],
     "compose_files": [],
     "profiles": [],
-    "entrypoint_derivatives": [],
     "install_policies": []
   },
   "surfaces": {
@@ -90,9 +78,8 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `guards` | Rules that restrict what agents may run. | table: [`[guards]`](#guards) | `{}` |  |
 | `mcp` | Approval of MCP servers and exact per-server tool restrictions. | table: [`[mcp]`](#mcp) | `{}` |  |
 | `work` | How work orders are accepted, graded and closed. | table: [`[work]`](#work) | `{}` |  |
-| `browser` | Browser automation for the stack. | table: [`[browser]`](#browser) |  |  |
 | `testing` | Test stages and gates. | table: [`[testing]`](#testing) |  |  |
-| `environment` | How the stack is reached, signed in to, built and kept. | table: [`[environment]`](#environment) | `{}` |  |
+| `environment` | How the stack is built, addressed and kept. | table: [`[environment]`](#environment) | `{}` |  |
 | `surfaces` | Instructions, skills and settings generated for agent tools. | table: [`[surfaces]`](#surfaces) | `{}` |  |
 | `docs` | Living documents and decision records: docs check keeps them true, and work orders record their decisions there. | table: [`[docs]`](#docs) |  |  |
 
@@ -112,21 +99,18 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `dir` | Checkout directory under the siblings root, or . for the siblings root itself. | string |  | required; either (exactly `"."`) or (pattern [P1](#patterns)) |
 | `remote` | Git remote to clone from; required when acquire is auto or manual and not allowed when none. | string |  | at least 1 character |
 | `branch` | Branch to check out when cloning. | string |  | at least 1 character |
-| `mount` | How the stack uses the checkout: always mounted, mounted under a profile, host only, or not mounted. | string |  | required; either (one of `"always"`, `"host"`, `"none"`) or (pattern `^profile:[a-z0-9-]+$`) |
+| `mount` | How the stack uses the checkout: always mounted, mounted under a profile, or not mounted. | string |  | required; either (one of `"always"`, `"none"`) or (pattern `^profile:[a-z0-9-]+$`) |
 | `acquire` | How the checkout reaches disk: cloned by setup, cloned by a person, or not a repository. | string |  | required; one of `"auto"`, `"manual"`, `"none"` |
 | `var` | Name of the exported *_DIR environment variable that points at the checkout. | string |  | required; pattern `^(?!(?:DOCKER_\|COMPOSE_\|LD_\|DYLD_\|LIBPATH$\|SHLIB_PATH$\|NODE_OPTIONS$\|NODE_PATH$\|BASH_ENV$\|ENV$\|PATH$\|IFS$))[A-Z][A-Z0-9_]*$` |
 | `toolchain` | Toolchain whose install_policies rows name more lockfiles to watch in the sibling, beside the common lockfile names. | string | `"none"` | one of `"node"`, `"python"`, `"ruby"`, `"go"`, `"rust"`, `"dotnet"`, `"none"` |
 | `gate` | Set to operator for a lane that touches live data or local hardware; it never runs by default and starts only when a person asks for it. | string |  | exactly `"operator"` |
-| `host_reason` | Why the sibling cannot join the stack; required when mount is host. | string |  | at least 1 character |
 | `guides` | Guide files the sibling publishes, copied into the cockpit's root AGENTS.md by sync. | array of string | `["CLAUDE.md","AGENTS.md"]` | each item: pattern [P1](#patterns) |
-| `instruction_pointer` | Let setup add a pointer to the cockpit guide in this sibling, when the command line also approves it. | boolean | `false` |  |
 | `purpose` | What the sibling is for; printed when its checkout is missing. | string |  | required; at least 1 character |
 | `environment_files` | Template and instance environment file pairs the sibling needs. | array of table: [`[[sibling.environment_files]]`](#siblingenvironment_files) |  |  |
 | `rebuild_inputs` | Files or directories in the sibling, beyond its lockfiles, whose change leaves a running stack stale, such as a migrations directory. | array of string |  | at most 64 items; each item: pattern [P1](#patterns) |
 | `derives` | Facts about the sibling that cockpit derives rows or MCP servers from. | table: [`[sibling.derives]`](#siblingderives) |  |  |
 
 - Must match `{"oneOf":[{"properties":{"acquire":{"enum":["none"]}},"not":{"required":["remote"]}},{"properties":{"acquire":{"enum":["auto","manual"]}},"required":["remote"]}]}`.
-- Must match `{"anyOf":[{"properties":{"mount":{"enum":["host"]},"gate":{"enum":["operator"]}},"required":["host_reason","gate"]},{"properties":{"mount":{"not":{"enum":["host"]}}}}]}`.
 
 ### `[[sibling.environment_files]]`
 
@@ -152,7 +136,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
 | `step` | Offset between consecutive stacks' published ports. | integer | `100` | greater than 0; at most 9007199254740991 |
-| `count` | Number of stacks that can run side by side. | integer | `27` | greater than 0; at most 9007199254740991 |
 | `bases` | Base host port for each port variable; stack n publishes base plus n times step. | table of integer |  | required; each key: pattern `^[A-Z][A-Z0-9_]*$`; each value: 1–65535 |
 
 ### `[guards]`
@@ -162,24 +145,10 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `hosted_db_hosts` | Hosted database host names the guards keep agents away from. | array of string | `[]` | at most 128 items; each item: pattern [P2](#patterns) |
 | `vendor_endpoint_hosts` | Real vendor endpoint host names the guards keep agents away from. | array of string | `[]` | at most 128 items; each item: pattern [P2](#patterns) |
 | `protected_branches` | Branches the guards keep agents from pushing to or rewriting. | array of string | `["main","master"]` |  |
-| `allow` | Exact commands to admit that the guard otherwise refuses: git clean of untracked files, a git config read that can print a credential and, under external_reads = "grant", a read of a named file outside the cockpit. Every other built-in refusal stands whatever an entry says. | array of table: [`[[guards.allow]]`](#guardsallow) | `[]` | at most 64 items |
 | `deny` | Commands refused in addition to the built-in rules, whatever [guards.rules] says. | array of table, one of: [`[[guards.deny]]` form 1](#guardsdeny-form-1), [`[[guards.deny]]` form 2](#guardsdeny-form-2) | `[]` | at most 64 items |
-| `approve` | Commands the guard leaves to the agent tool's own approval, so Claude Code prompts and Codex asks through its approval policy; a built-in or declared denial still refuses them. | array of table, one of: [`[[guards.approve]]` form 1](#guardsapprove-form-1), [`[[guards.approve]]` form 2](#guardsapprove-form-2) | `[]` | at most 64 items |
 | `rules` | The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are secrets, credential-stores, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, mcp-tools, cockpit-person-commands, guard-integrity; secrets and guard-integrity are fixed at "deny". Moving a rule toward allow waits for a person at approve. | table of string |  | each key: pattern `^(?:secrets\|credential-stores\|env-dump\|prod-hosts\|vendor-hosts\|protected-push\|force-push\|remote-branch-delete\|protected-rewrite\|git-clean\|work-loss\|history-expiry\|hook-bypass\|privilege-escalation\|fetched-code\|gh-publish\|gh-merge-admin\|outside-write\|outside-reach\|git-environment\|unread-shell\|mcp-tools\|cockpit-person-commands\|guard-integrity)$`; each value: one of `"allow"`, `"approve"`, `"deny"` |
-| `read_paths` | Files and directories outside the cockpit whose named files agents may read, list and search; never written, searched recursively or used as a working directory. | array of table: [`[[guards.read_paths]]`](#guardsread_paths) | `[]` | at most 64 items |
 | `secret_paths` | Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code's own file tools are denied them too. | array of string | `[]` | at most 64 items; each item: pattern [P4](#patterns), at most 1024 characters |
-| `related_checkouts` | Other checkouts agents may read, search and inspect with read-only Git, such as the upstream of a tool this cockpit installs: an absolute path, a ~/ path or a path relative to the cockpit. Writes there and Git commands that change them are refused unless [guards.rules] outside-write allows them; secret names and agent settings are always refused. | array of string | `[]` | at most 16 items; each item: pattern `^(?:\/\|~\/\|(?:\.\.\/)*)[^\x00-\x1f\x7f]+$`, at most 4096 characters |
 | `write_paths` | Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool's or the shell's configuration, or a secret name. | array of table: [`[[guards.write_paths]]`](#guardswrite_paths) | `[]` | at most 64 items |
-| `external_reads` | Who admits a shell read outside the cockpit, of a named file or by a read-only Git command run alone in another repository: grant needs its complete command under allow; native leaves it to the agent tool's own permissions. Secret names, recursive searches and writes stay guarded either way. | string | `"native"` | one of `"grant"`, `"native"` |
-| `cases` | A JSON file, relative to the cockpit, of commands guard prove drives through the generated hooks beside its standard probes: a list of {id, command, cwd?, expect?}, where expect is allow or refuse and cwd is relative to the cockpit. It only checks the guard; it changes nothing agents may do. | string |  | pattern `^[^\x00-\x1f\x7f]+$`; 1–4096 characters |
-
-### `[[guards.allow]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `argv` | Command prefix, as an argument list, that is allowed. | array of string |  | required; 1–32 items; each item: pattern [P3](#patterns) |
-| `reason` | Why the command is allowed. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
-| `cwd` | Allow only when run from this directory, relative to the cockpit. | string |  | either (exactly `"."`) or (pattern [P1](#patterns), at most 4096 characters) |
 
 ### `[[guards.deny]]` form 1
 
@@ -196,27 +165,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `contains` | Argument sequence that is refused wherever it appears in a command. | array of string |  | required; 1–32 items; each item: pattern [P3](#patterns) |
 | `reason` | Why the command is refused. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
 | `fix` | Safer command or step to suggest instead. | string |  | 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
-
-### `[[guards.approve]]` form 1
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `prefix` | Command prefix, as an argument list, that the agent tool asks a person about. | array of string |  | required; 1–32 items; each item: pattern [P3](#patterns) |
-| `reason` | Why a person approves the command. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
-
-### `[[guards.approve]]` form 2
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `contains` | Argument sequence that makes the agent tool ask a person wherever it appears in a command. | array of string |  | required; 1–32 items; each item: pattern [P3](#patterns) |
-| `reason` | Why a person approves the command. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
-
-### `[[guards.read_paths]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `path` | File or directory outside the cockpit, absolute or starting with ~/ for the home directory of whoever runs the agent. | string |  | required; pattern `^(?:\/\|~\/)[^\x00-\x1f\x7f]+$`; at most 4096 characters |
-| `reason` | Why agents may read it. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
 
 ### `[[guards.write_paths]]`
 
@@ -237,110 +185,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `grading` | How an order earns done: independent (a separate agent tool process grades it and cockpit reads that process directly), subagent (the working agent relays the verdict of a read-only subagent it spawned, which cockpit cannot verify), checks (cockpit ran every criterion's check and all passed), self (the agent reports met or unmet with a note) or off (the grader is optional: nothing judges and nothing blocks on grading, and the order closes as ungraded). | string | `"independent"` | one of `"independent"`, `"subagent"`, `"checks"`, `"self"`, `"off"` |
-| `evaluators` | Agent tools that run the independent grader for work grade and cockpit grade, tried in order: codexcli, claudecode, opencode. Defaults to the tools surfaces.tools lists that can evaluate, in that order, with the tool running the command moved last when it is detected (Claude Code or Codex), so another tool grades first. A list given here is used exactly as written. | array of string |  | 1–3 items; each item: one of `"codexcli"`, `"claudecode"`, `"opencode"` |
-| `attempt_cap` | Grades with an unmet verdict before an order is blocked; failed checks do not count, and grading modes that judge nothing have no cap. May be lowered but not raised. | integer | `2` | 1–2 |
-| `wip_cap` | Accepted orders that may be unfinished at once; may be lowered but not raised. | integer | `3` | 1–3 |
-| `verification_timeout_seconds` | Seconds one criterion's check command may run before it is stopped and reported as not run. | integer | `1800` | 1–7200 |
-| `evaluator_timeout_seconds` | Seconds one independent grading run may take before it is stopped. | integer | `900` | 1–7200 |
-
-### `[browser]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `engine` | Browser engine to drive. | string | `"chromium"` | one of `"chromium"`, `"firefox"`, `"webkit"` |
-| `network_exposure` | Network rules the browser may reach beyond loopback; the default is loopback only. | string | `"<loopback>"` | pattern `^[a-z0-9.*:<>\[\],-]+$`; 1–512 characters |
-| `network_exposure_reason` | Why the browser needs wider network access; required when network_exposure is wider than loopback. | string |  | 1–512 characters |
-| `harnesses` | Agent tools, with versions, that are wired to the browser. | array of table: [`[[browser.harnesses]]`](#browserharnesses) |  | required; 1–3 items; unique items |
-| `images` | Pinned container images for the browser. | table: [`[browser.images]`](#browserimages) |  | required |
-| `project` | Node project the browser commands load their Playwright driver from. | table: [`[browser.project]`](#browserproject) |  | required |
-| `endpoint` | WebSocket address of the browser server, using an allowed loopback host. | string |  | format `uri` |
-| `max_clients` | Most browser clients that may connect at once. | integer |  | required; 1–64 |
-| `proxy` | Proxy the browser reaches the application through. | table: [`[browser.proxy]`](#browserproxy) |  | required |
-| `resolver` | Fixed host name to address mappings the browser uses. | array of table: [`[[browser.resolver]]`](#browserresolver) | `[]` | at most 64 items |
-| `authentication` | How browser sessions sign in to the application. | table: [`[browser.authentication]`](#browserauthentication) |  | required |
-| `data` | Statement about the data the browser touches; cockpit cannot observe it. | table: [`[browser.data]`](#browserdata) |  | required |
-| `request_preapproval` | Run browser tools without prompts; allowed only on isolated, non-production, non-restored data. Defaults to true when data qualifies and false otherwise. | boolean |  |  |
-| `artifacts` | Generated host paths for browser output. | table: [`[browser.artifacts]`](#browserartifacts) |  | required |
-
-- Must match at least one of `[{"properties":{"request_preapproval":{"enum":[false]}}},{"properties":{"data":{"required":["mode","isolated","reaches_production"],"properties":{"mode":{"enum":["empty","seeded"]},"isolated":{"enum":[true]},"reaches_production":{"enum":[false]}}}}}]`.
-
-### `[[browser.harnesses]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `target` | Agent tool the browser is wired to. | string |  | required; one of `"claudecode"`, `"codexcli"`, `"opencode"` |
-| `version` | Version of the agent tool the wiring was checked against. | string |  | required; pattern `^\d+\.\d+\.\d+$` |
-
-### `[browser.images]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `mcp` | Image that serves the browser MCP server. | table: [`[browser.images.mcp]`](#browserimagesmcp) |  | required |
-
-### `[browser.images.mcp]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `reference` | Image reference pinned by sha256 digest. | string |  | required; pattern `^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$` |
-| `driver_version` | Playwright driver version the image carries. | string |  | required; pattern [P5](#patterns); at most 128 characters |
-
-### `[browser.project]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `manifest` | package.json for the project; omit to use the one beside the lockfile. | string |  | pattern [P1](#patterns) |
-| `manifest_sha256` | SHA-256 of the manifest; required when manifest is set. | string |  | pattern `^[a-f0-9]{64}$` |
-| `lockfile` | Lockfile that pins the Playwright driver the browser commands load. | string |  | required; pattern [P1](#patterns) |
-| `sha256` | SHA-256 of the lockfile. | string |  | required; pattern `^[a-f0-9]{64}$` |
-| `driver_version` | Playwright driver version the lockfile pins. | string |  | required; pattern [P5](#patterns); at most 128 characters |
-
-### `[browser.proxy]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `host_variable` | Port variable in [ports.bases] that leases the proxy port. | string |  | pattern `^[A-Z][A-Z0-9_]*$`; at most 128 characters |
-| `server_port` | Port the browser server listens on. | integer |  | required; 1–65535 |
-| `proxy_port` | Port the proxy listens on; differs from server_port. | integer |  | required; 1–65535 |
-| `allowed_hosts` | Host and port pairs the proxy allows. | array of string |  | required; 1–64 items; unique items; each item: 1–260 characters |
-| `bind` | Loopback address the proxy binds to. | string | `"127.0.0.1"` | one of `"127.0.0.1"`, `"::1"` |
-
-### `[[browser.resolver]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `hostname` | Host name to resolve. | string |  | required; pattern `^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$` |
-| `address` | Address the host name resolves to. | string |  | required; either (format `ipv4`, pattern `^(?:(?:25[0-5]\|2[0-4][0-9]\|1[0-9][0-9]\|[1-9][0-9]\|[0-9])\.){3}(?:25[0-5]\|2[0-4][0-9]\|1[0-9][0-9]\|[1-9][0-9]\|[0-9])$`) or (format `ipv6`, pattern `^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\|([0-9a-fA-F]{1,4}:){1,7}:\|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}\|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}\|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}\|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}\|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}\|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})\|:((:[0-9a-fA-F]{1,4}){1,7}\|:))$`) |
-
-### `[browser.authentication]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `policy` | Whether sessions share no sign-in, take turns on one, or each keep their own. | string |  | required; one of `"none"`, `"serialized"`, `"per-worker"` |
-| `states` | Saved sign-in states, one per worker. | array of table: [`[[browser.authentication.states]]`](#browserauthenticationstates) | `[]` | at most 64 items |
-
-### `[[browser.authentication.states]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `worker` | Name of the worker the state belongs to. | string |  | required; pattern `^[a-z0-9][a-z0-9_-]{0,63}$` |
-| `path` | Saved sign-in state file under the auth artifact root. | string |  | required; pattern [P1](#patterns) |
-
-### `[browser.data]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `mode` | What the data is: empty, seeded by the product, or restored from real data. | string |  | required; one of `"empty"`, `"seeded"`, `"restored"` |
-| `isolated` | True when the data is separate from anyone else's. | boolean |  | required |
-| `reaches_production` | True when browser actions can affect production. | boolean |  | required |
-
-### `[browser.artifacts]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `mcp` | Generated host path for the browser MCP server's files. | string |  | required; pattern [P1](#patterns) |
-| `cli` | Generated host path for command-line browser output. | string |  | required; pattern [P1](#patterns) |
-| `auth` | Generated host path for saved sign-in state. | string |  | required; pattern [P1](#patterns) |
+| `grading` | How an order earns done: independent (a separate agent tool process grades it and cockpit reads that process directly), checks (cockpit ran every criterion's check and all passed) or off (the grader is optional: nothing judges and nothing blocks on grading, and the order closes as ungraded). | string | `"independent"` | one of `"independent"`, `"checks"`, `"off"` |
 
 ### `[testing]`
 
@@ -364,10 +209,8 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `spec` | Arguments that select tests by spec; {value} becomes the selection. | array of string |  | 1–32 items; each item: 1–4096 characters |
 | `file` | Arguments that select tests by file; {value} becomes the selection. | array of string |  | 1–32 items; each item: 1–4096 characters |
 | `test` | Arguments that select tests by test name; {value} becomes the selection. | array of string |  | 1–32 items; each item: 1–4096 characters |
-| `route` | Arguments that select tests by route; {value} becomes the selection. | array of string |  | 1–32 items; each item: 1–4096 characters |
 
 ### `[[testing.gates]]`
 
@@ -382,14 +225,11 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `addressing` | How the product is reached locally: by host name or by leased port. | string |  | one of `"hostname"`, `"port"` |
-| `authentication` | How the product signs in locally: real sign-in, bypassed, or none. | string |  | one of `"real"`, `"bypassed"`, `"none"` |
 | `machine` | Least the container runtime must offer before the stack starts. | table: [`[environment.machine]`](#environmentmachine) |  |  |
 | `resettable_volumes` | Compose volumes that reset may delete and recreate, named by their Compose key. | array of string | `[]` | unique items; each item: pattern `^[a-z0-9][a-z0-9_.-]*$` |
 | `generated_host_paths` | Host paths cockpit generates and owns, relative to the cockpit. | array of string | `[]` | unique items; each item: pattern [P1](#patterns) |
 | `compose_files` | Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written. | array of string | `[]` | unique items; each item: pattern [P1](#patterns), pattern `^[^:]+$` |
 | `profiles` | Compose profiles every up and session activates; up --profile adds more for one run. | array of string | `[]` | at most 64 items; each item: pattern `^[a-z0-9][a-z0-9_.-]*$`, at most 64 characters |
-| `entrypoint_derivatives` | Addresses derived from leased ports, such as application origins and callback URLs. | array of table: [`[[environment.entrypoint_derivatives]]`](#environmententrypoint_derivatives) | `[]` |  |
 | `install_policies` | Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale. | array of table: [`[[environment.install_policies]]`](#environmentinstall_policies) | `[]` |  |
 | `seed` | Command up runs once the stack is healthy, whenever a resettable volume was created since the last successful seed. | table: [`[environment.seed]`](#environmentseed) |  |  |
 
@@ -401,17 +241,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `runtime_cpus` | Least number of CPUs the container runtime must offer before the stack starts. | number |  | required; greater than 0 |
 | `free_disk_mb` | Least free disk space in megabytes the stack needs before it starts. | integer |  | required; greater than 0; at most 9007199254740991 |
 | `cold_start_seconds` | Seconds a first start may take; start fails and reports unhealthy beyond it. At most one hour. | integer |  | required; greater than 0; at most 3600 |
-
-### `[[environment.entrypoint_derivatives]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `name` | Name that identifies this entrypoint in command output. | string |  | required; pattern `^[a-z0-9][a-z0-9-]*$` |
-| `kind` | What the address is used for, such as an application origin or a callback URL. | string |  | required; one of `"entrypoint"`, `"origin"`, `"callback_url"`, `"advertised_listener"`, `"cors_origin"`, `"public_base_url"` |
-| `port` | Port-base variable from [ports.bases] whose leased port this address uses. | string |  | required; pattern `^[A-Z][A-Z0-9_]*$` |
-| `path` | Absolute URL path appended to the origin. | string |  | required; pattern `^\/(?!\/)(?!\.{1,2}(?:\/\|$))(?!.*\/\.{1,2}(?:\/\|$))(?!.*[%\\?#\x00-\x20\x7f]).*$` |
-| `hostname` | Named local URL host, a subdomain of .localhost; omit to use 127.0.0.1. | string |  | pattern `^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+localhost(?![\s\S])`; at most 253 characters |
-| `scheme` | URL scheme, http or https; omit to use http. | string |  | one of `"http"`, `"https"` |
 
 ### `[[environment.install_policies]]`
 
@@ -431,7 +260,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `tools` | Agent tools whose instructions, skills and settings sync writes and check compares. Defaults to the tools whose guard is measured (claudecode, codexcli, opencode); the other shipped targets are written only when listed. | array of string | `["claudecode","codexcli","opencode"]` | 1–5 items; each item: one of `"claudecode"`, `"codexcli"`, `"opencode"`, `"cursor"`, `"grokcli"` |
+| `tools` | Agent tools whose instructions, skills and settings sync writes and check compares. Defaults to all of them (claudecode, codexcli, opencode); sync removes the files of a tool taken off the list. | array of string | `["claudecode","codexcli","opencode"]` | 1–3 items; each item: one of `"claudecode"`, `"codexcli"`, `"opencode"` |
 | `overlays` | Team-owned rules, subagents, skills and hooks added to the generated surfaces. | array of table: [`[[surfaces.overlays]]`](#surfacesoverlays) | `[]` | at most 256 items |
 
 ### `[[surfaces.overlays]]`
@@ -441,15 +270,13 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `name` | Name of the declaration; an overlay that reuses a core name replaces it. | string |  | required; pattern `^[a-z0-9][a-z0-9-]*$`; at most 128 characters |
 | `feature` | Kind of surface the overlay provides. | string |  | required; one of `"rules"`, `"subagents"`, `"skills"`, `"hooks"` |
 | `sources` | Files that make up the declaration. | array of table: [`[[surfaces.overlays.sources]]`](#surfacesoverlayssources) |  | required; 1–256 items |
-| `source` | Where the declaration was read from. | string |  | required; pattern [P1](#patterns); pattern [P6](#patterns); at most 4096 characters |
 | `replaces` | Core declaration this overlay replaces; required when the name matches a core one. | table: [`[surfaces.overlays.replaces]`](#surfacesoverlaysreplaces) |  |  |
 
 ### `[[surfaces.overlays.sources]]`
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `path` | Path of the source file. | string |  | required; pattern [P1](#patterns); pattern [P6](#patterns); at most 4096 characters |
-| `bytes` | Full text of the source. | string |  | required; at most 65536 characters |
+| `path` | Path of the source file below cockpit/overlays/ beside cockpit.toml. Sync reads its text there: UTF-8, at most 65536 bytes. | string |  | required; pattern [P1](#patterns); pattern `^(?!.*(?:^\|\/)(?:\.git\|internal\|node_modules)(?:\/\|$)).+$`; at most 4096 characters |
 
 ### `[surfaces.overlays.replaces]`
 
@@ -464,7 +291,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | --- | --- | --- | --- | --- |
 | `living` | Globs of the Markdown documents that must stay true; docs check reports the paths and make targets they cite that the repository has since removed. | array of string | `[]` | at most 64 items; each item: pattern `^(?!(?:[a-z0-9][a-z0-9-]{0,63}:)?(?:.*\/)?\.\.(?:\/\|$))(?:[a-z0-9][a-z0-9-]{0,63}:)?(?![/])[A-Za-z0-9._@+\-/*?]+$`, at most 1024 characters |
 | `decisions` | Directory of decision records, such as docs/adr. Work orders record their lasting decisions there, and docs check reports duplicate numbers, missing statuses and broken supersedes links. | string |  | pattern [P4](#patterns); at most 1024 characters |
-| `decisions_index` | Index file that links every decision record; a record cockpit writes is appended to it, and docs check reports records it omits and links to records that do not exist. | string |  | pattern [P4](#patterns); at most 1024 characters |
 
 ## Shapes
 
@@ -481,8 +307,6 @@ Long patterns that several keys share, cited by name in the tables.
 | P2 | `^(?:\*\.)?(?=[a-z0-9.-]{1,253}(?![\s\S]))[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?![\s\S])` |
 | P3 | `^[^\x00-\x1f\x7f-\x9f\uD800-\uDFFF]{1,128}(?![\s\S])` |
 | P4 | `^(?!(?:[a-z0-9][a-z0-9-]{0,63}:)?(?:.*\/)?\.\.?(?:\/\|$))(?:[a-z0-9][a-z0-9-]{0,63}:)?(?![/])[A-Za-z0-9._@+\-/]*[A-Za-z0-9._@+-]$` |
-| P5 | `^(?:0\|[1-9]\d*)\.(?:0\|[1-9]\d*)\.(?:0\|[1-9]\d*)(?:-(?:0\|[1-9]\d*\|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0\|[1-9]\d*\|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$` |
-| P6 | `^(?!.*(?:^\|\/)(?:\.git\|internal\|node_modules)(?:\/\|$)).+$` |
 
 ## Checks beyond the schema
 
@@ -498,12 +322,7 @@ cockpit checks these rules when it loads the configuration (`x-cockpit-runtime-c
 | `environment.resettable_volumes[]` | `declared_compose_volume_key` |  |
 | `environment.generated_host_paths[]` | `unique` |  |
 | `environment.compose_files[]` | `unique` |  |
-| `environment.entrypoint_derivatives[].name` | `unique` | yes |
 | `environment.install_policies[].toolchain+lockfile` | `unique` | yes |
-| `environment.entrypoint_derivatives[].port` | `declared_in_ports.bases` | yes |
-| `browser.artifacts` | `exact_environment.generated_host_paths_coverage` | yes |
-| `browser` | `matches_environment_addressing_authentication_and_client_cap` | yes |
-| `browser.images` | `mcp_driver_shares_major_minor_with_project_driver` | yes |
 | `testing.gates[].stages[]` | `references_declared_testing_stage` | yes |
 | `sibling[].environment_files[]` | `template_and_instance_differ` | yes |
 | `sibling[].derives.mcp_sources[].path` | `unique_within_sibling` | yes |
@@ -512,22 +331,19 @@ cockpit checks these rules when it loads the configuration (`x-cockpit-runtime-c
 | `surfaces.overlays[].name` | `unique` | yes |
 | `surfaces.overlays[].sources[].path` | `unique` | yes |
 | `surfaces.overlays[].sources` | `feature_namespace_and_complete_skill_definitions` | yes |
-| `surfaces.overlays[].sources[].bytes` | `utf8_byte_length_at_most_65536` | yes |
 | `surfaces.overlays[].replaces.name` | `matches_declaration_name` | yes |
 | `guards.rules` | `each_rule_takes_only_its_actions` | yes |
 
 ## Skill size limits
 
-Agent tools load every skill's frontmatter into each session, so cockpit caps its total size per tool; the shipped skills keep their detail in a procedure file the agent reads only when it needs it. The limits come from `packages/cockpit/surfaces/skills/collection.json`, SHA-256 `d5ae65d3f69fbb6a33db2e8a63f93b936a37c8c0566cabdc3f248de6018ed7da`.
+Agent tools load every skill's frontmatter into each session, so cockpit caps its total size per tool; the shipped skills keep their detail in a procedure file the agent reads only when it needs it. The limits come from `packages/cockpit/surfaces/skills/collection.json`, SHA-256 `a6e5d7501d8ae318eb3c523b45f49e22eab6411bdb1710a1be9a1371e8f306f0`.
 
 | Target | Measured as | Limit | Detail moved to |
 | --- | --- | --- | --- |
 | claudecode | frontmatter_bytes | 8192 | each skill's procedure |
 | codexcli | frontmatter_bytes | 8192 | each skill's procedure |
 | opencode | frontmatter_bytes | 8192 | each skill's procedure |
-| cursor | frontmatter_bytes | 8192 | each skill's procedure |
-| grokcli | frontmatter_bytes | 8192 | each skill's procedure |
 
-Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `15bb5cfa9b7f3197589bce3d0c8e17303aa1fa3934773abd22a4637b8e9c9391`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `ea86b658235244e154bcaba976853738e75e7fb23098b2d0587f0c5bdabfab84`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `1d9c41f9313480b1e994e00e953c60684baea293e0881689d3dff20f2e60d364`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `ec0de70d6fc4ce381072a161f93347dc25b6f008a24881c817b69d505af31844`).
+Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `ad4d0ca2ac99f628eb440e47594b8921cef2d2231b3e327560ddd0915f5f3478`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `ea86b658235244e154bcaba976853738e75e7fb23098b2d0587f0c5bdabfab84`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `1d9c41f9313480b1e994e00e953c60684baea293e0881689d3dff20f2e60d364`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `bec0c2cc0178a7d2874cefa45862873ddeaa6914c1a77df8f448f1baadf99957`).
 
 <!-- cockpit:ref schema=cockpit.guide_cap --> `cockpit.guide_cap` limits always-loaded guidance to 200 lines by default. The measured cost depends on each configuration's sibling guides, so it is not listed here.

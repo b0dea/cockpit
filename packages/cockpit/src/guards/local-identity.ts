@@ -22,6 +22,8 @@ export interface GuardHandlerIdentity {
     readonly configPath: string
     readonly configSha256: string
     readonly configInode: string
+    /** The digest of the overlay source files that configuration names, whose text it does not hold. */
+    readonly overlaysSha256: string
     /**
      * The Node the hook runs, by the path the search path of the sync that wrote this names it, so the same path serves
      * a terminal and an agent tool whatever their own search paths hold.
@@ -53,12 +55,13 @@ export const GUARD_LOCAL_PATHS = Object.freeze({
 export const GUARD_LOCAL_FORMAT = 'cockpit-guard-local/v1'
 const FORMAT = GUARD_LOCAL_FORMAT
 const LOCAL_FILE_MAX_BYTES = 65_536
-const KEYS = ['root', 'rootInode', 'configPath', 'configSha256', 'configInode',
+export const GUARD_IDENTITY_KEYS = ['root', 'rootInode', 'configPath', 'configSha256', 'configInode', 'overlaysSha256',
     'node', 'nodeSha256', 'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'] as const satisfies readonly (keyof GuardHandlerIdentity)[]
-// The keys a sync wrote before the guard script checked its Node file. An upgrade from such a release first runs the new
-// release's sync against that identity, which read it as one no sync recorded and held the unchanged configuration for a
-// person; only the configuration it names is read from it (see {@link parseGuardIdentityConfig}).
-const PREVIOUS_KEYS = KEYS.filter(key => key !== 'nodeStat')
+// The keys a sync wrote before cockpit.toml named overlay files instead of holding their text, and before the guard
+// script checked its Node file. An upgrade from such a release first runs the new release's sync against that identity,
+// which read it as one no sync recorded and held the unchanged configuration for a person; only the configuration and
+// the cockpit it names are read from it (see {@link parseGuardIdentityConfig} and {@link parseGuardIdentityBinding}).
+const PREVIOUS_KEYS = [GUARD_IDENTITY_KEYS.filter(key => key !== 'overlaysSha256'), GUARD_IDENTITY_KEYS.filter(key => key !== 'overlaysSha256' && key !== 'nodeStat')]
 const IGNORE_BYTES = '# cockpit-owned: machine-local files, written by `cockpit sync`, never committed\n*\n'
 const INSTALLED_HANDLER = 'node_modules/@b00dea/cockpit/dist/cli.js'
 
@@ -143,7 +146,7 @@ function encodeIdentity(identity: object, keys: readonly string[]): string {
 }
 
 export function encodeGuardLocalIdentity(identity: GuardHandlerIdentity): string {
-    return encodeIdentity(identity, KEYS)
+    return encodeIdentity(identity, GUARD_IDENTITY_KEYS)
 }
 
 /** The fields the bytes carry when they are a complete file of exactly `keys`, written as sync writes it, else undefined. */
@@ -165,20 +168,41 @@ function parseIdentity(bytes: string, keys: readonly string[]): Readonly<Record<
 
 /** The exact identity the bytes carry, or undefined when they are not a complete current-format file. */
 export function parseGuardLocalIdentity(bytes: string): GuardHandlerIdentity | undefined {
-    return parseIdentity(bytes, KEYS) as GuardHandlerIdentity | undefined
+    return parseIdentity(bytes, GUARD_IDENTITY_KEYS) as GuardHandlerIdentity | undefined
+}
+
+/** The fields of a file of the current format or one an earlier release wrote, or undefined. */
+function parseAnyIdentity(bytes: string): Readonly<Record<string, string>> | undefined {
+    let identity: ReturnType<typeof parseIdentity>
+    for (const keys of [GUARD_IDENTITY_KEYS, ...PREVIOUS_KEYS]) identity ??= parseIdentity(bytes, keys)
+    return identity
+}
+
+/** Which cockpit a guard identity binds a root to. */
+export type GuardIdentityBinding = Pick<GuardHandlerIdentity, 'root' | 'node' | 'module'>
+
+/**
+ * The binding the bytes name, from a current-format file or one an earlier release wrote, or undefined. It says which
+ * cockpit a person's approve must run; an agent's bind needs a current-format file, whose digests the guard checks.
+ */
+export function parseGuardIdentityBinding(bytes: string): GuardIdentityBinding | undefined {
+    const identity = parseAnyIdentity(bytes)
+    return identity && { root: identity.root!, node: identity.node!, module: identity.module! }
 }
 
 /** Which configuration, at which root, a guard identity says was last synced. */
 export type GuardIdentityConfig = Pick<GuardHandlerIdentity, 'root' | 'configPath' | 'configSha256'>
+    // Undefined from a release that recorded the overlay text in the configuration itself.
+    & Readonly<{ overlaysSha256: string | undefined }>
 
 /**
- * The configuration the bytes name, from a current-format file or one a release before the Node file check wrote, or
- * undefined. It says only which configuration was last synced: nothing here binds or runs the Node or handler the file
+ * The configuration the bytes name, from a current-format file or one an earlier release wrote, or undefined.
+ * It says only which configuration was last synced: nothing here binds or runs the Node or handler the file
  * names, which only a current-format file may do. The caller authenticates the bytes against the record sync kept.
  */
 export function parseGuardIdentityConfig(bytes: string): GuardIdentityConfig | undefined {
-    const identity = parseIdentity(bytes, KEYS) ?? parseIdentity(bytes, PREVIOUS_KEYS)
-    return identity && { root: identity.root!, configPath: identity.configPath!, configSha256: identity.configSha256! }
+    const identity = parseAnyIdentity(bytes)
+    return identity && { root: identity.root!, configPath: identity.configPath!, configSha256: identity.configSha256!, overlaysSha256: identity.overlaysSha256 }
 }
 
 type LocalFileObservation = Readonly<{ kind: 'complete'; status: Awaited<ReturnType<typeof lstat>>; bytes: Buffer }>

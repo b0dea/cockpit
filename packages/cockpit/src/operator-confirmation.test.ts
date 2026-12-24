@@ -20,7 +20,7 @@ function cockpitRoot() {
         pending: () => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).items as { argv: string[] }[] : [] }
 }
 
-const quietPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
+const quietPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
 
 // A person's terminal: it answers each prompt with the next of `answers`, where null ends the input as
 // Ctrl-D does, and keeps what it showed.
@@ -166,17 +166,6 @@ it('shows what runs or changes in full, and cuts an explanatory note to one line
     person.close()
 })
 
-it('runs an agent\'s work retry without a person, and refuses one that names no root cause', async () => {
-    const { config, pending } = cockpitRoot()
-    const retry = vi.fn(async () => ({ status: 0, diagnostics: [], result: { attempts: 0 } }))
-    const missing = await agentRuns(['work', 'retry', '--config', config, '--work-order', 'WO-1'], { 'work-retry': retry })
-    expect(missing).toMatchObject({ status: 2, envelope: { diagnostics: [{ code: 'CLI_USAGE_INVALID', message: expect.stringContaining('--note <the root cause') }] } })
-    expect(retry).not.toHaveBeenCalled()
-    expect((await agentRuns(['work', 'retry', '--config', config, '--work-order', 'WO-1', '--note', 'the clock drifted'], { 'work-retry': retry })).status).toBe(0)
-    expect(retry).toHaveBeenCalledExactlyOnceWith({ configPath: config, request: { operation: 'work-retry', workOrderId: 'WO-1', note: 'the clock drifted' } })
-    expect(pending()).toEqual([])
-})
-
 it('finds a step recorded through a linked path to the cockpit root', async () => {
     const { root, config } = cockpitRoot()
     const link = `${root}-link`
@@ -204,9 +193,9 @@ it('asks about an unsynced widening of cockpit.toml that nothing recorded', asyn
     const sync = vi.fn(async (input: { dryRun?: boolean }) => ({ status: 0, diagnostics: [],
         result: { action: 'sync', dryRun: input.dryRun === true, sourceSha256: 'a'.repeat(64), changes: [] } }))
     const person = terminal(['y'])
-    expect(await runCli(['approve', '--config', config], person.io, { sync, loadPolicy: async () => ({ ...await quietPolicy(), widened: ['guards.allow'] }) }, { env: {} })).toBe(0)
-    expect(person.shown()).toContain('1 of 1  Apply the cockpit.toml change\nWhy you: these changes widen what agents may do: guards.allow\n')
-    expect(sync).toHaveBeenLastCalledWith(expect.objectContaining({ configPath: config, guardWidening: { configSha256: 'a'.repeat(64) } }))
+    expect(await runCli(['approve', '--config', config], person.io, { sync, loadPolicy: async () => ({ ...await quietPolicy(), widened: ['guards.write_paths'] }) }, { env: {} })).toBe(0)
+    expect(person.shown()).toContain('1 of 1  Apply the cockpit.toml change\nWhy you: these changes widen what agents may do: guards.write_paths\n')
+    expect(sync).toHaveBeenLastCalledWith(expect.objectContaining({ configPath: config, guardWidening: { configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64) } }))
     person.close()
 })
 

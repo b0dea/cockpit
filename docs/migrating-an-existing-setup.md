@@ -16,33 +16,14 @@ Compose files cockpit reads but never edits.
 ./node_modules/@b00dea/cockpit/bin/cockpit.mjs init . --target <tool> --json
 ```
 
-## Move a PreToolUse guard and its cases
+## Move a PreToolUse guard
 
-Once `sync` has installed cockpit's guard, replay the old guard's cases through both:
+List what the old hook refuses and drop the refusals you no longer want. cockpit's guard already makes
+[some of the rest](safety-and-autonomy.md#hard-controls); declare the others as
+[`[[guards.deny]]`](safety-and-autonomy.md#declared-rules) entries in `cockpit.toml` and run `sync`.
 
-```sh
-./node_modules/@b00dea/cockpit/bin/cockpit.mjs adopt --config cockpit.toml \
-  --import-guard .claude/hooks/guard.sh --cases guard-cases.json
-```
-
-The cases file is a JSON array of `{"id", "command", "cwd"?, "expect"?}`, with `cwd` relative to
-the cockpit root. Convert shell-driven cases to it once.
-Each case goes to both hooks as the PreToolUse payload Claude Code sends for a Bash call, so each
-hook judges the command and runs none of it. The old hook is still a program: it runs once per case
-with only `PATH`, `HOME`, `CLAUDE_PROJECT_DIR` and any variable that marks an agent's session set, and a
-30-second timeout. An agent may run this command.
-
-The report sorts the cases into refused by both, refused only by the old guard, and refused only by
-cockpit, each with the reason. For each old-only refusal of a single command it prints the narrowest
-[`[[guards.deny]]`](safety-and-autonomy.md#declared-rules) prefix that refuses it and no case the
-old guard allowed; split a case that chains commands to get one. It refuses to start while
-cockpit's own guard cannot judge (run `sync` first), and exits 2 when a hook failed on a case,
-naming it. It writes nothing: review each entry, drop the refusals you no longer want, add
-the rest to `cockpit.toml` and run `sync`. The source is
-[guard-import.ts](../packages/cockpit/src/guards/guard-import.ts).
-
-Keep the old hook running until the replay shows no gap you care about. Moving the team's settings
-file under `cockpit/adopted/` ([Adopt existing agent settings](getting-started.md#adopt-existing-agent-settings))
+Keep the old hook running until cockpit's guard covers it. Moving the team's settings file under
+`cockpit/adopted/` ([Adopt existing agent settings](getting-started.md#adopt-existing-agent-settings))
 keeps its hooks beside cockpit's guard; delete the old hook from the adopted copy when you retire it.
 
 ## Move a local Compose stack

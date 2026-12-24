@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
@@ -133,7 +134,7 @@ async function validInput(options: { override?: string } = {}): Promise<Projecti
                 guides: ['CLAUDE.md', 'AGENTS.md'],
             },
             { slug: 'mobile', mount: 'profile:mobile', directoryAuthority: 'mobile' },
-            { slug: 'docs', mount: 'host', directoryAuthority: 'docs' },
+            { slug: 'docs', mount: 'none', directoryAuthority: 'docs' },
             { slug: 'data', mount: 'none', directoryAuthority: 'data' },
         ],
         mountedPaths: [{ slug: 'api', path: resolvedApi }],
@@ -141,8 +142,6 @@ async function validInput(options: { override?: string } = {}): Promise<Projecti
             { slug: 'api', target: 'claudecode', path: resolvedApi },
             { slug: 'api', target: 'codexcli', path: resolvedApi },
             { slug: 'api', target: 'opencode', path: resolvedApi },
-            { slug: 'api', target: 'cursor', path: resolvedApi },
-            { slug: 'api', target: 'grokcli', path: resolvedApi },
         ],
         guideObservations: observations.observations,
         standingSources: [
@@ -164,8 +163,6 @@ describe('live sibling projection planner', () => {
                 provenance: 'a sibling guide copied into the root AGENTS.md loaded while the undeclared sibling\'s guide and the decoy did not; nothing loaded through a line in AGENTS.md telling the agent to read a link to the guide, through --add-dir naming the sibling, or through project_doc_fallback_filenames naming the link, and Codex dropped the end of a project AGENTS.md past 32 KiB' },
             { target: 'opencode', mechanism: 'root-agents-guide', capability: 'instructed', evidence: 'not_applicable', characterizedOn: '2026-11-03', measuredVersion: '1.19.5',
                 provenance: 'a sibling guide copied into the root AGENTS.md loaded, as did a guide named through a link in the opencode.jsonc instructions list, while the undeclared sibling\'s guide and the decoy did not' },
-            { target: 'cursor', mechanism: 'rulesync-rules', capability: 'generated', evidence: 'pending_evidence', characterizedOn: '2026-10-28', measuredVersion: null, provenance: 'cockpit\'s instructions and the sibling guides it copies reach Cursor only through the root AGENTS.md, and .cursor/rules holds only rules overlays; no run of the tool beside a broken control has shown that it loads either' },
-            { target: 'grokcli', mechanism: 'rulesync-rules', capability: 'generated', evidence: 'pending_evidence', characterizedOn: '2026-10-28', measuredVersion: null, provenance: 'cockpit writes the files, but no run of the tool beside a broken control has shown that it loads them' },
         ])
     })
 
@@ -186,21 +183,19 @@ describe('live sibling projection planner', () => {
             ['claudecode', 'permissions.additionalDirectories:../api'],
             ['codexcli', 'sandbox_workspace_write.writable_roots:../../api'],
             ['opencode', 'permission.external_directory:{file:.cockpit/local/opencode-grant-api}/**=allow'],
-            ['cursor', 'permission.read+write:../api/**=allow'],
-            ['grokcli', 'permission.read+edit:../api/**=allow'],
         ])
     })
 
     // A guide set up the way setup leaves it (AGENTS.md shared, CLAUDE.md importing it) must reach
-    // every tool once, without the pointer back to this cockpit or an import that would name the
+    // every tool once, without an import that would name the
     // cockpit's own AGENTS.md from the root.
-    it('copies a guide without the cockpit pointer block or an import of the sibling\'s own AGENTS.md, and refuses cockpit region markers', async () => {
+    it('copies a guide without an import of the sibling\'s own AGENTS.md, and refuses cockpit region markers', async () => {
         const root = await mkdtemp(join(tmpdir(), 'cockpit-projection-text-'))
         roots.push(root)
         const main = join(root, 'cockpit')
         const api = join(root, 'api')
         await Promise.all([main, api].map(path => mkdir(path)))
-        await writeFile(join(api, 'AGENTS.md'), '# API\n\nRun the tests.\n<!-- cockpit:instruction-pointer:start -->\nRead [the cockpit instructions](<../cockpit/AGENTS.md>) before editing this repository.\n<!-- cockpit:instruction-pointer:end -->\n')
+        await writeFile(join(api, 'AGENTS.md'), '# API\n\nRun the tests.\n')
         await writeFile(join(api, 'CLAUDE.md'), '@AGENTS.md\n\nUse the Bash tool for git.\n')
         const plan = async () => {
             const observed = await observeSiblingGuides({ allowedRoots: [api], requests: ['CLAUDE.md', 'AGENTS.md'].map(guide => ({ slug: 'api', root: api, sourcePath: join(api, guide) })) })
@@ -478,20 +473,16 @@ describe('live sibling projection planner', () => {
     it('refuses planner output amplification before capture is exhausted', async () => {
         const input = await validInput()
         const template = input.guideObservations[0]!
-        input.siblings = []
-        input.mountedPaths = []
-        input.directoryGrants = []
-        const guideObservations: Array<ProjectionPlannerInput['guideObservations'][number]> = []
-        input.guideObservations = guideObservations
-        for (let index = 0; index < 100; index += 1) {
-            const slug = `s${index}`
-            const directoryAuthority = `${slug}-${'x'.repeat(1000)}`
-            const path = resolve(input.canonicalMainCheckout, '..', directoryAuthority)
-            input.siblings.push({ slug, mount: 'always', directoryAuthority, guides: ['AGENTS.md'] })
-            input.mountedPaths.push({ slug, path })
-            input.directoryGrants.push(...SURFACE_TARGETS.map(target => ({ slug, target, path })))
-            guideObservations.push({ ...template, slug, sourcePath: join(path, 'AGENTS.md') })
-        }
+        // The copy spells each import with the sibling's directory, so a short guide in a long one grows past the bound.
+        const slug = 'long'
+        const directoryAuthority = 'x'.repeat(1000)
+        const path = resolve(input.canonicalMainCheckout, '..', directoryAuthority)
+        const content = '@a.md\n'.repeat(100)
+        input.siblings = [{ slug, mount: 'always', directoryAuthority, guides: ['AGENTS.md'] }]
+        input.mountedPaths = [{ slug, path }]
+        input.directoryGrants = SURFACE_TARGETS.map(target => ({ slug, target, path }))
+        input.guideObservations = [{ ...template, slug, sourcePath: join(path, 'AGENTS.md'), content, contentBytes: content.length,
+            contentSha256: createHash('sha256').update(content).digest('hex'), importTargets: ['a.md'] }]
 
         const result = planSiblingProjection(input)
         expect(result).toMatchObject({ kind: 'refusal', diagnostic: { code: 'PROJECTION_RESULT_BOUNDS' } })

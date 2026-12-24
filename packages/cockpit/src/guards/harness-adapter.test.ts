@@ -45,7 +45,7 @@ describe('closed native guard representation', () => {
     it('keeps the real evaluator hard denial despite an exact grant on every harness', () => {
         const decision = evaluateGuard(parseGuardInput(payload), {
             canonicalRoot: cwd, configPath: `${cwd}/cockpit.toml`, allowedRoots: [cwd], instances: [], templates: [], protectedIdentities, protectedBranches: ['main'], hostedDatabaseHosts: [], vendorHosts: [],
-            declaredAllows: [], declaredDenies: [], ripgrepConfigActive: false,
+            declaredDenies: [], ripgrepConfigActive: false,
             executionDirectories: [], searchDirectories: [], secretFileIdentities: [], protectedFilesLinked: false,
             cockpitInvocations: [{ executable: 'git', cwd, argv: ['push', 'origin', 'HEAD:main'] }],
         }, ({ path }) => ({ status: 'resolved', path, symlink: false, identity: null, ancestors: [] }))
@@ -65,7 +65,7 @@ describe('closed native guard representation', () => {
         const input = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd, tool_input: { command: `git push origin ${source}` } }
         const decision = evaluateGuard(parseGuardInput(input), {
             canonicalRoot: cwd, configPath: `${cwd}/cockpit.toml`, allowedRoots: [cwd], instances: [], templates: [], protectedIdentities, protectedBranches: ['main'], hostedDatabaseHosts: [], vendorHosts: [],
-            declaredAllows: [], declaredDenies: [], ripgrepConfigActive: false,
+            declaredDenies: [], ripgrepConfigActive: false,
             executionDirectories: [], searchDirectories: [], secretFileIdentities: [], protectedFilesLinked: false,
             cockpitInvocations: [{ executable: 'git', cwd, argv: ['push', 'origin', source] }],
         }, ({ path }) => ({ status: 'resolved', path, symlink: false, identity: null, ancestors: [] }))

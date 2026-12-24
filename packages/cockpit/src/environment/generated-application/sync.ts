@@ -129,7 +129,7 @@ async function personBindRoute(configPath: string): Promise<string> {
     const config = await realpath(configPath)
     const waiting = pending.kind === 'complete' ? pending.items.filter(item => item.config === config).map(item => item.argv[0]) : []
     if (waiting.includes('upgrade') || waiting.includes('sync')) {
-        return `a person runs \`cd ${formatShellCommand([root])} && ${await personApproveCommand(process.env, dirname(config))}\` in a terminal outside the agent: `
+        return `a person runs \`cd ${formatShellCommand([root])} && ${await personApproveCommand(process.env, config)}\` in a terminal outside the agent: `
             + `the ${waiting.includes('upgrade') ? 'upgrade waiting there installs and syncs' : 'sync waiting there runs'}, which binds the worktree's guard to the cockpit installed there, and no bind follows it`
     }
     // An agent can write the worktree's node_modules before anything binds its guard, so the install it syncs from is the person's own.
@@ -252,6 +252,7 @@ async function bindLinkedWorktree(request: GeneratedEnvironmentSyncInput,
         return bindRefusal(request.configPath, `${prepared.configPath} is not at the place in the worktree where ${main} keeps its synced configuration`)
     }
     if (prepared.sourceSha256 !== mainIdentity.configSha256) return bindRefusal(request.configPath, `${prepared.configPath} differs from the configuration synced in ${main}`)
+    if (prepared.guardHandler?.overlaysSha256 !== mainIdentity.overlaysSha256) return bindRefusal(request.configPath, `the overlay source files ${prepared.configPath} names differ from the text synced in ${main}`)
     // The configuration names its siblings relative to where it lies, so the same bytes elsewhere can grant other directories.
     // A sibling inside each checkout at the same place, such as the root sibling `dir = "."`, is that checkout's own
     // directory on either side; any other must be the very same directory, or the worktree's guard would grant another.
@@ -290,10 +291,12 @@ async function bindLinkedWorktree(request: GeneratedEnvironmentSyncInput,
 async function unapprovedGuardWidening(prepared: PreparedEnvironment, approval: GuardWideningApproval | undefined): Promise<RefusalOutcome | undefined> {
     const read = await readBoundedInput(prepared.configPath)
     const config = read.kind === 'complete' && sha256(read.bytes) === prepared.sourceSha256 ? parseCockpitConfigBytes(read.bytes) : undefined
-    if (!config) return refuse('GENERATED_SOURCE_CHANGED', 'the configuration changed before generated files could be published', prepared.configSource.path)
-    const change = await observeGuardConfigChange(prepared.configPath, { sha256: prepared.sourceSha256, config })
+    // The digest of the overlay text this sync renders, which publication re-reads as it does the configuration.
+    const overlaysSha256 = prepared.guardHandler?.overlaysSha256
+    if (!config || overlaysSha256 === undefined) return refuse('GENERATED_SOURCE_CHANGED', 'the configuration changed before generated files could be published', prepared.configSource.path)
+    const change = await observeGuardConfigChange(prepared.configPath, { sha256: prepared.sourceSha256, config, overlaysSha256 })
     if (change?.kind !== 'widening' && change?.kind !== 'unrecorded') return undefined
-    if (approval?.configSha256 === prepared.sourceSha256) return undefined
+    if (approval?.configSha256 === prepared.sourceSha256 && approval.overlaysSha256 === overlaysSha256) return undefined
     const refusal = guardWideningUnconfirmedDiagnostic(change.kind === 'widening' ? change.fields : 'unrecorded', prepared.configPath)
     return refuse(refusal.code, refusal.message, refusal.target, refusal.fix)
 }

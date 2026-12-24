@@ -15,7 +15,7 @@ import type { SetupResult } from './environment/setup.js'
 import { agentMayRun, commands, describePublicOption, internalCommands } from './command-table.js'
 import type { OperatorPolicy } from './environment/operator-application.js'
 import type { Approval } from './operator-confirmation.js'
-import { DEFAULT_SURFACE_TOOLS, GUARD_SURFACE_TARGETS, SURFACE_TARGETS } from './surfaces/harness-registry.js'
+import { DEFAULT_SURFACE_TOOLS, SURFACE_TARGETS } from './surfaces/harness-registry.js'
 import { installedPackageMetadata } from './package-metadata.js'
 import { cockpitPackageVersion } from './test-support/package-version.js'
 
@@ -124,7 +124,7 @@ describe('invocation publication', () => {
 })
 
 describe('agent admission', () => {
-    const authority = { grants: ['browser-preapproval', 'seeded-reset'] as const, operatorProfiles: ['ops'] }
+    const authority = { grants: ['seeded-reset'] as const, operatorProfiles: ['ops'] }
 
     it('keeps the guard-only command out of the public table', () => {
         expect(internalCommands).toMatchObject([{ name: 'guard-evaluate', visibility: 'internal' }])
@@ -136,14 +136,14 @@ describe('agent admission', () => {
     // person; every other spelling, malformed ones included, is an ordinary program the CLI judges itself.
     it('holds exactly the commands that change what agents may do or wait for a person', () => {
         for (const args of [['check'], ['up', '--profile', 'jobs'], ['up', '--profile', 'jobs', '--profile', 'mail'], ['session', '--profile=jobs', '--', 'npm', 'test'], ['logs', '--service', 'undeclared'],
-            ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', 'remove', 'codexcli'], ['adopt', '--import-guard', 'old-guard.sh', '--cases', 'cases.json'],
+            ['stacks', 'prune', '--apply'], ['tool', 'add', 'opencode'], ['tool', 'remove', 'codexcli'],
             // use refuses a directory that is not a checkout of the sibling, so a worktree anywhere is the agent's.
             ['use', 'app', '/workspace/app/.worktrees/feature'], ['use', 'app', 'app/feature'], ['use', 'app', '--clear'], ['use', 'app', '/private/tmp/app-feature'], ['use', 'app', '../app/feature'],
             ['sibling', 'add', 'api'], ['sibling', 'remove', 'api'], ['exec', '--service', 'api', '--', 'psql'],
             ...['--interactive', '--answers=a.toml', '--scaffold-compose=app', '--command=x', '--port=1', '--with=redis']
                 .map(flag => ['init', '.', '--target', 'codexcli', flag]),
             ['init', '.', '--target', 'codexcli'], ['work', 'signoff', '--work-order', 'WO-1'], ['work'], ['unknown'], ['sync'], ['upgrade', '1.2.3'], ['reset', '--apply'],
-            ['browser', 'drive'], ['setup', '--write-instruction-files']]) {
+            ['setup', '--write-instruction-files']]) {
             expect(agentMayRun(args, authority), args.join(' ')).toBe(true)
         }
         for (const args of [['guard-evaluate', '--harness', 'claudecode'],
@@ -155,14 +155,12 @@ describe('agent admission', () => {
             ['exec', '--service', 'api', 'sh', '--', '-c', 'id'], ['session', 'npm', 'test']]) {
             expect(agentMayRun(args, authority), args.join(' ')).toBe(false)
         }
-        // Browser commands run unprompted only where cockpit.toml preapproves them, and an applied reset only
-        // where a declared seed refills the data it deletes. A writing sync, an upgrade (whose sync child
-        // writes) and setup's writes into sibling repositories need no grant: sync itself refuses a widening.
-        for (const [args, grant] of [[['browser', 'drive'], 'browser-preapproval'], [['reset', '--apply'], 'seeded-reset']] as const) {
-            expect(agentMayRun(args, { ...authority, grants: authority.grants.filter(row => row !== grant) }), args.join(' ')).toBe(false)
-        }
+        // An applied reset runs unprompted only where a declared seed refills the data it deletes. A writing sync,
+        // an upgrade (whose sync child writes) and setup's writes into sibling repositories need no grant: sync
+        // itself refuses a widening.
         const ungranted = { ...authority, grants: [] }
-        for (const args of [['sync'], ['upgrade', '1.2.3'], ['setup', '--write-instruction-files'], ['setup', '--write-instruction-pointers'], ['sync', '--dry-run'], ['reset']]) {
+        expect(agentMayRun(['reset', '--apply'], ungranted)).toBe(false)
+        for (const args of [['sync'], ['upgrade', '1.2.3'], ['setup', '--write-instruction-files'], ['sync', '--dry-run'], ['reset']]) {
             expect(agentMayRun(args, ungranted), args.join(' ')).toBe(true)
         }
         // An agent's upgrade, --commit included, only records the install for approve, so the guard lets it run.
@@ -264,14 +262,14 @@ describe('CLI help', () => {
     it('lists every sibling flag in `sibling --help` and routes add and remove to their handlers', async () => {
         const help = await runInProcess(['sibling', '--help'])
         expect(help.status).toBe(0)
-        for (const flag of ['--config', '--create', '--from', '--remote', '--dir', '--var', '--purpose', '--instruction-pointer', '--json']) expect(help.stdout).toContain(flag)
+        for (const flag of ['--config', '--create', '--from', '--remote', '--dir', '--var', '--purpose', '--json']) expect(help.stdout).toContain(flag)
 
         const seen: unknown[] = []
         const sibling = async (request: unknown) => { seen.push(request); return { status: 0, result: null, diagnostics: [] } }
-        await runInProcess(['sibling', 'add', 'api', '--config', 'cockpit.toml', '--remote', 'https://git.invalid/a.git', '--dir', 'svc', '--instruction-pointer'], { sibling } as never)
+        await runInProcess(['sibling', 'add', 'api', '--config', 'cockpit.toml', '--remote', 'https://git.invalid/a.git', '--dir', 'svc'], { sibling } as never)
         await runInProcess(['sibling', 'remove', 'api', '--config', 'cockpit.toml'], { sibling } as never)
         expect(seen).toEqual([
-            { operation: 'add', input: { configPath: 'cockpit.toml', slug: 'api', create: false, remote: 'https://git.invalid/a.git', dir: 'svc', instructionPointer: true } },
+            { operation: 'add', input: { configPath: 'cockpit.toml', slug: 'api', create: false, remote: 'https://git.invalid/a.git', dir: 'svc' } },
             { operation: 'remove', input: { configPath: 'cockpit.toml', slug: 'api' } },
         ])
 
@@ -281,7 +279,7 @@ describe('CLI help', () => {
 
         const invalid = await runInProcess(['sibling', 'unknown', 'api'])
         expect(invalid.status).toBe(2)
-        expect(invalid.stderr).toContain('[--instruction-pointer]')
+        expect(invalid.stderr).toContain('[--mount <always|none|profile:NAME>]')
     })
 
     it('lists the commands for a bare invocation and points usage errors at --help', async () => {
@@ -330,13 +328,12 @@ describe('CLI help', () => {
     })
 
     it('prints the collected log records in human mode', async () => {
-        const record = { timestamp: '2026-01-01T00:00:00Z', stream: 'stdout', message: 'synthetic log line' }
         const result = await runInProcess(['logs', '--config', 'cockpit.toml', '--service', 'app'], {
-            logs: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: { json: false, records: [record] } }),
+            logs: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: { service: 'app', lines: ['2026-01-01T00:00:00Z synthetic log line'] } }),
         })
 
         expect(result.status).toBe(0)
-        expect(result.stdout).toBe('2026-01-01T00:00:00Z stdout synthetic log line\n')
+        expect(result.stdout).toBe('2026-01-01T00:00:00Z synthetic log line\n')
     })
 
     it('renders root help by stage, with each command group as one entry', () => {
@@ -349,16 +346,13 @@ describe('CLI help', () => {
             '  init       Preview a first cockpit setup for one or more agent tools, then write it from answers\n' +
             '  setup      Clone or locate the declared sibling repositories and link them\n' +
             '  use        Serve a sibling from another of its checkouts, such as a worktree\n' +
-            '  adopt      Replay guard cases through an existing PreToolUse hook and cockpit\'s guard, and propose deny rules for the gaps\n' +
             '  pull       Fast-forward the cockpit and its siblings to their upstreams\n' +
             '  sibling    Add or remove a repository in cockpit.toml (sibling add, sibling remove)\n' +
-            '  tool       Add or remove an agent tool in cockpit.toml (tool add, tool remove)\n' +
             '  upgrade    Move the exact cockpit pin to a newer version and re-run sync\n\n' +
             'Generate and verify:\n' +
             '  sync       Write the Compose ownership override and agent files from cockpit.toml\n' +
             '  approve    Show each step that waits for a person, and apply the ones you approve\n' +
-            '  check      Report generated files that no longer match cockpit.toml\n' +
-            '  guard      Prove the generated guard hooks answer as expected\n\n' +
+            '  check      Report generated files that no longer match cockpit.toml\n\n' +
             'Run the stack:\n' +
             '  up         Start or resume the declared environment\n' +
             '  preflight  Check that the environment is healthy and ready for work\n' +
@@ -379,9 +373,8 @@ describe('CLI help', () => {
             '  test-run   Run a declared product test gate and report which tests it selected\n' +
             '  work       Accept, check, grade and close work orders\n' +
             '  grade      Independently grade uncommitted work against a criteria file, with no work order\n' +
-            '  browser    Drive, inspect and capture the declared application in a browser\n' +
             '  docs       Check living documents and decision records against the repositories\n\n' +
-            "Run 'cockpit <command> --help' for its options, and 'cockpit work --help', 'cockpit browser --help', 'cockpit docs --help', 'cockpit env --help' or 'cockpit guard --help' for its subcommands.\n",
+            "Run 'cockpit <command> --help' for its options, and 'cockpit work --help', 'cockpit docs --help' or 'cockpit env --help' for its subcommands.\n",
         )
         expect(humanStderr(result.stderr)).toBe('')
     })
@@ -395,39 +388,30 @@ describe('CLI help', () => {
             '  status       Report each work order, its state and how it closed\n' +
             '  accept       Accept a work order, or a change to an accepted one\n' +
             "  check        Run every criterion's check and the order's gates\n" +
-            '  note         Record a note on an order, an open question with --ask, or a decision with --decision\n' +
-            '  decide       Resolve a recorded decision: write or cite its decision record, or say it is not lasting\n' +
-            '  answer       Answer an open question on an order\n' +
+            '  note         Record a note on an order\n' +
+            '  decide       Record a lasting decision an order made, writing its decision record or citing one\n' +
             '  acknowledge  Acknowledge that an order weakened tests\n' +
             '  grade        Grade an accepted order the way [work] grading says\n' +
             '  signoff      Close a graded order as done, or any open one as partial or abandoned\n' +
-            '  retry        Give an order at its attempt cap fresh attempts, recording the root cause of the failed ones\n' +
-            "  recover      Inspect or remove a crashed command's work-order lock\n" +
             '  verify       Check every record against its order\n\n' +
             "Run 'cockpit work <subcommand> --help' for its options.\n")
-        const browser = await runInProcess(['browser', '--help'])
-        expect(browser.status).toBe(0)
-        expect(browser.stdout).toContain('Subcommands:\n' +
-            '  drive       Drive the declared application browser surfaces\n' +
-            '  screenshot  Capture the declared application surfaces\n\n')
         expect((await runInProcess(['work', 'grade', '--help'])).stdout).toMatch(/^Usage: cockpit work grade \[options\]\n/)
 
         const envelope = async (args: string[]) => JSON.parse((await runInProcess([...args, '--json'])).stdout)
         expect(await envelope(['work'])).toMatchObject({ invocation: { verb: 'work', exitCode: 2 }, diagnostics: [{ code: 'CLI_COMMAND_REQUIRED',
-            message: 'work requires a subcommand: status, accept, check, note, decide, answer, acknowledge, grade, signoff, retry, recover, verify' }] })
+            message: 'work requires a subcommand: status, accept, check, note, decide, acknowledge, grade, signoff, verify' }] })
         expect(await envelope(['work', 'bogus'])).toMatchObject({ invocation: { verb: 'unknown' }, diagnostics: [{ code: 'CLI_UNKNOWN_COMMAND', message: 'unknown command "work bogus"' }] })
         // There are no hyphenated aliases; the refusal names the spelling that runs.
         const hyphenated = await runInProcess(['work-grade', '--config', 'cockpit.toml'])
         expect(hyphenated.status).toBe(2)
         expect(humanStderr(hyphenated.stderr)).toBe('ERROR CLI_UNKNOWN_COMMAND: unknown command "work-grade"; did you mean "work grade"?\n'
             + "Run './node_modules/@b00dea/cockpit/bin/cockpit.mjs work grade --help' for usage.\n")
-        expect((await envelope(['browser-drive'])).diagnostics).toMatchObject([{ code: 'CLI_UNKNOWN_COMMAND', message: 'unknown command "browser-drive"; did you mean "browser drive"?' }])
     })
 })
 
 // What sync decides by, in place of a cockpit.toml on disk and this machine's guard record.
-const quietPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
-const widenedPolicy = async (): Promise<OperatorPolicy> => ({ ...await quietPolicy(), widened: ['guards.allow'] })
+const quietPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
+const widenedPolicy = async (): Promise<OperatorPolicy> => ({ ...await quietPolicy(), widened: ['guards.write_paths'] })
 
 describe('generated environment process contract', () => {
     function captureIo(
@@ -747,7 +731,7 @@ describe('generated environment process contract', () => {
         expect(await runCli(['sync', '--config', 'cockpit.toml'], captureIo(async approval => { shown.push(approval); return false }).io,
             { sync, loadPolicy: widenedPolicy }, person)).toBe(130)
         expect(calls).toEqual([{ configPath: 'cockpit.toml', dryRun: true, approveDeclaredMcp: true }])
-        expect(shown).toEqual([expect.objectContaining({ why: 'these changes widen what agents may do: guards.allow', details: ['Widens guards.allow'] })])
+        expect(shown).toEqual([expect.objectContaining({ why: 'these changes widen what agents may do: guards.write_paths', details: ['Widens guards.write_paths'] })])
     })
 
     it('applies a person\'s sync without asking when nothing widens', async () => {
@@ -766,7 +750,7 @@ describe('generated environment process contract', () => {
             },
         }, person)).toBe(0)
         expect(calls).toEqual([{ configPath: 'cockpit.toml', dryRun: true, approveDeclaredMcp: true },
-            expect.objectContaining({ configPath: 'cockpit.toml', guardWidening: { configSha256: 'a'.repeat(64) } })])
+            expect.objectContaining({ configPath: 'cockpit.toml', guardWidening: { configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64) } })])
         expect(confirmations).toBe(0)
         // A person at a terminal had nothing to approve, and sync printed nothing at all: they could
         // not tell it ran, nor that it left files to commit.
@@ -1155,15 +1139,6 @@ describe('setup process contract', () => {
         expect(capture.output().stderr).toBe('')
     })
 
-    it('routes explicit instruction-pointer write authority to setup', async () => {
-        const seen: unknown[] = []
-        const capture = captureIo()
-        expect(await runCli(['setup', '--config', 'cockpit.toml', '--write-instruction-pointers'], capture.io, {
-            setup: async input => { seen.push(input); return setupOutcome() },
-        })).toBe(0)
-        expect(seen).toEqual([{ configPath: 'cockpit.toml', writeInstructionPointers: true }])
-    })
-
     it('routes explicit sibling instruction file write authority to setup', async () => {
         const seen: unknown[] = []
         expect(await runCli(['setup', '--config', 'cockpit.toml', '--write-instruction-files'], captureIo().io, {
@@ -1200,11 +1175,11 @@ describe('setup process contract', () => {
         })
         expect(json.output().stderr).toBe('')
 
-        const pointer = captureIo()
-        expect(await runCli(['setup', '--config', 'cockpit.toml', '--write-instruction-pointers',
-            '--write-instruction-pointers', '--json'], pointer.io, { setup: handler })).toBe(2)
-        expect(JSON.parse(pointer.output().stdout).diagnostics).toEqual([
-            expect.objectContaining({ code: 'SETUP_OPTION_DUPLICATE', target: '--write-instruction-pointers' }),
+        const files = captureIo()
+        expect(await runCli(['setup', '--config', 'cockpit.toml', '--write-instruction-files',
+            '--write-instruction-files', '--json'], files.io, { setup: handler })).toBe(2)
+        expect(JSON.parse(files.output().stdout).diagnostics).toEqual([
+            expect.objectContaining({ code: 'SETUP_OPTION_DUPLICATE', target: '--write-instruction-files' }),
         ])
     })
 
@@ -1498,31 +1473,19 @@ describe('work command routing', () => {
         expect(recorded).toHaveBeenCalledOnce()
     })
 
-    it('routes closed work browser and testing selectors through one configured application input', async () => {
+    it('routes closed work and testing selectors through one configured application input', async () => {
         const cases: readonly (readonly [string, readonly string[], unknown, string?])[] = [
             ['work-status', [], { operation: 'work-status' }],
             ['work-status', ['--work-order', 'WO-1'], { operation: 'work-status', workOrderId: 'WO-1' }],
             ['work-check', ['--work-order', 'WO-1'], { operation: 'work-check', workOrderId: 'WO-1' }],
-            ['work-note', ['--work-order', 'WO-1', '--text', 'tried the cache first'], { operation: 'work-note', workOrderId: 'WO-1', text: 'tried the cache first', kind: 'note' }],
-            ['work-note', ['--work-order', 'WO-1', '--ask', '--text', 'Which origin?'], { operation: 'work-note', workOrderId: 'WO-1', text: 'Which origin?', kind: 'question' }],
-            ['work-note', ['--work-order', 'WO-1', '--decision', '--text', 'Cache by tenant'], { operation: 'work-note', workOrderId: 'WO-1', text: 'Cache by tenant', kind: 'decision' }],
-            ['work-decide', ['--work-order', 'WO-1', '--decision', '2', '--record', '--supersedes', '0007'], { operation: 'work-decide', workOrderId: 'WO-1', decision: 2, resolution: { kind: 'record', supersedes: '0007' } }],
-            ['work-decide', ['--work-order', 'WO-1', '--decision', '2', '--record-file', 'app:docs/adr/0008-cache.md'], { operation: 'work-decide', workOrderId: 'WO-1', decision: 2, resolution: { kind: 'record', path: 'app:docs/adr/0008-cache.md' } }],
-            ['work-decide', ['--work-order', 'WO-1', '--decision', '2', '--none', '--reason', 'reverted later'], { operation: 'work-decide', workOrderId: 'WO-1', decision: 2, resolution: { kind: 'none', reason: 'reverted later' } }],
+            ['work-note', ['--work-order', 'WO-1', '--text', 'tried the cache first'], { operation: 'work-note', workOrderId: 'WO-1', text: 'tried the cache first' }],
+            ['work-decide', ['--work-order', 'WO-1', '--text', 'Cache by tenant', '--record', '--supersedes', '0007'], { operation: 'work-decide', workOrderId: 'WO-1', text: 'Cache by tenant', supersedes: '0007' }],
+            ['work-decide', ['--work-order', 'WO-1', '--text', 'Cache by tenant', '--record-file', 'app:docs/adr/0008-cache.md'], { operation: 'work-decide', workOrderId: 'WO-1', text: 'Cache by tenant', recordFile: 'app:docs/adr/0008-cache.md' }],
             ['work-grade', ['--work-order', 'WO-1'], { operation: 'work-grade', workOrderId: 'WO-1' }],
             ['work-grade', ['--work-order', 'WO-1', '--evaluator', 'codexcli'], { operation: 'work-grade', workOrderId: 'WO-1' }, 'codexcli'],
             ['grade-criteria', ['--criteria', 'criteria.md', '--evaluator', 'opencode'], { operation: 'grade-criteria', criteriaFile: 'criteria.md' }, 'opencode'],
-            ['work-grade', ['--work-order', 'WO-1', '--verdict', 'unmet', '--note', 'AC2 fails'], { operation: 'work-grade', workOrderId: 'WO-1', verdict: 'unmet', note: 'AC2 fails' }],
-            ['work-recover', ['--work-order', 'WO-1'], { operation: 'work-recover', workOrderId: 'WO-1', apply: false }],
-            ['work-recover', ['--work-order', 'WO-1', '--apply'], { operation: 'work-recover', workOrderId: 'WO-1', apply: true }],
             ['work-verify', [], { operation: 'work-verify' }],
             ['grade-criteria', ['--criteria', 'criteria.md'], { operation: 'grade-criteria', criteriaFile: 'criteria.md' }],
-            ['browser-drive', ['--role', 'qa_user'], { operation: 'browser-drive', role: 'qa_user' }],
-            ['browser-drive', ['--route', 'settings'], { operation: 'browser-drive', route: 'settings' }],
-            ['browser-drive', ['--route', '/settings?tab=billing'], { operation: 'browser-drive', route: '/settings?tab=billing' }],
-            ['browser-drive', ['--route', 'settings', '--fail-on-findings'], { operation: 'browser-drive', route: 'settings', failOnFindings: true }],
-            ['browser-screenshot', ['--role', '1worker'], { operation: 'browser-screenshot', role: '1worker' }],
-            ['browser-screenshot', [], { operation: 'browser-screenshot' }],
             ['test-run', ['--gate', 'unit', '--select', 'file:src/example.ts'], { operation: 'test-run', gate: 'unit', select: { kind: 'file', value: 'src/example.ts' } }],
             ['test-run', ['--gate', 'unit', '--select', 'test:' + 'é'.repeat(2048)], { operation: 'test-run', gate: 'unit', select: { kind: 'test', value: 'é'.repeat(2048) } }],
         ]
@@ -1540,45 +1503,19 @@ describe('work command routing', () => {
         }
     })
 
-    it('exits 2 with the route-findings diagnostic when a clean browser route is asked for and the application finds problems', async () => {
-        // The application is the boundary: its outcome is faked, the mapping to exit status and diagnostic is the CLI's own.
-        vi.resetModules()
-        vi.doMock('./work-orders/composition.js', () => ({ createConfiguredWorkApplicationComposition: async () => ({ kind: 'complete', composition: {} }) }))
-        vi.doMock('./work-orders/application.js', async importOriginal => ({ ...await importOriginal<typeof import('./work-orders/application.js')>(),
-            runWorkApplication: async () => ({ kind: 'unsatisfied', operation: 'browser-drive',
-                value: { receipt: { verdict: 'findings' } }, reason: 'settings: 1 console error' }) }))
-        try {
-            const { runCli: isolatedRunCli } = await import('./cli.js')
-            let stdout = ''
-            const status = await isolatedRunCli(['browser', 'drive', '--config', 'cockpit.toml', '--route', 'settings', '--fail-on-findings', '--json'],
-                { stdout: { write: text => ((stdout += text), true) }, stderr: { write: () => true } }, {}, { env: {} })
-            expect(status).toBe(2)
-            expect(JSON.parse(stdout)).toMatchObject({ result: { receipt: { verdict: 'findings' } },
-                diagnostics: [{ code: 'BROWSER_ROUTE_FINDINGS', message: 'settings: 1 console error' }] })
-        } finally {
-            vi.doUnmock('./work-orders/composition.js')
-            vi.doUnmock('./work-orders/application.js')
-            vi.resetModules()
-        }
-    })
-
     it('refuses malformed selectors before dispatch', async () => {
         const cases = [
-            ['work-check'], ['work-check', '--work-order', '../WO-1'], ['work-note', '--work-order', 'WO-1'], ['work-note', '--work-order', 'WO-1', '--ask', '--decision', '--text', 'x'],
-            ['work-decide', '--work-order', 'WO-1', '--decision', '1'], ['work-decide', '--work-order', 'WO-1', '--decision', '1', '--record', '--none', '--reason', 'x'],
-            ['work-decide', '--work-order', 'WO-1', '--decision', '1', '--none'], ['work-decide', '--work-order', 'WO-1', '--decision', '1', '--record', '--record-file', 'docs/adr/0001-x.md'],
-            ['work-answer', '--work-order', 'WO-1', '--text', 'yes'], ['work-answer', '--work-order', 'WO-1', '--question', 'first', '--text', 'yes'],
-            ['work-grade', '--work-order', 'WO-1', '--verdict', 'maybe'], ['work-grade', '--work-order', 'WO-1', '--evaluator', 'gemini'], ['work-grade', '--work-order', 'WO-1', '--work-order', 'WO-2'],
-            ['work-signoff', '--work-order', 'WO-1', '--partial', '--abandon'], ['work-recover'],
+            ['work-check'], ['work-check', '--work-order', '../WO-1'], ['work-note', '--work-order', 'WO-1'],
+            ['work-decide', '--work-order', 'WO-1', '--record'], ['work-decide', '--work-order', 'WO-1', '--text', 'x'],
+            ['work-decide', '--work-order', 'WO-1', '--text', 'x', '--record', '--record-file', 'docs/adr/0001-x.md'],
+            ['work-decide', '--work-order', 'WO-1', '--text', 'x', '--record-file', 'docs/adr/0002-x.md', '--supersedes', '1'],
+            ['work-grade', '--work-order', 'WO-1', '--evaluator', 'gemini'], ['work-grade', '--work-order', 'WO-1', '--work-order', 'WO-2'],
+            ['work-signoff', '--work-order', 'WO-1', '--partial', '--abandon'],
             ['grade-criteria'], ['grade-criteria', '--criteria', '../outside.md'], ['grade-criteria', '--criteria', '/absolute.md'],
             ['test-run', '--gate', 'unit', '--select', 'unknown:value'],
             ['test-run'], ['test-run', '--gate', 'unit', '--mode', 'canonical'],
             ['test-run', '--gate', 'unit', '--select', 'test:' + 'é'.repeat(2049)],
-            ['browser-drive', '--role', 'bad\nrole'], ['browser-drive', '--route', 'Not A Route'], ['browser-drive', '--route', '//outside.test/'],
-            ...['Bad', 'bad role', '../outside', 'x'.repeat(65)].flatMap(value => [
-                ['browser-drive', '--role', value],
-                ['test-run', '--gate', value],
-            ]),
+            ...['Bad', 'bad role', '../outside', 'x'.repeat(65)].map(value => ['test-run', '--gate', value]),
         ]
         for (const args of cases) {
             let stdout = '', stderr = ''
@@ -1686,9 +1623,8 @@ describe('init command admission', () => {
 
     it('binds one explicit root and one or more tools, the first as the target, and keeps JSON preview read-only', async () => {
         for (const [args, target, tools] of [
-            ...GUARD_SURFACE_TARGETS.map(tool => [['--target', tool], tool, [tool]] as const),
-            [['--target', 'claudecode,cursor'], 'claudecode', ['claudecode', 'cursor']],
-            [['--target', 'cursor,opencode'], 'cursor', ['cursor', 'opencode']],
+            ...SURFACE_TARGETS.map(tool => [['--target', tool], tool, [tool]] as const),
+            [['--target', 'opencode,claudecode'], 'opencode', ['opencode', 'claudecode']],
         ] as const) {
             let stdout = ''
             const application = vi.fn(async (input: import('./environment/init-application.js').InitApplicationInput) => ({
@@ -1748,7 +1684,7 @@ describe('init command admission', () => {
         expect(answerInitQuestion).toHaveBeenCalledOnce()
         expect(application).toHaveBeenCalledTimes(2)
         expect(application.mock.calls[1]![0]).toMatchObject({ accepted: true,
-            greenfieldAnswer: { questionId: id, bytes: '{}', provenance: 'operator-confirmed' } })
+            greenfieldAnswer: { questionId: id, bytes: '{}', provenance: 'answered' } })
     })
 
     it('reads the answers file and writes from it when no terminal is attached', async () => {
@@ -1840,47 +1776,11 @@ describe('init command admission', () => {
         }] })
     })
 
-    it.each(['ports.bases', 'environment.install_policies', 'environment.test_data'])('routes a recorded-answer reset preview and only its exact explicit acceptance for %s', async field => {
-        const digest = 'd'.repeat(64)
-        const application = vi.fn(async (input: import('./environment/init-application.js').InitApplicationInput) => ({
-            kind: 'pending' as const, status: 0 as const, artifact: null, destination: null, diagnostics: [],
-            result: { stage: 'surface-published' as const, root: input.root, target: input.target,
-                previewSha256: 'a'.repeat(64), files: [], nextCommand: 'answer configuration', resetAnswer: {
-                    field: input.resetAnswer!.field, revision: 7, invalidatedFields: ['ports.bases', 'guards'],
-                    previewSha256: digest,
-                } },
-        }))
-        let stdout = ''
-        const io: CliIo = { stdout: { write: value => ((stdout += value), true) }, stderr: { write: () => true } }
-        const base = ['init', process.cwd(), '--target', 'codexcli', '--reset-answer', field, '--json']
-
-        expect(await runCli(base, io, { init: application })).toBe(0)
-        expect(application).toHaveBeenLastCalledWith(expect.objectContaining({ accepted: false,
-            resetAnswer: { field } }))
-        expect(JSON.parse(stdout).result.resetAnswer).toMatchObject({ revision: 7, previewSha256: digest })
-        stdout = ''; application.mockClear()
-        expect(await runCli([...base, '--accept-reset', digest], io, { init: application })).toBe(0)
-        expect(application).toHaveBeenLastCalledWith(expect.objectContaining({ accepted: false,
-            resetAnswer: { field, acceptedPreviewSha256: digest } }))
-
-        for (const refused of [
-            ...['environment..test_data', 'environment/_test', '_environment', 'environment.'].map(invalid =>
-                ['init', process.cwd(), '--target', 'codexcli', '--reset-answer', invalid, '--json']),
-            [...base, '--accept-reset', 'not-a-digest'],
-            [...base, '--accept-reset', digest, '--answers', 'answers.toml'],
-            ['init', process.cwd(), '--target', 'codexcli', '--accept-reset', digest, '--json'],
-        ]) {
-            application.mockClear()
-            expect(await runCli(refused, io, { init: application })).toBe(2)
-            expect(application).not.toHaveBeenCalled()
-        }
-    })
-
     it('refuses extra or duplicate roots and targets before dispatch', async () => {
         for (const args of [
             ['.', '.', '--target', 'codexcli'], ['.', '.'],
             ['.', '--target', 'unknown'], ['.', '--target', 'codexcli', '--target', 'opencode'], ['.', '--target', 'codexcli,codexcli'], ['.', '--target', 'codexcli,unknown'],
-            ['.', '--target', 'cursor,grokcli'],
+            ['.', '--target', 'claudecode,cursor'],
         ]) {
             const application = vi.fn()
             expect(await runCli(['init', ...args, '--json'], { stdout: { write: () => true }, stderr: { write: () => true } }, { init: application })).toBe(2)

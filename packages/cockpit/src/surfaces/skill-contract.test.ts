@@ -11,11 +11,11 @@ import { commands } from '../command-table.js'
 
 import { SURFACE_TARGETS, type SurfaceTarget } from './contract.js'
 import { generateSurfaceBatch } from './generator-adapter.js'
-import { extendInspectedSkillStandingCosts, inspectRenderedSkillSet, inspectSkillSet, projectInspectedSkillOutputs } from './skill-contract.js'
+import { inspectRenderedSkillSet, inspectSkillSet, projectInspectedSkillOutputs } from './skill-contract.js'
 
 const surfaceRoot = join(dirname(fileURLToPath(import.meta.url)), '../../surfaces/skills')
 const generousCaps: Record<SurfaceTarget, number> = {
-    claudecode: 8_192, codexcli: 8_192, opencode: 8_192, cursor: 8_192, grokcli: 8_192,
+    claudecode: 8_192, codexcli: 8_192, opencode: 8_192,
 }
 const PROCEDURES: Readonly<Record<string, string>> = {
     'cockpit-setup': 'procedures/setup.md', 'cockpit-explain': 'procedures/explain.md',
@@ -56,13 +56,6 @@ function changeEntry(
         : source)
 }
 
-function additionalSkill(target: SurfaceTarget, bytes: string) {
-    const prefix: Record<SurfaceTarget, string> = {
-        claudecode: '.claude', codexcli: '.agents', opencode: '.opencode', cursor: '.cursor', grokcli: '.grok',
-    }
-    return { target, ...authenticated({ path: `${prefix[target]}/skills/cockpit-browser/SKILL.md`, bytes }) }
-}
-
 describe('shipped skill contract', () => {
     it('admits only the exact union of shipped skills and explicitly declared extensions', async () => {
         const shipped = await shippedSources()
@@ -78,7 +71,7 @@ describe('shipped skill contract', () => {
             collection: { source: { sha256: captured.collection.sha256 }, skills: ['cockpit-setup', 'cockpit-explain', 'cockpit-fix', 'cockpit-work'],
                 metric: 'frontmatter_bytes', caps: generousCaps } })
         if (admitted.kind !== 'complete') throw new Error('Declared skill extension refused')
-        expect(admitted.files.filter(file => file.path.endsWith('/SKILL.md'))).toHaveLength(25)
+        expect(admitted.files.filter(file => file.path.endsWith('/SKILL.md'))).toHaveLength(15)
         const paths = captured.sources.map(source => source.path.slice('skills/'.length))
         const generated = await generateSurfaceBatch({ targets: SURFACE_TARGETS, features: ['skills'], sources: captured.sources,
             expectedOutputs: {
@@ -86,8 +79,6 @@ describe('shipped skill contract', () => {
                 codexcli: paths.flatMap(path => [`.agents/skills/${path}`,
                     ...(path.endsWith('/SKILL.md') ? [`.agents/skills/${path.slice(0, -'SKILL.md'.length)}agents/openai.yaml`] : [])]),
                 opencode: paths.map(path => `.opencode/skills/${path}`),
-                cursor: paths.map(path => `.cursor/skills/${path}`),
-                grokcli: paths.map(path => `.grok/skills/${path}`),
             } })
         expect(await inspectRenderedSkillSet({ ...rendered(captured), declaredExtensions: ['inspect'], generated, targets: SURFACE_TARGETS }))
             .toMatchObject({ kind: 'complete', skills: admitted.skills })
@@ -154,7 +145,7 @@ describe('shipped skill contract', () => {
         expect(result.collection).toMatchObject({ source: { path: 'skills/collection.json', sha256: authenticated({ path: 'skills/collection.json', bytes }).sha256 },
             metric: 'frontmatter_bytes', caps: generousCaps,
             procedures: procedureAssets.map(asset => ({ path: asset.path, sha256: authenticated(asset).sha256, loading: 'pull', budget: 'uncapped' })) })
-        expect(SURFACE_TARGETS.map(target => result.files.filter(file => file.target === target).length)).toEqual([8, 12, 8, 8, 8])
+        expect(SURFACE_TARGETS.map(target => result.files.filter(file => file.target === target).length)).toEqual([8, 12, 8])
         expect(result.files.some(file => file.path.includes('collection'))).toBe(false)
         for (const changed of [sources.filter(source => !source.path.includes('/cockpit-fix/')),
             sources.filter(source => source.path !== 'skills/cockpit-setup/procedures/setup.md'),
@@ -216,7 +207,7 @@ describe('shipped skill contract', () => {
         if (result.kind !== 'complete') return
 
         const projections = SURFACE_TARGETS.map(target => projectInspectedSkillOutputs(result, [target], 'cockpit-setup'))
-        expect(projections.map(projection => projection.kind === 'complete' ? projection.files.length : 0)).toEqual([2, 3, 2, 2, 2])
+        expect(projections.map(projection => projection.kind === 'complete' ? projection.files.length : 0)).toEqual([2, 3, 2])
         expect(projections.flatMap(projection => projection.kind === 'complete' ? projection.files : [])
             .every(file => !file.bytes.includes('cockpit:verified'))).toBe(true)
         expect(projections[1]).toMatchObject({ kind: 'complete', target: 'codexcli', skill: 'cockpit-setup', files: [
@@ -266,30 +257,6 @@ describe('shipped skill contract', () => {
         expect(result.costs).toHaveLength(SURFACE_TARGETS.length)
         expect(new Set(result.costs.map(cost => cost.value)).size).toBeGreaterThan(1)
         expect(result.costs.every(cost => cost.metric === 'frontmatter_bytes' && cost.value > 0 && cost.value <= cost.cap)).toBe(true)
-        const browserBytes = (await readFile(join(surfaceRoot, 'cockpit-browser.skill.md'), 'utf8'))
-            .replace('{{browser}}', 'Use the authenticated browser transport.')
-        const browserFiles = (['claudecode', 'codexcli', 'opencode'] as const).map(target => additionalSkill(target, browserBytes))
-        const extended = extendInspectedSkillStandingCosts(result, browserFiles)
-        expect(extended).toMatchObject({
-            kind: 'complete',
-            skills: ['cockpit-browser', 'cockpit-explain', 'cockpit-fix', 'cockpit-setup', 'cockpit-work'],
-            costs: result.costs.map(cost => ({
-                ...cost,
-                value: cost.value + (['claudecode', 'codexcli', 'opencode'].includes(cost.target) ? 192 : 0),
-            })),
-            inventorySha256: expect.stringMatching(/^[a-f0-9]{64}$/),
-        })
-        expect(extendInspectedSkillStandingCosts({ ...result }, browserFiles)).toMatchObject({ kind: 'refusal' })
-        expect(extendInspectedSkillStandingCosts(result, [{ ...browserFiles[0]!, sha256: '0'.repeat(64) }]))
-            .toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'SKILL_RENDER_INVALID' }] })
-        expect(extendInspectedSkillStandingCosts(result, [browserFiles[0]!, browserFiles[0]!]))
-            .toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'SKILL_RENDER_INVALID' }] })
-        expect(extendInspectedSkillStandingCosts(result, [{ ...browserFiles[0]!,
-            bytes: browserFiles[0]!.bytes.replace('name: cockpit-browser', 'name: wrong-name'),
-            sha256: createHash('sha256').update(browserFiles[0]!.bytes.replace('name: cockpit-browser', 'name: wrong-name')).digest('hex'),
-        }])).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'SKILL_RENDER_INVALID' }] })
-        expect(extendInspectedSkillStandingCosts(result, [result.files.find(file => file.path.endsWith('/cockpit-setup/SKILL.md'))!]))
-            .toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'SKILL_NAME_DUPLICATE' }] })
         // Each skill installs only its own procedure, byte for byte; none carries another's sections.
         const renderedProcedures = result.files.filter(file => /\/procedures\/[^/]+\.md$/.test(file.path))
         expect(renderedProcedures).toHaveLength(SURFACE_TARGETS.length * 4)
@@ -328,7 +295,7 @@ describe('shipped skill contract', () => {
         expect(body).toContain('commit it together with the guide change')
         expect(body).toContain('./node_modules/@b00dea/cockpit/bin/cockpit.mjs test-run --config cockpit.toml --gate declared-gate-id')
         const work = body.slice(body.indexOf('## Work'))
-        expect(work).toContain('as the *Write a work order* section of `./node_modules/@b00dea/cockpit/docs/work-and-browser.md` shows')
+        expect(work).toContain('as the *Write a work order* section of `./node_modules/@b00dea/cockpit/docs/work-and-grading.md` shows')
         expect(work).toContain('reuse the planning skills the harness already has')
         expect(work).not.toContain("Run the harness's installed brainstorming and planning skills")
         const installedReview = work.indexOf("Run the harness's installed simplification and code-review skills")
@@ -355,7 +322,7 @@ describe('shipped skill contract', () => {
         expect(setup?.bytes).toContain('adopt-cockpit')
         // Installing a release is a person's step, so the procedure hands it to approve and gives the agent no install to run itself.
         const upgrade = body.slice(body.indexOf('## After upgrading cockpit'), body.indexOf('## Keep checkouts and stacks current'))
-        expect(upgrade).toContain('Your run installs nothing: it records the install for the person (`UPGRADE_PERSON_REQUIRED`), so start the branch its output names, then hand them `npx --no cockpit approve`, which installs the release and runs its `sync`')
+        expect(upgrade).toContain('Your run installs nothing: it queues the install for the person (`UPGRADE_PERSON_REQUIRED`) and prints one line. Hand them that line exactly as printed; they run it once, and their yes installs the release and runs its `sync`')
         expect(upgrade).not.toContain('npm install')
         expect(explain?.bytes).toContain('This skill changes nothing.')
         expect(fix?.bytes).toContain('direct-fix door')
@@ -375,8 +342,6 @@ describe('shipped skill contract', () => {
                 codexcli: ['AGENTS.md', ...skillPaths.flatMap(path => [`.agents/skills/${path}`,
                     ...(path.endsWith('/SKILL.md') ? [`.agents/skills/${path.slice(0, -'SKILL.md'.length)}agents/openai.yaml`] : [])])],
                 opencode: ['AGENTS.md', ...skillPaths.map(path => `.opencode/skills/${path}`)],
-                cursor: ['.cursor/rules/shared.mdc', ...skillPaths.map(path => `.cursor/skills/${path}`)],
-                grokcli: ['AGENTS.md', ...skillPaths.map(path => `.grok/skills/${path}`)],
             },
         })
         expect(generated.kind, JSON.stringify(generated)).toBe('complete')
@@ -387,7 +352,7 @@ describe('shipped skill contract', () => {
         expect(result).toMatchObject({ kind: 'complete', skills: ['cockpit-explain', 'cockpit-fix', 'cockpit-setup', 'cockpit-work'] })
         if (result.kind !== 'complete') return
         expect(result.files.some(file => file.path === 'CLAUDE.md')).toBe(true)
-        expect(result.files.filter(file => file.path.includes('/skills/'))).toHaveLength(44)
+        expect(result.files.filter(file => file.path.includes('/skills/'))).toHaveLength(28)
 
         const missingSidecar = { ...generated, files: generated.files.filter(file =>
             file.path !== '.agents/skills/cockpit-setup/agents/openai.yaml') }
@@ -416,7 +381,7 @@ describe('shipped skill contract', () => {
         }
     })
 
-    it('fails the rendered harness whose base or conditional skill exceeds the shared installed-set cap', async () => {
+    it('fails the rendered harness whose skills exceed the shared installed-set cap', async () => {
         const sources = await shippedSources()
         const accepted = await inspectSkillSet(input(sources))
         expect(accepted.kind).toBe('complete')
@@ -431,20 +396,6 @@ describe('shipped skill contract', () => {
         expect(baseRefusal).toMatchObject({
             kind: 'refusal',
             diagnostics: [{ code: 'SKILL_STANDING_COST_EXCEEDED', target: largest.target }],
-        })
-
-        const claudecode = accepted.costs.find(cost => cost.target === 'claudecode')!
-        const caps = { ...generousCaps, claudecode: claudecode.value + 191 }
-        const bounded = await inspectSkillSet(input(sources, caps))
-        expect(bounded.kind).toBe('complete')
-        if (bounded.kind !== 'complete') return
-        const browserBytes = (await readFile(join(surfaceRoot, 'cockpit-browser.skill.md'), 'utf8'))
-            .replace('{{browser}}', 'Use the authenticated browser transport.')
-        const refused = extendInspectedSkillStandingCosts(bounded, [additionalSkill('claudecode', browserBytes)])
-
-        expect(refused).toMatchObject({
-            kind: 'refusal',
-            diagnostics: [{ code: 'SKILL_STANDING_COST_EXCEEDED', target: 'claudecode' }],
         })
     }, 240_000)
 })
@@ -474,8 +425,8 @@ describe('shipped skill house style', () => {
 })
 
 describe('shipped skill descriptions', () => {
-    it('lead with the trigger, carry the cockpit- prefix and stay inside the shared standing-cost budget with the browser skill', async () => {
-        const names = ['cockpit-setup', 'cockpit-explain', 'cockpit-fix', 'cockpit-work', 'cockpit-browser']
+    it('lead with the trigger, carry the cockpit- prefix and stay inside the shared standing-cost budget', async () => {
+        const names = ['cockpit-setup', 'cockpit-explain', 'cockpit-fix', 'cockpit-work']
         let total = 0
         for (const name of names) {
             const bytes = await readFile(join(surfaceRoot, `${name}.skill.md`), 'utf8')
@@ -484,9 +435,6 @@ describe('shipped skill descriptions', () => {
             expect(description.startsWith('Use when '), name).toBe(true)
             total += Buffer.byteLength(description)
         }
-        const browser = await readFile(join(surfaceRoot, 'cockpit-browser.skill.md'), 'utf8')
-        expect(browser).toContain('./node_modules/@b00dea/cockpit/bin/cockpit.mjs browser drive --config cockpit.toml --json')
-        expect(browser).toContain('./node_modules/@b00dea/cockpit/bin/cockpit.mjs browser screenshot --config cockpit.toml --json')
         // Rendered frontmatter adds per-harness keys; the neutral descriptions alone must leave room for them.
         expect(total).toBeLessThan(8192 / 4)
     })
@@ -515,7 +463,7 @@ describe('shipped procedure commands', () => {
                 // A prune reads the machine's stacks, which a routing check has none of.
                 beginStacksPrune: async () => { invoked = true; return { status: 0, result: null, diagnostics: [] } },
                 // What sync decides by, in place of a cockpit.toml on disk.
-                loadPolicy: async () => ({ configSha256: 'a'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) }),
+                loadPolicy: async () => ({ configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) }),
                 ...Object.fromEntries(commands.filter(command => command.handler !== 'init').map(command => [command.handler, handler])),
                 sync: async input => { invoked = true; return { status: 0, diagnostics: [], result: {
                     action: 'sync' as const, dryRun: input.dryRun === true, sourceSha256: 'a'.repeat(64), changes: [],

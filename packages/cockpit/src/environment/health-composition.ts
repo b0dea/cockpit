@@ -286,7 +286,7 @@ async function readRunningStack(input: {
         config: loaded.result.ports,
     })
     if (retained.kind !== 'complete') return undefined
-    const entrypoints = deriveEntrypoints({ lease: retained.lease, declarations: loaded.result.entrypointDerivatives })
+    const entrypoints = deriveEntrypoints({ lease: retained.lease })
     if (entrypoints.kind !== 'complete') return undefined
     const ports = await projectRetainedPortFamilyResult({ retainedResult: retained, entrypointResult: entrypoints })
     if (!ports) return undefined
@@ -569,22 +569,17 @@ async function hasWorkOrders(root: string): Promise<boolean> {
 
 // Whether the configured grading can run here, before a grade fails on it, and how each closed order closed.
 // Only PATH and the listed tools are observed: sign-in, network and a sandbox refusing a nested run show
-// only when a grade runs, and whether an agent can spawn a subagent shows only when it tries.
+// only when a grade runs.
 async function inspectWorkEvaluator(root: string, env: Readonly<Record<string, string | undefined>>, work: WorkGradingInspection): Promise<readonly EnvironmentDiagnostic[]> {
     const closed = (await createWorkStore(root).list()).flatMap(record => record.closure ? [{ severity: 'info' as const,
         code: ENVIRONMENT_CODES.WORK_ORDER_CLOSED, target: `workorders/${record.id}.md`,
         message: `${record.id} closed as ${record.closure.how}, signed off by ${record.closure.by}${record.closure.note ? `: ${record.closure.note}` : ''}` }] : [])
-    // Self, checks and off start no evaluator, so its absence is no finding there. Nor is it on the default
+    // Checks and off start no evaluator, so its absence is no finding there. Nor is it on the default
     // mode in a cockpit that has no work orders and never chose a mode, such as one used only for docs.
-    if (!GRADING[work.grading].evaluator || !work.stated && !await hasWorkOrders(root)) return closed
+    if (!GRADING[work.grading].judged || !work.stated && !await hasWorkOrders(root)) return closed
     const { found, missing } = await findEvaluators(work.evaluators, await evaluatorSearchDirectories(env))
-    const missingCause = `no evaluator work.evaluators lists is on PATH: ${missing.map(row => row.message).join('; ')}`
-    if (work.grading === 'independent') return found.length ? closed : [{ severity: 'warning' as const, target: 'work.grading',
-        ...evaluatorUnavailable(`[work] grading = "independent" runs work grade and cockpit grade in a separate agent tool process, but ${missingCause}`) }, ...closed]
-    return [found.length ? { severity: 'info' as const, target: 'work.grading', code: ENVIRONMENT_CODES.SUBAGENT_AVAILABILITY_UNOBSERVED,
-        message: `[work] grading = "subagent": cockpit cannot observe ahead of time whether the working agent can spawn a subagent, so this was not checked; if it cannot, work grade with nothing submitted runs ${found.join(', ')} as a separate process, which is stronger` }
-        : { severity: 'warning' as const, target: 'work.grading',
-            ...evaluatorUnavailable(`[work] grading = "subagent" has no stronger path if the working agent cannot spawn a subagent, which cockpit cannot observe ahead of time, because ${missingCause}`) }, ...closed]
+    return found.length ? closed : [{ severity: 'warning' as const, target: 'work.grading',
+        ...evaluatorUnavailable(`[work] grading = "independent" runs work grade and cockpit grade in a separate agent tool process, but no tool [surfaces] tools lists that can evaluate is on PATH: ${missing.map(row => row.message).join('; ')}`) }, ...closed]
 }
 
 /** Doctor's and preflight's observations only read, so their subprocesses exclude relative bins without changing harness or evaluator discovery. */

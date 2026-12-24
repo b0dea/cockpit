@@ -8,7 +8,7 @@
 // schema later is a person's decision until someone writes down why it is not. A rule exists only
 // for a field that cannot widen the guard's trust inputs (the commands agents run unprompted, the
 // roots they write, the secrets they are kept from, what grades their work) in the direction it
-// admits. Browser and command fields remain person-held, and so do the work and testing fields that
+// admits. Command fields remain person-held, and so do the work and testing fields that
 // decide what runs or what grades the work. Guard and MCP changes are admitted only in the restrictive
 // directions named below.
 // The rules read the configuration rather than compare the guard policy each side would build: most
@@ -16,22 +16,21 @@
 // operator gate) never reaches that policy, and building it observes the checkouts on disk.
 import { realpathSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
-import { parseRecordedCockpitConfigBytes, readBoundedInput } from '../config/load.js'
+import { parseRecordedCockpitConfigBytes, readBoundedInput, recordedOverlayText } from '../config/load.js'
 import type { ENVIRONMENT_CODES, EnvironmentDiagnostic } from '../environment/contract.js'
 import { hasErrorCode } from '../environment/contract.js'
 import { cockpitCommand, formatShellCommand, oneCommandLine } from '../fix-catalogue.js'
 import { McpAllowedTools, type CockpitConfig } from '../schema.js'
 import { sha256Hex } from '../sha256.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS } from '../surfaces/harness-registry.js'
+import { currentOverlaySourcesSha256, overlaySourcesSha256 } from '../surfaces/overlay-sources.js'
 import { guardIdentityRecorded } from './guard-record.js'
 import { boundApproveArgv, checkoutOf, unboundLinkedWorktree, unboundWorktreeBindArgv } from './linked-worktree.js'
 import { GUARD_LOCAL_PATHS, parseGuardIdentityConfig, type GuardIdentityConfig } from './local-identity.js'
 import { GUARD_RULE_NAMES, GUARD_RULE_RANK, guardRuleAction, type GuardRuleOverrides } from './rules.js'
-import { relatedCheckoutHoldsRoot, relatedCheckoutPath } from './related-checkouts.js'
 
 type PolicyChange = Readonly<{ kind: 'non-widening' }> | Readonly<{ kind: 'widening'; fields: readonly string[] }>
 
@@ -46,9 +45,6 @@ const gains = (from: readonly unknown[], to: readonly unknown[]) => to.some(row 
 const onlyRemoves: Rule = (before: readonly unknown[] = [], after: readonly unknown[] = [], at: string) => gains(before, after) ? [at] : []
 /** A list that may gain rows but not lose one. */
 const onlyAdds: Rule = (before: readonly unknown[] = [], after: readonly unknown[] = [], at: string) => gains(after, before) ? [at] : []
-
-/** A number that may fall but not rise. */
-const onlyLowers: Rule = (before: unknown, after: unknown, at: string) => typeof before === 'number' && typeof after === 'number' && after <= before ? [] : [at]
 
 function plainObject(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -98,12 +94,9 @@ const mcpPolicyWideningFields: Rule = (before: unknown, after: unknown, at: stri
 // MCP sources start processes outside the guard.
 const SIBLING_RULES: Rules = {
     purpose: safe,
-    host_reason: safe,
     // Only the stale-stack warning reads these.
     rebuild_inputs: safe,
     toolchain: safe,
-    // Setup offers the pointer only where its command line asks too, and an agent may write that guide itself.
-    instruction_pointer: safe,
     // An operator gate keeps a sibling out of default runs; adding one narrows, removing one widens.
     gate: (before, after, at) => before !== undefined && after === undefined ? [at] : [],
 }
@@ -132,25 +125,15 @@ const GATE_RULES: Rules = { changes: safe }
 // Keyed by schema path from the configuration's root.
 const CHANGE_RULES: Rules = {
     'cockpit.guide_cap': safe,
-    'guards.allow': onlyRemoves,
     'guards.deny': onlyAdds,
-    // An approval only asks a person about what would otherwise run; a denial still refuses it.
-    'guards.approve': onlyAdds,
     'guards.rules': guardRules,
-    'guards.read_paths': onlyRemoves,
-    // Handing named external reads to the agent tool's own permissions widens; returning to grants narrows.
-    'guards.external_reads': (before: string | undefined, after: string | undefined, at: string) => after === 'native' && before !== 'native' ? [at] : [],
     // A secret path keeps agents out of it; removing one hands its contents back to them.
     'guards.secret_paths': onlyAdds,
-    // A related checkout is a location agents may read.
-    'guards.related_checkouts': onlyRemoves,
     // A write path is a location outside the roots agents may write.
     'guards.write_paths': onlyRemoves,
     'guards.hosted_db_hosts': onlyAdds,
     'guards.vendor_endpoint_hosts': onlyAdds,
     'guards.protected_branches': onlyAdds,
-    // Only guard prove reads it, to check the guard's answers; it changes none of them.
-    'guards.cases': safe,
     mcp: mcpPolicyWideningFields,
     sibling: siblings,
     ports: safe,
@@ -162,17 +145,12 @@ const CHANGE_RULES: Rules = {
     // Reset deletes exactly these volumes.
     'environment.resettable_volumes': onlyRemoves,
     // Addresses derived from leased ports, and the floor the host is held to: neither reaches the guard.
-    'environment.entrypoint_derivatives': safe,
     'environment.machine': safe,
     // Removing a tool deletes its guard registration.
     'surfaces.tools': onlyAdds,
-    // A stage, check or evaluator that times out never passes, so no timeout lets work through.
+    // A stage that times out never passes, so no timeout lets work through.
     'testing.stages': sameRows(STAGE_RULES),
     'testing.gates': sameRows(GATE_RULES),
-    'work.verification_timeout_seconds': safe,
-    'work.evaluator_timeout_seconds': safe,
-    'work.attempt_cap': onlyLowers,
-    'work.wip_cap': onlyLowers,
     // Only docs check reads living documents. The decision paths stay a person's: work orders
     // never count changes under them as out of scope.
     'docs.living': safe,
@@ -187,46 +165,48 @@ export const POLICY_CHANGE_RULE_PATHS: readonly string[] = Object.freeze([...Obj
     ...Object.entries({ sibling: SIBLING_RULES, 'testing.stages': STAGE_RULES, 'testing.gates': GATE_RULES })
         .flatMap(([list, rules]) => Object.keys(rules).map(field => `${list}[].${field}`))])
 
-/** Where the configuration applies: the cockpit root and the home directory its paths resolve from. */
-export type PolicyChangeContext = Readonly<{ root: string; home: string }>
-
-/**
- * The related checkouts as the guard resolves them for `context`, without an entry that is or holds the cockpit root
- * or a declared sibling's, which the guard drops. A sibling a checkout serves from elsewhere is left out of the
- * roots, so an entry naming it still counts.
- */
-function relatedCheckouts(config: CockpitConfig, { root, home }: PolicyChangeContext): readonly string[] {
-    const siblings = resolve(root, config.cockpit.siblings_root)
-    const roots = [root, ...config.sibling.map(sibling => resolve(siblings, sibling.dir))]
-    return [...new Set(config.guards.related_checkouts.map(spelled => relatedCheckoutPath(spelled, root, home)))]
-        .filter(path => !relatedCheckoutHoldsRoot(path, roots))
-}
-
 /**
  * Whether `after` lets agents do anything `before` did not, over the loaded configurations. Only a
- * difference a rule above proves safe is non-widening; every other difference widens. With `context`,
- * related checkouts are compared as the guard resolves them there; without it, as spelled.
+ * difference a rule above proves safe is non-widening; every other difference widens.
  */
-export function policyChange(before: CockpitConfig, after: CockpitConfig, context?: PolicyChangeContext): PolicyChange {
-    const resolved = (config: CockpitConfig) => context
-        ? { ...config, guards: { ...config.guards, related_checkouts: relatedCheckouts(config, context) } } : config
-    const fields = walk(resolved(before), resolved(after), CHANGE_RULES, '')
+export function policyChange(before: CockpitConfig, after: CockpitConfig): PolicyChange {
+    const fields = walk(before, after, CHANGE_RULES, '')
     return fields.length ? { kind: 'widening', fields: [...new Set(fields)] } : { kind: 'non-widening' }
 }
 
 type GuardConfigChange = Readonly<{ kind: 'unchanged' | 'unrecorded' }> | PolicyChange
 
 /**
- * How the current configuration differs from the one the guards were generated from. `recorded` is
- * the copy sync kept of that configuration; one missing, or not the configuration `generatedSha256`
+ * A configuration and the digest of the overlay source files it names, which cockpit.toml itself does not hold;
+ * undefined where the caller does not judge them, or one cannot be read, which rendering refuses by name.
+ */
+type JudgedConfig = Readonly<{ sha256: string; config: CockpitConfig; overlaysSha256: string | undefined }>
+type RecordedConfig = Readonly<{ configSha256: string; overlaysSha256: string | undefined; config: Uint8Array | undefined }>
+
+// Overlay text instructs agents and can register hooks, so new text widens whatever it says.
+const OVERLAY_TEXT = 'surfaces.overlays source files'
+
+/**
+ * How the current configuration differs from the one the guards were generated from. `recorded.config` is
+ * the copy sync kept of that configuration; one missing, or not the configuration `recorded.configSha256`
  * names, cannot show the edit is safe.
  */
-export function guardConfigChange(generatedSha256: string, recorded: Uint8Array | undefined,
-    current: Readonly<{ sha256: string; config: CockpitConfig }>, context?: PolicyChangeContext): GuardConfigChange {
-    if (current.sha256 === generatedSha256) return { kind: 'unchanged' }
-    const before = recorded && sha256Hex(recorded) === generatedSha256 ? parseRecordedCockpitConfigBytes(recorded) : undefined
-    return before ? policyChange(before, current.config, context) : { kind: 'unrecorded' }
+function guardConfigChange(recorded: RecordedConfig, current: JudgedConfig): GuardConfigChange {
+    const config = recorded.config && sha256Hex(recorded.config) === recorded.configSha256 ? recorded.config : undefined
+    // An identity without the digest is from a release whose cockpit.toml held the text itself. That file still loads, so its
+    // overlays are compared even where cockpit.toml did not change.
+    const text = recorded.overlaysSha256
+        ?? overlaySourcesSha256((config ? recordedOverlayText(config) : []).map(({ path, bytes }) => ({ path, sha256: sha256Hex(bytes) })))
+    const overlays = current.overlaysSha256 !== undefined && current.overlaysSha256 !== text ? [OVERLAY_TEXT] : []
+    if (current.sha256 === recorded.configSha256) return overlays.length > 0 ? { kind: 'widening', fields: overlays } : { kind: 'unchanged' }
+    const before = config && parseRecordedCockpitConfigBytes(config)
+    if (!before) return { kind: 'unrecorded' }
+    const change = policyChange(before, current.config)
+    return overlays.length > 0 ? { kind: 'widening', fields: [...change.kind === 'widening' ? change.fields : [], ...overlays] } : change
 }
+
+/** What changed, for a message: the file a person or agent edited. */
+const editedInput = (fields: readonly string[]) => fields.length === 1 && fields[0] === OVERLAY_TEXT ? 'an overlay source file' : 'cockpit.toml'
 
 /** Why a changed configuration needs a person before the guard applies it, for a hold or a check. */
 export function guardConfigHeldReason(change: Exclude<GuardConfigChange, Readonly<{ kind: 'unchanged' | 'non-widening' }>>): string {
@@ -235,22 +215,18 @@ export function guardConfigHeldReason(change: Exclude<GuardConfigChange, Readonl
         : `the configuration they were generated from is missing from ${GUARD_LOCAL_PATHS.generatedConfig}, no longer loads there or is not one sync recorded, so the edit cannot be shown not to widen what agents may do`
 }
 
-
 /**
  * How the configuration at `configPath` differs from the one its guard record holds (see `readGuardRecord`), or
  * undefined where no guard was generated for it: nothing holds an agent there, as on a first sync.
  */
-export async function observeGuardConfigChange(configPath: string,
-    current: Readonly<{ sha256: string; config: CockpitConfig }>): Promise<GuardConfigChange | undefined> {
+export async function observeGuardConfigChange(configPath: string, current: JudgedConfig): Promise<GuardConfigChange | undefined> {
     const recorded = await readGuardRecord(configPath)
     if (!recorded) return undefined
     if ('unauthenticated' in recorded) return { kind: 'unrecorded' }
-    // The guard resolves related checkouts from the real cockpit root and the home directory.
-    const context = { root: await realpath(dirname(configPath)), home: homedir() }
-    return guardConfigChange(recorded.configSha256, recorded.config, current, context)
+    return guardConfigChange(recorded, current)
 }
 
-type GuardRecord = Readonly<{ configSha256: string; config: Uint8Array | undefined }> | Readonly<{ unauthenticated: string }>
+type GuardRecord = RecordedConfig | Readonly<{ unauthenticated: string }>
 
 /**
  * The record sync kept at the canonical `root` for the configuration at canonical `configPath`, with the identity it
@@ -293,11 +269,11 @@ async function readGuardRecord(configPath: string): Promise<GuardRecord | undefi
     try { file = await realpath(configPath) }
     catch (error) { if (!hasErrorCode(error, 'ENOENT')) throw error; file = join(real, basename(configPath)) }
     const own = await readOwnGuardRecord(real, file)
-    if (own !== undefined && typeof own !== 'string') return { configSha256: own.identity.configSha256, config: own.config }
+    if (own !== undefined && typeof own !== 'string') return { ...own.identity, config: own.config }
     const checkout = checkoutOf(real)
     const mainRoot = checkout === undefined || checkout.top === checkout.main ? undefined : join(checkout.main, relative(checkout.top, real))
     const main = mainRoot === undefined ? undefined : await readOwnGuardRecord(mainRoot, join(mainRoot, basename(configPath)))
-    if (main !== undefined && typeof main !== 'string') return { configSha256: main.identity.configSha256, config: main.config }
+    if (main !== undefined && typeof main !== 'string') return { ...main.identity, config: main.config }
     const unauthenticated = own ?? main
     return unauthenticated === undefined ? undefined : { unauthenticated }
 }
@@ -319,7 +295,7 @@ function bindLine(root: string): string {
  */
 function approveLine(configPath: string): string {
     const root = configuredRoot(configPath)
-    const bound = boundApproveArgv(root)
+    const bound = boundApproveArgv(join(root, basename(configPath)))
     return `\`${bound ? oneCommandLine([formatShellCommand(bound)], root) : 'cd <the cockpit root> && npx --no cockpit approve'}\``
 }
 
@@ -331,14 +307,14 @@ export function guardWideningUnconfirmedDiagnostic(fields: readonly string[] | '
     const reason = fields === 'unrecorded' ? guardConfigHeldReason({ kind: 'unrecorded' }) : `widens what agents may do (${fields.join(', ')})`
     return { severity: 'error' as const, target: 'guard',
         code: 'GUARD_CONFIG_WIDENED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED,
-        message: `cockpit.toml changed since the guards were generated and ${reason}; nothing was written, as sync applies it only once a person confirms it`,
+        message: `${fields === 'unrecorded' ? 'cockpit.toml' : editedInput(fields)} changed since the guards were generated and ${reason}; nothing was written, as sync applies it only once a person confirms it`,
         fix: `this needs a person: they run ${approveLine(configPath)} in a terminal outside the agent, or the change is reverted` }
 }
 
 /** What `check` reports about an edit the guards were not regenerated for, or nothing. */
 export async function inspectGuardConfigChange(configPath: string,
     current: Readonly<{ sha256: string; config: CockpitConfig }>): Promise<readonly EnvironmentDiagnostic[]> {
-    const change = await observeGuardConfigChange(configPath, current)
+    const change = await observeGuardConfigChange(configPath, { ...current, overlaysSha256: currentOverlaySourcesSha256(dirname(configPath), current.config) })
     if (!change || change.kind === 'unchanged') return []
     if (change.kind === 'non-widening') return [{ severity: 'warning' as const, target: 'guard',
         code: 'GUARD_CONFIG_UNSYNCED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_UNSYNCED,
@@ -351,7 +327,7 @@ export async function inspectGuardConfigChange(configPath: string,
             : `run ${cockpitCommand('sync', { config: configPath })}; an agent may run it while the guard can build its policy from the edit. Where it cannot, calls are judged under the configuration last synced and an agent's sync is refused: correct or revert the edit, or a person runs ${approveLine(configPath)} in a terminal outside the agent` }]
     return [{ severity: 'error' as const, target: 'guard',
         code: 'GUARD_CONFIG_WIDENED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED,
-        message: `cockpit.toml changed since the guards were generated and ${guardConfigHeldReason(change)}; ${change.kind === 'widening'
+        message: `${change.kind === 'widening' ? editedInput(change.fields) : 'cockpit.toml'} changed since the guards were generated and ${guardConfigHeldReason(change)}; ${change.kind === 'widening'
             ? 'the guard judges agent calls under the configuration last synced, and refuses an agent\'s sync or upgrade, until a person syncs'
             : `the guard holds ${GUARD_HELD_CALLS} until a person syncs, while ${GUARD_UNHELD_CALLS} continue`}`,
         fix: change.kind === 'widening'

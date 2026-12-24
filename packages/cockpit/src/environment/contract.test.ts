@@ -199,9 +199,9 @@ it('rejects fields forbidden by a lifecycle step kind', () => {
     expect(snapshotLifecyclePlan(lifecycleSource([{ id: 'service', kind: 'service', service: 'web', execution }]))).toBeUndefined()
 })
 
-it('snapshots exact resolved entrypoints with the shared closed kind vocabulary', () => {
-    const values = ['entrypoint', 'origin', 'callback_url', 'advertised_listener', 'cors_origin', 'public_base_url']
-        .map((kind, index) => ({ name: `route-${index}`, kind, port: `PORT_${index}`, value: `http://127.0.0.1:${4000 + index}` }))
+it('snapshots exact resolved entrypoints', () => {
+    const values = [0, 1]
+        .map((index) => ({ name: `route-${index}`, kind: 'entrypoint', port: `PORT_${index}`, value: `http://127.0.0.1:${4000 + index}` }))
     const snapshot = snapshotLifecyclePlan(lifecycleSource([{ id: 'publish', kind: 'publish-entrypoints', values }]))
     expect(snapshot?.steps[0]).toEqual({ id: 'publish', kind: 'publish-entrypoints', values })
     for (const value of [
@@ -372,8 +372,6 @@ it.each([
     [ENVIRONMENT_CODES.LIFECYCLE_PROGRESS_INVALID, true],
     [ENVIRONMENT_CODES.PORT_LISTENER_EVIDENCE_INVALID, true],
     [ENVIRONMENT_CODES.GIT_COMPARISON_REMOTE_MISMATCH, true],
-    [ENVIRONMENT_CODES.PORT_LOCAL_VALUE_CORRECTED, false],
-    [ENVIRONMENT_CODES.PORT_EXTERNAL_REGISTRATION_GAP, false],
 ] as const)('classifies %s as a refusal: %s', (code, refusal) => {
     expect((REFUSAL_CODES as readonly string[]).includes(code)).toBe(refusal)
 })
