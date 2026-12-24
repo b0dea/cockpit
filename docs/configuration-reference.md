@@ -39,7 +39,6 @@ The values cockpit uses for a key the configuration leaves out.
     "deny": [],
     "approve": [],
     "rules": {},
-    "read_paths": [],
     "secret_paths": [],
     "related_checkouts": [],
     "write_paths": []
@@ -165,7 +164,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `deny` | Commands refused in addition to the built-in rules, whatever [guards.rules] says. | array of table, one of: [`[[guards.deny]]` form 1](#guardsdeny-form-1), [`[[guards.deny]]` form 2](#guardsdeny-form-2) | `[]` | at most 64 items |
 | `approve` | Commands the guard leaves to the agent tool's own approval, so Claude Code prompts and Codex asks through its approval policy; a built-in or declared denial still refuses them. | array of table, one of: [`[[guards.approve]]` form 1](#guardsapprove-form-1), [`[[guards.approve]]` form 2](#guardsapprove-form-2) | `[]` | at most 64 items |
 | `rules` | The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are secrets, credential-stores, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, mcp-tools, cockpit-person-commands, guard-integrity; secrets and guard-integrity are fixed at "deny". Moving a rule toward allow waits for a person at approve. | table of string |  | each key: pattern `^(?:secrets\|credential-stores\|env-dump\|prod-hosts\|vendor-hosts\|protected-push\|force-push\|remote-branch-delete\|protected-rewrite\|git-clean\|work-loss\|history-expiry\|hook-bypass\|privilege-escalation\|fetched-code\|gh-publish\|gh-merge-admin\|outside-write\|outside-reach\|git-environment\|unread-shell\|mcp-tools\|cockpit-person-commands\|guard-integrity)$`; each value: one of `"allow"`, `"approve"`, `"deny"` |
-| `read_paths` | Files and directories outside the cockpit whose named files agents may read, list and search; never written, searched recursively or used as a working directory. | array of table: [`[[guards.read_paths]]`](#guardsread_paths) | `[]` | at most 64 items |
 | `secret_paths` | Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code's own file tools are denied them too. | array of string | `[]` | at most 64 items; each item: pattern [P4](#patterns), at most 1024 characters |
 | `related_checkouts` | Other checkouts agents may read, search and inspect with read-only Git, such as the upstream of a tool this cockpit installs: an absolute path, a ~/ path or a path relative to the cockpit. Writes there and Git commands that change them are refused unless [guards.rules] outside-write allows them; secret names and agent settings are always refused. | array of string | `[]` | at most 16 items; each item: pattern `^(?:\/\|~\/\|(?:\.\.\/)*)[^\x00-\x1f\x7f]+$`, at most 4096 characters |
 | `write_paths` | Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool's or the shell's configuration, or a secret name. | array of table: [`[[guards.write_paths]]`](#guardswrite_paths) | `[]` | at most 64 items |
@@ -208,13 +206,6 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | --- | --- | --- | --- | --- |
 | `contains` | Argument sequence that makes the agent tool ask a person wherever it appears in a command. | array of string |  | required; 1–32 items; each item: pattern [P3](#patterns) |
 | `reason` | Why a person approves the command. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
-
-### `[[guards.read_paths]]`
-
-| Key | Meaning | Type | Default | Constraints |
-| --- | --- | --- | --- | --- |
-| `path` | File or directory outside the cockpit, absolute or starting with ~/ for the home directory of whoever runs the agent. | string |  | required; pattern `^(?:\/\|~\/)[^\x00-\x1f\x7f]+$`; at most 4096 characters |
-| `reason` | Why agents may read it. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
 
 ### `[[guards.write_paths]]`
 

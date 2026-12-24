@@ -97,8 +97,6 @@ export interface GuardEvaluationPolicy {
      */
     readonly personInvocations?: readonly GuardInvocationProfile[]
     readonly mcpAllowedTools?: Readonly<Record<string, readonly string[]>>
-    /** Canonical files and directories outside the roots whose named files may be read. */
-    readonly readPaths?: readonly string[]
     /** The home directory of whoever runs the agent, where the credential stores below it live. */
     readonly homeDirectory?: string
     /** The installed cockpit package's own directory under every spelling, wherever it is installed. */
@@ -379,7 +377,7 @@ function agentAreas(p: JsonSnapshotObject): boolean {
 }
 function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
     const p = snapshotJson(value)
-    if (!record(p) || !keys(p, ['canonicalRoot', 'configPath', 'allowedRoots', 'instances', 'templates', 'protectedIdentities', 'protectedBranches', 'hostedDatabaseHosts', 'vendorHosts', 'declaredAllows', 'declaredDenies', 'ripgrepConfigActive', 'executionDirectories', 'searchDirectories', 'secretFileIdentities', 'protectedFilesLinked', 'cockpitInvocations', ...p.mcpAllowedTools === undefined ? [] : ['mcpAllowedTools'], ...p.readPaths === undefined ? [] : ['readPaths'], ...p.homeDirectory === undefined ? [] : ['homeDirectory'], ...p.cockpitPackageDirectories === undefined ? [] : ['cockpitPackageDirectories'],
+    if (!record(p) || !keys(p, ['canonicalRoot', 'configPath', 'allowedRoots', 'instances', 'templates', 'protectedIdentities', 'protectedBranches', 'hostedDatabaseHosts', 'vendorHosts', 'declaredAllows', 'declaredDenies', 'ripgrepConfigActive', 'executionDirectories', 'searchDirectories', 'secretFileIdentities', 'protectedFilesLinked', 'cockpitInvocations', ...p.mcpAllowedTools === undefined ? [] : ['mcpAllowedTools'], ...p.homeDirectory === undefined ? [] : ['homeDirectory'], ...p.cockpitPackageDirectories === undefined ? [] : ['cockpitPackageDirectories'],
         ...['secretPaths', 'relatedCheckouts', 'writePaths', 'relatedReserved', 'externalSearchDirectories', 'guardRuntime',
             'agentHomes', 'agentMemoryKeys', 'agentType', 'agentWorkspaces', 'agentReadAreas', 'recordedGuardScript', 'checkoutGroups',
             'declaredApprovals', 'rules', 'personInvocations'].filter(key => p[key] !== undefined)])
@@ -387,7 +385,6 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
         || p.rules !== undefined && (!record(p.rules) || Object.entries(p.rules).some(([name, action]) => !isGuardRuleName(name)
             || !guardRuleActions(name).includes(action as never)))
         || p.recordedGuardScript !== undefined && p.recordedGuardScript !== true
-        || p.readPaths !== undefined && (!strings(p.readPaths) || p.readPaths.length > 64 || !p.readPaths.every(canonical))
         || [p.writePaths, p.relatedReserved, p.guardRuntime].some(list => list !== undefined && (!strings(list) || list.length > 64 * 16 || !list.every(canonical)))
         // A write path or root that is the home directory or above it would admit every shell startup file below.
         || [p.writePaths, p.allowedRoots].some(list => Array.isArray(list) && typeof p.homeDirectory === 'string' && (list as string[]).some(path => within(p.homeDirectory as string, path)))

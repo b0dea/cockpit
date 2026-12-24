@@ -65,7 +65,6 @@ describe('policyChange', () => {
         ['a removed approval', config => { config.guards.approve = [] }, ['guards.approve']],
         // Unsetting a rule returns it to its default, which widens where the setting was stricter.
         ['guard rules moved toward allow', config => { config.guards.rules = { 'force-push': 'approve' } }, ['guards.rules.force-push', 'guards.rules.outside-reach']],
-        ['a new read path', config => { config.guards.read_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }, ['guards.read_paths']],
         ['a removed secret path', config => { config.guards.secret_paths = [] }, ['guards.secret_paths']],
         ['a new related checkout', config => config.guards.related_checkouts.push('~/src/tool'), ['guards.related_checkouts']],
         ['a new write path', config => { config.guards.write_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }, ['guards.write_paths']],
@@ -173,10 +172,9 @@ describe('policyChange', () => {
         expect(changed(edit)).toEqual({ kind: 'non-widening' })
     })
 
-    it('narrows when a read path and a write path are removed', () => {
+    it('narrows when a write path is removed', () => {
         const wide = structuredClone(declared)
         wide.guards.write_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }]
-        wide.guards.read_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }]
         expect(policyChange(CockpitConfig.parse(wide), before)).toEqual({ kind: 'non-widening' })
     })
 
@@ -301,6 +299,7 @@ describe('inspectGuardConfigChange', () => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
         }],
         ['guards.external_reads', config => { config.guards.external_reads = 'grant' }],
+        ['guards.read_paths', config => { config.guards.read_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }] }],
     ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         try {

@@ -280,7 +280,7 @@ describe('guard policy construction', () => {
         for (const harness of harnesses) expect(verdict(await decideUnder(narrowed, harness, `cat '${input}'`)), harness).toBe('deferred')
     }, 180_000)
 
-    it('reads a person\'s declared folder without writes or recursive searches there', async () => {
+    it('leaves reads of a folder outside the roots to the agent tool, without writes or secrets there', async () => {
         const { root, configPath } = await observedPolicy()
         const inputs = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-read-path-')))
         scratch.push(inputs)
@@ -288,25 +288,12 @@ describe('guard policy construction', () => {
         writeFileSync(join(inputs, '.env'), 'SYNTHETIC_KEY=synthetic\n')
         mkdirSync(join(inputs, 'album'))
         symlinkSync(join(inputs, 'photo.jpg'), join(inputs, 'alias.jpg'))
-        const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-unlisted-')))
-        scratch.push(elsewhere)
-        writeFileSync(join(elsewhere, 'notes.md'), 'synthetic notes\n')
-        const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
+        expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
         const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
-        const decide = async (command: string) => {
-            const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
-            return (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
-                payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
-        }
-        const sync = async () => expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
-        await sync()
-        // ACK: a read outside the roots is the agent tool's to permit, with or without a read path, before sync as after it.
-        expect(verdict(await decide(`cat '${inputs}/photo.jpg'`))).toBe('deferred')
-        config.guards.read_paths = [{ path: inputs, reason: 'Inputs a person drops in.' }]
-        writeFileSync(configPath, stringify(config))
-        expect(verdict(await decide(`cat '${inputs}/photo.jpg'`))).toBe('deferred')
-        await sync()
+        const decide = async (command: string) => (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
+            payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
         for (const command of [`cat '${inputs}/photo.jpg'`, `ls '${inputs}'`, `rg -n synthetic '${inputs}/photo.jpg'`]) {
             expect(await decide(command), command).toMatchObject({ decision: 'defer' })
         }
@@ -317,12 +304,12 @@ describe('guard policy construction', () => {
         const seenA: string[] = []
         for (const command of [`git diff '${inputs}/empty' '${inputs}/album'`, `git diff '${inputs}/empty' '${root}/app'`, `cat '${inputs}/album'`,
             `rg -n synthetic '${inputs}'`, `rg -n synthetic '${inputs}/album'`, `cat '${inputs}/alias.jpg'`,
-            `cat '${elsewhere}/notes.md'`, `cp README.md '${inputs}/copy.md'`]) {
+            `cp README.md '${inputs}/copy.md'`]) {
             seenA.push(verdict(await decide(command)))
         }
         // A read or search outside the roots is left to the agent tool, one through a link judged by where it leads; a directory
         // read as a file and a write outside every root are refused.
-        expect(seenA).toEqual(['deferred', 'deferred', 'deny', 'deferred', 'deferred', 'deferred', 'deferred', 'deny'])
+        expect(seenA).toEqual(['deferred', 'deferred', 'deny', 'deferred', 'deferred', 'deferred', 'deny'])
     }, 120_000)
 
     it('keeps a declared secret path from reads, writes and searches through the claudecode and codexcli applications', async () => {
@@ -1665,7 +1652,7 @@ describe('guard policy construction', () => {
             declaredAllows: [{ argv: ['make', 'verify'], reason: 'Repository verification is safe.', cwd: root }],
             declaredDenies: [{ match: 'contains', argv: ['--environment', 'shared'], reason: 'Shared environments are human-operated.', fix: 'Use a local environment.' }],
             declaredApprovals: [], rules: {},
-            ripgrepConfigActive: false, readPaths: [], homeDirectory: realpathSync(homedir()),
+            ripgrepConfigActive: false, homeDirectory: realpathSync(homedir()),
             secretPaths: [], relatedCheckouts: [], relatedReserved: [],
             // The system temporary directories are write paths with nothing declared, except one holding the home directory.
             writePaths: [...new Set([realpathSync(tmpdir()), realpathSync('/tmp')])]

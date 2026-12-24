@@ -1008,23 +1008,13 @@ describe('built-in read-only profile', () => {
         expect(run('cp README.md /workspace/inputs/copy.md')).toEqual({ decision: 'deny', rule: 'outside-write', reason: expect.stringContaining('no [guards] write_paths entry covers it') })
         expect(verdict(run('cd /workspace/inputs && cat notes.md'))).toBe('deferred')
         expect(evaluateGuard(parseGuardInput(shellPayload('cat /workspace/inputs/missing.md')), policy(), request => ({ ...present(request), identity: null })).decision).toBe('defer')
-        // A person's read path gives the guard's own default the same reach for one location.
-        const readPath = { ...policy(), readPaths: ['/workspace/inputs'] }
-        for (const command of ['cat /workspace/inputs/photo.jpg', 'ls /workspace/inputs', 'rg needle /workspace/inputs/notes.md']) {
-            expect(run(command, readPath), command).toMatchObject({ decision: 'defer' })
-        }
-        expect(verdict(run('cat /workspace/elsewhere/notes.md', readPath))).toBe('deferred')
-        // The inspector walks no tree outside the roots, so a search there is the agent tool's however it is admitted,
-        // unless it covers the home directory.
+        // The inspector walks no tree outside the roots, so a search there is the agent tool's unless it covers
+        // the home directory.
         const unwalked = (request: Parameters<typeof inspect>[0]) => ['search', 'unignored-search'].includes(request.operation ?? '') && !posix.resolve(request.cwd, request.path).startsWith(`${root}/`)
             ? { status: 'unavailable', path: posix.resolve(request.cwd, request.path), symlink: false } : present(request)
-        for (const [name, configured] of Object.entries({ plain: policy(), readPath })) {
-            const person = { ...configured, homeDirectory: '/workspace/person' }
-            expect(verdict(evaluateGuard(parseGuardInput(shellPayload('rg -n needle /workspace/inputs')), person, unwalked)), name).toBe('deferred')
-            expect(evaluateGuard(parseGuardInput(shellPayload('rg -n needle /workspace')), person, unwalked).decision, name).toBe('deny')
-        }
-        expect(run('cat /workspace/inputs/.env', readPath)).toMatchObject({ decision: 'deny' })
-        expect(run('cp README.md /workspace/inputs/copy.md', readPath).decision).toBe('deny')
+        const person = { ...policy(), homeDirectory: '/workspace/person' }
+        expect(verdict(evaluateGuard(parseGuardInput(shellPayload('rg -n needle /workspace/inputs')), person, unwalked))).toBe('deferred')
+        expect(evaluateGuard(parseGuardInput(shellPayload('rg -n needle /workspace')), person, unwalked).decision).toBe('deny')
         // A link inside the roots that leads out of them, as an installed package's into a store does, is judged as where it leads.
         const leads = { [`${root}/vendor/pkg`]: '/workspace/store/pkg', [`${root}/vendor/person`]: '/workspace/person' }
         const linked = (request: Parameters<typeof inspect>[0]) => {
@@ -4680,7 +4670,7 @@ describe('work that runs and work that is lost', () => {
         for (const command of ['git psuh -f origin topic', 'git psuh origin main', 'git p --delete origin topic']) expect(run(command).decision, command).toBe('deny')
         // Read-only Git outside the roots is left to the agent tool beside reads, and a diff names files it may read.
         expect(verdict(run('git -C /workspace/elsewhere log -1 && cat README.md', policy()))).toBe('deferred')
-        expect(verdict(run('git diff --no-index /workspace/inputs/a.md src/a.ts', { ...policy(), readPaths: ['/workspace/inputs'] }))).toBe('deferred')
+        expect(verdict(run('git diff --no-index /workspace/inputs/a.md src/a.ts', policy()))).toBe('deferred')
     })
 
     it('lets an agent set its own environment, and refuses one that hides it or points Git elsewhere', () => {

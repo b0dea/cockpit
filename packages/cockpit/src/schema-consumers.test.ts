@@ -22,7 +22,6 @@ const AUTHORING_MODULES = ['schema.ts', 'schema-json.ts', 'init/']
 const REASSEMBLY_MODULE = 'registry-derivation.ts'
 // Leaves no code reads, each a decision with its reason. A stale entry fails the test.
 const UNREAD_BY_DESIGN: Readonly<Record<string, string>> = {
-    'guards.read_paths.[].reason': 'why a person lets agents read the location, recorded for the reviewer of cockpit.toml',
     'guards.write_paths.[].reason': 'why a person lets agents write the location, recorded for the reviewer of cockpit.toml',
 }
 

@@ -137,7 +137,6 @@ const CHANGE_RULES: Rules = {
     // An approval only asks a person about what would otherwise run; a denial still refuses it.
     'guards.approve': onlyAdds,
     'guards.rules': guardRules,
-    'guards.read_paths': onlyRemoves,
     // A secret path keeps agents out of it; removing one hands its contents back to them.
     'guards.secret_paths': onlyAdds,
     // A related checkout is a location agents may read.

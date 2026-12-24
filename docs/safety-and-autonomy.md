@@ -798,16 +798,11 @@ like a listed MCP tool, gets no answer from the guard, so the tool's own permiss
 the guard judged inside the roots is answered allow on Claude Code, so Claude Code does not prompt for
 it, and a native deny rule still refuses it. A named read outside the roots, and any command whose working directory
 is outside them, `git -C` included, is the agent tool's to permit; a read through a link is judged where the
-link leads. A person can name two kinds of location there:
-
-| Setting | A named read outside the roots | Use it when |
-| --- | --- | --- |
-| `read_paths` | left to the agent tool's own permission, as any named read outside the roots is | a few known folders, such as `~/Downloads` or a memory directory |
-| `related_checkouts` | allowed in each listed checkout, as are recursive searches and read-only Git there | an agent inspects another checkout it must not change, such as the upstream of a tool this cockpit installs |
+link leads. A person can name another checkout an agent inspects and must not change, such as the upstream of
+a tool this cockpit installs. Reads, recursive searches and read-only Git there are the guard's own:
 
 ```toml
 [guards]
-read_paths = [{ path = "~/Downloads", reason = "Inputs the person drops in." }]
 related_checkouts = ["../../tools/cockpit"]
 ```
 
@@ -824,8 +819,7 @@ read and waits for a person's sync, except in a checkout where the entry is, or 
 or a sibling's: one `cockpit.toml` serves every checkout of a product, so there the entry is the cockpit
 itself, which the guard drops.
 
-`~/` means the home directory of whoever runs the agent. A listed path that does not exist grants
-nothing, and `/` or the home directory itself is never granted. The guard still
+The guard still
 refuses `.env*` and `.secrets` names, declared instances and credential stores, and writes outside the
 roots. It walks no directory outside the roots but a related checkout's, so a recursive search or
 comparison there is left to the agent tool, except one that covers the home directory or a credential
@@ -837,8 +831,7 @@ search through a link out of the roots is judged where the link leads; anything 
 
 Each tool's own boundary differs: Codex's sandbox reads most of the disk unless its own permissions
 narrow it, while Claude Code prompts for an unapproved shell command and OpenCode applies
-`external_directory`. Adding a read path widens what agents may read, so it waits for a person's sync;
-removing one takes effect at the next sync.
+`external_directory`.
 
 For a single command, a person reviews the **complete** argv and an explicit managed `cwd` instead:
 
@@ -911,9 +904,7 @@ run (`--dangerously-bypass-hook-trust`), as a person's trust would give it. In a
 - with exact grants, the granted file read and the granted related-checkout status ran, while an
   ungranted external read, a redirect into the external directory and an external `.env` read were
   refused by the guard;
-- with a read path, a file in it was read and the directory listed, while a file in an unlisted
-  directory and the read path's `.env` were refused;
-- with neither, files in both directories were read, while `.env` and a recursive search of the
+- with no setting, a file outside the roots was read, while `.env` and a recursive search of the
   external directory were refused;
 - with a native rule refusing `cat` (Claude Code `--disallowedTools`, a Codex execpolicy `forbidden`
   prefix rule, an OpenCode bash `deny` pattern), each tool refused a read the guard allowed.
@@ -943,15 +934,14 @@ started in it.
 
 Without the line, a write outside the cockpit and its siblings is refused unless it lands below a
 `[guards] write_paths` entry or in an [agent workspace](#agent-workspaces), such as a system temporary
-directory. A linked worktree of the repository is a root, not an outside path. The entries follow the
-rules of `read_paths`: `~/` is the home directory of whoever runs the agent, a missing path grants
+directory. A linked worktree of the repository is a root, not an outside path. In an entry
+`~/` is the home directory of whoever runs the agent, a missing path grants
 nothing, a linked one is held to where it leads, and neither `/` nor the home directory, nor a directory
-above it, is ever granted. With `~/Downloads` readable too, `mv ~/Downloads/a.png public/img/a.png`
+above it, is ever granted. With `~/Downloads` listed, `mv ~/Downloads/a.png public/img/a.png`
 runs, removing the source being a write below the write path.
 
 ```toml
 [guards]
-read_paths = [{ path = "~/Downloads", reason = "Inputs the person drops in." }]
 write_paths = [{ path = "~/Downloads", reason = "Inputs the person drops in." }]
 ```
 
@@ -1382,7 +1372,7 @@ An edit does not widen only when every difference is one of these:
 - a lowered `work.attempt_cap` or `work.wip_cap`;
 - added agent tools and sibling operator gates;
 - removed Compose files, Compose profiles and resettable volumes;
-- removed guard allow rules, read paths, write paths and related checkouts; added guard deny rules,
+- removed guard allow rules, write paths and related checkouts; added guard deny rules,
   approvals, secret paths, protected branches, hosted database hosts and vendor endpoint hosts; guard
   rules moved toward `deny`;
 - removed MCP approvals and narrowed MCP tool allowlists.

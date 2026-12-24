@@ -1427,7 +1427,6 @@ export async function prepareGuardEvaluationPolicy(
                 // The system temporary directories are scratch space every agent tool's own sandbox already lets it write.
                 writePaths: [...new Set(canonicalOutsidePaths([...config.guards.write_paths.map(({ path }) => path), ...guardTemporaryDirectories()]))]
                     .filter(path => !confinedPath(path, realpathSync(homedir()))),
-                readPaths: canonicalOutsidePaths(config.guards.read_paths.map(({ path }) => path)),
                 secretPaths,
                 executionDirectories, cockpitPackageDirectories, searchDirectories: [],
                 secretFileIdentities: secretFiles.identities && [...secretFiles.identities], protectedFilesLinked,
