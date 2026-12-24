@@ -550,10 +550,11 @@ describe('logs of one service', () => {
     }
 
     it('reads both streams of one Compose service in time order with secrets redacted', async () => {
-        const { outcome, steps } = await logs('2026-09-07T00:00:02Z password=canary\n', '2026-09-07T00:00:01Z listening\n')
+        // Two lines of one instant keep the order they were written in, whatever they say.
+        const { outcome, steps } = await logs('2026-09-07T00:00:02Z password=canary\n2026-09-07T00:00:02Z done\n', '2026-09-07T00:00:01Z listening\n')
 
         expect(outcome).toEqual({ kind: 'complete', status: 0, diagnostics: [], result: { service: 'api',
-            lines: ['2026-09-07T00:00:01Z listening', '2026-09-07T00:00:02Z password=[redacted]'] } })
+            lines: ['2026-09-07T00:00:01Z listening', '2026-09-07T00:00:02Z password=[redacted]', '2026-09-07T00:00:02Z done'] } })
         expect(steps.map(step => step.argv.slice(step.argv.indexOf('logs')))).toEqual(
             [['logs', '--no-color', '--no-log-prefix', '--timestamps', '--since', '15m', '--tail', '20', '--', 'api']])
     })

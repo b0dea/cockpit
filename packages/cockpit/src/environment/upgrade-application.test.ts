@@ -380,9 +380,27 @@ describe('cockpit upgrade for an agent and a person', () => {
         expect(person.status).toBe(2)
         expect(person.stderr).toContain('APPROVE_COCKPIT_UNBOUND')
         expect(person.stderr).toContain(line)
+        // The line names the configuration the command was given, not the one the main checkout's guard was synced from.
+        const other = join(worktree, 'other.toml')
+        writeFileSync(other, '')
+        const otherLine = line.replace(config, other)
+        expect((await f.cli(['upgrade', '--config', other, '--json'], { ...f.env, CLAUDECODE: '1' })).json().guidance[0].text).toBe(`in a terminal outside the agent, run \`${otherLine}\``)
+        expect((await f.cli(['approve', '--config', other], f.env, { confirm: async () => true })).stderr).toContain(otherLine)
+        // An identity the previous release wrote, without the digest of the overlay text, binds the worktree the same.
+        const identity = join(f.project, GUARD_LOCAL_PATHS.identity)
+        const lines = readFileSync(identity, 'utf8').split('\n')
+        const { overlaysSha256: _, ...previous } = JSON.parse(lines[3]!) as Record<string, string>
+        writeFileSync(identity, [...lines.slice(0, 3), JSON.stringify(previous), ''].join('\n'))
+        const upgrading = await f.cli(['approve', '--config', config], f.env, { confirm: async () => true })
+        expect(upgrading.stderr).toContain('APPROVE_COCKPIT_UNBOUND')
+        expect(upgrading.stderr).toContain(line)
         expect(f.calls().filter(call => call.startsWith('npm install'))).toEqual([])
         // The main checkout's own approve runs its installed cockpit, as before.
-        expect((await f.cli(['upgrade', '--config', f.config, '--json'], { ...f.env, CLAUDECODE: '1' })).json().result.next).toContain(`cd ${f.project} && npx --no cockpit approve`)
+        const main = async (path: string) => (await f.cli(['upgrade', '--config', path, '--json'], { ...f.env, CLAUDECODE: '1' })).json()
+        expect((await main(f.config)).result.next).toContain(`cd ${f.project} && npx --no cockpit approve\``)
+        writeFileSync(join(f.project, 'other.toml'), '')
+        const named = await main(join(f.project, 'other.toml'))
+        for (const text of [named.result.next, named.diagnostics[0].message, named.guidance[0].text]) expect(text).toContain('&& npx --no cockpit approve --config other.toml`')
     })
 
     // A person who ran the step at their own terminal is told what to run, not to leave an agent they are not in.
@@ -536,6 +554,16 @@ describe('cockpit upgrade for an agent and a person', () => {
         expect(plain.run.stdout).toContain('Approved 1, declined 0, failed 0.\n')
         expect(plain.shown[0]!.details).toHaveLength(2)
         expect(applied).toEqual([])
+        expect(f.pending()).toEqual([])
+
+        // A release already installed syncs nothing, so the change it would have covered is asked and applied on its own.
+        writeFileSync(join(f.project, '..', 'calls.log'), '')
+        await recordPendingApproval(f.project, { argv: ['upgrade', installedPackageMetadata.version, '--config', f.config], config: f.config, title: 'Upgrade cockpit', at: 'now' })
+        await recordPendingApproval(f.project, { argv: ['sync', '--config', f.config], config: f.config, title: 'Apply the cockpit.toml change', at: 'now' })
+        const current = await person(['guards.write_paths'], true)
+        expect(current.run.stdout).toContain('Approved 2, declined 0, failed 0.\n')
+        expect(current.shown).toHaveLength(1)
+        expect(applied).toHaveLength(1)
         expect(f.pending()).toEqual([])
     })
 

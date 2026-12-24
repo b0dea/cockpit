@@ -12,7 +12,7 @@ import { z } from 'zod'
 import { hasErrorCode, RefusalError } from '../environment/contract.js'
 import { judgeLockHolder, lockIdentity } from '../environment/state.js'
 import { GRADE_MODES, RETIRED_GRADE_MODES, type RetiredGradeMode } from '../schema.js'
-import { DECIDERS, WORK_ORDER_ID, WorkOrderFrontMatter } from './contract.js'
+import { DECIDERS, RecordedWorkOrder, WORK_ORDER_ID } from './contract.js'
 
 export const WORK_RECORD_DIRECTORY = '.cockpit/work-orders'
 const RECORD_LIMIT_BYTES = 1_048_576
@@ -61,7 +61,7 @@ export const WorkRecord = z.object({
     accepted: z.object({
         at, by, digest: z.string().length(64),
         // The accepted contract, so a later amendment can be compared criterion by criterion.
-        order: WorkOrderFrontMatter,
+        order: RecordedWorkOrder,
         sources: z.record(z.string(), z.string().length(64)),
         base: z.record(z.string(), z.string().regex(/^[a-f0-9]{40,64}$/)),
     }).strict(),

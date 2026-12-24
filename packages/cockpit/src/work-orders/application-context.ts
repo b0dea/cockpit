@@ -7,7 +7,7 @@ import { errorCause, RefusalError } from '../environment/contract.js'
 import type { Approval } from '../operator-confirmation.js'
 import { REPOSITORY_FILE } from '../repository-path.js'
 import { GRADING } from '../schema.js'
-import { WORK_ORDER_ID, workOrderDigest, type Decider, type WorkOrder } from './contract.js'
+import { retiredSelectors, WORK_ORDER_ID, workOrderDigest, type Decider, type WorkOrder } from './contract.js'
 import { keepCheckHistory, type CheckResult, type WorkRecord, type WorkStore } from './store.js'
 import type { WorkApplicationComposition } from './composition.js'
 
@@ -152,6 +152,9 @@ export function workContext(composition: WorkApplicationComposition, operation: 
         if (!row.record) throw new RefusalError(`${orderId} is not accepted yet; run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work accept --config <your cockpit.toml> --work-order ${orderId}`)
         const state = displayState(row, attemptCap)
         if (TERMINAL.has(row.record.state)) throw new RefusalError(`${orderId} is closed (${row.record.state})`)
+        const retired = row.order ? [] : retiredSelectors(row.record.accepted.order)
+        if (retired.length) throw new RefusalError(`${orderId} has a check cockpit no longer runs: ${retired.join('; ')}; amend workorders/${orderId}.md to select file:<path> or test:<name>, `
+            + `then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work accept --config <your cockpit.toml> --work-order ${orderId}`)
         if (state === 'stale') throw new RefusalError(`${orderId} changed since it was accepted${row.problems.length ? ` and does not parse: ${row.problems.join('; ')}` : ''}; `
             + `run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs work accept --config <your cockpit.toml> --work-order ${orderId} to accept the change`)
         if (state === 'blocked') throw new RefusalError(`${orderId} reached the attempt cap (${attemptCap}); ${capRemedy(orderId)}`)

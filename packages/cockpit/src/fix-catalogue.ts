@@ -92,7 +92,9 @@ export function bindConfigPath(text: string, context?: FixContext): string {
     const root = formatShellCommand([dirname(path)])
     const bound = text.replaceAll(`--config ${CONFIG_PLACEHOLDER}`, `--config ${formatShellCommand([path])}`).replaceAll(ROOT_PLACEHOLDER, root)
     const approve = context?.approveCommand
-    return approve === undefined ? bound : bound.replaceAll(`cd ${root} && ${NPX_APPROVE}`, () => `cd ${root} && ${approve}`)
+    // A line that already names its configuration is the approve for it, and stays as written.
+    return approve === undefined ? bound : bound.replaceAll(`cd ${root} && ${NPX_APPROVE}`, (line, at: number) =>
+        bound.startsWith(' --config ', at + line.length) ? line : `cd ${root} && ${approve}`)
 }
 
 function safeTarget(target: string): boolean {

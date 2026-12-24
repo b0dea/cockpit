@@ -265,6 +265,22 @@ describe('work-order lifecycle', () => {
         writeFileSync(join(tools, 'verdict'), 'met')
         expect((await run('work', 'grade', '--work-order', 'WO-72')).result).toMatchObject({ state: 'graded', mode: 'independent' })
         expect((await run('work', 'signoff', '--work-order', 'WO-72')).result).toMatchObject({ closedAs: 'graded' })
+
+        // A check that selects by a kind this release dropped: the record still reads, and an open order says what to amend.
+        const selecting = (select: string) => ({ criteria: [{ id: 'AC1', text: 'add(2, 3) returns 5.', check: { gate: 'unit', select } }] })
+        await earlier('WO-73', () => ({ state: 'done', closure: { at, by: 'agent', how: 'ungraded' } }))
+        await earlier('WO-74', () => ({}))
+        for (const [id, select] of [['WO-73', 'route:/sum'], ['WO-74', 'spec:sum']] as const) {
+            const stored = record(root, id)
+            writeFileSync(join(root, `.cockpit/work-orders/${id}.json`), JSON.stringify({ ...stored, accepted: { ...stored.accepted, order: { ...stored.accepted.order, ...selecting(select) } } }))
+            writeFileSync(join(root, `workorders/${id}.md`), order(id, `  - id: AC1\n    text: add(2, 3) returns 5.\n    check: { gate: unit, select: "${select}" }`))
+        }
+        expect((await run('work', 'status')).result).toMatchObject({ orders: expect.arrayContaining([expect.objectContaining({ id: 'WO-73', state: 'done' }), expect.objectContaining({ id: 'WO-74', state: 'stale' })]) })
+        for (const step of ['check', 'grade']) {
+            expect((await run('work', step, '--work-order', 'WO-74')).diagnostics[0]?.message, step).toMatch(/AC1 selects spec:sum.*amend workorders\/WO-74\.md to select file:<path> or test:<name>.*work accept/)
+        }
+        writeFileSync(join(root, 'workorders/WO-74.md'), order('WO-74', '  - id: AC1\n    text: add(2, 3) returns 5.\n    check: { gate: unit, select: "file:test/add.test.mjs" }'))
+        expect((await run('work', 'accept', '--work-order', 'WO-74')).result).toMatchObject({ amended: true })
     }, 120_000)
 
     it('warns when the only evaluator is the tool running the command, as a separate process cockpit read', async () => {

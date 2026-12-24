@@ -388,6 +388,14 @@ gates = [{ id = "quick", tier = "targeted", stages = ["unit"], changes = "any ch
         const separated = await loadCockpitConfig(fixture(validConfig.replace(
             'step = 100', 'step = 200').replace('bases = { APP_PORT = 4100 }', 'bases = { API_HOST_PORT = 4200, WEB_HOST_PORT = 4300 }')))
         expect(separated.kind).toBe('complete')
+
+        // A base whose last stack would publish past the highest port is refused here, not at `up`.
+        const based = (base: number) => loadCockpitConfig(fixture(validConfig.replace('bases = { APP_PORT = 4100 }', `bases = { APP_PORT = ${base} }`)))
+        const overflowing = await based(64_000)
+        expect(overflowing).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID' }] })
+        expect(overflowing.diagnostics[0]!.message).toContain(
+            'ports.bases.APP_PORT: stack 26 would publish port 66600, past 65535; lower the base to at most 62935, or lower [ports] step')
+        expect((await based(62_935)).kind).toBe('complete')
     })
 
     it('tells a deleted configuration in a cockpit checkout apart from a mistyped path', async () => {

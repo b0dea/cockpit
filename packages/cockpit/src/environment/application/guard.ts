@@ -63,7 +63,7 @@ import { nodeAuthority } from '../../generated-environment/transaction.js'
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
 import { GUARD_IDENTITY_KEYS, GUARD_LOCAL_PATHS, guardHandlerSuperseded, handlerVersion, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { boundApproveArgv, checkoutOf, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, recordedWorktreeHolds, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { approveCommandFor, checkoutOf, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, recordedWorktreeHolds, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
 import { inspectGuardRecord } from '../../guards/guard-record.js'
 import {
     guardInstalledDirectories,
@@ -86,7 +86,7 @@ import {
 import { classifyReadOnlyInvocation, gitPrintedFiles } from '../../guards/read-only.js'
 import { fileFingerprint, recordVerifiedDigest } from '../../environment-exec/verified-digest.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS, isSurfaceTarget, type SurfaceTarget } from '../../surfaces/harness-registry.js'
-import { formatShellCommand, NPX_APPROVE, oneCommandLine, type FixContext } from '../../fix-catalogue.js'
+import { formatShellCommand, oneCommandLine, type FixContext } from '../../fix-catalogue.js'
 import { guardRecovery, installedSyncCommand } from '../../surfaces/guard-recovery.js'
 import { redactSensitiveMessage } from '../sensitive.js'
 import { publicationCockpitId } from '../identity.js'
@@ -556,10 +556,7 @@ export async function runGuardEvaluationApplication(
             return recorded.kind === 'complete' && recorded.result.source.path === recordPath && recorded.result.source.sha256 === identity.configSha256
                 ? recorded.result : undefined
         }
-        const personSyncs = () => {
-            const bound = boundApproveArgv(identity.root)
-            return `a person runs \`${oneCommandLine([bound ? formatShellCommand(bound) : NPX_APPROVE], identity.root)}\` in a terminal outside the agent, and confirms it`
-        }
+        const personSyncs = () => `a person runs \`${oneCommandLine([approveCommandFor(identity.configPath)], identity.root)}\` in a terminal outside the agent, and confirms it`
         // Plain sync refuses a configuration it cannot compare with the last one, so the fix names the sync
         // that asks a person; one with no cockpit.toml to read keeps the recovery for a missing file.
         const unrecorded = (why: string) => unavailable(guardHeld(identity, `${why}, and the configuration last synced is missing from ${GUARD_LOCAL_PATHS.generatedConfig} or does not load there`,

@@ -246,6 +246,13 @@ const Ports = z
                 path: ['bases'],
             })
         }
+        const reach = (PORT_STACK_COUNT - 1) * ports.step
+        for (const [name, base] of Object.entries(ports.bases)) if (base + reach > 65535) context.addIssue({
+            code: 'custom',
+            path: ['bases', name],
+            message: `stack ${PORT_STACK_COUNT - 1} would publish port ${base + reach}, past 65535; `
+                + (reach < 65535 ? `lower the base to at most ${65535 - reach}, or lower [ports] step` : 'lower [ports] step'),
+        })
         // Stack n publishes each base plus n * step, so two bases whose distance is a multiple of
         // step below count * step hand one port to two stacks. Leasing only refuses that at `up`,
         // after `check` passed; the config is wrong, so the config check names it.

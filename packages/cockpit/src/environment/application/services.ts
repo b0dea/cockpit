@@ -77,15 +77,16 @@ export async function runServiceLogs(
     if (!step) return unavailable('the stack topology is no longer current')
     const outcome = await adapters.execute(step)
     if (outcome.kind !== 'complete') return unavailable(`docker compose logs failed (${outcome.code}); --since takes a duration such as 15m or a timestamp, and a lower --tail reads less`)
-    const lines: string[] = []
+    const rows: { timestamp: string; text: string }[] = []
     for (const line of [outcome.stdout, outcome.stderr].flatMap(output => new TextDecoder().decode(output).split('\n')).filter(Boolean)) {
         const [, timestamp = '', message = line] = /^(\d{4}-\S+) (.*)$/.exec(line) ?? []
         const redacted = redactSensitiveMessage(message)
         if (redacted === undefined) return unavailable('a line could not be redacted, so none are shown')
-        lines.push(timestamp ? `${timestamp} ${redacted}` : redacted)
+        rows.push({ timestamp, text: timestamp ? `${timestamp} ${redacted}` : redacted })
     }
-    // Timestamps sort as text, which puts the two streams back in the order they were written.
-    return { kind: 'complete', status: 0, diagnostics: [], result: { service: input.service, lines: lines.sort() } }
+    // Timestamps sort as text, which puts the two streams back in the order they were written; equal ones keep the order read.
+    rows.sort((left, right) => left.timestamp < right.timestamp ? -1 : left.timestamp > right.timestamp ? 1 : 0)
+    return { kind: 'complete', status: 0, diagnostics: [], result: { service: input.service, lines: rows.map(row => row.text) } }
 }
 
 /**

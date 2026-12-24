@@ -295,7 +295,7 @@ function bindLine(root: string): string {
  */
 function approveLine(configPath: string): string {
     const root = configuredRoot(configPath)
-    const bound = boundApproveArgv(root)
+    const bound = boundApproveArgv(join(root, basename(configPath)))
     return `\`${bound ? oneCommandLine([formatShellCommand(bound)], root) : 'cd <the cockpit root> && npx --no cockpit approve'}\``
 }
 

@@ -6,8 +6,9 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { readBoundedFile } from '../bounded-read.js'
 import { hasErrorCode } from '../environment/contract.js'
 import { lstatIfPresentSync } from '../environment/presence.js'
+import { formatShellCommand, NPX_APPROVE } from '../fix-catalogue.js'
 import { guardIdentityRecorded } from './guard-record.js'
-import { GUARD_LOCAL_PATHS, installedGuardHandler, parseGuardLocalIdentity, type GuardHandlerIdentity } from './local-identity.js'
+import { GUARD_LOCAL_PATHS, installedGuardHandler, parseGuardIdentityBinding, parseGuardLocalIdentity, type GuardHandlerIdentity, type GuardIdentityBinding } from './local-identity.js'
 
 /**
  * The canonical main checkout of the linked worktree at `worktree`, or undefined when its `.git` file, the worktree's
@@ -76,32 +77,37 @@ export function checkoutOf(path: string): Readonly<{ top: string; main: string }
  * `worktree` is no linked worktree or its main checkout has none.
  */
 export function mainCheckoutGuardIdentity(worktree: string): GuardHandlerIdentity | undefined {
+    return mainCheckoutIdentity(worktree, parseGuardLocalIdentity)
+}
+
+function mainCheckoutIdentity<T extends GuardIdentityBinding>(worktree: string, parse: (bytes: string) => T | undefined): T | undefined {
     const main = linkedWorktreeMainCheckout(worktree)
     if (main === undefined || main === worktree) return undefined
     let read
     try { read = readBoundedFile(join(main, GUARD_LOCAL_PATHS.identity), 65_536) }
     catch (error) { if (hasErrorCode(error, 'ENOENT', 'ENOTDIR', 'ELOOP', 'EISDIR')) return undefined; throw error }
-    const identity = read.kind === 'complete' ? parseGuardLocalIdentity(read.bytes.toString('utf8')) : undefined
+    const identity = read.kind === 'complete' ? parse(read.bytes.toString('utf8')) : undefined
     return identity?.root === main ? identity : undefined
 }
 
 /**
  * The guard identity of the linked worktree at canonical `root` that says which cockpit is its guard: its own, where a
  * person's sync recorded it, or else its main checkout's, which judges it until then. Undefined for any other checkout.
+ * An identity an earlier release wrote counts, since the approve that upgrades past that release reads it.
  */
-export function linkedWorktreeBinding(root: string): GuardHandlerIdentity | undefined {
+export function linkedWorktreeBinding(root: string): GuardIdentityBinding | undefined {
     const main = linkedWorktreeMainCheckout(root)
     if (main === undefined || main === root) return undefined
-    return recordedOwnIdentity(root) ?? mainCheckoutGuardIdentity(root)
+    return recordedOwnIdentity(root, parseGuardIdentityBinding) ?? mainCheckoutIdentity(root, parseGuardIdentityBinding)
 }
 
 /** The guard identity at canonical `root` that names `root` and that sync recorded below the home directory, or undefined. */
-function recordedOwnIdentity(root: string): GuardHandlerIdentity | undefined {
+function recordedOwnIdentity(root: string, parse: (bytes: string) => GuardIdentityBinding | undefined): GuardIdentityBinding | undefined {
     let read
     try { read = readBoundedFile(join(root, GUARD_LOCAL_PATHS.identity), 65_536) }
     catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR', 'ELOOP', 'EISDIR')) throw error }
     const bytes = read?.kind === 'complete' ? read.bytes : undefined
-    const own = bytes && parseGuardLocalIdentity(bytes.toString('utf8'))
+    const own = bytes && parse(bytes.toString('utf8'))
     return own && own.root === root && guardIdentityRecorded(root, bytes) ? own : undefined
 }
 
@@ -111,18 +117,28 @@ function recordedOwnIdentity(root: string): GuardHandlerIdentity | undefined {
  */
 export function unboundLinkedWorktree(root: string): boolean {
     const main = linkedWorktreeMainCheckout(root)
-    return main !== undefined && main !== root && recordedOwnIdentity(root) === undefined
+    return main !== undefined && main !== root && recordedOwnIdentity(root, parseGuardLocalIdentity) === undefined
 }
 
 /**
- * The approve a person runs in the linked worktree at canonical `root`, as argv, when `npx --no cockpit approve` there
- * would run a cockpit other than the one its guard is bound to: the one installed in the worktree, which an agent can
+ * The approve of the canonical `configPath` a person runs in its linked worktree, as argv, when `npx --no cockpit approve`
+ * there would run a cockpit other than the one its guard is bound to: the one installed in the worktree, which an agent can
  * write before anything binds it, so a person's approve ran what the agent put there. Undefined where npx runs the bound one.
  */
-export function boundApproveArgv(root: string): readonly string[] | undefined {
+export function boundApproveArgv(configPath: string): readonly string[] | undefined {
+    const root = dirname(configPath)
     const bound = linkedWorktreeBinding(root)
     if (bound === undefined || installedGuardHandler(root) === bound.module) return undefined
-    return [bound.node, join(dirname(dirname(bound.module)), 'bin/cockpit.mjs'), 'approve', '--config', join(root, relative(bound.root, bound.configPath))]
+    return [bound.node, join(dirname(dirname(bound.module)), 'bin/cockpit.mjs'), 'approve', '--config', configPath]
+}
+
+/** The approve of the canonical `configPath` a person runs in its directory: `npx --no cockpit approve`, or the bound cockpit's. */
+export function approveCommandFor(configPath: string): string {
+    const bound = boundApproveArgv(configPath)
+    if (bound) return formatShellCommand(bound)
+    // approve reads cockpit.toml beside it unless told otherwise.
+    const name = basename(configPath)
+    return name === 'cockpit.toml' ? NPX_APPROVE : `${NPX_APPROVE} --config ${formatShellCommand([name])}`
 }
 
 /** The command, as argv, that binds the guard of the worktree at `root` through the Node and cockpit package the main checkout's `identity` names. */
