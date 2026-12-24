@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { readFile, rm, writeFile, mkdir, realpath, lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { mkdtemp } from 'node:fs/promises'
 import { expect } from 'vitest'
 
@@ -88,33 +88,44 @@ export function createGeneratedCommandFixture() {
         return { ...result, services }
     }
 
-    function rulesSurface() {
+    /** An overlay with its source files' text, by their path below the cockpit root. */
+    interface OverlayFixture {
+        readonly name: string
+        readonly feature: 'rules' | 'subagents' | 'skills' | 'hooks'
+        readonly files: Readonly<Record<string, string>>
+    }
+
+    /** Writes the overlay's files below `root` and returns the declaration that names them. */
+    async function declareOverlay(root: string, { name, feature, files }: OverlayFixture, extra = ''): Promise<string> {
+        for (const [path, text] of Object.entries(files)) {
+            await mkdir(dirname(join(root, path)), { recursive: true })
+            await writeFile(join(root, path), text)
+        }
         return `
     [[surfaces.overlays]]
-    name = "synthetic-rules"
-    feature = "rules"
-    source = "surfaces/synthetic-rules.json"
-    sources = [{ path = "rules/synthetic.md", bytes = "Read the synthetic sibling guide before editing.\\n" }]
+    name = ${JSON.stringify(name)}
+    feature = ${JSON.stringify(feature)}
+    source = ${JSON.stringify(`surfaces/${name}.json`)}
+    ${extra}
+    sources = [${Object.keys(files).map(path => `{ path = ${JSON.stringify(path)} }`).join(', ')}]
     `
     }
 
-    async function skillSurfaces(names: readonly string[]): Promise<string> {
+    const RULES_OVERLAY: OverlayFixture = { name: 'synthetic-rules', feature: 'rules',
+        files: { 'rules/synthetic.md': 'Read the synthetic sibling guide before editing.\n' } }
+
+    async function skillOverlays(names: readonly string[]): Promise<readonly OverlayFixture[]> {
         const entryPoint = await readFile(resolve('packages/cockpit/surfaces/skills/cockpit-setup.skill.md'), 'utf8')
         const procedure = '---\nloading: pull\nbudget: uncapped\n---\n\nInspect the synthetic product-owned verification target.\n'
-        return names.map(name => `
-    [[surfaces.overlays]]
-    name = ${JSON.stringify(`synthetic-${name}`)}
-    feature = "skills"
-    source = ${JSON.stringify(`surfaces/synthetic-${name}.json`)}
-    sources = [
-      { path = ${JSON.stringify(`skills/${name}/SKILL.md`)}, bytes = ${JSON.stringify(entryPoint.replace('{{tool-equivalence}}', 'Use `Bash` in Claude Code, `shell` in Codex CLI, or `bash` in OpenCode.').replace('name: cockpit-setup', `name: ${name}`))} },
-      { path = ${JSON.stringify(`skills/${name}/procedures/setup.md`)}, bytes = ${JSON.stringify(procedure)} },
-    ]
-    `).join('')
+        return names.map(name => ({ name: `synthetic-${name}`, feature: 'skills', files: {
+            [`skills/${name}/SKILL.md`]: entryPoint.replace('{{tool-equivalence}}', 'Use `Bash` in Claude Code, `shell` in Codex CLI, or `bash` in OpenCode.').replace('name: cockpit-setup', `name: ${name}`),
+            [`skills/${name}/procedures/setup.md`]: procedure,
+        } }))
     }
 
     async function surfaceConsumer(name: string, options: {
         readonly rules?: boolean
+        readonly overlays?: readonly OverlayFixture[]
         /** The declaration of `approved-server` in the sibling's `.mcp.json`, which the configuration approves. */
         readonly mcp?: { readonly command: string; readonly envNames?: readonly string[] }
         readonly custom?: string
@@ -148,7 +159,7 @@ export function createGeneratedCommandFixture() {
     approved-server = "${mcpApprovalDigest({ command: options.mcp.command, args: [], cwd: siblingDirectory, envNames: [...options.mcp.envNames ?? []] }, result.root)}"
     `
         }
-        if (options.rules) declaration += rulesSurface()
+        for (const overlay of [...options.rules ? [RULES_OVERLAY] : [], ...options.overlays ?? []]) declaration += await declareOverlay(result.root, overlay)
         if (options.custom) declaration += options.custom
         await writeFile(result.configPath, declaration)
         return { ...result, siblingDirectory }
@@ -201,5 +212,5 @@ export function createGeneratedCommandFixture() {
         return Object.fromEntries(await Promise.all(paths.map(async (path) => [path, await readFile(join(root, path), 'utf8')])))
     }
 
-    return { roots, cleanup, canonicalOutputRead, publicationGroups, consumer, composeConsumer, skillSurfaces, surfaceConsumer, digest, staleRemovalAuthority, ownership, runGeneratedGuard, bytes }
+    return { roots, cleanup, canonicalOutputRead, publicationGroups, consumer, composeConsumer, declareOverlay, skillOverlays, surfaceConsumer, digest, staleRemovalAuthority, ownership, runGeneratedGuard, bytes }
 }

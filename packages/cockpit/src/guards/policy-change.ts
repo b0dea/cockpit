@@ -20,13 +20,14 @@ import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
-import { parseRecordedCockpitConfigBytes, readBoundedInput } from '../config/load.js'
+import { parseRecordedCockpitConfigBytes, readBoundedInput, recordedOverlayText } from '../config/load.js'
 import type { ENVIRONMENT_CODES, EnvironmentDiagnostic } from '../environment/contract.js'
 import { hasErrorCode } from '../environment/contract.js'
 import { cockpitCommand, formatShellCommand, oneCommandLine } from '../fix-catalogue.js'
 import { McpAllowedTools, type CockpitConfig } from '../schema.js'
 import { sha256Hex } from '../sha256.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS } from '../surfaces/harness-registry.js'
+import { currentOverlaySourcesSha256, overlaySourcesSha256 } from '../surfaces/overlay-sources.js'
 import { guardIdentityRecorded } from './guard-record.js'
 import { boundApproveArgv, checkoutOf, unboundLinkedWorktree, unboundWorktreeBindArgv } from './linked-worktree.js'
 import { GUARD_LOCAL_PATHS, parseGuardIdentityConfig, type GuardIdentityConfig } from './local-identity.js'
@@ -217,16 +218,35 @@ export function policyChange(before: CockpitConfig, after: CockpitConfig, contex
 type GuardConfigChange = Readonly<{ kind: 'unchanged' | 'unrecorded' }> | PolicyChange
 
 /**
- * How the current configuration differs from the one the guards were generated from. `recorded` is
- * the copy sync kept of that configuration; one missing, or not the configuration `generatedSha256`
+ * A configuration and the digest of the overlay source files it names, which cockpit.toml itself does not hold;
+ * undefined where the caller does not judge them, or one cannot be read, which rendering refuses by name.
+ */
+type JudgedConfig = Readonly<{ sha256: string; config: CockpitConfig; overlaysSha256: string | undefined }>
+type RecordedConfig = Readonly<{ configSha256: string; overlaysSha256: string | undefined; config: Uint8Array | undefined }>
+
+// Overlay text instructs agents and can register hooks, so new text widens whatever it says.
+const OVERLAY_TEXT = 'surfaces.overlays source files'
+
+/**
+ * How the current configuration differs from the one the guards were generated from. `recorded.config` is
+ * the copy sync kept of that configuration; one missing, or not the configuration `recorded.configSha256`
  * names, cannot show the edit is safe.
  */
-export function guardConfigChange(generatedSha256: string, recorded: Uint8Array | undefined,
-    current: Readonly<{ sha256: string; config: CockpitConfig }>, context?: PolicyChangeContext): GuardConfigChange {
-    if (current.sha256 === generatedSha256) return { kind: 'unchanged' }
-    const before = recorded && sha256Hex(recorded) === generatedSha256 ? parseRecordedCockpitConfigBytes(recorded) : undefined
-    return before ? policyChange(before, current.config, context) : { kind: 'unrecorded' }
+function guardConfigChange(recorded: RecordedConfig, current: JudgedConfig, context: PolicyChangeContext): GuardConfigChange {
+    const newText = (was: string) => current.overlaysSha256 !== undefined && current.overlaysSha256 !== was
+    if (current.sha256 === recorded.configSha256) {
+        // An unchanged file recorded without the digest still loads, so it names no overlay.
+        return recorded.overlaysSha256 !== undefined && newText(recorded.overlaysSha256) ? { kind: 'widening', fields: [OVERLAY_TEXT] } : { kind: 'unchanged' }
+    }
+    const before = recorded.config && sha256Hex(recorded.config) === recorded.configSha256 ? parseRecordedCockpitConfigBytes(recorded.config) : undefined
+    if (!before) return { kind: 'unrecorded' }
+    const change = policyChange(before, current.config, context)
+    const text = recorded.overlaysSha256 ?? overlaySourcesSha256(recordedOverlayText(recorded.config!).map(({ path, bytes }) => ({ path, sha256: sha256Hex(bytes) })))
+    return newText(text) ? { kind: 'widening', fields: [...change.kind === 'widening' ? change.fields : [], OVERLAY_TEXT] } : change
 }
+
+/** What changed, for a message: the file a person or agent edited. */
+const editedInput = (fields: readonly string[]) => fields.length === 1 && fields[0] === OVERLAY_TEXT ? 'an overlay source file' : 'cockpit.toml'
 
 /** Why a changed configuration needs a person before the guard applies it, for a hold or a check. */
 export function guardConfigHeldReason(change: Exclude<GuardConfigChange, Readonly<{ kind: 'unchanged' | 'non-widening' }>>): string {
@@ -240,17 +260,16 @@ export function guardConfigHeldReason(change: Exclude<GuardConfigChange, Readonl
  * How the configuration at `configPath` differs from the one its guard record holds (see `readGuardRecord`), or
  * undefined where no guard was generated for it: nothing holds an agent there, as on a first sync.
  */
-export async function observeGuardConfigChange(configPath: string,
-    current: Readonly<{ sha256: string; config: CockpitConfig }>): Promise<GuardConfigChange | undefined> {
+export async function observeGuardConfigChange(configPath: string, current: JudgedConfig): Promise<GuardConfigChange | undefined> {
     const recorded = await readGuardRecord(configPath)
     if (!recorded) return undefined
     if ('unauthenticated' in recorded) return { kind: 'unrecorded' }
     // The guard resolves related checkouts from the real cockpit root and the home directory.
     const context = { root: await realpath(dirname(configPath)), home: homedir() }
-    return guardConfigChange(recorded.configSha256, recorded.config, current, context)
+    return guardConfigChange(recorded, current, context)
 }
 
-type GuardRecord = Readonly<{ configSha256: string; config: Uint8Array | undefined }> | Readonly<{ unauthenticated: string }>
+type GuardRecord = RecordedConfig | Readonly<{ unauthenticated: string }>
 
 /**
  * The record sync kept at the canonical `root` for the configuration at canonical `configPath`, with the identity it
@@ -293,11 +312,11 @@ async function readGuardRecord(configPath: string): Promise<GuardRecord | undefi
     try { file = await realpath(configPath) }
     catch (error) { if (!hasErrorCode(error, 'ENOENT')) throw error; file = join(real, basename(configPath)) }
     const own = await readOwnGuardRecord(real, file)
-    if (own !== undefined && typeof own !== 'string') return { configSha256: own.identity.configSha256, config: own.config }
+    if (own !== undefined && typeof own !== 'string') return { ...own.identity, config: own.config }
     const checkout = checkoutOf(real)
     const mainRoot = checkout === undefined || checkout.top === checkout.main ? undefined : join(checkout.main, relative(checkout.top, real))
     const main = mainRoot === undefined ? undefined : await readOwnGuardRecord(mainRoot, join(mainRoot, basename(configPath)))
-    if (main !== undefined && typeof main !== 'string') return { configSha256: main.identity.configSha256, config: main.config }
+    if (main !== undefined && typeof main !== 'string') return { ...main.identity, config: main.config }
     const unauthenticated = own ?? main
     return unauthenticated === undefined ? undefined : { unauthenticated }
 }
@@ -331,14 +350,14 @@ export function guardWideningUnconfirmedDiagnostic(fields: readonly string[] | '
     const reason = fields === 'unrecorded' ? guardConfigHeldReason({ kind: 'unrecorded' }) : `widens what agents may do (${fields.join(', ')})`
     return { severity: 'error' as const, target: 'guard',
         code: 'GUARD_CONFIG_WIDENED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED,
-        message: `cockpit.toml changed since the guards were generated and ${reason}; nothing was written, as sync applies it only once a person confirms it`,
+        message: `${fields === 'unrecorded' ? 'cockpit.toml' : editedInput(fields)} changed since the guards were generated and ${reason}; nothing was written, as sync applies it only once a person confirms it`,
         fix: `this needs a person: they run ${approveLine(configPath)} in a terminal outside the agent, or the change is reverted` }
 }
 
 /** What `check` reports about an edit the guards were not regenerated for, or nothing. */
 export async function inspectGuardConfigChange(configPath: string,
     current: Readonly<{ sha256: string; config: CockpitConfig }>): Promise<readonly EnvironmentDiagnostic[]> {
-    const change = await observeGuardConfigChange(configPath, current)
+    const change = await observeGuardConfigChange(configPath, { ...current, overlaysSha256: currentOverlaySourcesSha256(dirname(configPath), current.config) })
     if (!change || change.kind === 'unchanged') return []
     if (change.kind === 'non-widening') return [{ severity: 'warning' as const, target: 'guard',
         code: 'GUARD_CONFIG_UNSYNCED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_UNSYNCED,
@@ -351,7 +370,7 @@ export async function inspectGuardConfigChange(configPath: string,
             : `run ${cockpitCommand('sync', { config: configPath })}; an agent may run it while the guard can build its policy from the edit. Where it cannot, calls are judged under the configuration last synced and an agent's sync is refused: correct or revert the edit, or a person runs ${approveLine(configPath)} in a terminal outside the agent` }]
     return [{ severity: 'error' as const, target: 'guard',
         code: 'GUARD_CONFIG_WIDENED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_WIDENED,
-        message: `cockpit.toml changed since the guards were generated and ${guardConfigHeldReason(change)}; ${change.kind === 'widening'
+        message: `${change.kind === 'widening' ? editedInput(change.fields) : 'cockpit.toml'} changed since the guards were generated and ${guardConfigHeldReason(change)}; ${change.kind === 'widening'
             ? 'the guard judges agent calls under the configuration last synced, and refuses an agent\'s sync or upgrade, until a person syncs'
             : `the guard holds ${GUARD_HELD_CALLS} until a person syncs, while ${GUARD_UNHELD_CALLS} continue`}`,
         fix: change.kind === 'widening'

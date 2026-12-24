@@ -21,7 +21,7 @@ import { exactKeys } from '../exact-keys.js'
 
 export type SurfaceInputEvidence =
     | Readonly<{ kind: 'guide'; root: string; path: string; sha256: string; identity: string }>
-    | Readonly<{ kind: 'mcp'; root: string; path: string; sha256: string; identity: string }>
+    | Readonly<{ kind: 'mcp' | 'overlay'; root: string; path: string; sha256: string; identity: string }>
 
 interface NativeSurfaceFragment {
     readonly target: SurfaceTarget
@@ -98,7 +98,7 @@ function validFile(value: JsonSnapshot | undefined): value is JsonSnapshotObject
 }
 
 function validEvidence(value: JsonSnapshot | undefined): value is JsonSnapshotObject {
-    return object(value) && (value.kind === 'guide' || value.kind === 'mcp')
+    return object(value) && (value.kind === 'guide' || value.kind === 'mcp' || value.kind === 'overlay')
         && exactKeys(value, ['kind', 'root', 'path', 'sha256', 'identity'])
         && typeof value.root === 'string' && isAbsolute(value.root) && typeof value.path === 'string' && value.path.length > 0
         && typeof value.identity === 'string' && value.identity.length > 0

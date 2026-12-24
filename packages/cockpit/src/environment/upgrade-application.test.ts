@@ -240,7 +240,7 @@ function repository(options: { branch?: string } = {}) {
     const calls = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []
     const pendingPath = join(project, PENDING_APPROVALS_PATH)
     const pending = () => existsSync(pendingPath) ? JSON.parse(readFileSync(pendingPath, 'utf8')).items as { argv: string[] }[] : []
-    const loadPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
+    const loadPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
     // One run of the CLI in the given environment, with what it printed.
     const cli = async (args: readonly string[], runEnv: Record<string, string> = env, io: Partial<CliIo> = {}) => {
         let stdout = '', stderr = ''
@@ -360,7 +360,7 @@ describe('cockpit upgrade for an agent and a person', () => {
         writeFileSync(join(bound, 'dist/cli.js'), '')
         mkdirSync(join(f.project, GUARD_LOCAL_PATHS.directory), { recursive: true })
         writeFileSync(join(f.project, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ root: f.project, rootInode: '1', configPath: f.config,
-            configSha256: 'a'.repeat(64), configInode: '1', node: '/opt/sdk/node/bin/node', nodeSha256: 'a'.repeat(64), nodeFingerprint: 'synthetic',
+            configSha256: 'a'.repeat(64), configInode: '1', overlaysSha256: 'a'.repeat(64), node: '/opt/sdk/node/bin/node', nodeSha256: 'a'.repeat(64), nodeFingerprint: 'synthetic',
             nodeStat: '1 1 1 1 1', module: join(bound, 'dist/cli.js'), moduleSha256: 'a'.repeat(64) }))
         const worktree = join(f.project, '..', 'project-feature')
         f.git('worktree', 'add', '--quiet', worktree)

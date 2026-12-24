@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parse, TomlError } from 'smol-toml'
+import { z } from 'zod'
 import {
     RefusalError,
     ENVIRONMENT_CODES,
@@ -302,6 +303,7 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'environment.install_policies.*.build': 'cockpit never ran it, and the guard allows the command without it',
     'environment.install_policies.*.test': 'cockpit never ran it, and the guard allows the command without it; [testing] stages declare what test-run runs',
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
+    'surfaces.overlays.*.sources.*.bytes': 'sync reads the file at `path`, relative to cockpit.toml, so save the text there first',
 }
 
 /** Whether `path` lies where `pattern` says, `*` standing for any one segment. */
@@ -365,7 +367,7 @@ export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
 // keeps the record readable and comparable. A cockpit.toml that still names one is refused with the line to delete.
 const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements',
     'environment.install_policies.*.build', 'environment.install_policies.*.test',
-    'sibling.*.derives.mcp_sources.*.provenance']
+    'sibling.*.derives.mcp_sources.*.provenance', 'surfaces.overlays.*.sources.*.bytes']
 
 function dropRemovedSettings(parsed: unknown): void {
     const drop = (node: unknown, [segment, ...rest]: readonly string[]): void => {
@@ -401,6 +403,18 @@ export function parseCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | unde
  */
 export function parseRecordedCockpitConfigBytes(bytes: Uint8Array): CockpitConfig | undefined {
     return parseConfigBytes(bytes, true)?.config
+}
+
+const RecordedOverlayText = z.object({ surfaces: z.object({ overlays: z.array(
+    z.object({ sources: z.array(z.object({ path: z.string(), bytes: z.string() })) })) }) })
+
+/**
+ * The overlay text in a guard record written by a release whose cockpit.toml repeated each source file's text, for a
+ * record that {@link parseRecordedCockpitConfigBytes} reads. Its first sync after the upgrade compares the files with it.
+ */
+export function recordedOverlayText(bytes: Uint8Array): readonly Readonly<{ path: string; bytes: string }>[] {
+    const recorded = RecordedOverlayText.safeParse(parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
+    return recorded.success ? recorded.data.surfaces.overlays.flatMap(overlay => overlay.sources) : []
 }
 
 function issueLoadedConfig(parsed: unknown, config: CockpitConfig, provenance: SourceProvenance): LoadedCockpitConfig | undefined {

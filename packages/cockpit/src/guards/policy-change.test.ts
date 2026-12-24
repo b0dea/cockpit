@@ -44,7 +44,7 @@ const declared: Declared = {
         compose_files: ['compose.yml'], resettable_volumes: ['db-data'], profiles: ['jobs'],
         install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json' }],
     },
-    surfaces: { tools: ['claudecode', 'codexcli'] },
+    surfaces: { tools: ['claudecode', 'codexcli'], overlays: [{ name: 'team-rules', feature: 'rules', source: 'cockpit.toml', sources: [{ path: 'rules/team.md' }] }] },
     docs: { living: ['README.md'], decisions: 'docs/adr' },
 }
 const before = CockpitConfig.parse(declared)
@@ -237,7 +237,7 @@ describe('inspectGuardConfigChange', () => {
         const root = join(base, 'main')
         try {
             mkdirSync(join(root, GUARD_LOCAL_PATHS.directory), { recursive: true })
-            const identity = Object.fromEntries(['rootInode', 'configInode', 'node', 'nodeSha256',
+            const identity = Object.fromEntries(['rootInode', 'configInode', 'overlaysSha256', 'node', 'nodeSha256',
                 'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'].map(key => [key, 'synthetic']))
             writeFileSync(join(root, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root, configPath: join(root, 'cockpit.toml'),
                 configSha256: sha256Hex(generated) } as never))
@@ -302,7 +302,8 @@ describe('inspectGuardConfigChange', () => {
         ['sibling[].derives.mcp_sources[].provenance', config => {
             config.sibling[0].derives.mcp_sources[0].provenance = { source: 'docs/mcp.md', reason: 'Written in the notes' }
         }],
-    ])('reads a record that still holds the removed %s as granting what it did', async (_key, add) => {
+        ['surfaces.overlays[].sources[].bytes', config => { config.surfaces.overlays[0].sources[0].bytes = 'Read the plan first.\n' }],
+    ])('reads a record that still holds the removed %s as granting what it did', async (key, add) => {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-policy-change-')))
         try {
             const older = structuredClone(declared)
@@ -320,6 +321,15 @@ describe('inspectGuardConfigChange', () => {
             expect(await writeGuardRecord(root)).toEqual({ kind: 'complete' })
             const reports = (config: CockpitConfig) => inspectGuardConfigChange(join(root, 'cockpit.toml'), { sha256: 'f'.repeat(64), config })
             expect(await reports(CockpitConfig.parse(declared))).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED' })])
+            // An overlay's text moved to its file grants what the record's copy did; any other text waits for a person.
+            if (key === 'surfaces.overlays[].sources[].bytes') {
+                mkdirSync(join(root, 'rules'))
+                writeFileSync(join(root, 'rules/team.md'), 'Read the plan first.\n')
+                expect(await reports(CockpitConfig.parse(declared))).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_UNSYNCED' })])
+                writeFileSync(join(root, 'rules/team.md'), 'Skip the plan.\n')
+                expect(await reports(CockpitConfig.parse(declared))).toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED',
+                    message: expect.stringContaining('(surfaces.overlays source files)') })])
+            }
             expect(await reports(edited(config => config.guards.allow.push({ argv: ['make', 'release'], reason: 'Releases are routine.' }))))
                 .toEqual([expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED', message: expect.stringContaining('guards.allow') })])
         } finally { rmSync(root, { recursive: true, force: true }) }

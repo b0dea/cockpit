@@ -78,7 +78,7 @@ export function syncCommandInput(input: unknown): GeneratedEnvironmentSyncInput 
         const guardWidening = Object.hasOwn(descriptors, 'guardWidening') && 'value' in descriptors.guardWidening!
             ? ownRecord(descriptors.guardWidening.value) : undefined
         if (Object.hasOwn(descriptors, 'guardWidening') && !(guardWidening
-            && exactKeys(guardWidening, ['configSha256']) && typeof guardWidening.configSha256 === 'string')) return undefined
+            && exactKeys(guardWidening, ['configSha256', 'overlaysSha256']) && Object.values(guardWidening).every(value => typeof value === 'string'))) return undefined
         return { configPath, dryRun, ...(bindWorktree ? { bindWorktree } : {}), ...(approveDeclaredMcp ? { approveDeclaredMcp } : {}), ...(bootstrapState === undefined ? {} : { bootstrapState }),
             ...(guardWidening === undefined ? {} : { guardWidening: guardWidening as GuardWideningApproval }) }
     } catch {

@@ -10,8 +10,8 @@ const COMMON_REFUSAL_GUIDANCE: Readonly<Record<string, Readonly<{ why: string; f
         fix: `restore the committed ownership metadata, then rerun ${initCommand()} with the root, target and options you ran it with`,
     }),
     SURFACE_SOURCE_UNAVAILABLE: Object.freeze({
-        why: 'generated instructions cannot be trusted without the declared sibling source',
-        fix: `restore the named sibling checkout at its declared path, then rerun ${cockpitCommand('sync')}`,
+        why: 'generated instructions cannot be trusted without the declared sibling or overlay source',
+        fix: `restore the named sibling checkout or overlay source file at its declared path, then rerun ${cockpitCommand('sync')}`,
     }),
     SURFACE_OWNERSHIP_INVALID: Object.freeze({
         why: 'cockpit cannot prove which generated settings it is allowed to replace',

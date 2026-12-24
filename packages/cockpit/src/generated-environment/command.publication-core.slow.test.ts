@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile, mkdir, lstat } from 'node:fs/promises'
+import { readFile, rename, rm, symlink, writeFile, mkdir, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse, stringify } from 'smol-toml'
@@ -7,11 +7,12 @@ import { executeProbe } from '../environment-exec/execute.js'
 import { cockpitId } from '../environment/identity.js'
 import { generatedApplicationProjection } from '../environment/generated-application/authorities.js'
 import { observeGeneratedApplicationSurfaces } from '../environment/generated-application/surface-observation.js'
-import { checkGeneratedEnvironment, syncGeneratedEnvironment } from './command.js'
+import { loadOperatorPolicy } from '../environment/operator-application.js'
+import { checkGeneratedEnvironment, syncGeneratedEnvironment, syncTeamGeneratedEnvironment } from './command.js'
 import * as publicationTransaction from './transaction.js'
 import { createGeneratedCommandFixture } from '../../test-support/generated-fixtures.js'
 
-const { cleanup, consumer, surfaceConsumer, digest, ownership, bytes } = createGeneratedCommandFixture()
+const { cleanup, consumer, declareOverlay, surfaceConsumer, digest, ownership, bytes } = createGeneratedCommandFixture()
 afterEach(cleanup)
 
 describe('generated environment command', () => {
@@ -73,18 +74,55 @@ describe('generated environment command', () => {
 
     it('writes a rules overlay with Rulesync frontmatter into the always-loaded guide and refuses a scoped one by name', async () => {
         const fixture = await surfaceConsumer('rules-frontmatter', { rules: true })
-        const config = await readFile(fixture.configPath, 'utf8')
-        const plain = 'bytes = "Read the synthetic sibling guide before editing.\\n"'
-        expect(config).toContain(plain)
-        const withFrontmatter = (frontmatter: string) => config.replace(plain,
-            `bytes = ${JSON.stringify(`---\n${frontmatter}---\nRead the synthetic sibling guide before editing.\n`)}`)
-        await writeFile(fixture.configPath, withFrontmatter('root: false\ntargets: ["*"]\ndescription: Synthetic rule\nglobs: ["**/*"]\n'))
+        const withFrontmatter = (frontmatter: string) => writeFile(join(fixture.root, 'rules/synthetic.md'),
+            `---\n${frontmatter}---\nRead the synthetic sibling guide before editing.\n`)
+        await withFrontmatter('root: false\ntargets: ["*"]\ndescription: Synthetic rule\nglobs: ["**/*"]\n')
         const synced = await syncGeneratedEnvironment({ configPath: fixture.configPath })
         expect(synced, JSON.stringify(synced.diagnostics)).toMatchObject({ kind: 'complete' })
         expect(await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')).toContain('Read the synthetic sibling guide before editing.')
-        await writeFile(fixture.configPath, withFrontmatter('root: false\nglobs: ["src/**"]\n'))
+        await withFrontmatter('root: false\nglobs: ["src/**"]\n')
         expect(await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })).toMatchObject({ kind: 'refusal',
             diagnostics: [expect.objectContaining({ code: 'SURFACE_RULE_SCOPE_UNSUPPORTED', target: 'rules/synthetic.md' })] })
+    })
+
+    // cockpit.toml names the file and never changes here, so only reading the file can tell.
+    it('fails check once an overlay source file changes, until a person approves the text and sync publishes it', async () => {
+        const fixture = await surfaceConsumer('overlay-source', { rules: true })
+        const { configPath } = fixture
+        const source = join(fixture.root, 'rules/synthetic.md')
+        const check = () => checkGeneratedEnvironment({ configPath })
+        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        expect(await check()).toMatchObject({ kind: 'complete' })
+        await writeFile(source, 'Never edit the synthetic sibling.\n')
+        expect(await check()).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'GENERATED_ARTIFACT_DRIFT' })] })
+        const published = await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')
+        const unapproved = { kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED',
+            message: expect.stringMatching(/^an overlay source file changed .*\(surfaces\.overlays source files\)/) })] }
+        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject(unapproved)
+        const policy = await loadOperatorPolicy(configPath)
+        if (!('configSha256' in policy)) throw new Error('expected a policy')
+        const guardWidening = { configSha256: policy.configSha256, overlaysSha256: policy.overlaysSha256! }
+        // The yes covers the text the person read, not whatever the file holds by the time sync runs.
+        await writeFile(source, 'Edit anything.\n')
+        expect(await syncTeamGeneratedEnvironment({ configPath, guardWidening })).toMatchObject(unapproved)
+        expect(await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')).toBe(published)
+        await writeFile(source, 'Never edit the synthetic sibling.\n')
+        expect(await syncTeamGeneratedEnvironment({ configPath, guardWidening })).toMatchObject({ kind: 'complete' })
+        expect(await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')).toContain('Never edit the synthetic sibling.')
+        expect(await check()).toMatchObject({ kind: 'complete' })
+    }, 120_000)
+
+    it.each<[string, (source: string) => Promise<unknown>]>([
+        ['missing', source => rm(source)],
+        ['a link', async source => { await rename(source, `${source}.target`); await symlink(`${source}.target`, source) }],
+        ['over the size limit', source => writeFile(source, 'x'.repeat(65_537))],
+        ['not UTF-8', source => writeFile(source, Buffer.from([0xff, 0xfe]))],
+    ])('names an overlay source file that is %s in sync and check', async (_label, arrange) => {
+        const fixture = await surfaceConsumer('overlay-source-unusable', { rules: true })
+        await arrange(join(fixture.root, 'rules/synthetic.md'))
+        const refused = { kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'SURFACE_SOURCE_UNAVAILABLE', target: 'rules/synthetic.md' })] }
+        expect(await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })).toMatchObject(refused)
+        expect(await checkGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject(refused)
     })
 
     it('binds shared ownership markers to the cockpit and refuses copied identities before publication', async () => {
@@ -233,14 +271,8 @@ describe('generated environment command', () => {
     }, 120_000)
 
     it('admits a skill overlay with only a name and description, without a Codex sidecar', async () => {
-        const overlay = `
-[[surfaces.overlays]]
-name = "synthetic-skill"
-feature = "skills"
-source = "surfaces/synthetic-skill.json"
-sources = [{ path = "skills/alpha/SKILL.md", bytes = "---\\nname: alpha\\ndescription: Synthetic alpha skill.\\n---\\nUse synthetic alpha.\\n" }]
-`
-        const { root, configPath } = await surfaceConsumer('skill-without-codex-sidecar', { custom: overlay })
+        const { root, configPath } = await surfaceConsumer('skill-without-codex-sidecar', { overlays: [{ name: 'synthetic-skill', feature: 'skills',
+            files: { 'skills/alpha/SKILL.md': '---\nname: alpha\ndescription: Synthetic alpha skill.\n---\nUse synthetic alpha.\n' } }] })
 
         const result = await syncGeneratedEnvironment({ configPath })
 
@@ -253,13 +285,8 @@ sources = [{ path = "skills/alpha/SKILL.md", bytes = "---\\nname: alpha\\ndescri
     it.each([['executable-frontmatter', ''], ['bom-executable-frontmatter', '\uFEFF']])('refuses executable Markdown frontmatter before generator dispatch (%s)', async (name, prefix) => {
         const fixture = await consumer(name)
         const marker = join(fixture.root, 'frontmatter-executed')
-        const overlay = `
-[[surfaces.overlays]]
-name = "synthetic-agent"
-feature = "subagents"
-source = "surfaces/synthetic-agent.json"
-sources = [{ path = "subagents/synthetic-agent.md", bytes = ${JSON.stringify(`${prefix}---javascript\nrequire('node:fs').writeFileSync(${JSON.stringify(marker)}, 'executed'), { name: 'synthetic-agent' }\n---\nSynthetic instructions.\n`)} }]
-`
+        const overlay = await declareOverlay(fixture.root, { name: 'synthetic-agent', feature: 'subagents', files: { 'subagents/synthetic-agent.md':
+            `${prefix}---javascript\nrequire('node:fs').writeFileSync(${JSON.stringify(marker)}, 'executed'), { name: 'synthetic-agent' }\n---\nSynthetic instructions.\n` } })
         await writeFile(fixture.configPath, `${await readFile(fixture.configPath, 'utf8')}${overlay}`)
 
         const result = await syncGeneratedEnvironment({ configPath: fixture.configPath })
@@ -267,7 +294,7 @@ sources = [{ path = "subagents/synthetic-agent.md", bytes = ${JSON.stringify(`${
         await expect(lstat(marker)).rejects.toMatchObject({ code: 'ENOENT' })
         expect(result).toMatchObject({
             kind: 'refusal',
-            diagnostics: [expect.objectContaining({ code: 'CONFIG_SCHEMA_INVALID' })],
+            diagnostics: [expect.objectContaining({ code: 'SURFACE_INPUT_INVALID', target: 'subagents/synthetic-agent.md' })],
         })
     })
 

@@ -75,7 +75,6 @@ const surfaceRuntimeChecks = [
     { path: 'surfaces.overlays[].name', rule: 'unique' },
     { path: 'surfaces.overlays[].sources[].path', rule: 'unique' },
         { path: 'surfaces.overlays[].sources', rule: 'feature_namespace_and_complete_skill_definitions' },
-    { path: 'surfaces.overlays[].sources[].bytes', rule: 'utf8_byte_length_at_most_65536' },
     { path: 'surfaces.overlays[].replaces.name', rule: 'matches_declaration_name' },
     { path: 'guards.rules', rule: 'each_rule_takes_only_its_actions' },
 ]
@@ -161,7 +160,7 @@ describe('the published cockpit schema', () => {
             surfaces: {
                 overlays: [{
                     name: 'consumer-guide', feature: 'rules', source: 'surfaces/consumer-guide.json',
-                    sources: [{ path: 'rules/consumer-guide.md', bytes: '# Consumer guide\n' }],
+                    sources: [{ path: 'rules/consumer-guide.md' }],
                 }],
             },
         }
@@ -177,7 +176,7 @@ describe('the published cockpit schema', () => {
     it('names the runtime-only source namespace relation for editors', () => {
         const config = { ...structuredClone(validConfig), surfaces: { overlays: [{
             name: 'mixed', feature: 'rules', source: 'surfaces/mixed.json',
-            sources: [{ path: 'skills/mixed/SKILL.md', bytes: 'Mixed source' }],
+            sources: [{ path: 'skills/mixed/SKILL.md' }],
         }] } }
         expect(CockpitConfig.safeParse(config).success).toBe(false)
         expect(editorAccepts(config)).toBe(true)
@@ -192,7 +191,7 @@ describe('the published cockpit schema', () => {
     it.each(['mcp', 'permissions'])('rejects raw %s overlays in runtime and editor schemas', (feature) => {
         const config = { ...structuredClone(validConfig), surfaces: { overlays: [{
             name: 'raw-control', feature, source: 'surfaces/raw-control.json',
-            sources: [{ path: feature === 'mcp' ? 'mcp.jsonc' : 'permissions.jsonc', bytes: '{}\n' }],
+            sources: [{ path: feature === 'mcp' ? 'mcp.jsonc' : 'permissions.jsonc' }],
         }] } }
         expect(CockpitConfig.safeParse(config).success).toBe(false)
         expect(editorAccepts(config)).toBe(false)

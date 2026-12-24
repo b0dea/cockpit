@@ -64,7 +64,7 @@ import { GUARD_INPUT_LIMITS, leavesCdpathAlone, parseGuardInput, unreadInner, ty
 import { nodeAuthority } from '../../generated-environment/transaction.js'
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
-import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, handlerVersion, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity } from '../../guards/local-identity.js'
+import { GUARD_IDENTITY_KEYS, GUARD_LOCAL_PATHS, guardHandlerSuperseded, handlerVersion, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity } from '../../guards/local-identity.js'
 import { checkoutOf, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, recordedWorktreeHolds, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
 import { inspectGuardRecord } from '../../guards/guard-record.js'
 import {
@@ -424,10 +424,10 @@ export async function runGuardEvaluationApplication(
             return knownEmpty && parsed.status === 'parsed' && (parsed.unreadable || !parsed.invocations.every(leavesCdpathAlone))
                 ? parseGuardInput(payload, { home: homedir(), checkouts }) : parsed
         }
-        const captured = ownDataValues(snapshotJson(data.identity), ['root', 'rootInode', 'configPath', 'configSha256', 'configInode', 'node', 'nodeSha256', 'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'])
+        const captured = ownDataValues(snapshotJson(data.identity), GUARD_IDENTITY_KEYS)
         if (!captured
             || !Object.values(captured).every(value => typeof value === 'string')
-            || !['configSha256', 'nodeSha256', 'moduleSha256'].every(key => /^[a-f0-9]{64}$/.test(String(captured[key])))
+            || !['configSha256', 'overlaysSha256', 'nodeSha256', 'moduleSha256'].every(key => /^[a-f0-9]{64}$/.test(String(captured[key])))
             || !/^[0-9]+(?: [0-9]+){4}$/.test(String(captured.nodeStat))) return unavailable('Installed guard identity is missing or malformed.')
         const identity = captured as unknown as GuardHandlerIdentity
         if ([identity.root, identity.configPath, identity.node, identity.module].some(path => !isAbsolute(path) || resolve(path) !== path || /[\x00-\x1f\x7f-\x9f]/.test(path))

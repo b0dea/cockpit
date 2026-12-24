@@ -8,7 +8,7 @@ Every diagnostic message names what failed and how to fix it. The sections below
 | Diagnostic | Why it stops | Fix |
 | --- | --- | --- |
 | `INIT_CANONICAL_OWNERSHIP_MISSING` | The saved bootstrap stage and generated ownership disagree. | Restore the committed ownership metadata, then rerun the same `./node_modules/@b00dea/cockpit/bin/cockpit.mjs init . --target <tool>` command. |
-| `SURFACE_SOURCE_UNAVAILABLE` | A declared sibling source cannot be read or checked. | Restore the named checkout at its declared path, then rerun `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`. |
+| `SURFACE_SOURCE_UNAVAILABLE` | A declared sibling or overlay source file cannot be read or checked. | Restore the named checkout or file at its declared path, then rerun `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`. |
 | `SURFACE_OWNERSHIP_INVALID` | Cockpit cannot tell which settings it may replace. | Restore the last committed ownership metadata, then rerun `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`. |
 | `SURFACE_STATE_CONFLICT` | Sync would overwrite a hand edit or a file cockpit has no record of writing. | Move a hand edit into `cockpit.toml` or a surface overlay and ask a person before discarding it; for a team's own settings file, have a person move it to `cockpit/adopted/<the same path>` and run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`. |
 | `GENERATED_ARTIFACT_DRIFT` | Generated files no longer match the canonical configuration. | Review the diff, run `./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config cockpit.toml`, then retry. |
@@ -208,7 +208,7 @@ writing, is the person's decision. For a team's own `.claude/settings.json`, `.c
 [Adopt existing agent settings](getting-started.md#adopt-existing-agent-settings).
 `SURFACE_ADOPTION_REFUSED` names the adopted key that would switch off or bypass the guard, or that
 cockpit writes with a different value; remove it from the named file and sync again.
-`SURFACE_SOURCE_UNAVAILABLE` means a declared source or active sibling could not be read or checked. Restore that source at its declared root and retry the dry run.
+`SURFACE_SOURCE_UNAVAILABLE` means an active sibling, or a file an overlay names, could not be read or checked. Restore it at its declared path and retry the dry run.
 
 `GENERATED_STALE_APPROVAL_REQUIRED` means a dry run found stale entries the apply could not
 remove. Run `sync`, which removes the entries it generated before and lists them.

@@ -62,9 +62,9 @@ export interface GeneratedEnvironmentCommandInput {
 
 /**
  * What a team sync may publish that widens the guards this machine was generated from: exactly the
- * configuration bytes a person confirmed.
+ * configuration bytes, and the text of the overlay source files they name, that a person confirmed.
  */
-export type GuardWideningApproval = Readonly<{ configSha256: string }>
+export type GuardWideningApproval = Readonly<{ configSha256: string; overlaysSha256: string }>
 
 export interface GeneratedEnvironmentSyncInput extends GeneratedEnvironmentCommandInput {
     readonly dryRun?: boolean

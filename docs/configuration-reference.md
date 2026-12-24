@@ -448,8 +448,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `path` | Path of the source file. | string |  | required; pattern [P1](#patterns); pattern [P6](#patterns); at most 4096 characters |
-| `bytes` | Full text of the source. | string |  | required; at most 65536 characters |
+| `path` | Path of the source file, relative to cockpit.toml. Sync reads its text there: UTF-8, at most 65536 bytes. | string |  | required; pattern [P1](#patterns); pattern [P6](#patterns); at most 4096 characters |
 
 ### `[surfaces.overlays.replaces]`
 
@@ -512,7 +511,6 @@ cockpit checks these rules when it loads the configuration (`x-cockpit-runtime-c
 | `surfaces.overlays[].name` | `unique` | yes |
 | `surfaces.overlays[].sources[].path` | `unique` | yes |
 | `surfaces.overlays[].sources` | `feature_namespace_and_complete_skill_definitions` | yes |
-| `surfaces.overlays[].sources[].bytes` | `utf8_byte_length_at_most_65536` | yes |
 | `surfaces.overlays[].replaces.name` | `matches_declaration_name` | yes |
 | `guards.rules` | `each_rule_takes_only_its_actions` | yes |
 

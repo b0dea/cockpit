@@ -20,7 +20,7 @@ function cockpitRoot() {
         pending: () => existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')).items as { argv: string[] }[] : [] }
 }
 
-const quietPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
+const quietPolicy = async (): Promise<OperatorPolicy> => ({ configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64), widened: [], unrecorded: false, seeded: false, approveMcp: async () => 'a'.repeat(64) })
 
 // A person's terminal: it answers each prompt with the next of `answers`, where null ends the input as
 // Ctrl-D does, and keeps what it showed.
@@ -206,7 +206,7 @@ it('asks about an unsynced widening of cockpit.toml that nothing recorded', asyn
     const person = terminal(['y'])
     expect(await runCli(['approve', '--config', config], person.io, { sync, loadPolicy: async () => ({ ...await quietPolicy(), widened: ['guards.allow'] }) }, { env: {} })).toBe(0)
     expect(person.shown()).toContain('1 of 1  Apply the cockpit.toml change\nWhy you: these changes widen what agents may do: guards.allow\n')
-    expect(sync).toHaveBeenLastCalledWith(expect.objectContaining({ configPath: config, guardWidening: { configSha256: 'a'.repeat(64) } }))
+    expect(sync).toHaveBeenLastCalledWith(expect.objectContaining({ configPath: config, guardWidening: { configSha256: 'a'.repeat(64), overlaysSha256: 'b'.repeat(64) } }))
     person.close()
 })
 

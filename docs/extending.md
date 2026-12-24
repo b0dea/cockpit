@@ -8,7 +8,7 @@ manages only the generated files in its ownership manifest.
 
 | Need | Declare | How |
 | --- | --- | --- |
-| Product instructions, skills, agents or hooks | `[[surfaces.overlays]]` | Give the overlay a stable name, feature and complete source bytes. Use `replaces` only for an intentional core replacement. |
+| Product instructions, skills, agents or hooks | `[[surfaces.overlays]]` | Give the overlay a stable name and feature, and list the files that hold its text (below). Use `replaces` only for an intentional core replacement. |
 | Existing Compose stack | `[environment].compose_files` | Declare its paths and port variables; cockpit writes only its label override. |
 | Starting Compose file | `cockpit init --scaffold-compose` | Run it once; the written `compose.yml` is yours. |
 | Service health | a Compose `healthcheck` | Give every service one; `check` warns on one without. |
@@ -17,6 +17,25 @@ manages only the generated files in its ownership manifest.
 | External tool server | `[mcp]` and `sibling[].derives.mcp_sources` | Point a sibling at its MCP declaration file (a JSON `mcpServers` object) and a person approves the server at `npx --no cockpit approve`; keep credentials outside tracked files. |
 | Extra guard policy | `[[guards.allow]]` and `[[guards.deny]]` | Match an exact command, starting with its executable, and state the reason. Prefer a deny with a safe fix when a known alternative exists. Neither weakens cockpit's hard boundaries. |
 | Your own automation | files beside `cockpit.toml` | Put scripts and task-runner files outside generated paths, then refer to them from declarations and overlays. |
+
+## Write an overlay
+
+Keep each text in its own file and name it by path, relative to `cockpit.toml`:
+
+```toml
+[[surfaces.overlays]]
+name = "verify-workflow"
+feature = "skills"
+source = "cockpit.toml"
+sources = [{ path = "skills/verify-workflow/SKILL.md" }]
+```
+
+The feature sets the path: `rules/<name>.md`, `subagents/<name>.md`, `skills/<name>/SKILL.md` with any
+other files of that skill beside it, or `hooks.jsonc`. Each is a regular UTF-8 file of at most 64 KiB
+below the cockpit root, not a link.
+
+`sync` reads the files and `check` fails once one changes, until `sync` publishes the new text. That
+sync waits for a person's `npx --no cockpit approve`, as a widening edit of `cockpit.toml` does.
 
 ## Build beside cockpit
 

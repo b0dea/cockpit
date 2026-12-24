@@ -10,6 +10,7 @@ import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
 import { CockpitConfig } from '../schema.js'
 import { cockpitId, publicationCockpitId } from '../environment/identity.js'
 import { mcpApprovalDigest } from '../surfaces/mcp.js'
+import { overlaySourcesSha256 } from '../surfaces/overlay-sources.js'
 import { parseOwnershipManifest } from '../surfaces/ownership.js'
 import { HARNESS_REGISTRY, SURFACE_TARGETS } from '../surfaces/harness-registry.js'
 import {
@@ -572,7 +573,7 @@ describe('public surface publication transaction', () => {
             const runSync = () => spawnSync(sync[0]!, sync.slice(1), { cwd: clone, encoding: 'utf8', env })
             const pull = async (edited: string) => {
                 await writeFile(fixture.configPath, edited)
-                expect(await syncTeamGeneratedEnvironment({ configPath: fixture.configPath, guardWidening: { configSha256: sha256Hex(edited) } })).toMatchObject({ kind: 'complete' })
+                expect(await syncTeamGeneratedEnvironment({ configPath: fixture.configPath, guardWidening: { configSha256: sha256Hex(edited), overlaysSha256: overlaySourcesSha256([]) } })).toMatchObject({ kind: 'complete' })
                 git(fixture.root, 'commit', '--quiet', '-am', 'Revise the synthetic cockpit')
                 git(clone, 'pull', '--quiet', '--ff-only')
             }

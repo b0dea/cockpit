@@ -1307,7 +1307,7 @@ inside an agent tool's session, in CI, with `--json` and without a terminal.
 
 | Decision | Who | Why |
 | --- | --- | --- |
-| A change to `cockpit.toml` that widens what agents may do (`GUARD_CONFIG_WIDENED`), including a new or changed MCP server, and the first sync after an upgrade that widens | a person, at `npx --no cockpit approve` | It widens what the agent may run, read or write; [Edits the guard has not applied](#edits-the-guard-has-not-applied). |
+| A change to `cockpit.toml` that widens what agents may do (`GUARD_CONFIG_WIDENED`), including a new or changed MCP server or [overlay source file](extending.md#write-an-overlay), and the first sync after an upgrade that widens | a person, at `npx --no cockpit approve` | It widens what the agent may run, read or write; [Edits the guard has not applied](#edits-the-guard-has-not-applied). |
 | Any other `cockpit.toml` edit, and `sync` | the agent | The edit does not widen; the agent's plain `sync` applies it. |
 | `upgrade`, which installs a new cockpit release | a person, at `npx --no cockpit approve`; any other run records it (`UPGRADE_PERSON_REQUIRED`), whatever marks it as an agent's or a person's | It installs a new package version, with Safe Chain's minimum package age check waived for `@b00dea/cockpit` for that install only. |
 | `reset --apply`, and a `stacks prune --apply` that deletes volumes | the agent where `[environment] seed` is declared and no widening is unsynced; otherwise a person, at `npx --no cockpit approve` | A seed brings the data back. Without one the refusal is `RESET_CONFIRMATION_REQUIRED`. |
@@ -1391,6 +1391,10 @@ An edit does not widen only when every difference is one of these:
   approvals, secret paths, protected branches, hosted database hosts and vendor endpoint hosts; guard
   rules moved toward `deny`; `external_reads` not moved to `native`;
 - removed MCP approvals and narrowed MCP tool allowlists.
+
+A changed overlay source file widens too, though `cockpit.toml` only names it: its text instructs agents
+and can register hooks. The guard keeps judging calls as before, and `sync` refuses to publish the text
+until a person approves it.
 
 Every other difference widens. That includes any other change, in either direction, to `[work]` (grading included),
 `[testing]` (whose stages `test-run` runs unprompted) and any change to `[browser]`; new or changed MCP
