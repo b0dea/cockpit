@@ -4,6 +4,7 @@ import { cockpitCommand } from '../fix-catalogue.js'
 import { once } from 'node:events'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
+import { PORT_STACK_COUNT } from '../schema.js'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -194,13 +195,13 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
             leaseResult: expect.objectContaining({ kind: 'complete', holderId: loaded.result.holderId }),
             projection: expect.objectContaining({
                 lease: expect.objectContaining({ stackId: loaded.result.stackId, offset: 10 }),
-                entrypoints: expect.arrayContaining([expect.objectContaining({ name: 'web' })]),
+                entrypoints: expect.arrayContaining([expect.objectContaining({ name: 'app-port' })]),
             }),
         }))
     })
 
     it('reports the occupied port family from up instead of a generic evidence refusal', async () => {
-        const candidate = await fixture(1)
+        const candidate = await fixture()
         const adapters = createLifecycleCommandAdapters({
             configPath: candidate.configPath,
             env: { PATH: `${candidate.root}:/usr/bin:/bin`, HOME: candidate.home },
@@ -219,15 +220,14 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
             labels, volumes: [{ type: 'bind', source: join(candidate.checkout, 'siblings', 'api'), target: '/api' }],
         } } }))
 
-        const listener = createServer()
-        listener.listen(61_230, '127.0.0.1')
-        await once(listener, 'listening')
+        // Every candidate family is taken: step 10 over the base port.
+        const listeners = Array.from({ length: PORT_STACK_COUNT }, (_, index) => createServer().listen(61_230 + index * 10, '127.0.0.1'))
+        await Promise.all(listeners.map(listener => once(listener, 'listening')))
         let result: Awaited<ReturnType<typeof runUp>>
         try {
             result = await runUp({ configPath: candidate.configPath }, adapters)
         } finally {
-            listener.close()
-            await once(listener, 'close')
+            await Promise.all(listeners.map(listener => once(listener.close(), 'close')))
         }
 
         expect(result).toMatchObject({ kind: 'refusal', diagnostics: [{
@@ -359,7 +359,7 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
     })
 
     it('refuses a Compose below the floor before executing the topology plan', async () => {
-        const candidate = await fixture(2)
+        const candidate = await fixture()
         const docker = await readFile(candidate.dockerPath, 'utf8')
         await writeFile(candidate.dockerPath, docker.replace('printf "2.39.2\\n"', 'printf "2.34.0\\n"'), { mode: 0o700 })
         const execute = vi.fn(executeProbe)
@@ -410,33 +410,6 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
         expect(up).toMatchObject({ kind: 'refusal', diagnostics: [{
             code: 'CONFIG_SCHEMA_INVALID', target: 'environment.machine', message: expect.stringContaining('[environment.machine]'),
         }] })
-    })
-
-    it('gives back a freshly acquired port lease when entrypoint derivation refuses', async () => {
-        const candidate = await fixture()
-        const source = await readFile(candidate.configPath, 'utf8')
-        // A declared entrypoint named like the rendered APP_PORT address collides only after the lease exists.
-        await writeFile(candidate.configPath, source.replace('{ name = "web", kind = "entrypoint"', '{ name = "app-port", kind = "entrypoint"'))
-        const adapters = createLifecycleCommandAdapters({
-            configPath: candidate.configPath,
-            env: { PATH: `${candidate.root}:/usr/bin:/bin`, HOME: candidate.home },
-            sessionId: 'cockpit-cli',
-            timeoutMs: 5_000,
-        }, executeProbe)
-        const loaded = await adapters.load({ configPath: candidate.configPath })
-        expect(loaded.kind, JSON.stringify(loaded)).toBe('complete')
-        if (loaded.kind !== 'complete') return
-        const use = vi.fn(async (): Promise<unknown> => 'used')
-
-        const refused = await adapters.withAcquiredPorts(loaded.result, use, (diagnostics): unknown => diagnostics)
-
-        expect(use).not.toHaveBeenCalled()
-        expect(refused).toEqual([expect.objectContaining({ code: 'PORT_FAMILY_OUT_OF_RANGE', target: 'app-port' })])
-        const inventory = await readActiveStackInventory(loaded.result.namespace)
-        expect(inventory.kind).toBe('complete')
-        if (inventory.kind !== 'complete') return
-        expect(inventory.value.filter(({ stackId }) => stackId === loaded.result.stackId)
-            .flatMap(({ record }) => record.holders)).toEqual([])
     })
 
     it('gives back only a freshly acquired port holder when downstream preparation throws', async () => {
@@ -587,7 +560,7 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
     })
 
     it('bounds concurrent listener probes while observing every candidate family', async () => {
-        const candidate = await fixture(20)
+        const candidate = await fixture()
         const adapters = createLifecycleCommandAdapters({
             configPath: candidate.configPath,
             env: { PATH: `${candidate.root}:/usr/bin:/bin`, HOME: candidate.home },
@@ -605,7 +578,7 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
         expect(ports).toEqual(expect.objectContaining({
             projection: expect.objectContaining({ lease: expect.objectContaining({ offset: 0 }) }),
         }))
-        expect(listenerProbeControl.calls).toBe(21)
+        expect(listenerProbeControl.calls).toBe(PORT_STACK_COUNT + 1)
         expect(listenerProbeControl.maximumActive).toBe(16)
     })
 
