@@ -482,6 +482,22 @@ export function gitPrintedFiles(verb: string, args: readonly string[]): readonly
     return [...listing, ...GIT_LISTING, ...kept.map(arg => piped && arg === '--stdin' ? '--all' : arg), ...end < 0 ? [] : args.slice(end)]
 }
 
+/**
+ * What a diff's one `--relative` option leaves of the files it prints: those whose path from the work tree's top starts
+ * with `prefix`, or without one those below the working directory. Undefined where the options do not say so plainly:
+ * another spelling of the option, or one that may be the value of the option before it.
+ */
+export function gitRelativePrefix(args: readonly string[]): Readonly<{ prefix?: string }> | undefined {
+    const end = args.indexOf('--')
+    const options = end < 0 ? args : args.slice(0, end)
+    const [at, ...more] = options.flatMap((arg, index) => /^--(?:no-)?r(?:e|el.*)?(?:=|$)/s.test(arg) ? [index] : [])
+    if (at === undefined || more.length) return undefined
+    const [name, prefix] = options[at]!.split(/=(.*)/s)
+    const before = options[at - 1] ?? ''
+    if (name !== '--relative' || prefix === '' || before.startsWith('-') && !/^(?:-[pubw]|-U\d+|--(?:patch|cached|staged|stat|color|no-color|no-renames|no-ext-diff)|--.*=.*)$/s.test(before)) return undefined
+    return prefix === undefined ? {} : { prefix }
+}
+
 // Git discovers an implicit bare repository in any directory holding HEAD, objects and refs, and runs
 // programs its config names, so read-only Git runs only where `.git` exists: discovery takes it before
 // the directory itself, and nothing under `.git` is agent-writable.

@@ -5,7 +5,7 @@ import { GUARD_HOST_LIMITS, isGuardHost, normalizeGuardHost } from './host.js'
 import { GuardCommandArgv, McpAllowedTools } from '../schema.js'
 import { GUARD_LOCAL_PATHS } from './local-identity.js'
 import { installedSyncLine } from '../fix-catalogue.js'
-import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, gitPrintedFiles, type ReadOnlyAccess, type SearchGlobs } from './read-only.js'
+import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, gitPrintedFiles, gitRelativePrefix, type ReadOnlyAccess, type SearchGlobs } from './read-only.js'
 import { SURFACE_EXECUTION_CONTROL_PATHS } from '../surfaces/harness-registry.js'
 import { AGENT_HOME_TOOLS, classifyAgentHomeEntry, type AgentHomeTool } from './agent-homes.js'
 import { GUARD_RULES, guardRuleAction, guardRuleActions, isGuardRuleName, type GuardRuleName, type GuardRuleOverrides } from './rules.js'
@@ -4704,10 +4704,14 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // Git says which files the command prints, a committed one the work tree no longer holds included. Without an
         // answer, as for a revision that does not exist yet, nothing is known to be printed, and the command runs.
         const printing = gitPrintedFiles(git.verb, git.args)
+        const relative = git.verb === 'grep' ? undefined : gitRelativePrefix(git.args)
+        // The work tree's top, which the prefix starts from, is the working directory or one above it.
+        const starts = (path: string, prefix: string) => git.cwd.split('/').some((_, at, names) => fold(posix.relative(names.slice(0, at + 1).join('/') || '/', path)).startsWith(fold(prefix)))
         if (printing) {
             let evidence: JsonSnapshot | undefined
             try { evidence = snapshotJson(inspect({ path: '.', cwd: git.cwd, operation: 'printed', listing: printing })) } catch { evidence = undefined }
-            const printed = record(evidence) && evidence.status === 'resolved' && evidence.path === git.cwd && strings(evidence.printed) ? evidence.printed.find(path => !documentation(fold(path))) : undefined
+            const printed = record(evidence) && evidence.status === 'resolved' && evidence.path === git.cwd && strings(evidence.printed)
+                ? evidence.printed.find(path => !documentation(fold(path)) && (!relative || (relative.prefix === undefined ? within(fold(path), fold(git.cwd)) : starts(path, relative.prefix)))) : undefined
             if (printed !== undefined) holdRefusal(invocation, deny(`This Git command prints ${posix.relative(git.cwd, printed)}, an environment file, secrets file, declared instance or declared secret path. Limit it with \`-- <path>\` to paths that do not hold one.`, 'secrets'))
         }
         if (gitPrintsContent(git)) {

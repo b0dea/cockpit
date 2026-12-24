@@ -1287,6 +1287,10 @@ describe('built-in read-only profile', () => {
             expect(decide(command), command).toEqual({ decision: 'deny', rule: 'secrets',
                 reason: 'This Git command prints config/.env.production, an environment file, secrets file, declared instance or declared secret path. Limit it with `-- <path>` to paths that do not hold one.' })
         }
+        // `--relative` prints only what lies below its directory, unless a later option undoes it or it is another option's value.
+        for (const command of ['git diff --relative=src', 'git diff --cached --relative=src/ HEAD', 'git log -p --relative=conf/', 'git -C src diff --relative', 'git -C src diff --relative=src']) expect(decide(command).decision, command).toBe('allow')
+        for (const command of ['git diff --relative=config', 'git diff --relative=conf', 'git diff --relative', 'git -C src diff --relative=config', 'git diff --relative=src --no-relative', 'git log -p --grep --relative=src',
+            'git log -p --author --relative=src', 'git diff --relative=src --relative=config', 'git diff -- --relative=src']) expect(decide(command).decision, command).toBe('deny')
         asked.length = 0
         // Names, counts and metadata print no file, and a file the command names is judged by that name.
         for (const command of ['git status', 'git diff --stat', 'git diff --name-only main', 'git show --stat', 'git show -s --format=%H HEAD', 'git log --oneline -5', 'git log --stat', 'git branch',
