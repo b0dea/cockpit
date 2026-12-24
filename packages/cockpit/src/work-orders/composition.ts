@@ -115,13 +115,13 @@ export interface WorkApplicationComposition {
         weakening: TestWeakeningObservation; otherOrders: Readonly<Record<string, readonly string[]>> }>>
     readonly browser: (kind: BrowserCommandKind, role?: string, route?: string) => Promise<BrowserCommandInput>
     /** The [docs] table as declared; absent when the cockpit declares none. */
-    readonly docs?: Readonly<{ decisions?: string; decisionsIndex?: string }>
+    readonly docs?: Readonly<{ decisions?: string }>
     /** Each Markdown file in [docs] decisions, by reference, with its text; empty when the directory does not exist yet. */
     readonly decisionRecords: () => Promise<ReadonlyMap<string, string>>
     /** A decision record's or the index's text, or undefined when the file does not exist. */
     readonly readDocsFile: (reference: string) => Promise<string | undefined>
-    /** Writes each record, a new one exclusively and an existing one replaced, then appends `indexLine` to [docs] decisions_index. */
-    readonly writeDecisionRecords: (writes: readonly Readonly<{ reference: string; text: string; create: boolean }>[], indexLine?: string) => Promise<void>
+    /** Writes each record, a new one exclusively and an existing one replaced. */
+    readonly writeDecisionRecords: (writes: readonly Readonly<{ reference: string; text: string; create: boolean }>[]) => Promise<void>
     readonly gate: (request: WorkApplicationGateRequest) => Promise<Readonly<{ registry: GateRegistry; request: GateRequest; dependencies: GateDependencies }>>
     /** The containers cockpit labels on this machine's local Docker daemon, where a lock's holder may run unseen by a pid probe. */
     readonly containers: () => Promise<ContainerEvidence>
@@ -699,7 +699,7 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
         if (records.length > MAX_DECISION_RECORDS) throw new RefusalError(`[docs] decisions ${declared} holds more than ${MAX_DECISION_RECORDS} records, more than cockpit reads`)
         return new Map(records.map(name => [`${declared}/${name}`, readBounded(repository.root, `${path}/${name}`, MAX_DECISION_RECORD_BYTES).toString('utf8')]))
     }
-    // The only files cockpit writes outside .cockpit/: a decision record it scaffolds or marks superseded, and the index line.
+    // The only files cockpit writes outside .cockpit/: a decision record it scaffolds or marks superseded.
     // Each is written through a descriptor opened by openContainedForWrite; a replacement is written in place, as a
     // rename would name its target by path again.
     const writeContained = async (repository: typeof repositories[number], path: string, flags: number, text: string, replace = false) => {
@@ -710,7 +710,7 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
         } finally { await handle.close() }
     }
     // A write that fails part way puts back what it changed, so a rerun does not number a second record or mark the old one twice.
-    const writeDecisionRecords = async (writes: readonly Readonly<{ reference: string; text: string; create: boolean }>[], indexLine?: string) => {
+    const writeDecisionRecords = async (writes: readonly Readonly<{ reference: string; text: string; create: boolean }>[]) => {
         const undo: Array<() => Promise<void>> = []
         try {
             for (const { reference, text, create } of writes) {
@@ -728,11 +728,6 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
                 undo.push(() => writeContained(repository, path, 0, previous, true))
                 await writeContained(repository, path, 0, text, true)
             }
-            if (indexLine === undefined) return
-            if (!config.docs?.decisionsIndex) throw new RefusalError('an index line was given but [docs] decisions_index is not declared')
-            const index = located(config.docs.decisionsIndex)
-            const current = readBounded(index.repository.root, index.path, MAX_DECISION_RECORD_BYTES).toString('utf8')
-            await writeContained(index.repository, index.path, constants.O_APPEND, `${current === '' || current.endsWith('\n') ? '' : '\n'}${indexLine}\n`)
         } catch (error) {
             // Every step is tried, so one that fails does not leave the files after it changed.
             const failed: string[] = []

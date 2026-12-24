@@ -405,11 +405,11 @@ install_policies = [{ toolchain = "node", lockfile = "package-lock.json" }]
     it('names every key a release removed, says to delete it and what replaced it', async () => {
         const outcome = await loadCockpitConfig(fixture(`unconfirmed = ["guards"]\n${validConfig}\n[autonomy]\nreset = "agent"\n\n[work.gates]\naccept = "person"\n
 [environment]\nposture_requirements = [{ requirement = "local-route", addressing = "port" }]
-install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], test = ["b"] }, { toolchain = "node", lockfile = "b.lock", test = ["b"] }]\n\n[guards]\ncases = "guard-cases.json"\n`
+install_policies = [{ toolchain = "node", lockfile = "a.lock", build = ["a"], test = ["b"] }, { toolchain = "node", lockfile = "b.lock", test = ["b"] }]\n\n[guards]\ncases = "guard-cases.json"\n\n[docs]\ndecisions = "docs/adr"\ndecisions_index = "docs/adr/README.md"\n`
             .replace('purpose = "Synthetic API"', 'purpose = "Synthetic API"\nderives = { mcp_sources = [{ path = ".mcp.json", provenance = { source = "docs/mcp.md", reason = "Written there" } }] }')))
         expect(outcome).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID' }] })
         const message = outcome.diagnostics[0]!.message
-        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements', 'guards.cases'])
+        for (const key of ['unconfirmed', 'autonomy', 'work.gates', 'environment.posture_requirements', 'guards.cases', 'docs.decisions_index'])
             expect(message, key).toContain(`${key} was removed; delete it: `)
         // Once per key, however many rows hold it.
         for (const key of ['environment.install_policies[].build', 'environment.install_policies[].test', 'sibling[].derives.mcp_sources[].provenance']) {

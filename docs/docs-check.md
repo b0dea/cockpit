@@ -2,21 +2,20 @@
 
 `cockpit docs check` reports documents that have drifted from the repositories they describe: a
 living document that still cites a path or `make` target the repository has removed, and a
-decision-record set whose numbers, index, statuses or supersedes links no longer agree. It reads
+decision-record set whose numbers, statuses or supersedes links no longer agree. It reads
 files and runs read-only Git; it changes nothing.
 
 ## Declare what to check
 
 <!-- cockpit:ref schema=docs.living --> List the documents that must stay true under
 [`[docs]`](configuration-reference.md#docs). Each entry is a glob in the cockpit's own repository, or
-`<sibling slug>:<glob>` in a sibling. `decisions` and `decisions_index` optionally name a directory of
-decision records and the file that links them.
+`<sibling slug>:<glob>` in a sibling. `decisions` optionally names a directory of
+decision records.
 
 ```toml
 [docs]
 living = ["README.md", "AGENTS.md", "docs/**/*.md", "api:README.md"]
 decisions = "docs/adr"
-decisions_index = "docs/adr/README.md"
 ```
 
 Leave append-only logs and backlogs out of `living`: they are full of proposals and history, and
@@ -54,14 +53,12 @@ checked.
 
 ## Decision records
 
-The records are the Markdown files directly inside `decisions`, except the index, a `README.md`
-and any file named as a template.
+The records are the Markdown files directly inside `decisions`, except a `README.md` or
+`index.md` and any file named as a template.
 
 | Code | Reported when |
 |---|---|
 | `DECISION_NUMBER_REUSED` | two records share a numeric prefix; dated names such as `2026-09-cache.md` are not numbered |
-| `DECISION_UNINDEXED` | `decisions_index` does not link a record |
-| `DECISION_INDEX_ENTRY_MISSING` | `decisions_index` links a record file that does not exist |
 | `DECISION_STATUS_MISSING` | the status is absent or does not start with proposed, accepted, superseded, deprecated or rejected |
 | `DECISION_LINK_UNRESOLVED` | a "Supersedes" or "Superseded by" names no record |
 | `DECISION_SUPERSEDED_STALE` | an accepted record supersedes another in full, and that one still says accepted |

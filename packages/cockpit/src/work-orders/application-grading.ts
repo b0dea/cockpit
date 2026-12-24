@@ -34,7 +34,7 @@ const unaddressed = (note: string, paths: readonly string[]) => paths.filter(pat
 
 type Weakening = Awaited<ReturnType<WorkApplicationComposition['testWeakening']>>
 // The decision records an order is required to write are part of its work wherever scope points.
-const decisionFiles = (composition: WorkApplicationComposition) => [composition.docs?.decisions, composition.docs?.decisionsIndex].filter((path): path is string => path !== undefined)
+const decisionFiles = (composition: WorkApplicationComposition) => composition.docs?.decisions === undefined ? [] : [composition.docs.decisions]
 // Orders open in one tree share it, and uncommitted work names no order, so a change goes by scope: one inside another open
 // order's scope and outside this one's is that order's, which its grade judges. Otherwise a long-lived order's grade judged,
 // and failed on, every later order's work. A grade, an acknowledgement and a test run read an order's work the same way.

@@ -414,7 +414,7 @@ describe('work-order lifecycle', () => {
     }, 120_000)
 
     it('holds an order with a recorded decision open until its record is written and filled in, and verifies the record still cites it', async () => {
-        const root = await cockpit('[work]\ngrading = "self"\n\n[docs]\ndecisions = "docs/adr"\ndecisions_index = "docs/adr/README.md"')
+        const root = await cockpit('[work]\ngrading = "self"\n\n[docs]\ndecisions = "docs/adr"')
         mkdirSync(join(root, 'docs/adr'), { recursive: true })
         writeFileSync(join(root, 'docs/adr/README.md'), '# Decisions\n\n- [0001. Keep add pure](0001-keep-add-pure.md)\n')
         writeFileSync(join(root, 'docs/adr/0001-keep-add-pure.md'), '# 0001. Keep add pure\n\nStatus: accepted\n\n`src/add.mjs` has no side effects.\n')
@@ -449,7 +449,6 @@ describe('work-order lifecycle', () => {
         const written = join(root, 'docs/adr/0003-sum-with-the-operator.md')
         expect(readFileSync(written, 'utf8')).toMatch(/^# 0003\. Sum with the \+ operator\n\nStatus: accepted\nWork order: WO-6\nSupersedes: 0001\n/)
         expect(readFileSync(join(root, 'docs/adr/0001-keep-add-pure.md'), 'utf8')).toContain('Status: superseded by 0003\n')
-        expect(readFileSync(join(root, 'docs/adr/README.md'), 'utf8')).toMatch(/\n- \[0003\. Sum with the \+ operator\]\(0003-sum-with-the-operator\.md\)\n$/)
         // A record that is still the template does not resolve the decision.
         expect((await signoff()).diagnostics[0]?.message).toMatch(/still holds the template's placeholders/)
         writeFileSync(written, readFileSync(written, 'utf8').replace(/<!-- cockpit: replace this with ([^>]*) -->/g, 'Written: $1'))

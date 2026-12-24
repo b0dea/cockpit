@@ -84,7 +84,7 @@ export interface ConsumedWorkEnvironmentConfig {
     readonly generatedHostPaths: readonly string[]
     readonly browser?: ReturnType<typeof projectBrowserConfig>
     readonly testing?: ReturnType<typeof projectTestingConfig>
-    readonly docs?: Readonly<{ decisions?: string; decisionsIndex?: string }>
+    readonly docs?: Readonly<{ decisions?: string }>
 }
 const issuedWorkEnvironmentConfigProjections = new WeakMap<object, ConsumedWorkEnvironmentConfig>()
 
@@ -172,9 +172,8 @@ export function projectWorkEnvironmentConfig(
         generatedHostPaths: Object.freeze([...loaded.config.environment.generated_host_paths]),
         ...(browser === undefined ? {} : { browser }),
         ...(testing === undefined ? {} : { testing }),
-        ...(loaded.config.docs === undefined ? {} : { docs: Object.freeze({
-            ...(loaded.config.docs.decisions === undefined ? {} : { decisions: loaded.config.docs.decisions }),
-            ...(loaded.config.docs.decisions_index === undefined ? {} : { decisionsIndex: loaded.config.docs.decisions_index }) }) }),
+        ...(loaded.config.docs === undefined ? {} : { docs: Object.freeze(
+            loaded.config.docs.decisions === undefined ? {} : { decisions: loaded.config.docs.decisions }) }),
     }))
     return result
 }
@@ -301,6 +300,7 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'environment.posture_requirements': 'addressing and authentication say how the product is reached and signed in to',
     'environment.install_policies.*.build': 'cockpit never ran it, and the guard allows the command without it',
     'environment.install_policies.*.test': 'cockpit never ran it, and the guard allows the command without it; [testing] stages declare what test-run runs',
+    'docs.decisions_index': 'a link checker covers the index, and the agent that records a decision links it there',
     'guards.cases': 'guard prove, the only command that read it, was removed; check still reports a changed guard file',
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
 }
@@ -366,7 +366,7 @@ export const RECORDED_CONFIG_PATH = '.cockpit/local/guard-config'
 // keeps the record readable and comparable. A cockpit.toml that still names one is refused with the line to delete.
 const REMOVED_FROM_RECORDS = ['guards.rules.cockpit-install', 'environment.posture_requirements',
     'environment.install_policies.*.build', 'environment.install_policies.*.test',
-    'sibling.*.derives.mcp_sources.*.provenance', 'guards.cases']
+    'sibling.*.derives.mcp_sources.*.provenance', 'guards.cases', 'docs.decisions_index']
 
 function dropRemovedSettings(parsed: unknown): void {
     const drop = (node: unknown, [segment, ...rest]: readonly string[]): void => {

@@ -825,15 +825,9 @@ export const Docs = z.object({
     living: z.array(DocsGlob).max(64).default([])
         .describe('Globs of the Markdown documents that must stay true; docs check reports the paths and make targets they cite that the repository has since removed.'),
     decisions: DocsFile.optional().describe('Directory of decision records, such as docs/adr. Work orders record their lasting decisions there, and docs check reports duplicate numbers, missing statuses and broken supersedes links.'),
-    decisions_index: DocsFile.optional().describe('Index file that links every decision record; a record cockpit writes is appended to it, and docs check reports records it omits and links to records that do not exist.'),
 }).strict().superRefine((docs, ctx) => {
     // A [docs] table that names nothing would parse and do nothing.
     if (docs.living.length === 0 && docs.decisions === undefined) ctx.addIssue({ code: 'custom', path: [], message: '[docs] declares neither living documents nor decisions' })
-    // An index with no records directory, or of another repository's records, would check nothing.
-    if (docs.decisions_index !== undefined && docs.decisions === undefined) ctx.addIssue({ code: 'custom', path: ['decisions_index'], message: 'decisions_index needs decisions, the directory it indexes' })
-    else if (docs.decisions_index !== undefined && repositoryOf(docs.decisions_index) !== repositoryOf(docs.decisions!)) {
-        ctx.addIssue({ code: 'custom', path: ['decisions_index'], message: 'decisions_index must be in the same repository as decisions, so its links resolve' })
-    }
 })
 
 export const CockpitConfig = z
@@ -933,8 +927,7 @@ export const CockpitConfig = z
         }
         if (cfg.docs) {
             const paths = [...cfg.docs.living.map((path, index) => ({ path, at: ['docs', 'living', index] })),
-                ...cfg.docs.decisions === undefined ? [] : [{ path: cfg.docs.decisions, at: ['docs', 'decisions'] }],
-                ...cfg.docs.decisions_index === undefined ? [] : [{ path: cfg.docs.decisions_index, at: ['docs', 'decisions_index'] }]]
+                ...cfg.docs.decisions === undefined ? [] : [{ path: cfg.docs.decisions, at: ['docs', 'decisions'] }]]
             for (const { path, at } of paths) {
                 const slug = repositoryOf(path)
                 if (slug !== '.' && !cfg.sibling.some(row => row.slug === slug)) {

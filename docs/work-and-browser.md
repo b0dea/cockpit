@@ -341,8 +341,7 @@ and name the setting:
 
 ```toml
 [docs]
-decisions = "docs/adr"                  # or "<sibling slug>:docs/adr" in a sibling
-decisions_index = "docs/adr/README.md"  # optional; new records are appended to it
+decisions = "docs/adr"  # or "<sibling slug>:docs/adr" in a sibling
 ```
 
 ```sh
@@ -355,9 +354,8 @@ npx --no cockpit work decide --config cockpit.toml --work-order WO-1 --decision 
 
 - `--record` writes a new record, `NNNN-<slug>.md` with the next free number (or
   `YYYY-MM-DD-<slug>.md` in a directory named by date), with the title, `Status: accepted`, a
-  `Work order: <id>` line and placeholder sections the agent replaces, appended to `decisions_index`
-  when declared. `--supersedes <number>` adds a `Supersedes:` line and sets that older record's
-  status to `superseded by NNNN`.
+  `Work order: <id>` line and placeholder sections the agent replaces. `--supersedes <number>` adds a
+  `Supersedes:` line and sets that older record's status to `superseded by NNNN`.
 - `--record-file <path>` cites an existing record under `decisions` that has a `Work order: <id>`
   line (or a `work_order:` front-matter field). `--supersedes` does not apply: a cited record
   carries its own `Supersedes:` line, and the older record's status is the agent's to change.
@@ -365,9 +363,9 @@ npx --no cockpit work decide --config cockpit.toml --work-order WO-1 --decision 
 
 `work signoff` refuses any closure, partial and abandoned too, while a decision is unresolved or its
 record is missing, no longer cites the order, or still holds the template's placeholders. A `--none`
-resolution and its reason are shown in the signoff prompt. The `decisions` directory and
-`decisions_index` never count as outside an order's `scope`, under every grading mode; a criteria
-file passed to `cockpit grade --criteria` has no such allowance. `work verify` checks each cited
+resolution and its reason are shown in the signoff prompt. The `decisions` directory never counts as
+outside an order's `scope`, under every grading mode; a criteria file passed to
+`cockpit grade --criteria` has no such allowance. `work verify` checks each cited
 record still exists and names its order, but does not compare bodies, because superseding
 legitimately edits an older record.
 
