@@ -180,8 +180,6 @@ describe('generated application authenticated read batching', () => {
             'skills/procedures/work.md',
             'references/test-data-and-personas.md',
             'guards/bash-guard.sh',
-            'skills/cockpit-browser.skill.md',
-            'references/browser.md',
             'references/testing-tiers.md',
         ])
         const individualSurfaceAssets: string[] = []

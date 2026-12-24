@@ -24,8 +24,8 @@ on cockpit itself, start with [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [Extending cockpit](extending.md): supported extension points, what an upgrade replaces and the
   build-beside pattern.
 - [Safety and autonomy](safety-and-autonomy.md): what guards allow, deny and cannot evaluate.
-- [Work and browser workflows](work-and-browser.md): work orders, grading, test protection,
-  decisions, browser checks and test tiers.
+- [Work, grading and testing](work-and-grading.md): work orders, grading, test protection,
+  decisions and test tiers.
 - [Living documents and decision records](docs-check.md): find documents that cite removed paths or
   make targets, and decision records whose numbers, index or statuses disagree.
 

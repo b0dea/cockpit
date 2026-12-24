@@ -29,8 +29,6 @@ export function renderCockpitSchema(): string {
     const sibling = properties.sibling.items as JsonSchema
     const environment = properties.environment as JsonSchema
     const environmentProperties = environment.properties as Record<string, JsonSchema>
-    const browser = properties.browser as JsonSchema
-    const browserProperties = browser.properties as Record<string, JsonSchema>
     const mcpProperties = properties.mcp.properties as Record<string, JsonSchema>
     const toolLists = mcpProperties.allowed_tools
     toolLists.maxProperties = 256
@@ -39,17 +37,6 @@ export function renderCockpitSchema(): string {
     for (const field of ['resettable_volumes', 'generated_host_paths', 'compose_files']) {
         environmentProperties[field].uniqueItems = true
     }
-    ;(browserProperties.harnesses as JsonSchema).uniqueItems = true
-    const browserProxy = browserProperties.proxy as JsonSchema
-    const browserProxyProperties = browserProxy.properties as Record<string, JsonSchema>
-    browserProxyProperties.allowed_hosts.uniqueItems = true
-    browser.anyOf = [
-        { properties: { request_preapproval: { enum: [false] } } },
-        { properties: { data: { required: ['mode', 'isolated', 'reaches_production'], properties: {
-            mode: { enum: ['empty', 'seeded'] }, isolated: { enum: [true] }, reaches_production: { enum: [false] },
-        } } } },
-    ]
-
     sibling.allOf = [
         {
             oneOf: [
@@ -74,9 +61,6 @@ export function renderCockpitSchema(): string {
         { path: 'environment.generated_host_paths[]', rule: 'unique' },
         { path: 'environment.compose_files[]', rule: 'unique' },
         { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-        { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
-        { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
-        { path: 'browser.images', rule: 'mcp_driver_shares_major_minor_with_project_driver' },
         { path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' },
         { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },
         { path: 'sibling[].derives.mcp_sources[].path', rule: 'unique_within_sibling' },
@@ -99,9 +83,6 @@ export function renderCockpitSchema(): string {
         { path: 'sibling[].derives.mcp_sources[].path', rule: 'unique_within_sibling' },
         { path: 'environment.seed', rule: 'requires_resettable_volumes' },
         { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-        { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
-        { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
-        { path: 'browser.images', rule: 'mcp_driver_shares_major_minor_with_project_driver' },
         { path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' },
         { path: 'surfaces.overlays[].name', rule: 'unique' },
         { path: 'surfaces.overlays[].sources[].path', rule: 'unique' },

@@ -124,7 +124,7 @@ describe('executable remedy catalogue', () => {
 // Docker daemon is named.
 describe('printed cockpit commands', () => {
     const VERBS = 'sibling add|sibling remove|setup|sync|check|confirm|up|sleep|session|down|reset|preflight|doctor|logs'
-    // Every work, browser and test command reads --config too; they are spelled through their own owners, not cockpitCommand.
+    // Every work and test command reads --config too; they are spelled through their own owners, not cockpitCommand.
     const SCANNED = `${VERBS}|test-run|${commandGroups.map(group => `${group.name} [a-z][a-z-]*`).join('|')}`
     const runnable = new RegExp(`(?:npx --no cockpit|\\./node_modules/(?:\\.bin/cockpit|@b00dea/cockpit/bin/cockpit\\.mjs)) (${SCANNED})(?![\\w-])`, 'g')
     const bare = new RegExp(`\\b(?:run|rerun|re-run)\\s+\`?cockpit (?:${SCANNED})(?![\\w-])`, 'gi')

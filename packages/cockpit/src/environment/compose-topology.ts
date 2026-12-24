@@ -250,7 +250,7 @@ export async function observeComposeTopology(
     return services ? { kind: 'complete', services } : unavailable('docker compose config returned a topology this probe cannot read')
 }
 
-export function variableName(value: string): string | undefined {
+function variableName(value: string): string | undefined {
     return /^\$\{([A-Za-z_][A-Za-z0-9_]*)(?:[:]?[-?+][^}]*)?\}$/.exec(value)?.[1] ?? /^\$([A-Za-z_][A-Za-z0-9_]*)$/.exec(value)?.[1]
 }
 
@@ -306,7 +306,7 @@ export function bindHolder(bind: string, declared: readonly string[]): string | 
  * it; a bind inside no declared source is undeclared. A declared source is mounted when a bind
  * lands in it or when an admitted bind holds it: a generated host path inside a checkout bound
  * whole reaches the container through that bind, and nothing it is declared for (reset deleting
- * it, the ignore block, the browser writing there) needs a mount of its own. Any other declared
+ * it, the ignore block, the product writing there) needs a mount of its own. Any other declared
  * source is missing. Both `check` and `up` judge their binds with this one rule.
  */
 export function compareBindSources(binds: readonly string[], declared: readonly string[]): Readonly<{

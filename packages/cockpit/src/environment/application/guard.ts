@@ -96,7 +96,7 @@ import {
     withSetupCheckoutProjection,
     type SetupCheckoutObservation,
 } from '../setup-observation.js'
-import { browserPreapprovalRequested, loadCockpitConfig, consumeLoadedConfigProjection, type LoadedConfigProjection } from '../../config/load.js'
+import { loadCockpitConfig, consumeLoadedConfigProjection, type LoadedConfigProjection } from '../../config/load.js'
 import { deriveRegistry } from '../../registry-derivation.js'
 import { confinedPath, lifecycleRefusal, ownDataValues, sameSource } from './shared.js'
 import { splitRepositoryPath } from '../../repository-path.js'
@@ -1141,8 +1141,7 @@ function externalSearchDirectories(searchPath: string, roots: readonly string[])
 // the policy read here grants nothing the last sync did not. An agent resets only where a declared seed
 // refills the data a reset deletes.
 function ordinaryGrants(config: CockpitConfig): readonly OrdinaryGrant[] {
-    return [...config.browser && browserPreapprovalRequested(config.browser) ? ['browser-preapproval' as const] : [],
-        ...config.environment.seed ? ['seeded-reset' as const] : []]
+    return config.environment.seed ? ['seeded-reset'] : []
 }
 
 // `up --profile` and `session --profile` start that profile's services for one run. One that mounts an

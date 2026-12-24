@@ -112,7 +112,7 @@ it until the `cockpit-installed` gap is cleared.
      repository? `true` writes `outside-write = "allow"` under `[guards.rules]`; `false` keeps those
      writes refused. Temporary directories are open either way.
    - **How grading runs** for `work.grading`. Offer the person the choices in the *How grading can run*
-     section of `./node_modules/@b00dea/cockpit/docs/work-and-browser.md`, with init's proposal and
+     section of `./node_modules/@b00dea/cockpit/docs/work-and-grading.md`, with init's proposal and
      its reason: `independent` with two or more listed tools on `PATH`, so each grades the other's
      work; `independent` as a separate run with one, with a warning where the running tool is detected;
      `checks` with none. The grader is optional: `off` is reasonable when tracking matters but grading
@@ -234,10 +234,9 @@ guesses. So derive each value from what the repository shows, record it as infer
    ports and restore, and an explicit vendor posture for every third-party endpoint. Cockpit renders
    a subject with no decision as undecided, which keeps the gap visible. Done when each unknown is
    named with who can resolve it, and nothing in the declaration was filled in to make it load.
-   Answer `environment.test_data` with exact booleans for `seeded_data` and `signed_in_users`. A false
+   Answer `environment.test_data` with an exact boolean for `seeded_data`. A false
    answer is retained as a not-declared decision. A true answer is only a requirement: it remains unresolved
-   until product-owned seed operations or browser authentication states are declared, and never proves that
-   data or a login exists.
+   until product-owned seed operations are declared, and never proves that data exists.
 5. Decide where the runnable pieces live. A Dockerfile or Compose file in the product is a product
    change: write it on a branch in that repository's checkout, as step 8 of **Bootstrap** describes.
    A `compose.yml` at the cockpit root that reaches the checkout through its sibling variable leaves

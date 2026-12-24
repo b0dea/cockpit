@@ -58,7 +58,7 @@ type AnswerProvenance = NonNullable<InitApplicationInput['greenfieldAnswer']>['p
 
 type InitApplicationHandler = (input: InitApplicationInput) => Promise<InitApplicationOutcome>
 
-// Real interviews ask up to fourteen questions; the bound only stops an application that never converges from looping forever.
+// Real interviews ask up to thirteen questions; the bound only stops an application that never converges from looping forever.
 const MAX_INTERVIEW_ANSWERS = 64
 
 // Settled before the interview, since bootstrap state is kept per target; cockpit.toml records the value, not who chose it.
@@ -67,7 +67,7 @@ const TOOLS_WHY = `which agent tools do you use? each one listed gets the instru
 
 const ANSWER_FIELDS = ['cockpit.root', TOOLS_FIELD, 'cockpit.name', 'sibling', 'estate.runnable', 'ports.bases',
     'environment.install_policies', 'environment.test_data', 'environment.compose_files',
-    'environment.machine', 'environment.posture', 'testing', 'guards', 'outside_write', 'work.grading'] as const
+    'environment.machine', 'testing', 'guards', 'outside_write', 'work.grading'] as const
 
 /**
  * The answers file's optional [provenance] table marks a field "derived" when the setup agent accepts the
@@ -162,11 +162,11 @@ function leftOutstanding(outcome: InitApplicationOutcome, supplied: ReadonlyMap<
     const interview = outcome.result?.interview
     if (!interview) return outcome
     const stopped = outcome.result?.question?.field
-    // The document owner asks for the machine floor and posture only when Compose files are declared.
+    // The document owner asks for the machine floor only when Compose files are declared.
     const compose = supplied.get('environment.compose_files')
     const runtimeDeferred = Array.isArray(compose) && compose.length === 0
     const answered = (field: string) => field === 'configuration.defaults' || supplied.has(field) || derived.has(field)
-            || runtimeDeferred && (field === 'environment.machine' || field === 'environment.posture')
+            || runtimeDeferred && field === 'environment.machine'
     return { ...outcome, result: { ...outcome.result!, interview: { ...interview,
         outstanding: interview.outstanding.filter(row => row.field === stopped || !answered(row.field)) } } }
 }

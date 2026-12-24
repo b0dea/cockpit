@@ -8,7 +8,7 @@
 // schema later is a person's decision until someone writes down why it is not. A rule exists only
 // for a field that cannot widen the guard's trust inputs (the commands agents run unprompted, the
 // roots they write, the secrets they are kept from, what grades their work) in the direction it
-// admits. Browser and command fields remain person-held, and so do the work and testing fields that
+// admits. Command fields remain person-held, and so do the work and testing fields that
 // decide what runs or what grades the work. Guard and MCP changes are admitted only in the restrictive
 // directions named below.
 // The rules read the configuration rather than compare the guard policy each side would build: most

@@ -39,7 +39,7 @@ const otherStackId = stackFor('second')
 const checkoutId = `checkout:${'8'.repeat(64)}` as CheckoutId
 const firstHolder = `holder:${'9'.repeat(64)}:session` as HolderId
 const now = new Date().toISOString()
-const validConfigSource = `[cockpit]\nname = "fixture"\n\n[[sibling]]\nslug = "service"\ndir = "service"\nremote = "https://example.invalid/service.git"\nmount = "always"\nacquire = "manual"\nvar = "SERVICE_DIR"\npurpose = "synthetic service"\n\n[ports.bases]\nWEB = 3000\n\n[environment]\naddressing = "hostname"\nauthentication = "real"\n`
+const validConfigSource = `[cockpit]\nname = "fixture"\n\n[[sibling]]\nslug = "service"\ndir = "service"\nremote = "https://example.invalid/service.git"\nmount = "always"\nacquire = "manual"\nvar = "SERVICE_DIR"\npurpose = "synthetic service"\n\n[ports.bases]\nWEB = 3000\n\n[environment]\n`
 const revision = createHash('sha256').update(validConfigSource).digest('hex')
 const temporaryPaths: string[] = []
 
@@ -160,25 +160,6 @@ describe('observation contract and applicability', () => {
         await expect(resolveObservationPostures({
             stackId, evaluatedAt: now, revision, source: 'cockpit.toml', mounts: ['none'], activeProfiles: [],
         } as never)).rejects.toThrow('configuration source')
-    })
-
-    it('carries exact addressing and authentication declarations separately from lifecycle applicability', async () => {
-        const declared = await context(stackId, 'always', validConfigSource)
-        expect(declared.authorities[0]).toEqual(expect.objectContaining({
-            postures: ['directory-grants', 'environment', 'mounted'],
-            environmentPostures: { addressing: 'hostname', authentication: 'real' },
-        }))
-
-        const omitted = await context(otherStackId, 'always', validConfigSource
-            .replace('addressing = "hostname"\n', '')
-            .replace('authentication = "real"\n', ''))
-        expect(omitted.authorities[0]).toEqual(expect.objectContaining({
-            environmentPostures: { addressing: null, authentication: null },
-        }))
-        // Neither is a health check: only the browser commands read them, and they refuse without them.
-        const omittedChecks = aggregateObservations([[]], omitted).checks
-        expect(omittedChecks.map(({ code, verdict }) => ({ code, verdict }))).toEqual(aggregateObservations([[]], declared).checks.map(({ code, verdict }) => ({ code, verdict })))
-        expect(omittedChecks.some(({ verdict }) => verdict === 'fail')).toBe(false)
     })
 
     it('rejects posture authority after the authoritative config changes', async () => {

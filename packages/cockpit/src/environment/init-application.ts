@@ -380,7 +380,7 @@ async function interviewPlan(
     }
     // Only an accepted empty JSON array defers runtime adoption; the estate still has runnable code.
     const runtimeDeferred = /^\[\s*\]$/.test(answers[planned.findIndex(row => row.field === 'environment.compose_files')]?.bytes ?? '')
-    if (runtimeDeferred) planned = planned.filter(row => row.field !== 'environment.machine' && row.field !== 'environment.posture')
+    if (runtimeDeferred) planned = planned.filter(row => row.field !== 'environment.machine')
     const answered = answers.length
     const outstanding = planned.slice(answered)
     const observedRoot = estateInput(input).root

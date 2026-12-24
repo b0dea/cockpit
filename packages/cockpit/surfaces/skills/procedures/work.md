@@ -49,7 +49,7 @@ not the thinking: reuse the planning skills the harness already has.
 1. **Write the order.** Create `workorders/WO-001.md`, using an ID `work status` does not list in
    place of `WO-001` here and below, whose YAML front-matter holds `id`, `objective`, `scope`, `depends_on`, `gates`, `criteria`
    and `non_goals`, as the *Write a work order* section of
-   `./node_modules/@b00dea/cockpit/docs/work-and-browser.md` shows. Take the criteria from the
+   `./node_modules/@b00dea/cockpit/docs/work-and-grading.md` shows. Take the criteria from the
    person who sets them; when one is unclear, ask rather than write your own reading. Give each
    criterion a `text` an independent reviewer could not read two ways and, wherever a command can
    show it, a `check`. The body below the front-matter is free for your notes and plan. Done when

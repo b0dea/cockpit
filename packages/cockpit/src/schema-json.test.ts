@@ -1,10 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-import { compileDraft04Schema, draft04Validator } from '../test-support/draft04-validator.js'
+import { compileDraft04Schema } from '../test-support/draft04-validator.js'
 import {
-    AddressingPosture,
-    AuthPosture,
     CockpitConfig,
     EnvironmentFile,
     GeneratedHostPath,
@@ -20,34 +18,6 @@ import { renderCockpitSchema } from './schema-json.js'
 const publishedCockpitValidator = compileDraft04Schema(JSON.parse(renderCockpitSchema()))
 
 describe('guard command scalar schema parity', () => {
-    it('enforces every string format emitted by the published schema', () => {
-        const ajv = draft04Validator()
-        const cases = [
-            ['uri', ['https://example.invalid/%20?x=y#part', 'urn:isbn:978'], [
-                'not a URI', ' https://example.invalid/', 'https://example.invalid/\n',
-                'https://example.invalid/%zz', 'https://exämple.invalid/',
-            ]],
-            ['ipv4', ['192.0.2.1'], ['999.999.999.999', '192.0.2.01']],
-            ['ipv6', ['2001:db8::1'], ['not-an-ip-address', '2001:db8:::1']],
-        ] as const
-        const emittedFormats = new Set<string>()
-        const visit = (value: unknown) => {
-            if (Array.isArray(value)) return value.forEach(visit)
-            if (!value || typeof value !== 'object') return
-            for (const [key, nested] of Object.entries(value)) {
-                if (key === 'format' && typeof nested === 'string') emittedFormats.add(nested)
-                else visit(nested)
-            }
-        }
-        visit(JSON.parse(renderCockpitSchema()))
-        expect([...emittedFormats].sort()).toEqual(cases.map(([format]) => format).sort())
-        for (const [format, accepted, rejected] of cases) {
-            const validate = ajv.compile({ type: 'string', format })
-            for (const valid of accepted) expect(validate(valid), `${format}: ${valid}`).toBe(true)
-            for (const invalid of rejected) expect(validate(invalid), `${format}: ${invalid}`).toBe(false)
-        }
-    })
-
     it('uses the same scalar pattern through runtime, emitted draft-04 and checked-in draft-04 schemas', () => {
         const schemas = [JSON.parse(renderCockpitSchema()), JSON.parse(readFileSync(new URL('../cockpit.schema.json', import.meta.url), 'utf8'))]
         const validators = schemas.map(schema => compileDraft04Schema(schema.properties.guards.properties.deny.items))
@@ -221,19 +191,12 @@ describe('the published cockpit schema', () => {
         })
     })
 
-    it('keeps addressing, authentication, mount, and acquisition independent', () => {
-        expect(AddressingPosture.options).toEqual(['hostname', 'port'])
-        expect(AuthPosture.options).toEqual(['real', 'bypassed', 'none'])
-
-        for (const addressing of AddressingPosture.options) {
-            for (const authentication of AuthPosture.options) {
-                for (const mount of ['always', 'none'] as const) {
-                    for (const acquire of ['auto', 'manual'] as const) {
-                        const config = { ...structuredClone(validConfig), environment: { addressing, authentication } }
-                        Object.assign(config.sibling[0], { mount, acquire })
-                        expect(CockpitConfig.safeParse(config).success).toBe(true)
-                    }
-                }
+    it('keeps mount and acquisition independent', () => {
+        for (const mount of ['always', 'none'] as const) {
+            for (const acquire of ['auto', 'manual'] as const) {
+                const config = structuredClone(validConfig)
+                Object.assign(config.sibling[0], { mount, acquire })
+                expect(CockpitConfig.safeParse(config).success).toBe(true)
             }
         }
     })
@@ -396,18 +359,6 @@ describe('the published cockpit schema', () => {
         expect(Mount.safeParse('prof1le:web').success).toBe(false)
     })
 
-    it('publishes addressing and authentication as separate cockpit postures', () => {
-        const schema = object(JSON.parse(renderCockpitSchema()))
-        const properties = object(schema.properties)
-        const environmentProperties = object(object(properties.environment).properties)
-        const siblingProperties = object(object(object(properties.sibling).items).properties)
-
-        expect(environmentProperties.addressing).toMatchObject({ enum: ['hostname', 'port'] })
-        expect(environmentProperties.authentication).toMatchObject({ enum: ['real', 'bypassed', 'none'] })
-        expect(siblingProperties).not.toHaveProperty('addressing')
-        expect(siblingProperties).not.toHaveProperty('authentication')
-    })
-
     it('publishes the exact non-none install-policy toolchain contract', () => {
         const schema = object(JSON.parse(renderCockpitSchema()))
         const environment = object(object(schema.properties).environment)
@@ -441,7 +392,6 @@ describe('the published cockpit schema', () => {
         ['guards', (config: JsonObject) => object(config.guards)],
         ['mcp', (config: JsonObject) => object(config.mcp)],
         ['work', (config: JsonObject) => object(config.work)],
-        ['browser', (config: JsonObject) => object(config.browser)],
         ['testing', (config: JsonObject) => object(config.testing)],
         ['environment', (config: JsonObject) => object(config.environment)],
     ])('rejects unknown keys at the %s config boundary', (_name, select) => {
@@ -450,14 +400,6 @@ describe('the published cockpit schema', () => {
             guards: {},
             mcp: {},
             work: {},
-            browser: {
-                harnesses: [{ target: 'codexcli', version: '0.149.0' }],
-                images: { mcp: { reference: `synthetic.invalid/mcp@sha256:${'b'.repeat(64)}`, driver_version: '1.2.3' } },
-                project: { lockfile: 'package-lock.json', sha256: 'c'.repeat(64), driver_version: '1.2.3' }, max_clients: 1,
-                proxy: { server_port: 3000, proxy_port: 3001, allowed_hosts: ['localhost:3001'] }, resolver: [],
-                authentication: { policy: 'none', states: [] }, data: { mode: 'empty', isolated: true, reaches_production: false },
-                artifacts: { mcp: '.browser/mcp', cli: '.browser/cli', auth: '.browser/auth' },
-            },
             testing: { stages: [{ id: 'unit', command: ['npm', 'test'], requires_stack: false }], gates: [{ id: 'focused', tier: 'targeted', stages: ['unit'], changes: 'Isolated behavior' }] },
             environment: {},
         }) as JsonObject
@@ -482,7 +424,6 @@ describe('the published cockpit schema', () => {
             object(properties.guards),
             object(properties.mcp),
             object(properties.work),
-            object(properties.browser),
             object(properties.testing),
             environment,
             object(environmentProperties.machine),
@@ -512,22 +453,9 @@ describe('the published cockpit schema', () => {
         }
     })
 
-    it('publishes bounded browser and testing contracts with runtime-only relations named', () => {
+    it('names the runtime-only relation between testing gates and stages', () => {
         const schema = object(JSON.parse(renderCockpitSchema()))
-        const properties = object(schema.properties)
-        const browserProperties = object(object(properties.browser).properties)
-
-        expect(object(browserProperties.artifacts).additionalProperties).toBe(false)
-        expect(schema['x-cockpit-runtime-checks']).toContainEqual({ path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' })
         expect(schema['x-cockpit-editor-limitations']).toContainEqual({ path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' })
-    })
-
-    it('rejects duplicate browser authorities', () => {
-        const schema = object(JSON.parse(renderCockpitSchema()))
-        const properties = object(schema.properties)
-        const browserProperties = object(object(properties.browser).properties)
-        const proxyProperties = object(object(browserProperties.proxy).properties)
-        expect(object(proxyProperties.allowed_hosts).uniqueItems).toBe(true)
     })
 
     it.each([
@@ -579,9 +507,6 @@ describe('the published cockpit schema', () => {
                 { path: 'environment.generated_host_paths[]', rule: 'unique' },
                 { path: 'environment.compose_files[]', rule: 'unique' },
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-                { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
-                { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
-                { path: 'browser.images', rule: 'mcp_driver_shares_major_minor_with_project_driver' },
                 { path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' },
                 { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },
                 ...derivedRowAndSeedRuntimeChecks,
@@ -597,9 +522,6 @@ describe('the published cockpit schema', () => {
                 { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },
                 ...derivedRowAndSeedRuntimeChecks,
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
-                { path: 'browser.artifacts', rule: 'exact_environment.generated_host_paths_coverage' },
-                { path: 'browser', rule: 'matches_environment_addressing_authentication_and_client_cap' },
-                { path: 'browser.images', rule: 'mcp_driver_shares_major_minor_with_project_driver' },
                 { path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' },
                 ...surfaceRuntimeChecks,
             ])

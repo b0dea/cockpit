@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url'
 import { isProxy } from 'node:util/types'
 import { parseDocument } from 'yaml'
 import { observeConfigSource, type ConsumedWorkEnvironmentConfig } from '../../config/load.js'
-import type { BrowserRuntimeProjection } from '../../browser/runtime.js'
 import type { Diagnostic } from '../../diagnostics.js'
 import { executeProbe, type ExecuteProbeOutcome } from '../../environment-exec/execute.js'
 import type { DerivedRegistry } from '../../registry-derivation.js'
@@ -16,7 +15,7 @@ import type { SurfaceTarget } from '../../surfaces/contract.js'
 import type { SurfaceGenerationWarning } from '../../surfaces/generator-adapter.js'
 import type { ActiveSurfaceOverride, SurfaceUpgradeFinding } from '../../surfaces/merge.js'
 import { CORE_EVALUATOR_ASSET as EVALUATOR_ASSET, CORE_SKILL_ASSETS as SKILL_ASSETS } from '../../surfaces/core-declarations.js'
-import type { McpDiagnostic, McpServer, McpStdioDeclaration } from '../../surfaces/mcp.js'
+import type { McpDiagnostic, McpServer } from '../../surfaces/mcp.js'
 import {
     encodeOwnershipManifest,
     projectGeneratedPathFacts,
@@ -40,7 +39,7 @@ import type {
 import { ENVIRONMENT_CODES, errorCause, type ExecutionStep, type CockpitId, hasErrorCode } from '../contract.js'
 import type { ResolvedExecutable } from '../executable.js'
 import { cockpitId, stackId } from '../identity.js'
-import type { BootstrapStateAddress, BootstrapStateRecord, StateNamespace, StateResult } from '../state.js'
+import type { BootstrapStateAddress, BootstrapStateRecord, StateResult } from '../state.js'
 import type { GateRegistry } from '../../testing/gates.js'
 import type { GeneratedCheckoutIdentity } from '../setup-observation.js'
 import { refusalOutcome as refuse } from '../../refusal.js'
@@ -192,7 +191,6 @@ export interface PreparedEnvironment {
     readonly registry: DerivedRegistry
     readonly siblingRoots: AuthenticatedSiblingRoots
     readonly workEnvironment: ConsumedWorkEnvironmentConfig
-    readonly workApplication?: WorkApplicationAuthorityRecord
     readonly node: ResolvedExecutable
     readonly guardHandler?: GuardHandlerIdentity
     // Each mounted sibling's absolute directory, which `sync` writes to machine-local files that the
@@ -359,21 +357,6 @@ export interface ConsumedWorkApplicationAuthorities {
         readonly identity: FileIdentity
         readonly restriction: 'instructed'
     }>
-    readonly installedSkills: readonly Readonly<{
-        readonly path: string
-        readonly sha256: string
-    }>[]
-    readonly browser?: Readonly<{
-        readonly runtime: BrowserRuntimeProjection
-        readonly namespace: StateNamespace
-        readonly mcp: McpStdioDeclaration
-        readonly skillTemplate: Readonly<{
-            readonly path: string
-            readonly bytes: string
-            readonly sha256: string
-            readonly identity: FileIdentity
-        }>
-    }>
     readonly testing: Readonly<{ readonly registry: GateRegistry }>
 }
 
@@ -437,13 +420,11 @@ export const HELPER_TIMEOUT_MS = 10_000
 export const SURFACE_ROOT = fileURLToPath(new URL('../../../surfaces', import.meta.url))
 export const GUARD_ASSET = 'guards/bash-guard.sh' as const
 // Shipped beside the setup skill, outside the skill contract: the skill set admits only entry points and the
-// shared procedure, and these are pulled on demand like the browser reference.
+// shared procedure, and these are pulled on demand.
 export const REFERENCE_ASSETS = Object.freeze([
     'references/test-data-and-personas.md',
 ] as const)
 export const WORK_ASSETS = Object.freeze([
-    'skills/cockpit-browser.skill.md',
-    'references/browser.md',
     'references/testing-tiers.md',
 ] as const)
 export type SurfaceAssetPath = typeof GUARD_ASSET | typeof EVALUATOR_ASSET | typeof SKILL_ASSETS[number] | typeof REFERENCE_ASSETS[number] | typeof WORK_ASSETS[number]
@@ -453,16 +434,12 @@ interface GeneratedApplicationRecord {
     readonly currentPublication: true | false
     readonly siblingRoots: AuthenticatedSiblingRoots
     readonly node: ResolvedExecutable
-    readonly workApplication?: WorkApplicationAuthorityRecord
     readonly surfaceManifest: GeneratedSurfaceManifestProjection
     readonly surfaceHealth: GeneratedSurfaceHealthEvidence
 }
 
-export type WorkApplicationAuthorityRecord = ConsumedWorkApplicationAuthorities
-
 export const issuedApplicationProjections = new WeakMap<object, GeneratedApplicationRecord>()
-export const projectedWorkApplicationAuthorities = new WeakSet<object>()
-export const issuedWorkApplicationAuthorities = new WeakMap<object, WorkApplicationAuthorityRecord>()
+export const issuedWorkApplicationAuthorities = new WeakMap<object, ConsumedWorkApplicationAuthorities>()
 
 export interface SelectedBootstrapRecord {
     readonly root: string
@@ -602,8 +579,6 @@ export function complete(
         root: prepared.root, stackId: prepared.stackId, currentPublication: !dryRun,
         siblingRoots: prepared.siblingRoots,
         node: prepared.node, surfaceManifest: prepared.surfaceManifest, surfaceHealth: prepared.surfaceHealth,
-
-        ...(!dryRun && prepared.workApplication ? { workApplication: prepared.workApplication } : {}),
     }))
     return {
         kind: 'complete', artifact: null, destination: null,

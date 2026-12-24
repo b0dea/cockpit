@@ -352,7 +352,7 @@ const ENVIRONMENT_IDENTITY_TABLES: readonly (readonly [site: string, why: string
     [`${ENV}lifecycle-composition.ts#bindings`, SIDE_TABLE],
     [`${ENV}generated-application/check.ts#issuedRepairs`, ISSUED],
     ...['consumedBootstrapStatePublications', 'issuedApplicationProjections', 'issuedSelectedBootstrapAuthorities',
-        'issuedWorkApplicationAuthorities', 'projectedWorkApplicationAuthorities']
+        'issuedWorkApplicationAuthorities']
         .map((name) => [`${ENV}generated-application/shared.ts#${name}`, ISSUED] as const),
     [`${ENV}lifecycle-stage.ts#issuedLifecycleStageProjections`, ISSUED],
     ...['admittedUpPlans', 'issuedPlans'].map((name) => [`${ENV}lifecycle.ts#${name}`, ISSUED] as const),

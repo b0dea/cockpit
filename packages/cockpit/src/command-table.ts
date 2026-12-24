@@ -5,7 +5,7 @@ import { GUARD_HANDLER_ARGV } from './guards/harness-adapter.js'
 
 export type WorkHandlerIdentifier =
     | 'work-status' | 'work-accept' | 'work-check' | 'work-note' | 'work-decide' | 'work-acknowledge' | 'work-grade' | 'work-signoff' | 'work-verify' | 'grade-criteria'
-    | 'browser-drive' | 'browser-screenshot' | 'test-run'
+    | 'test-run'
 
 export type HandlerIdentifier = WorkHandlerIdentifier
     | 'approve'
@@ -52,7 +52,6 @@ export const commandStages: readonly Readonly<{ id: CommandStage; title: string 
  */
 export const commandGroups: readonly Readonly<{ name: string; summary: string }>[] = Object.freeze([
     { name: 'work', summary: 'Accept, check, grade and close work orders' },
-    { name: 'browser', summary: 'Drive, inspect and capture the declared application in a browser' },
     { name: 'docs', summary: 'Check living documents and decision records against the repositories' },
     { name: 'env', summary: 'Read what environment schemas declare with nothing resolved: variable names, or one schema\'s text' },
 ])
@@ -112,9 +111,6 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     supersedes: 'With --record: the number of the decision record the new one supersedes, which is marked superseded',
     remote: 'Repository remote URL recorded for the sibling',
     'replace-from': 'With env schema: replace that schema with this draft file, or create it, instead of printing it',
-    role: 'Declared browser role',
-    'fail-on-findings': 'Exit 2 when a route has console errors, uncaught errors or failed requests, for a criterion that wants a clean route',
-    route: 'Declared browser route to visit, by name or path; every declared route when omitted',
     'scaffold-compose': 'Write a starting compose.yml for the app in this directory, relative to the root, once; it refuses when a Compose file exists',
     select: 'Optional subset of the gate to run',
     service: 'Declared Compose service the command acts on',
@@ -142,11 +138,8 @@ export function describePublicOption(name: string): string {
 type AgentLimits = Readonly<{
     /** Why the command is never an agent's. */
     person?: string
-    // Admitted only where cockpit.toml grants it: browser preapproval, on by default for and allowed
-    // only on isolated data that cannot reach production, or the fixed rule: reset only where a seed is
-    // declared. A dry run writes nothing, so no grant gates it.
-    requires?: OrdinaryGrant
-    // These flags, which the command otherwise lets an agent run, are admitted where cockpit.toml grants it.
+    // These flags, which the command otherwise lets an agent run, are admitted only where cockpit.toml
+    // grants it: reset applies only where a seed is declared.
     flagGrant?: Readonly<{ flags: readonly string[]; grant: OrdinaryGrant }>
 }>
 
@@ -179,11 +172,9 @@ export function schemaFileReference(text: string): string | undefined {
     return SCHEMA_REFERENCE.test(file) ? file : undefined
 }
 
-const browserAdmission: AgentLimits = Object.freeze({ requires: 'browser-preapproval' })
-
 
 export function isWorkHandler(value: HandlerIdentifier): value is WorkHandlerIdentifier {
-    return value.startsWith('work-') || value.startsWith('browser-') || value === 'test-run' || value === 'grade-criteria'
+    return value.startsWith('work-') || value === 'test-run' || value === 'grade-criteria'
 }
 
 type CommandSource = Omit<CommandDefinition, 'options'> & { flags: Readonly<Record<string, Flag>> }
@@ -429,15 +420,6 @@ const sources = [
         flags: configured },
     { name: 'grade', handler: 'grade-criteria', stage: 'test-and-grade', summary: 'Independently grade uncommitted work against a criteria file, with no work order', visibility: 'public',
         flags: { ...configured, criteria: str(), evaluator: str() } },
-    // Driving signs in and captures the application, so it runs unprompted only on the data posture a
-    // person wrote down as safe for that.
-    { name: 'browser drive', handler: 'browser-drive', stage: 'test-and-grade', summary: 'Drive the declared application browser surfaces', visibility: 'public',
-        agent: browserAdmission,
-        // Findings are evidence by default; this makes them fail the command, for a criterion that wants a clean route.
-        flags: { ...configured, role: str(), route: str(), 'fail-on-findings': bool() } },
-    { name: 'browser screenshot', handler: 'browser-screenshot', stage: 'test-and-grade', summary: 'Capture the declared application surfaces', visibility: 'public',
-        agent: browserAdmission,
-        flags: { ...configured, role: str(), route: str() } },
     // Reads documents and runs read-only Git, like check; it writes nothing, so an agent runs it freely.
     { name: 'docs check', handler: 'docs-check', stage: 'test-and-grade', summary: 'Report removed paths and make targets living docs still cite, and broken decision records', visibility: 'public',
         flags: configured },
@@ -459,7 +441,7 @@ export const internalCommands: readonly InternalCommandDefinition[] = Object.fre
     argv: GUARD_HANDLER_ARGV, options: Object.freeze({ harness: Object.freeze({ type: 'string' }) }),
 })])
 
-export type OrdinaryGrant = 'browser-preapproval' | 'seeded-reset'
+export type OrdinaryGrant = 'seeded-reset'
 
 /**
  * The configuration file the cockpit command `args` spell would load, as the CLI resolves it from `cwd`:
@@ -498,7 +480,6 @@ export function agentMayRun(args: readonly string[], authority: Readonly<{ grant
     const profiles = values.profile === undefined ? [] : [values.profile].flat()
     return limits.person === undefined
         && (!WRAPPING_COMMANDS.has(definition.name) || separator >= 0 && positionals.length === 0)
-        && (limits.requires === undefined || values['dry-run'] === true || authority.grants.includes(limits.requires))
         && (limits.flagGrant === undefined || !limits.flagGrant.flags.some(name => values[name] !== undefined && values[name] !== false)
             || authority.grants.includes(limits.flagGrant.grant))
         && (!('profile' in definition.options) || profiles.every(profile => typeof profile === 'string' && !authority.operatorProfiles.includes(profile)))

@@ -110,8 +110,6 @@ async function stackFixture(options: Readonly<{ seed?: readonly string[]; memory
         'compose_files = ["compose.yml"]',
         'resettable_volumes = ["product-data"]',
         ...(options.seed ? [`seed = { argv = ${JSON.stringify(options.seed)}, timeout_seconds = 30 }`] : []),
-        'addressing = "hostname"',
-        'authentication = "bypassed"',
         '',
         '[environment.machine]',
         `runtime_memory_mb = ${options.memoryMb ?? 1024}`,

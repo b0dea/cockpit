@@ -65,7 +65,7 @@ its schema and limits.
 The grader for a finished work order under the default `independent` grading: a fresh read-only run,
 in another listed agent tool when one is available, otherwise the same tool in a new run. It never
 sees the session that did the work and never edits code.
-[The independent evaluator](work-and-browser.md#the-independent-evaluator) has the details.
+[The independent evaluator](work-and-grading.md#the-independent-evaluator) has the details.
 
 ### Enforced, instructed and unavailable
 

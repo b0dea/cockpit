@@ -26,9 +26,6 @@ const Request = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('work-acknowledge'), workOrderId: id, note }).strict(),
     z.object({ operation: z.literal('work-verify') }).strict(),
     z.object({ operation: z.literal('grade-criteria'), criteriaFile: relativeFile }).strict(),
-    z.object({ operation: z.enum(['browser-drive', 'browser-screenshot']), role: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/).optional(),
-        route: z.string().regex(/^(?:[a-z0-9][a-z0-9_-]{0,63}|\/(?!\/)[^\s#\x00-\x1f\x7f]{0,511})$/).optional(),
-        failOnFindings: z.boolean().optional() }).strict(),
     z.object({ operation: z.literal('test-run'), gate: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
         select: z.object({ kind: z.enum(['file', 'test']), value: z.string().min(1).refine(value => Buffer.byteLength(value) <= 4_096 && !/[\x00-\x1f\x7f]/.test(value)) }).strict().optional() }).strict(),
 ])
@@ -93,7 +90,7 @@ export async function recordCheckHistory(store: WorkStore, record: WorkRecord, r
         return { record: kept }
     } catch (error) { return { record, unrecorded: `what these checks showed is not recorded: ${errorCause(error)}` } }
 }
-export type WorkRequest = Exclude<WorkApplicationRequest, { operation: 'test-run' | `browser-${string}` }>
+export type WorkRequest = Exclude<WorkApplicationRequest, { operation: 'test-run' }>
 
 export interface WorkContext {
     readonly composition: WorkApplicationComposition

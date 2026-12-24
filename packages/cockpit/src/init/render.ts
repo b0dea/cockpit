@@ -11,7 +11,7 @@ export const ANSWER_PROVENANCES = ['answered', 'derived'] as const
 export type AnswerProvenance = typeof ANSWER_PROVENANCES[number]
 /** The interview answers a cockpit.toml records. */
 export const INTERVIEW_ANSWERS = ['cockpit.name', 'sibling', 'estate.runnable', 'ports.bases', 'environment.install_policies',
-    'environment.test_data', 'environment.compose_files', 'environment.machine', 'environment.posture',
+    'environment.test_data', 'environment.compose_files', 'environment.machine',
     'testing', 'guards', 'outside_write', 'work.grading'] as const
 /** An answer accepted as read: the field and the file, as file:line where one line holds it, it was read from. */
 export type DerivedAnswer = Readonly<{ field: typeof INTERVIEW_ANSWERS[number]; source: string }>

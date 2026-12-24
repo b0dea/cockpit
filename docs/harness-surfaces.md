@@ -79,7 +79,7 @@ you to accept or change it, and an answers file can name others. One tool is a c
 instructions, skills and guard are written for that tool alone. Grading works with one tool too: a
 separate, read-only run of the same tool grades, with a warning where cockpit detects that it also did
 the work. With several, another listed tool grades first when the work ran in Claude Code or Codex ([How
-grading can run](work-and-browser.md#how-grading-can-run)).
+grading can run](work-and-grading.md#how-grading-can-run)).
 
 To change tools later, edit that line and run `sync`: it writes an added tool's files and deletes the ones it
 wrote for a tool no longer listed. Dropping a tool deletes its guard, so that `sync` waits for a person's
@@ -161,9 +161,8 @@ and blocks cockpit's per-user state root and the Docker socket, so only `cockpit
 `codex sandbox` and its built-in workspace profile, which agreed with a Codex session under the
 generated configuration: `doctor`, `preflight`, `logs` and `work status` could not read cockpit's
 state and `test-run` reported `DEGRADED`, while outside the sandbox they reported the real state and
-the gate passed. A declared `[browser]` makes `check` and `sync --dry-run` read the state root too,
-and so does `sync --dry-run` after a `cockpit.name` rename on a cockpit with Compose files, so those
-also stop with `STATE_ROOT_UNAVAILABLE` there. Granting that one directory, or its nearest
+the gate passed. `sync --dry-run` after a `cockpit.name` rename on a cockpit with Compose files reads
+the state root too, so it also stops with `STATE_ROOT_UNAVAILABLE` there. Granting that one directory, or its nearest
 existing parent before it exists, lifts the state limit alone: under Codex 0.166.0's `codex sandbox`
 with a permissions profile writing only that directory, every state selector and a real write
 succeeded while the home directory stayed read-only, and without the grant they refused (measured
@@ -419,7 +418,6 @@ own commands, so an agent drives the stack, the tests and the grading the same w
 |---|---|
 | `cockpit-fix` | Fix a named bug or failing test: reproduce it with the declared test gate, fix it, prove it with the same gate. Most changes need nothing more. |
 | `cockpit-work` | Run a work order: write it, accept it, work inside its scope, record its decisions, check and grade it. |
-| `cockpit-browser` | Check what the running app shows, through declared routes, signed-in roles and screenshots. It reports and never edits. Installed when a browser endpoint is declared. |
 | `cockpit-explain` | Say what the cockpit does, why it refused something and what to run next, changing nothing. |
 | `cockpit-setup` | Add a repository, upgrade, diagnose, clear a stale or orphaned stack, or make a repository's guides reach every tool. |
 | `adopt-cockpit` | Set cockpit up in a repository that has none yet. Install it on its own with `npx skills add b0dea/cockpit --skill adopt-cockpit`. |

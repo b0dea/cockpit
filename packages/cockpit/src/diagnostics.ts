@@ -349,10 +349,10 @@ export function renderHumanDiagnostics(
         if (command === 'env schema' && 'text' in outcome.result && typeof outcome.result.text === 'string') {
             return outcome.result.text.replace(/[^\t\r\n]+/g, escapeForTerminal)
         }
-        // Work, grade, browser, env and test commands return their whole result as the answer, and an unmet
+        // Work, grade, env and test commands return their whole result as the answer, and an unmet
         // gate, grade, step or unreadable source returns one with a failing status: the person needs that
         // evidence either way.
-        if (command !== undefined && /^(?:(?:work|browser|env) |test-run$|grade$)/.test(command)) return renderHumanValue(outcome.result)
+        if (command !== undefined && /^(?:(?:work|env) |test-run$|grade$)/.test(command)) return renderHumanValue(outcome.result)
         if (outcome.status !== 0) return ''
         if (command === 'sync' && 'dryRun' in outcome.result && outcome.result.dryRun === true
             && 'changes' in outcome.result && Array.isArray(outcome.result.changes)) {

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { browserPreapprovalRequested } from './config/load.js'
-import { Browser, Docs, Environment, Sibling, Testing, Work } from './schema.js'
+import { Docs, Environment, Sibling, Testing, Work } from './schema.js'
 import { CockpitConfig, Guards, LoadedSurfaceOverlay, SurfaceDeclaration, SurfaceOverlay } from './schema.js'
 import { renderCockpitSchema } from './schema-json.js'
 import { compileDraft04Schema } from '../test-support/draft04-validator.js'
@@ -12,7 +11,6 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadCockpitConfig } from './config/load.js'
 
-const provenance = { source: 'overlay.toml', observed_on: '2026-09-26', kind: 'declared', reason: 'Synthetic overlay declaration' }
 const publishedCockpitValidator = compileDraft04Schema(JSON.parse(renderCockpitSchema()))
 
 describe('bounded exact project command declarations', () => {
@@ -281,168 +279,13 @@ describe('environment declarations', () => {
     })
 })
 
-
-describe('work and browser declarations', () => {
-    const browser = {
-        harnesses: [{ target: 'codexcli', version: '0.149.0' }],
-        images: {
-            mcp: { reference: `synthetic.invalid/mcp@sha256:${'b'.repeat(64)}`, driver_version: '1.2.3' },
-        },
-        project: { lockfile: 'package-lock.json', sha256: 'c'.repeat(64), driver_version: '1.2.3' },
-        endpoint: 'ws://localhost:3001/', max_clients: 2,
-        proxy: { server_port: 3000, proxy_port: 3001, allowed_hosts: ['localhost:3001'] },
-        resolver: [{ hostname: 'app.example.invalid', address: '127.0.0.1' }],
-        authentication: { policy: 'per-worker', states: [
-            { worker: 'first', path: '.browser/auth/first.json' },
-            { worker: 'second', path: '.browser/auth/second.json' },
-        ] },
-        data: { mode: 'seeded', isolated: true, reaches_production: false },
-        request_preapproval: true,
-        artifacts: { mcp: '.browser/mcp', cli: '.browser/cli', auth: '.browser/auth' },
-    }
-
-    // The runner these described was a service cockpit rendered into its own Compose file.
-    it('refuses the rendered-runner fields through runtime and editor schemas', () => {
-        const config = { ...stackConfig, environment: { ...stackConfig.environment,
-            addressing: 'hostname', authentication: 'real', generated_host_paths: Object.values(browser.artifacts),
-        } }
-        const accepted = { ...config, browser }
-        expect(CockpitConfig.safeParse(accepted).success).toBe(true)
-        for (const declaration of [
-            { ...browser, resources: { memory_mb: 768, cpus: 0.5, provenance } },
-            { ...browser, runner_health_measurement: { duration_seconds: 15, provenance: { ...provenance, kind: 'measured' } } },
-            { ...browser, images: { ...browser.images, runner: browser.images.mcp } },
-            { ...browser, headed: true },
-            { ...browser, artifacts: { ...browser.artifacts, runner: '.browser/runner' } },
-        ]) {
-            const candidate = { ...config, browser: declaration }
-            expect(CockpitConfig.safeParse(candidate).success).toBe(false)
-            expect(publishedCockpitValidator(candidate)).toBe(false)
-        }
-    })
-
-    it('drives a browser signed out for a product with no sign-in', () => {
-        const environment = { ...stackConfig.environment,
-            addressing: 'hostname', authentication: 'none', generated_host_paths: Object.values(browser.artifacts),
-        }
-        const signedOut = { ...browser, authentication: { policy: 'none', states: [] } }
-        expect(CockpitConfig.safeParse({ ...stackConfig, environment, browser: signedOut }).success).toBe(true)
-        expect(CockpitConfig.safeParse({ ...stackConfig, environment, browser: { ...signedOut, authentication: browser.authentication } }).success).toBe(false)
-    })
-
+describe('work and testing declarations', () => {
     it('takes one work setting, how an order is graded, and names what replaced a removed grading mode', () => {
         expect(Work.parse({})).toEqual({ grading: 'independent' })
         expect(Work.safeParse({ grading: 'vibes' }).success).toBe(false)
         for (const grading of ['subagent', 'self']) {
             expect(Work.safeParse({ grading }).error?.issues).toEqual([expect.objectContaining({ path: ['grading'],
                 message: `"${grading}" was removed; use one of "independent", "checks", "off"` })])
-        }
-    })
-
-    it('lets an MCP pre-release share the project driver\'s major.minor', () => {
-        const drivers = (mcp: string, project: string) => Browser.safeParse({ ...browser,
-            images: { mcp: { ...browser.images.mcp, driver_version: mcp } },
-            project: { ...browser.project, driver_version: project } }).success
-        expect(drivers('1.64.0-alpha-2026-10-20', '1.64.0')).toBe(true)
-        expect(drivers('1.64.0-beta.1', '1.64.0-beta.1')).toBe(true)
-        expect(drivers('1.65.0-alpha', '1.64.0')).toBe(false)
-        for (const malformed of ['1.64', '1.64.0-', '1.64.0-alpha..1', '01.64.0', '1.64.0-01', '^1.64.0', '1.64.0+build'])
-            expect(drivers(malformed, '1.64.0'), malformed).toBe(false)
-    })
-
-    it('selects supported browser engines and refuses TLS endpoints without TLS termination', () => {
-        expect(Browser.parse(browser).engine).toBe('chromium')
-        for (const engine of ['chromium', 'firefox', 'webkit']) expect(Browser.parse({ ...browser, engine }).engine).toBe(engine)
-        expect(Browser.safeParse({ ...browser, engine: 'unknown' }).success).toBe(false)
-        for (const [scheme, port] of [['ws', 80], ['wss', 443]] as const) {
-            expect(Browser.safeParse({ ...browser, endpoint: `${scheme}://localhost:${port}/`,
-                proxy: { ...browser.proxy, proxy_port: port, allowed_hosts: [`localhost:${port}`] } }).success).toBe(scheme === 'ws')
-            expect(Browser.safeParse({ ...browser, endpoint: `${scheme}://other.invalid:${port}/`,
-                proxy: { ...browser.proxy, proxy_port: port, allowed_hosts: [`localhost:${port}`] } }).success).toBe(false)
-        }
-    })
-
-    it('refuses browser harnesses whose native transport has no measured support', () => {
-        const environment = { ...stackConfig.environment,
-            addressing: 'hostname', authentication: 'real', generated_host_paths: Object.values(browser.artifacts),
-        }
-        for (const target of ['cursor', 'grokcli']) {
-            const declaration = { ...browser, harnesses: [{ target, version: '1.2.3' }] }
-            const config = { ...stackConfig, environment, browser: declaration }
-            expect(Browser.safeParse(declaration).success).toBe(false)
-            expect(CockpitConfig.safeParse(config).success).toBe(false)
-            expect(publishedCockpitValidator(config), JSON.stringify(publishedCockpitValidator.errors)).toBe(false)
-        }
-        // A measured tool the cockpit does not list gets no browser wiring either.
-        const measured = { ...stackConfig, environment, browser }
-        expect(CockpitConfig.safeParse(measured).success).toBe(true)
-        const unlisted = CockpitConfig.safeParse({ ...measured, surfaces: { tools: ['claudecode'] } })
-        expect(unlisted.success).toBe(false)
-        if (unlisted.success) throw new Error('Unlisted browser harness was accepted')
-        expect(unlisted.error.issues).toContainEqual(expect.objectContaining({
-            path: ['browser', 'harnesses', 0, 'target'],
-            message: 'browser harness codexcli is not in surfaces.tools; add it there or remove this row',
-        }))
-    })
-
-    it('defaults network exposure to loopback and requires a reason for declared wider rules', () => {
-        expect(Browser.parse(browser).network_exposure).toBe('<loopback>')
-        expect(Browser.parse({ ...browser, network_exposure: '*.example.invalid,127.0.0.1',
-            network_exposure_reason: 'Declared isolated service access' }).network_exposure).toBe('*.example.invalid,127.0.0.1')
-        for (const value of [
-            { network_exposure: '*' },
-            { network_exposure: '*', network_exposure_reason: ' ' },
-            { network_exposure: '<loopback>', network_exposure_reason: 'Redundant decision' },
-            { network_exposure: '<loopback>,<loopback>', network_exposure_reason: 'Duplicated rule' },
-            { network_exposure: 'host.invalid/path', network_exposure_reason: 'Invalid rule' },
-            { network_exposure: 'example.invalid:0', network_exposure_reason: 'Invalid zero port' },
-            { network_exposure: '*.127.0.0.1', network_exposure_reason: 'Invalid wildcard address' },
-        ]) expect(Browser.safeParse({ ...browser, ...value }).success).toBe(false)
-    })
-
-    it('binds explicit browser project manifests and proxy leases without accepting partial identities', () => {
-        const project = { ...browser.project, manifest: 'package.json', manifest_sha256: 'd'.repeat(64) }
-        expect(Browser.safeParse({ ...browser, project, proxy: { ...browser.proxy, host_variable: 'BROWSER_PORT' } }).success).toBe(true)
-        expect(Browser.safeParse({ ...browser, project: { ...browser.project, manifest: 'package.json' } }).success).toBe(false)
-        expect(Browser.safeParse({ ...browser, project: { ...browser.project, manifest_sha256: 'd'.repeat(64) } }).success).toBe(false)
-    })
-
-    it('derives browser preapproval from the data posture unless request_preapproval says otherwise', () => {
-        const { request_preapproval: _declared, ...undeclared } = browser
-        const requested = (patch: object) => browserPreapprovalRequested(Browser.parse({ ...undeclared, ...patch }))
-        expect(requested({})).toBe(true)
-        expect(requested({ data: { ...browser.data, mode: 'empty' } })).toBe(true)
-        for (const data of [{ ...browser.data, mode: 'restored' }, { ...browser.data, isolated: false }, { ...browser.data, reaches_production: true }]) {
-            expect(requested({ data }), JSON.stringify(data)).toBe(false)
-        }
-        expect(requested({ request_preapproval: false })).toBe(false)
-    })
-
-    it('rejects unsafe browser posture, artifact and authentication declarations', () => {
-        expect(Browser.safeParse(browser).success).toBe(true)
-        expect(Browser.safeParse({ ...browser, request_preapproval: true, data: { ...browser.data, mode: 'restored' } }).success).toBe(false)
-        expect(Browser.safeParse({ ...browser, proxy: { ...browser.proxy, bind: '0.0.0.0' } }).success).toBe(false)
-        expect(Browser.safeParse({ ...browser, proxy: { ...browser.proxy, bind: '0.0.0.0', wider_exposure: true } }).success).toBe(false)
-        expect(Browser.safeParse({ ...browser, proxy: { ...browser.proxy, bind: '::' as const, wider_exposure: true } }).success).toBe(false)
-        expect(Browser.safeParse({ ...browser, proxy: { ...browser.proxy, bind: '::1' as const } }).success).toBe(true)
-        expect(Browser.safeParse({ ...browser, artifacts: { ...browser.artifacts, cli: '.browser/mcp/cli' } }).success).toBe(false)
-        expect(Browser.safeParse({ ...browser, authentication: { ...browser.authentication, states: [browser.authentication.states[0], browser.authentication.states[0]] } }).success).toBe(false)
-    })
-
-    it('requires authentication states below the auth root and unique proxy authorities', () => {
-        expect(Browser.safeParse({ ...browser, authentication: { policy: 'serialized', states: [
-            { worker: 'shared', path: browser.artifacts.auth },
-        ] } }).success).toBe(false)
-        expect(Browser.safeParse({ ...browser, proxy: {
-            ...browser.proxy, allowed_hosts: [browser.proxy.allowed_hosts[0], browser.proxy.allowed_hosts[0]],
-        } }).success).toBe(false)
-        // The endpoint is a server on this machine: an allowed non-loopback host is still refused.
-        expect(Browser.safeParse({ ...browser, endpoint: 'ws://other.invalid:3001/', proxy: {
-            ...browser.proxy, allowed_hosts: ['other.invalid:3001'] } }).success).toBe(false)
-        for (const authority of ['null:3001', 'undefined:3001']) {
-            expect(Browser.safeParse({ ...browser, endpoint: `ws://${authority}/`, proxy: {
-                ...browser.proxy, allowed_hosts: [authority],
-            } }).success, authority).toBe(false)
         }
     })
 

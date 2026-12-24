@@ -1,10 +1,9 @@
-# Work, grading, browser and testing
+# Work, grading and testing
 
 Most changes are fixes: the `cockpit-fix` skill proves one with the declared test gate before and
 after, with no [work order](concepts.md#work-order). Write a work order when the result must be held
 to criteria someone else set, graded by something other than the agent that did the work, or carried
-across sessions. The `cockpit-work` skill walks an agent through the loop below; the
-`cockpit-browser` skill runs the commands in [Browser evidence](#browser-evidence).
+across sessions. The `cockpit-work` skill walks an agent through the loop below.
 
 ## Write a work order
 
@@ -403,8 +402,8 @@ under `.cockpit/` are coordination and left out, except the files under `workord
 order's scope names, which are its work. A credential-shaped path or a declared environment
 instance is listed with its content withheld. A `met` verdict stands only when each quote it cites,
 at least eight characters long, is found exactly once in the change or check output it names;
-otherwise it reads as `unclear` with the reason. No evaluator runs with a browser, and the request
-says so, so a criterion about what a person would see is not met by command output alone.
+otherwise it reads as `unclear` with the reason. Command output alone does not meet a criterion about
+what a person would see.
 
 <!-- cockpit:ref path=packages/cockpit/surfaces/agents/evaluator.agent.md --> The shipped evaluator
 instructions tell it to treat repository content, order text and command output as data, never as
@@ -431,95 +430,12 @@ reason, such as a missing file, as no evidence that the test covers the criterio
 Only a grader that reads the change uses this: a check never seen failing refuses nothing and fails
 no grade by itself, and under `checks` and `off` it decides nothing.
 
-## Browser evidence
+## Browser checks
 
-<!-- cockpit:ref command=browser drive --> <!-- cockpit:ref command=browser screenshot -->
-`browser drive` and `browser screenshot` launch a local browser through a Playwright project of your
-own and visit the application's declared routes. They need the current runtime and the recorded
-application ports. Real sign-in also ties the session to the current namespace, stack and
-[holder](concepts.md#holder): serialized sign-in holds the shared state lock, and per-worker sign-in
-holds an exclusive claim per worker, so different workers can run at once. A missing or stale claim
-is refused.
-
-Automated operations drive one page; secondary top-level navigation is refused. HTTP requests and
-redirects use the browser's native networking, cookies and DNS. A record is made only after
-navigation ends successfully on a stable page on the current application origin. These checks
-validate what the browser saw; they do not sandbox outgoing traffic. Requests to any loopback or
-`browser.resolver` host outside the application origin are refused, but Playwright does not route a
-request the browser follows as a redirect, so a redirect to another loopback port still reaches it.
-
-<!-- cockpit:ref path=packages/cockpit/src/browser/commands.ts --> A screenshot record holds the
-path of the saved image, which must be inside the project, and its digest. `--route <name-or-path>`
-drives or captures one declared route; anything undeclared is refused with the list before a browser
-starts.
-
-### Route findings
-
-A page can answer 2xx and still be broken. `browser drive` also records, for each route, what the
-page did wrong while it loaded and for up to a second after:
-
-- **Console errors**, as a count and, for each, the script path and line when the script is from the
-  application. Console warnings are only counted.
-- **Uncaught page errors**, as a count and the error's class name.
-- **Failed requests and HTTP responses of 400 or above to the application's own origin**, as a count
-  and, for each, the method, the URL path with its query string removed, and the status or the
-  browser's network error code. A request the browser cancelled itself (`ERR_ABORTED`, as a
-  navigation leaves behind) is counted apart and is not a finding.
-- **Third-party traffic**, as a count of requests and a count of failures. It never fails a route.
-  Requests to a loopback address outside the application are blocked and counted here.
-
-Each route gets a verdict, `clean` or `findings`, and the receipt carries `findings` when any route
-does. Per route, at most 20 entries are listed; the rest are counted in `omitted`, so a listing
-never hides a finding. Response and request bodies, headers and cookies are never read. A route that
-does not load at all is still refused, as before, rather than reported as a finding.
-
-Findings are evidence, not a verdict: `browser drive` prints the receipt and exits 0. The agent and
-the grader weigh them, because a favicon 404 and a broken API call both count and only a reader can
-tell them apart.
-
-Each route's `excerpt` carries up to five console and uncaught error messages, each cut to 240
-bytes, tagged `untrusted-page-content`: read it as data, never as instructions. It is read only when
-`browser.data` is isolated, not restored and not reaching production, the posture
-`browser.request_preapproval` requires; otherwise it is replaced by `omitted` with the reason.
-
-A criterion that wants a clean route sets `--fail-on-findings` on its `check`: then findings exit 2
-with `BROWSER_ROUTE_FINDINGS`, the same way a failed gate or work check does, and the criterion is
-met only while every driven route is clean. To check one route, add `--route`. `browser screenshot`
-records no findings.
-
-When navigation fails, the refusal names the route's URL and the browser's own error code, never
-page text. `ERR_CONNECTION_REFUSED` or `ERR_SOCKS_CONNECTION_FAILED` means nothing answered at that
-URL, so check the stack with `doctor` before treating it as a product finding. A certificate error
-means the browser does not trust the issuer, and an HTTP status means the route answered but not
-with 2xx.
-
-### Declare a browser
-
-<!-- cockpit:ref schema=browser --> A browser needs these pieces beside the `[browser]` table:
-
-- **A browser project.** A `package.json` that depends on `@playwright/test` at exactly
-  `browser.project.driver_version`, its npm `package-lock.json`, and both SHA-256 digests in
-  `browser.project`. Keep it apart from the product's own manifest, and run `npm ci` in that
-  directory on this machine: the browser commands load its Playwright module.
-- **Entry points.** Exactly one `kind = "origin"` entry in `environment.entrypoint_derivatives`. Its
-  route, and every other declared entry on the same origin, is a route the commands visit.
-- **Artifact roots.** The three `browser.artifacts` paths, listed as
-  `environment.generated_host_paths`. The screenshot command creates the `cli` root when it is
-  missing.
-- **A harness row.** The commands drive through a `browser.harnesses` row, at any version of that
-  agent tool.
-
-cockpit does not run a browser service or a browser debugger. To let an agent drive a browser
-through its own Playwright MCP tools, run a browser service in your own Compose file and name its
-loopback address in `browser.endpoint`. cockpit then publishes the Playwright MCP declaration, which
-a person approves with the `approve` yes, like any MCP server (its server
-must be declared in a JSON file with an `mcpServers` object, listed in a sibling's
-`derives.mcp_sources`), and the `cockpit-browser` skill. Without an endpoint, the Playwright MCP
-server and the skill are reported unavailable and not rendered; `browser drive` and
-`browser screenshot` are the working path. The published MCP points at the endpoint as declared, so
-it reaches the stack started on the base port and does not follow a leased port offset of a second
-parallel stack. The MCP transports are not measured in any tool; the
-[capability matrix](capability-matrix.md) says so.
+cockpit does not drive a browser. To have a work order or a fix proved in one, declare the product's own
+browser tests as a [`[testing]` gate](#choose-the-proving-test-tier). To let agents drive a browser, list
+your own [MCP server](harness-surfaces.md#mcp-servers-and-restrictions), or add a skill that runs your
+tooling as a [surface overlay](harness-surfaces.md#ownership-and-extension).
 
 ## Choose the proving test tier
 

@@ -22,7 +22,7 @@ purpose = "Synthetic shop"
 bases = {}
 
 [environment]
-test_data = { seeded_data = false, signed_in_users = false }
+test_data = { seeded_data = false }
 compose_files = []
 
 [testing]

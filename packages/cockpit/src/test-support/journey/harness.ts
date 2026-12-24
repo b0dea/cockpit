@@ -137,8 +137,6 @@ APP_PORT = 4100
 
 [environment]
 compose_files = ["compose.yml"]
-addressing = "port"
-authentication = "none"
 resettable_volumes = ["data"]
 seed = { argv = ["node", "seed.mjs"], timeout_seconds = 60 }
 

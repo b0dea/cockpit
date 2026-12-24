@@ -56,20 +56,12 @@ bases plus a multiple of `step`, as
 API_HOST_PORT = 4100
 ```
 
-## `[environment]`: posture and machine floor
+## `[environment.machine]`: the machine floor
 
-How the product is reached and signed in to locally, and the least the container runtime must
-offer. The browser commands read the posture
-([Declare environment postures](environment.md#declare-environment-postures)), and runtime commands
-refuse to start on a machine below the floor. Full entries:
-[`[environment]`](configuration-reference.md#environment) and
-[`[environment.machine]`](configuration-reference.md#environmentmachine).
+The least the container runtime must offer. Runtime commands refuse to start on a machine below the
+floor. Full entry: [`[environment.machine]`](configuration-reference.md#environmentmachine).
 
 ```toml
-[environment]
-addressing = "port"
-authentication = "none"
-
 [environment.machine]
 runtime_memory_mb = 512
 runtime_cpus = 1
@@ -115,7 +107,7 @@ lockfile = "web/package-lock.json"
 
 The product's test commands as stages, grouped into a targeted gate agents run while iterating and
 a full gate they run before handing back shared changes. A stage command is an argument list run
-without a shell; [Choose the proving test tier](work-and-browser.md#choose-the-proving-test-tier)
+without a shell; [Choose the proving test tier](work-and-grading.md#choose-the-proving-test-tier)
 explains the tiers. Full entries: [`[testing]`](configuration-reference.md#testing),
 [`[[testing.stages]]`](configuration-reference.md#testingstages) and
 [`[[testing.gates]]`](configuration-reference.md#testinggates).
@@ -152,8 +144,7 @@ The reference also lists the [defaults](configuration-reference.md#defaults) and
 | Area | Tables | Guide |
 |---|---|---|
 | Vendor stubs, TLS, restores | your Compose files | [Compose patterns](compose-patterns.md) |
-| Browser checks | [`[browser]`](configuration-reference.md#browser) | [Browser evidence](work-and-browser.md#browser-evidence) |
-| Work orders | [`[work]`](configuration-reference.md#work) | [Work and browser workflows](work-and-browser.md) |
+| Work orders | [`[work]`](configuration-reference.md#work) | [Work, grading and testing](work-and-grading.md) |
 | Who decides | no table: one fixed rule | [Who decides](safety-and-autonomy.md#who-decides) |
 | Guard rules | [`[guards]`](configuration-reference.md#guards): `deny`, `rules`, `write_paths`, `secret_paths` | [Safety and autonomy](safety-and-autonomy.md) |
 | MCP approvals and tool restrictions | [`[mcp]`](configuration-reference.md#mcp) | [MCP servers and restrictions](harness-surfaces.md#mcp-servers-and-restrictions) |

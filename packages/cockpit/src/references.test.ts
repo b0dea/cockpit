@@ -336,7 +336,6 @@ describe('reference pages', () => {
         expect(section('Measurements')).toContain('- Codex, skills (2026-11-08, version 0.167.0): listing (2026-11-06, 0.166.0): codex exec listed all four generated skills, trusted or not, and named and left out twins with missing front-matter and invalid YAML. Body loading (2026-11-08): codex exec with explicit dollar-name invocation sent the exact generated SKILL.md inside its native skill wrapper to an isolated loopback model; a same-name twin without front-matter was named in native stderr and its body was absent from the request. Neither shows trigger selection or skill behavior.')
         // A date reads as a run of the tool, so cells nobody ran carry none.
         expect(section('Without a measurement')).not.toMatch(/\d{4}-\d{2}-\d{2}/)
-        expect(section('Without a measurement')).toContain('- Browser native transports (the playwright MCP tools and the pinned Playwright CLI) in Claude Code, Codex and OpenCode: ')
         expect(matrix).not.toMatch(/pending_evidence|human_needed|not_applicable/)
 
         const manifest = (page: string) => /^<!-- Source manifest: ([0-9a-f]{64}) -->$/m.exec(page)?.[1]

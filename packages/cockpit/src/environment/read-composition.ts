@@ -13,7 +13,7 @@ import { createLifecycleCommandAdapters } from './lifecycle-composition.js'
 import { deriveEntrypoints, observeRetainedPortFamily, projectRetainedPortFamilyResult, type PortLeaseProjection } from './ports.js'
 import { ENVIRONMENT_CODES, type ExecutionStep, type LifecycleProgress, type StackId, RefusalError } from './contract.js'
 import { loadServedSiblings, servedSiblingVariables } from './sibling-checkouts.js'
-import { DeclarationRefusalError, runtimeNotDeclared, serviceNotDeclared } from './declaration.js'
+import { DeclarationRefusalError, runtimeNotDeclared } from './declaration.js'
 import {
     admitRuntimeServiceHealth,
     dockerClientEnvironment,

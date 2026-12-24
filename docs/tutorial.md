@@ -130,9 +130,8 @@ WEB_HOST_PORT = 4300
 compose_files = ["compose.yml"]   # the stack, run as written
 ```
 
-The rest declares the second sibling, how the product is reached locally (`addressing`,
-`authentication`) and the least the container runtime must offer (`[environment.machine]`). The
-[configuration reference](configuration-reference.md) documents every field; to fill the stack with
+The rest declares the second sibling and the least the container runtime must offer
+(`[environment.machine]`). The [configuration reference](configuration-reference.md) documents every field; to fill the stack with
 data, add `resettable_volumes` and `seed` as
 [Demo data, test users and roles](environment.md#demo-data-test-users-and-roles) describes.
 

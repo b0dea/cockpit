@@ -233,11 +233,7 @@ function renderCapabilityMatrix(cells: readonly CapabilityCell[], manifestSha256
         pending.set(key, group)
     }
     const unmeasured = [...pending.values()].map(({ label, provenance, targets }) => `- ${label} in ${listed(targets.map(cell))}: ${cell(provenance)}.\n`)
-    // Browser native transports are no matrix column: the browser skill declares them for each
-    // harness the guard covers, and no command can run or record the paired call that would measure them.
-    unmeasured.push(`- Browser native transports (the playwright MCP tools and the pinned Playwright CLI) in ${listed(SURFACE_TARGETS.map(target => cell(name(target))))}: `
-        + 'cockpit declares them and the browser skill says each still needs a person\'s paired call beside a broken control; no cockpit command runs or records that call, so the browser commands drive the browser through cockpit\'s own project client instead.\n')
-    // A hosted session is no matrix column either: no local run can reproduce one, and the tool's own
+    // A hosted session is no matrix column: no local run can reproduce one, and the tool's own
     // reference is the only evidence, which this page never counts as a measurement.
     unmeasured.push('- Guard firing in a Claude Code session that Anthropic hosts and that holds several repositories: '
         + 'Claude Code\'s settings reference says such a session starts above the clones and reads no hooks or permission rules from a repository\'s settings file; no run has shown whether a dedicated cockpit\'s guard loads there, so treat that session as unguarded until one does.\n')
