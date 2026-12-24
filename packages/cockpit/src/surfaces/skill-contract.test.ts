@@ -355,7 +355,7 @@ describe('shipped skill contract', () => {
         expect(setup?.bytes).toContain('adopt-cockpit')
         // Installing a release is a person's step, so the procedure hands it to approve and gives the agent no install to run itself.
         const upgrade = body.slice(body.indexOf('## After upgrading cockpit'), body.indexOf('## Keep checkouts and stacks current'))
-        expect(upgrade).toContain('Your run installs nothing: it records the install for the person (`UPGRADE_PERSON_REQUIRED`), so start the branch its output names, then hand them `npx --no cockpit approve`, which installs the release and runs its `sync`')
+        expect(upgrade).toContain('Your run installs nothing: it queues the install for the person (`UPGRADE_PERSON_REQUIRED`) and prints one line. Hand them that line exactly as printed; they run it once, and their yes installs the release and runs its `sync`')
         expect(upgrade).not.toContain('npm install')
         expect(explain?.bytes).toContain('This skill changes nothing.')
         expect(fix?.bytes).toContain('direct-fix door')

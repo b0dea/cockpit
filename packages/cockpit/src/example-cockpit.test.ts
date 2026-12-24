@@ -23,7 +23,7 @@ const DOCUMENTED_SHELL_BLOCKS = new Map<string, readonly (typeof developer | typ
     ['docs/contributing/style.md', [developer]],
     ['docs/environment.md', [operator, operator, runtime, runtime, runtime, runtime]],
     ['docs/getting-started.md', [packageInstall, operator, operator, operator, runtime, operator, operator, operator, operator, operator,
-        runtime, runtime, runtime, operator, developer]],
+        runtime, runtime, runtime, developer]],
     ['docs/harness-surfaces.md', [operator, operator]],
     ['docs/joining-a-team.md', [packageInstall, operator, operator]],
     ['docs/migrating-an-existing-setup.md', [operator, operator]],
