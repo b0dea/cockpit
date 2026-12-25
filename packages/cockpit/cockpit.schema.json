@@ -970,6 +970,43 @@
       },
       "additionalProperties": false
     },
+    "pull": {
+      "description": "What cockpit pull runs before it moves a checkout.",
+      "type": "object",
+      "properties": {
+        "check": {
+          "type": "object",
+          "properties": {
+            "argv": {
+              "minItems": 1,
+              "maxItems": 256,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Command, as an argument list. Pull appends the absolute path of the checkout, the full id of its current commit and the full id of the fetched commit it would move to. It runs from the cockpit directory with PATH, HOME, USER and the locale, not the caller's other variables. Exit 0 lets the checkout move; anything else leaves it as it was."
+            },
+            "timeout_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600,
+              "description": "Seconds the check of one checkout may run before it is stopped and the commit refused."
+            }
+          },
+          "required": [
+            "argv",
+            "timeout_seconds"
+          ],
+          "additionalProperties": false,
+          "description": "Command pull runs on each fetched commit before a checkout moves to it."
+        }
+      },
+      "required": [
+        "check"
+      ],
+      "additionalProperties": false
+    },
     "docs": {
       "description": "Living documents and decision records: docs check keeps them true, and work orders record their decisions there.",
       "type": "object",
