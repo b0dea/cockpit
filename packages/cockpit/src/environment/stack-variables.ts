@@ -50,7 +50,7 @@ export async function leasedStackEnvironment(configPath: string, env: Environmen
     }
     const entrypoints = deriveEntrypoints({ lease: retained.lease })
     if (entrypoints.kind !== 'complete') throw new RefusalError(`the stack lease could not be read: ${entrypoints.diagnostics[0]?.message ?? 'declared entrypoints are unavailable'}`)
-    return leaseVariables(retained.lease.ports, entrypoints.values)
+    return leaseVariables(retained.lease.ports, entrypoints.values, record.value.activeProfiles)
 }
 
 /** Each sibling's variable with the checkout that serves it, as the Compose files get it. */

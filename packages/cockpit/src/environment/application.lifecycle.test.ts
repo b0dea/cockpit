@@ -247,7 +247,7 @@ describe('lifecycle application contracts', () => {
             env: { PATH: '/synthetic/bin', SHOP_HOST_PORT: '80', COCKPIT_ENTRYPOINT_SHOP_HOST_PORT: 'http://stale.localhost/' },
         }, {
             up: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: {
-                stackId: stack, change: 'started', ports: { SHOP_HOST_PORT: 8180, ADMIN_HOST_PORT: 8181 },
+                stackId: stack, change: 'started', profiles: ['back-office'], ports: { SHOP_HOST_PORT: 8180, ADMIN_HOST_PORT: 8181 },
                 entrypoints: [
                     { name: 'shop-host-port', kind: 'entrypoint', port: 'SHOP_HOST_PORT', value: 'http://127.0.0.1:8180/' },
                     { name: 'admin-host-port', kind: 'entrypoint', port: 'ADMIN_HOST_PORT', value: 'http://127.0.0.1:8181/' },
@@ -269,6 +269,7 @@ describe('lifecycle application contracts', () => {
             PATH: '/synthetic/bin',
             SHOP_HOST_PORT: '8180',
             ADMIN_HOST_PORT: '8181',
+            COCKPIT_PROFILE_BACK_OFFICE: 'back-office',
             COCKPIT_ENTRYPOINT_SHOP_HOST_PORT: 'http://127.0.0.1:8180/',
             COCKPIT_ENTRYPOINT_ADMIN_HOST_PORT: 'http://127.0.0.1:8181/',
         }])

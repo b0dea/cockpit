@@ -558,7 +558,8 @@ The command gets the stack's addresses in its environment:
 - each entrypoint `up --json` returns is under `COCKPIT_ENTRYPOINT_` plus its upper-case name with
   hyphens as underscores, as in `COCKPIT_ENTRYPOINT_API_HOST_PORT=http://127.0.0.1:4210/`;
 - each `[[sibling]] var` holds the checkout that serves the sibling, the one `use` recorded included, as in
-  `API_DIR=/work/api`.
+  `API_DIR=/work/api`;
+- each active Compose profile sets [its `COCKPIT_PROFILE_` variable](#compose-profiles).
 
 These replace a value of the same name in the calling shell, are read once at start, and do not
 follow a later `down` and `up`. When the command ends, the session releases only its own hold, and

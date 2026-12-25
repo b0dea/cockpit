@@ -175,10 +175,21 @@ export type DeriveEntrypointsResult =
       }
     | PortRefusal
 
+/**
+ * One variable per active Compose profile, as in `COCKPIT_PROFILE_WORKER=worker`. Compose leaves the profiles out of what
+ * it interpolates, so a service that reaches a product only some stacks run could not say so. A profile that is off has
+ * none, for `${COCKPIT_PROFILE_WORKER:+value}`.
+ */
+export function profileVariables(profiles: readonly string[]): Readonly<Record<string, string>> {
+    return Object.fromEntries(profiles.map((profile) => [`COCKPIT_PROFILE_${profile.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`, profile]))
+}
+
 // The variables a command run for a leased stack reads its ports and addresses from: each leased
-// [ports.bases] name with its port, and one COCKPIT_ENTRYPOINT_<NAME> per leased port's local URL.
-export function leaseVariables(ports: Readonly<Record<string, number>>, entrypoints: readonly Readonly<{ name: string; value: string }>[]): Readonly<Record<string, string>> {
+// [ports.bases] name with its port, one COCKPIT_ENTRYPOINT_<NAME> per leased port's local URL, and what the Compose files
+// read of the active profiles.
+export function leaseVariables(ports: Readonly<Record<string, number>>, entrypoints: readonly Readonly<{ name: string; value: string }>[], profiles: readonly string[] = []): Readonly<Record<string, string>> {
     return {
+        ...profileVariables(profiles),
         ...Object.fromEntries(Object.entries(ports).map(([name, port]) => [name, String(port)])),
         ...Object.fromEntries(entrypoints.map(({ name, value }) => [`COCKPIT_ENTRYPOINT_${name.toUpperCase().replaceAll('-', '_')}`, value])),
     }

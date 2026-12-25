@@ -535,7 +535,7 @@ export function createLifecycleCommandAdapters(
         if (!seedDue(seededAt, created)) return { kind: 'current' as const }
         const env = {
             ...Object.fromEntries(Object.entries(input.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
-            ...leaseVariables(up.ports, up.entrypoints),
+            ...leaseVariables(up.ports, up.entrypoints, up.profiles),
             ...servedSiblingVariables(binding.config, binding.served),
         }
         const command = commandPathWithin(binding.checkoutRoot, declared.argv[0]!)
