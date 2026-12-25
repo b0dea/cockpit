@@ -3,9 +3,10 @@
 import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
-import { dirname, isAbsolute, normalize, relative, sep } from 'node:path'
+import { dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path'
 import { loadCockpitConfig } from '../config/load.js'
-import { STRUCTURED_INPUT_ENTRY_LIMIT } from '../schema.js'
+import { mounted, STRUCTURED_INPUT_ENTRY_LIMIT } from '../schema.js'
+import { grantedSiblings } from '../surfaces/projection.js'
 import { ENVIRONMENT_CODES, errorCause, snapshotJson, type CockpitId, type EnvironmentObservation,
     RefusalError,
     type JsonSnapshot, type ObservationLifecycleStage, type StackId } from './contract.js'
@@ -130,7 +131,10 @@ async function issueObservationPostures(
     const postures = new Set<string>(['environment'])
     if (loaded.result.config.environment.machine) postures.add('machine-floor')
     if (loaded.result.config.environment.compose_files.length > 0) postures.add('running-stack')
-    if (loaded.result.config.sibling.some(({ mount }) => mount === 'always')) postures.add('directory-grants')
+    const root = dirname(loaded.result.source.path)
+    const siblingsRoot = resolve(root, loaded.result.config.cockpit.siblings_root)
+    if (grantedSiblings(loaded.result.config.sibling, new Set(mounted(loaded.result.config, loaded.result.config.environment.profiles).map(({ slug }) => slug)),
+        ({ dir }) => resolve(siblingsRoot, dir), root).length > 0) postures.add('directory-grants')
     if (loaded.result.config.sibling.some(({ mount }) => mount !== 'none')) postures.add('mounted')
     return {
         cockpitId: identity.cockpitId as CockpitId,

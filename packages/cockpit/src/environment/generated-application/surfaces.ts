@@ -22,6 +22,7 @@ import {
     type SurfacePriorOwnedEntry,
 } from '../../surfaces/ownership.js'
 import {
+    grantedSiblings,
     observeSiblingGuides,
     planSiblingProjection,
     type GuideObservation,
@@ -141,14 +142,13 @@ export async function prepareSurfaces(
     // Generated files are one per checkout, so they follow the declared default profile set; a
     // profile one run adds with `up --profile` reaches the stack, not the agents' instructions.
     const selected = mounted(config, config.environment.profiles)
-    const requiredSlugs = new Set([...selected.map(row => row.slug), ...prepared.registry.mcpSources.map(row => row.slug)])
     const siblingRoots = new Map<string, string>()
     const sourceRoots: SourceRootIdentity[] = []
     if (!await siblingRootsCurrent(prepared.siblingRoots)) return refuse(
         'GENERATED_SIBLING_ROOT_INVALID', 'a sibling directory changed after its root authority was authenticated', 'sibling',
     )
     try {
-        for (const sibling of config.sibling.filter(row => requiredSlugs.has(row.slug))) {
+        for (const sibling of config.sibling) {
             const authority = prepared.siblingRoots.siblings.get(sibling.slug)
             if (!authority) throw new RefusalError('root')
             const root = authority.root
@@ -179,6 +179,7 @@ export async function prepareSurfaces(
         const sourcePath = resolve(siblingRoots.get(sibling.slug)!, guide)
         if (!SIBLING_DEFAULT_GUIDES.includes(guide) && observedGuides.missing.includes(sourcePath)) return siblingGuideMissing(sibling.slug, guide, sourcePath)
     }
+    const granted = grantedSiblings(config.sibling, new Set(selected.map(row => row.slug)), row => siblingRoots.get(row.slug)!, prepared.root)
     const projectionInput: ProjectionPlannerInput = {
         canonicalMainCheckout: prepared.root,
         siblingsRoot: config.cockpit.siblings_root,
@@ -186,7 +187,7 @@ export async function prepareSurfaces(
         guideCapLines: config.cockpit.guide_cap,
         siblings: config.sibling.map(row => ({ slug: row.slug, mount: row.mount, directoryAuthority: row.dir, guides: [...projectionGuides(row)] })),
         mountedPaths: selected.map(row => ({ slug: row.slug, path: siblingRoots.get(row.slug)! })),
-        directoryGrants: selected.flatMap(row => tools.map(target => ({ slug: row.slug, target, path: siblingRoots.get(row.slug)! }))),
+        directoryGrants: granted.flatMap(row => tools.map(target => ({ slug: row.slug, target, path: siblingRoots.get(row.slug)! }))),
         guideObservations: observedGuides.observations,
         standingSources: [],
         loadCharacterizations: GUIDE_LOAD_CHARACTERIZATIONS,
@@ -443,7 +444,7 @@ export async function prepareSurfaces(
     const restrictions = expandRestrictions({
         canonicalProjectRoot: prepared.root,
         restrictedMcpServers: Object.keys(config.mcp.allowed_tools).sort(compareCodeUnits),
-        allowedProjectRoots: [...new Set([prepared.root, ...selected.map(row => siblingRoots.get(row.slug)!)])].sort(compareCodeUnits),
+        allowedProjectRoots: [...new Set([prepared.root, ...config.sibling.map(row => siblingRoots.get(row.slug)!)])].sort(compareCodeUnits),
         guardTemplate: asset(GUARD_ASSET).bytes, guardPath: '.cockpit/guards/bash-guard.sh',
         instances: prepared.registry.secretPaths.filter(row => siblingRoots.has(row.slug)).map(row => ({
             kind: 'instance' as const, name: `${row.slug}-${sha256(row.path).slice(0, 12)}`, root: siblingRoots.get(row.slug)!, path: row.path,
@@ -467,7 +468,8 @@ export async function prepareSurfaces(
     const instructions = renderConsumerInstructions({
         name: config.cockpit.name,
         configFile: relative(prepared.root, prepared.configPath),
-        siblings: config.sibling.map(row => ({ dir: row.dir, purpose: row.purpose, acquire: row.acquire })),
+        siblings: config.sibling.map(row => ({ dir: row.dir, purpose: row.purpose, acquire: row.acquire,
+            unreadGuides: selected.includes(row) ? [] : row.guides })),
         hasStack: config.environment.compose_files.length > 0,
         guards: { declaredDatabaseHosts: config.guards.hosted_db_hosts, declaredVendorHosts: config.guards.vendor_endpoint_hosts,
             pushRefusedBranches: config.guards.protected_branches,

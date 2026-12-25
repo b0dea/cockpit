@@ -866,7 +866,7 @@ What the checks compare:
 - **Surfaces.** Generated files must match the ownership manifest and stay within the guide line cap
   and the built-in skill caps; missing or edited ones block health. Whether each harness
   enforces the files is in the [capability matrix](capability-matrix.md).
-- **Grants.** Directory grants are checked only when a sibling declares `mount = "always"`.
+- **Grants.** Directory grants are checked when a sibling other than the cockpit's own directory is declared.
 - **Mounts and ports.** Declared binds must match the current mounts exactly; no bind mounts passes
   as an exact empty comparison. Health on a running stack rechecks the retained lease, container
   identities, mounts and published listeners without reserving sockets. Compose reports a `::`

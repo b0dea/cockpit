@@ -685,6 +685,15 @@ function selected(row: ProjectionSiblingInput, profiles: ReadonlySet<string>): b
     return row.mount === 'always' || row.mount.startsWith('profile:') && profiles.has(row.mount.slice(8))
 }
 
+/**
+ * The siblings an agent tool is granted: every declared one, as the guard allows, since `mount` says how the stack uses a
+ * checkout and not where agents work. The cockpit's own directory needs no grant unless the stack mounts it.
+ */
+export function grantedSiblings<Row extends Readonly<{ slug: string }>>(rows: readonly Row[], mountedSlugs: ReadonlySet<string>,
+    directoryOf: (row: Row) => string, cockpitRoot: string): readonly Row[] {
+    return rows.filter(row => mountedSlugs.has(row.slug) || directoryOf(row) !== cockpitRoot)
+}
+
 function siblingDirectory(input: CapturedInput, row: ProjectionSiblingInput): string {
     if (row.declaredOverride !== undefined) return resolve(row.declaredOverride)
     if (isAbsolute(row.directoryAuthority)) return resolve(row.directoryAuthority)
@@ -780,18 +789,19 @@ export function planSiblingProjection(input: unknown): ProjectionPlanResult {
     const profiles = new Set(captured.activeProfiles)
     const active = captured.siblings.filter(row => selected(row, profiles))
     const activeSlugs = new Set(active.map(row => row.slug))
+    const granted = grantedSiblings(captured.siblings, activeSlugs, row => siblingDirectory(captured, row), captured.canonicalMainCheckout)
     if (captured.mountedPaths.length !== active.length || captured.mountedPaths.some(row => !activeSlugs.has(row.slug))
-        || captured.directoryGrants.length !== active.length * captured.targets.length
-        || captured.directoryGrants.some(row => !activeSlugs.has(row.slug))) {
-        return refuse(diagnostic('PROJECTION_INPUT_INVALID', 'mounted paths and grants must exactly cover active sibling rows'))
+        || captured.directoryGrants.length !== granted.length * captured.targets.length
+        || captured.directoryGrants.some(row => !granted.some(sibling => sibling.slug === row.slug))) {
+        return refuse(diagnostic('PROJECTION_INPUT_INVALID', 'mounted paths must exactly cover active sibling rows, and grants every sibling row'))
     }
 
     const guides: ProjectedGuide[] = []
     const grants: DirectoryGrant[] = []
-    for (const sibling of active) {
+    for (const sibling of granted) {
         const resolvedDirectory = siblingDirectory(captured, sibling)
-        const mounted = captured.mountedPaths.find(row => row.slug === sibling.slug)!
-        if (mounted.path !== resolvedDirectory) {
+        const mounted = captured.mountedPaths.find(row => row.slug === sibling.slug)
+        if (mounted && mounted.path !== resolvedDirectory) {
             return refuse(diagnostic('PROJECTION_MOUNT_MISMATCH', `projection and generated environment mount disagree for ${sibling.slug}`, {
                 target: sibling.slug, expected: resolvedDirectory, actual: mounted.path,
             }))
@@ -815,6 +825,8 @@ export function planSiblingProjection(input: unknown): ProjectionPlanResult {
             })
         }
 
+        // A copied guide loads into every session, so only the siblings the stack mounts by default bring theirs.
+        if (!mounted) continue
         const observed = (guide: string) => captured.guideObservations.find(row => row.slug === sibling.slug && row.sourcePath === join(resolvedDirectory, guide))
         const declaredGuides = sibling.guides ?? ['CLAUDE.md', 'AGENTS.md']
         const agentsCopied = declaredGuides.includes('AGENTS.md') && observed('AGENTS.md') !== undefined

@@ -138,11 +138,9 @@ async function validInput(options: { override?: string } = {}): Promise<Projecti
             { slug: 'data', mount: 'none', directoryAuthority: 'data' },
         ],
         mountedPaths: [{ slug: 'api', path: resolvedApi }],
-        directoryGrants: [
-            { slug: 'api', target: 'claudecode', path: resolvedApi },
-            { slug: 'api', target: 'codexcli', path: resolvedApi },
-            { slug: 'api', target: 'opencode', path: resolvedApi },
-        ],
+        // Every declared sibling, whatever its mount.
+        directoryGrants: [['api', resolvedApi], ...['mobile', 'docs', 'data'].map(slug => [slug, resolve(paths.main, '..', slug)])]
+            .flatMap(([slug, path]) => SURFACE_TARGETS.map(target => ({ slug: slug!, target, path: path! }))),
         guideObservations: observations.observations,
         standingSources: [
             { target: 'claudecode', path: '.claude/rules/scoped.md', content: 'one\ntwo\nthree\n', scope: 'scoped' },
@@ -179,11 +177,14 @@ describe('live sibling projection planner', () => {
             sibling: 'api', guide: 'CLAUDE.md', sourceGuidePath, sourceContentIdentity: expect.any(String), sourceContentSha256: sha256,
             bytes: `\n## Instructions for sibling \`api\` (its CLAUDE.md)\n\n<!-- cockpit:sibling-guide sibling=api guide=CLAUDE.md sha256=${sha256} -->\n\nshared guide\nsecond line`,
         }])
-        expect(result.grants.map(grant => [grant.target, grant.spelling])).toEqual([
-            ['claudecode', 'permissions.additionalDirectories:../api'],
-            ['codexcli', 'sandbox_workspace_write.writable_roots:../../api'],
-            ['opencode', 'permission.external_directory:{file:.cockpit/local/opencode-grant-api}/**=allow'],
-        ])
+        // mobile runs under an inactive profile and the stack mounts neither docs nor data; agents work there all the same.
+        expect(result.grants.map(grant => [grant.target, grant.spelling])).toEqual(['api', 'data', 'docs', 'mobile'].flatMap(slug => [
+            ['claudecode', `permissions.additionalDirectories:../${slug}`],
+            ['codexcli', `sandbox_workspace_write.writable_roots:../../${slug}`],
+            ['opencode', `permission.external_directory:{file:.cockpit/local/opencode-grant-${slug}}/**=allow`],
+        ]))
+        input.siblings.push({ slug: 'own', mount: 'none', directoryAuthority: input.canonicalMainCheckout })
+        expect(planSiblingProjection(input), 'the cockpit\'s own directory needs no grant').toMatchObject({ kind: 'complete', grants: result.grants })
     })
 
     // A guide set up the way setup leaves it (AGENTS.md shared, CLAUDE.md importing it) must reach
@@ -269,7 +270,6 @@ describe('live sibling projection planner', () => {
         if (observed.kind !== 'complete') throw new Error(`profile guide observation failed: ${JSON.stringify(observed)}`)
         input.activeProfiles = ['mobile']
         input.mountedPaths.push({ slug: 'mobile', path: mobile })
-        input.directoryGrants.push(...SURFACE_TARGETS.map(target => ({ slug: 'mobile', target, path: mobile })))
         input.guideObservations = [...input.guideObservations, ...observed.observations]
 
         const result = planSiblingProjection(input)

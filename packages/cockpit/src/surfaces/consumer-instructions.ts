@@ -13,7 +13,9 @@ import { cockpitCommand, type ConfiguredCommand } from '../fix-catalogue.js'
 export interface ConsumerInstructionsInput {
     readonly name: string
     readonly configFile: string
-    readonly siblings: readonly Readonly<{ dir: string; purpose: string; acquire: 'auto' | 'manual' | 'none' }>[]
+    readonly siblings: readonly Readonly<{ dir: string; purpose: string; acquire: 'auto' | 'manual' | 'none'
+        /** The guides of a sibling whose text is not copied below, which an agent reads when it works there. */
+        unreadGuides: readonly string[] }>[]
     // False for a surfaces-only cockpit: stack commands would fail there, so they are not mentioned.
     readonly hasStack: boolean
     readonly guards: Readonly<{ declaredDatabaseHosts: readonly string[]; declaredVendorHosts: readonly string[]; pushRefusedBranches: readonly string[]
@@ -39,6 +41,7 @@ export function renderConsumerInstructions(input: ConsumerInstructionsInput): st
     const acquire = { auto: `${run('setup')} clones it`, manual: 'a person clones it', none: 'already on disk' } as const
     const { declaredDatabaseHosts, declaredVendorHosts, pushRefusedBranches, siblingPushRefusedBranches } = input.guards
     const noHosts = declaredDatabaseHosts.length + declaredVendorHosts.length === 0
+    const unread = input.siblings.filter(row => row.unreadGuides.length > 0)
     const lines: string[] = [
         '# What this is', '',
         `This is the ${code(input.name)} cockpit. It gives every agent the same instructions, skills and guards for the repositories below${input.hasStack ? ', and starts them against your working copies' : ''}.`,
@@ -46,6 +49,7 @@ export function renderConsumerInstructions(input: ConsumerInstructionsInput): st
         '| Directory | Purpose | How it reaches disk |', '| --- | --- | --- |',
         ...input.siblings.map(row => `| ${code(row.dir)} | ${cell(row.purpose)} | ${row.acquire}: ${acquire[row.acquire]} |`),
         '',
+        ...unread.length === 0 ? [] : [`Before you edit ${unread.map(row => code(row.dir)).join(', ')}, read the guide in that repository (${[...new Set(unread.flatMap(row => row.unreadGuides))].map(code).join(', ')}): it is not copied below.`, ''],
         '# How to work here', '',
     ]
     if (input.hasStack) lines.push(
