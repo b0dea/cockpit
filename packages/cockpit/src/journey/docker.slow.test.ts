@@ -10,6 +10,11 @@ const withJob = (compose: string, image: string) => compose.replace('  app:\n', 
     command: ["sh", "-c", "echo prepared"]
   app:
     depends_on: { prepare: { condition: service_completed_successfully } }
+`).replace('services:\n', `services:
+  tools:
+    image: ${image}
+    profiles: ["tools"]
+    command: ["sleep", "600"]
 `)
 
 // Keeps the fake docker honest: the same journey against a real daemon. Opt in with
@@ -38,6 +43,13 @@ it.skipIf(process.env.COCKPIT_JOURNEY_DOCKER !== '1')('brings a tiny stack with 
         expect(ok(shop, ['up']).json?.result.change).toBe('unchanged')
         ok(shop, ['preflight'])
         expect(ok(shop, ['restart', '--service', 'prepare']).json?.result.change).toBe('reran')
+        // Adding a profile starts its service and leaves the running container alone.
+        const container = (service: string) => execFileSync(docker, ['ps', '-q', '--filter', `label=dev.b0dea.cockpit.stack-id=${stackId}`,
+            '--filter', `label=com.docker.compose.service=${service}`], { encoding: 'utf8', env: shop.env }).trim()
+        const before = container('app')
+        ok(shop, ['up', '--profile', 'tools'])
+        expect(container('app')).toBe(before)
+        expect(container('tools')).not.toBe('')
     } finally {
         const down = shop.cockpit(['down'])
         // down keeps the stack's named volumes by design; the journey removes the ones it made.

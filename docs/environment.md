@@ -190,9 +190,11 @@ the cockpit root already holds any Compose file.
 the generated agent files follow `environment.profiles`.
 
 The stack records the profiles it started with, and every later command on it activates the same
-set, so `down` removes the profile services too. Adding a profile changes what the stack runs, so
-`up` refuses it on a running stack with `LIFECYCLE_PROGRESS_INVALID`: run `down`, then
-`up --profile <name>`. `check` judges each service's bind mounts under the default set and under the
+set, so `down` removes the profile services too. `up --profile <name>` adds a profile to a running
+stack: it starts that profile's services, leaves the containers already running alone, and runs each
+[job](#jobs-that-run-once) again. It needs this checkout to be the stack's only holder and nothing
+else the stack started from to have changed; otherwise `up` refuses with `LIFECYCLE_PROGRESS_INVALID`:
+run `down`, then `up --profile <name>`. Only `down` drops a profile. `check` judges each service's bind mounts under the default set and under the
 default set plus each other profile.
 
 ## Local URLs and port families

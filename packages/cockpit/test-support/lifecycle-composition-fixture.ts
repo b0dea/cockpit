@@ -277,8 +277,10 @@ exit 64
 
 // `synced` runs the real sync first, for a test that goes on to sync or check that ownership. The
 // other scenarios only need the override up hands Compose, and a sync costs dozens of child processes.
-async function runStackScenario(options: Readonly<{ seed?: readonly string[]; memoryMb?: number; healthcheck?: boolean; profiles?: readonly string[]; synced?: boolean; testing?: boolean }> = {}) {
-    const candidate = await stackFixture(options)
+// `declaredProfiles` puts the service in profiles beyond the active ones.
+async function runStackScenario(options: Readonly<{ seed?: readonly string[]; memoryMb?: number; healthcheck?: boolean; profiles?: readonly string[]; declaredProfiles?: readonly string[]; synced?: boolean; testing?: boolean }> = {}) {
+    const profiles = options.declaredProfiles ?? options.profiles
+    const candidate = await stackFixture({ ...options, ...profiles ? { profiles } : {} })
     if (options.synced) {
         // sync reads the state root from HOME.
         const home = process.env.HOME
@@ -303,7 +305,7 @@ async function runStackScenario(options: Readonly<{ seed?: readonly string[]; me
     })
     const loaded = await adapters.load({ configPath: candidate.configPath })
     if (loaded.kind !== 'complete') throw new Error(JSON.stringify(loaded))
-    const docker = await configureStackDocker(candidate, loaded.result, [], options.healthcheck, options.profiles)
+    const docker = await configureStackDocker(candidate, loaded.result, [], options.healthcheck, profiles)
     listenerProbeControl.enabled = true
     const result = await runUp({ configPath: candidate.configPath }, adapters)
     const recorded = await readState(loaded.result.namespace.paths.lifecycle(loaded.result.stackId))
