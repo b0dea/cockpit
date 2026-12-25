@@ -203,6 +203,9 @@ it until the `cockpit-installed` gap is cleared.
      fixtures or auth setup, read `references/test-data-and-personas.md` beside the cockpit-setup
      skill and treat it as a separate product change. Bootstrap does not discover provider
      identities or create browser state.
+   - When the product has a web interface and its agents have no browser yet, offer the recipe in
+     `./node_modules/@b00dea/cockpit/docs/browser.md`: a clean browser per checkout, signed in as a test
+     user, with the person's own browser kept out of reach.
    - For environment or secret adoption, follow **Secret handling** after sync has established its
      owned ignore boundary.
    Done when each product file is on its branch with its diff in your report, and each other offer
