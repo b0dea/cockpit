@@ -290,6 +290,53 @@ configuration, so a credential helper set only globally is not used, and a repos
 name a filter defined only there, such as Git LFS, is skipped rather than checked out as placeholder
 files; run `git fetch` in it, then `git merge --ff-only '@{upstream}'` in a call of its own.
 
+### Check fetched commits before they land
+
+A fetch only stores commits. A dev server, a build or a linter runs what a commit carries once a
+checkout holds it, so a team that wants to look first declares a command:
+
+```toml
+[pull]
+check = { argv = ["bash", "scripts/scan-revision.sh"], timeout_seconds = 60 }
+```
+
+After the fetch, for each checkout that would move and no other, `pull` runs the command from the cockpit
+directory with three arguments added: the checkout's absolute path, the full id of its current commit and
+the full id of the fetched commit. Read the commit as Git objects, never by checking it out. This script
+refuses a configuration file with text pushed out of sight by a long run of blanks, and a Git error too:
+
+```bash
+status=0
+git -C "$1" grep -lIE '[[:blank:]]{100}[^[:blank:]]' "$3" -- '*.config.*' || status=$?
+[ "$status" -eq 1 ] # git grep exits 1 when nothing matches
+```
+
+- **Exit 0** fast-forwards the checkout to exactly the commit that was checked.
+- **Anything else** leaves the checkout as it was: another status, a signal, no answer within
+  `timeout_seconds`, more than 1 MiB on either output stream, or a command that cannot start. The row is
+  `refused` in `--json`, where an ordinary skip is `skipped`; `PULL_CHECK_REFUSED` names the commit, the
+  exit status and the last whole lines of the output, up to 2 KiB of each stream, with secret-looking
+  assignments redacted. The other checkouts still move, and `pull` exits nonzero.
+
+A relative path to the command, such as `./scripts/scan-revision.sh`, is taken from the cockpit directory and
+must stay inside it. Have the script print file names rather than the lines it found: a line over 2 KiB is left out.
+Where `pull` skips a checkout and leaves the update to a person, the fix it prints names one commit for both the
+check and the merge.
+
+The cockpit's own checkout is checked too. Every check runs before any checkout moves, so the script that
+judges is the one in the work tree when `pull` started; an update to it counts from the next `pull`.
+Checks of several checkouts run at once. The command gets `PATH`, `HOME`, `USER` and the locale, not the
+caller's other variables, so tokens in an agent's session do not reach it.
+
+An agent may run `pull` without asking, so an edit of `cockpit.toml` that adds, changes or removes the check
+waits for a person, and until then `pull` refuses with `GUARD_CONFIG_WIDENED` and fetches nothing. It refuses
+the same way, with or without a check, when it cannot compare `cockpit.toml` with the configuration last
+synced, since an edit may have removed one. The script is an ordinary file of the cockpit: review changes to
+it as you would the check itself.
+
+The check covers `pull` only: `setup` clones a missing sibling without running it, and a `git pull` or
+`git merge` run by hand does not run it either.
+
 ## Lifecycle and ownership
 
 `setup` gets the declared sibling checkouts onto disk and wires them up. `mount` controls how the

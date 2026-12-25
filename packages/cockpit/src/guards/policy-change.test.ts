@@ -44,6 +44,7 @@ const declared: Declared = {
     },
     surfaces: { tools: ['claudecode', 'codexcli'], overlays: [{ name: 'team-rules', feature: 'rules', sources: [{ path: 'rules/team.md' }] }] },
     docs: { living: ['README.md'], decisions: 'docs/adr' },
+    pull: { check: { argv: ['bash', 'scripts/scan-revision.sh'], timeout_seconds: 60 } },
 }
 const before = CockpitConfig.parse(declared)
 const changed = (edit: (config: Declared) => void) => {
@@ -99,6 +100,8 @@ describe('policyChange', () => {
             config.testing.gates.push({ id: 'full', tier: 'full', stages: ['unit', 'e2e'], changes: 'a release' })
         }, ['testing.stages', 'testing.gates']],
         ['a seed command, which no rule covers', config => { config.environment.seed = { argv: ['make', 'seed'], timeout_seconds: 60 } }, ['environment.seed']],
+        ['a removed pull check', config => { delete config.pull }, ['pull']],
+        ['a changed pull check', config => { config.pull.check.argv = ['true'] }, ['pull.check.argv']],
     ])('widens on %s', (_name, edit, fields) => {
         expect(changed(edit)).toEqual({ kind: 'widening', fields })
     })
@@ -144,6 +147,11 @@ describe('policyChange', () => {
         const wide = structuredClone(declared)
         wide.guards.write_paths = [{ path: '~/Downloads', reason: 'Inputs a person drops in.' }]
         expect(policyChange(CockpitConfig.parse(wide), before)).toEqual({ kind: 'non-widening' })
+    })
+
+    it('widens on a first pull check, a command that pull runs unprompted', () => {
+        const { pull: _checked, ...unchecked } = declared
+        expect(policyChange(CockpitConfig.parse(unchecked), before)).toEqual({ kind: 'widening', fields: ['pull'] })
     })
 
     it('compares MCP tool restrictions, which may narrow but not widen', () => {

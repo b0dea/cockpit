@@ -624,6 +624,8 @@ describe('production health adapter composition', { timeout: 180_000 }, () => {
             { matcher: 'Bash', hooks: [{ type: 'command', command: 'exit 0' }] }] } }))
         // Codex has run as this user, so it has a home, but has recorded no trust.
         await mkdir(join(candidate.home, '.codex'))
+        // Beside it, an OpenCode the guard plugin does not run on.
+        await writeFile(join(candidate.root, 'opencode'), '#!/bin/sh\necho 2.6.7\n', { mode: 0o755 })
         const adapters = createHealthCommandAdapters({
             configPath: candidate.configPath,
             env: { PATH: `${candidate.root}:${process.env.PATH}`, HOME: candidate.home },
@@ -634,10 +636,12 @@ describe('production health adapter composition', { timeout: 180_000 }, () => {
 
         expect(doctor.diagnostics).toContainEqual(expect.objectContaining({ severity: 'warning', code: 'CODEX_HOOK_UNTRUSTED',
             message: expect.stringContaining(`Codex has not trusted the guard hook in ${join(candidate.checkout, '.codex/hooks.json')}`) }))
+        expect(doctor.diagnostics).toContainEqual(expect.objectContaining({ severity: 'warning', code: 'OPENCODE_GUARD_UNSUPPORTED' }))
         // A team that does not list Codex gets no Codex advice, even beside a leftover hooks.json.
         await writeFile(candidate.configPath, `${await readFile(candidate.configPath, 'utf8')}\n[surfaces]\ntools = ["claudecode"]\n`)
         const claudeOnly = await runDoctor({ configPath: candidate.configPath }, adapters)
         expect(claudeOnly.diagnostics.map(({ code }) => code)).not.toContain('CODEX_HOOK_UNTRUSTED')
+        expect(claudeOnly.diagnostics.map(({ code }) => code)).not.toContain('OPENCODE_GUARD_UNSUPPORTED')
     })
 
     it('warns from doctor when Claude Code\'s local settings do not repeat the guard registration', async () => {

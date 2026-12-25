@@ -81,6 +81,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `testing` | Test stages and gates. | table: [`[testing]`](#testing) |  |  |
 | `environment` | How the stack is built, addressed and kept. | table: [`[environment]`](#environment) | `{}` |  |
 | `surfaces` | Instructions, skills and settings generated for agent tools. | table: [`[surfaces]`](#surfaces) | `{}` |  |
+| `pull` | What cockpit pull runs before it moves a checkout. | table: [`[pull]`](#pull) |  |  |
 | `docs` | Living documents and decision records: docs check keeps them true, and work orders record their decisions there. | table: [`[docs]`](#docs) |  |  |
 
 ### `[cockpit]`
@@ -287,6 +288,19 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `name` | Name of the core declaration being replaced. | string |  | required; pattern `^[a-z0-9][a-z0-9-]*$`; at most 128 characters |
 | `sha256` | SHA-256 of the original core declaration, recorded so a later change to it is reported. | string |  | required; pattern `^[a-f0-9]{64}$` |
 
+### `[pull]`
+
+| Key | Meaning | Type | Default | Constraints |
+| --- | --- | --- | --- | --- |
+| `check` | Command pull runs on each fetched commit before a checkout moves to it. | table: [`[pull.check]`](#pullcheck) |  | required |
+
+### `[pull.check]`
+
+| Key | Meaning | Type | Default | Constraints |
+| --- | --- | --- | --- | --- |
+| `argv` | Command, as an argument list. Pull appends the absolute path of the checkout, the full id of its current commit and the full id of the fetched commit it would move to. It runs from the cockpit directory with PATH, HOME, USER and the locale, not the caller's other variables. Exit 0 lets the checkout move; anything else leaves it as it was. | array of string |  | required; 1–256 items; each item: at least 1 character |
+| `timeout_seconds` | Seconds the check of one checkout may run before it is stopped and the commit refused. | integer |  | required; 1–3600 |
+
 ### `[docs]`
 
 | Key | Meaning | Type | Default | Constraints |
@@ -348,6 +362,6 @@ Agent tools load every skill's frontmatter into each session, so cockpit caps it
 | codexcli | frontmatter_bytes | 8192 | each skill's procedure |
 | opencode | frontmatter_bytes | 8192 | each skill's procedure |
 
-Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `808aec95193663ca96aef87d62de40bb414a73cf0176b8ca8e2be7b2590ce0ad`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `87e0401d4e11fd7549b0214b5b738e226c962ef2a8128bff94e10166f0bcea4e`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `e31e417a55b0a48b3b7710b0f18295cd6b391f9ee962fb9ab04a01bfcce9fb5c`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `a1ad290daa47dbcd508fcae10bd62d3a7c868e09d7a6031557ac1df6672fd091`).
+Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `56111184eec16849f395f54be5e911d481c3bd160dd6b30ab65ec1a5c8151f7e`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `87e0401d4e11fd7549b0214b5b738e226c962ef2a8128bff94e10166f0bcea4e`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `e31e417a55b0a48b3b7710b0f18295cd6b391f9ee962fb9ab04a01bfcce9fb5c`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `a1ad290daa47dbcd508fcae10bd62d3a7c868e09d7a6031557ac1df6672fd091`).
 
 <!-- cockpit:ref schema=cockpit.guide_cap --> `cockpit.guide_cap` limits always-loaded guidance to 200 lines by default. The measured cost depends on each configuration's sibling guides, so it is not listed here.

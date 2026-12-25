@@ -29,7 +29,7 @@ import {
     type ExecutionStep,
 } from './contract.js'
 import { declaresNothingToRun, runtimeNotDeclared } from './declaration.js'
-import { resolveDiskCapacityExecutable, resolveDockerExecutable, resolveExecutable, resolveGitExecutable, type ResolvedExecutable } from './executable.js'
+import { commandPathWithin, resolveDiskCapacityExecutable, resolveDockerExecutable, resolveExecutable, resolveGitExecutable, type ResolvedExecutable } from './executable.js'
 import { readSeededAt, recordSeeded, seedDue } from './seed.js'
 import { observeHostCapacity } from './host-observation.js'
 import { composeProjectName, holderId, stackId } from './identity.js'
@@ -524,7 +524,9 @@ export function createLifecycleCommandAdapters(
             ...Object.fromEntries(Object.entries(up.ports).map(([name, port]) => [name, String(port)])),
             ...Object.fromEntries(up.entrypoints.map(({ name, value }) => [`COCKPIT_ENTRYPOINT_${name.toUpperCase().replaceAll('-', '_')}`, value])),
         }
-        const executable = await resolveExecutable(declared.argv[0]!, env)
+        const command = commandPathWithin(binding.checkoutRoot, declared.argv[0]!)
+        if (command === undefined) return seedFailed(context, `environment.seed names ${declared.argv[0]}, which lies outside the cockpit directory`)
+        const executable = await resolveExecutable(command, env)
         if (executable.state !== 'available') return seedFailed(context, `environment.seed names ${declared.argv[0]}, which could not be run: ${executable.reason}`)
         const step = hostStep('seed:run', executable.value, declared.argv.slice(1), binding.checkoutRoot, env,
             declared.timeout_seconds * 1_000, context.stackId)

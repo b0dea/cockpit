@@ -7,8 +7,9 @@
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 import type { ExecuteProbeOutcome } from '../../environment-exec/execute.js'
-import { loadCockpitConfig } from '../../config/load.js'
+import { loadCockpitConfig, type LoadedCockpitConfig } from '../../config/load.js'
 import { cockpitCommand } from '../../fix-catalogue.js'
+import { guardWideningUnconfirmedDiagnostic, observeGuardConfigChange } from '../../guards/policy-change.js'
 import { guardWorktreeChanges } from '../../guards/protected-locations.js'
 import { refusalOutcome } from '../../refusal.js'
 import { mounted } from '../../schema.js'
@@ -18,7 +19,8 @@ import {
     createGitRunner, inspectSiblingCheckout, loadServedSiblings, missingEnvironmentFileDiagnostics, missingEnvironmentFiles,
     readSiblingCheckouts, SIBLING_CHECKOUTS_PATH, servedSiblings, vanishedServedCheckouts, writeSiblingCheckouts, type GitRunner,
 } from '../sibling-checkouts.js'
-import { fastForwardCheckout, type PullRow } from '../sibling-pull.js'
+import { declaredPullCheck } from '../pull-check.js'
+import { prepareFastForward, type PullRow } from '../sibling-pull.js'
 import { mapLimit } from '../map-limit.js'
 import { applyAgentGrants, inside, planAgentGrants } from '../served-checkout-grants.js'
 import { observeSetupCheckout } from '../setup-observation.js'
@@ -145,6 +147,18 @@ export interface PullCommandInput {
 
 const PULL_CONCURRENCY = 4
 
+// An agent may edit cockpit.toml and run pull unprompted, so an edit that adds, drops or replaces the declared check,
+// or one that cannot be shown not to, waits for a person here as it does at sync. A cockpit with no guard record has
+// nothing to compare: it was never synced.
+async function unconfirmedCheckEdit(loaded: LoadedCockpitConfig): Promise<EnvironmentDiagnostic | undefined> {
+    const { source, config } = loaded
+    const change = await observeGuardConfigChange(source.path, { sha256: source.sha256, config, overlaysSha256: undefined })
+    const fields = change?.kind === 'widening' ? change.fields.filter(field => field === 'pull' || field.startsWith('pull.')) : []
+    if (fields.length === 0 && change?.kind !== 'unrecorded') return undefined
+    const diagnostic = guardWideningUnconfirmedDiagnostic(fields.length ? fields : 'unrecorded', source.path)
+    return { ...diagnostic, message: `${diagnostic.message}; nothing was pulled` }
+}
+
 type PullTarget = Readonly<{ label: string; path: string; expected: boolean }>
 
 export async function runPull(input: PullCommandInput, dependencies: Readonly<{ execute: Execute }>): Promise<SiblingCommandOutcome> {
@@ -152,6 +166,8 @@ export async function runPull(input: PullCommandInput, dependencies: Readonly<{ 
     if (loaded.kind !== 'complete') return { status: 2, result: null, diagnostics: loaded.diagnostics }
     const config = loaded.result.config
     const root = dirname(loaded.result.source.path)
+    const unconfirmed = await unconfirmedCheckEdit(loaded.result)
+    if (unconfirmed) return { status: 2, result: null, diagnostics: [unconfirmed] }
     const served = await loadServedSiblings(root, config)
     if (served.kind !== 'complete') return { status: 2, result: null, diagnostics: [served.diagnostic] }
     const git = await gitOrRefusal(input.env, dependencies.execute)
@@ -187,8 +203,13 @@ export async function runPull(input: PullCommandInput, dependencies: Readonly<{ 
         const facts = await guardWorktreeChanges(toplevel, { revision: commit }, paths, git.executable, dependencies.execute)
         return facts ? [...facts.changed, ...facts.instructions ?? []].map(path => relative(toplevel, path)) : { reason: 'Git did not say whether its upstream changes the guard\'s files' }
     }
-    const advanced = new Map(await mapLimit([...distinct], PULL_CONCURRENCY, async ([toplevel, target]) =>
-        [toplevel, { label: target.label, ...await fastForwardCheckout(git, toplevel, toplevel === located[0] ? guardFiles(toplevel) : undefined) }] as const))
+    const check = config.pull && declaredPullCheck(config.pull.check, root, input.env, dependencies.execute)
+    // Every checkout is judged before the first one moves: the check runs from the work tree, so an update of the cockpit,
+    // or of the sibling that holds the script, would otherwise replace the judge of the checkouts after it.
+    const prepared = await mapLimit([...distinct], PULL_CONCURRENCY, async ([toplevel, target]) =>
+        [toplevel, target.label, await prepareFastForward(git, toplevel, { guardFiles: toplevel === located[0] ? guardFiles(toplevel) : undefined, check })] as const)
+    const pulled = new Map(await mapLimit(prepared, PULL_CONCURRENCY, async ([toplevel, label, outcome]) =>
+        [toplevel, { label, ...outcome.state === 'pending' ? await outcome.fastForward() : outcome }] as const))
     const rows: (PullRow & { readonly label: string })[] = []
     const diagnostics: EnvironmentDiagnostic[] = []
     const reported = new Set<string>()
@@ -210,17 +231,19 @@ export async function runPull(input: PullCommandInput, dependencies: Readonly<{ 
         }
         if (reported.has(toplevel)) return
         reported.add(toplevel)
-        const row = advanced.get(toplevel)!
+        const row = pulled.get(toplevel)!
         rows.push(row)
         if (row.state === 'skipped' && row.blocked) diagnostics.push(skippedDiagnostic(row))
+        if (row.state === 'refused') diagnostics.push(refusedDiagnostic(row))
     })
     // A pulled lockfile or migration behind a running stack is the next thing to go wrong.
     if (rows.some(row => row.state === 'advanced')) diagnostics.push(...await staleStackDiagnostics(root, served.siblings))
     const line = (row: (typeof rows)[number]) => row.state === 'advanced'
         ? `${row.label}: ${row.branch} fast-forwarded ${row.from.slice(0, 12)} -> ${row.to.slice(0, 12)} (${row.commits} commit${row.commits === 1 ? '' : 's'} from ${row.upstream})`
         : row.state === 'current' ? `${row.label}: ${row.branch} is up to date with ${row.upstream}${row.ahead > 0 ? ` (${row.ahead} ahead)` : ''}`
+        : row.state === 'refused' ? `${row.label}: ${row.branch} left at ${row.from.slice(0, 12)}, the declared check refused ${row.to.slice(0, 12)} from ${row.upstream}: ${row.reason}`
         : `${row.label}: skipped, ${row.reason}`
-    return { status: 0, diagnostics, destination: null, artifact: `${rows.map(line).join('\n')}\n`, result: { repositories: rows } }
+    return { status: rows.some(row => row.state === 'refused') ? 2 : 0, diagnostics, destination: null, artifact: `${rows.map(line).join('\n')}\n`, result: { repositories: rows } }
 }
 
 function skippedDiagnostic(row: Extract<PullRow, { state: 'skipped' }> & { readonly label: string }): EnvironmentDiagnostic {
@@ -228,6 +251,17 @@ function skippedDiagnostic(row: Extract<PullRow, { state: 'skipped' }> & { reado
         severity: 'warning',
         code: 'PULL_SKIPPED' satisfies typeof ENVIRONMENT_CODES.PULL_SKIPPED,
         message: `${row.label} at ${row.path} was left as it was: ${row.reason}`,
+        target: row.path,
+        fix: row.fix,
+    }
+}
+
+function refusedDiagnostic(row: Extract<PullRow, { state: 'refused' }> & { readonly label: string }): EnvironmentDiagnostic {
+    return {
+        severity: 'error',
+        code: 'PULL_CHECK_REFUSED' satisfies typeof ENVIRONMENT_CODES.PULL_CHECK_REFUSED,
+        message: `${row.label} at ${row.path} was left as it was: the check in [pull] did not pass commit ${row.to} from ${row.upstream}, ${row.reason}`
+            + (row.output === undefined ? '' : `. Its output ended: ${row.output}`),
         target: row.path,
         fix: row.fix,
     }

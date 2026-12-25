@@ -106,6 +106,16 @@ owned manifest:
 Do not edit the ownership manifest or lifecycle state. If changed bytes belong to a formerly
 owned path, preserve them until the declaration and ownership transition are understood.
 
+## PULL_CHECK_REFUSED
+
+**Cause.** The [`[pull]` check](environment.md#check-fetched-commits-before-they-land) did not exit 0 for the
+commit the message names, so that checkout stays at its earlier commit. The message gives the exit status,
+or says that the command timed out, wrote too much or could not start, and ends with the command's output.
+
+**Remedy.** Treat the commit as unsafe until someone has read it: do not merge, build or lint it. Read it
+where it is with the `git log -p` command the fix prints, have the branch corrected upstream, then run
+`pull` again. Where the check itself is at fault, correct it and try it with the command line the fix prints.
+
 ## Harness surface failures
 
 1. Read the target and message in the diagnostic.
@@ -419,6 +429,7 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `MCP_INPUT_INVALID` | [see above](#mcp-and-restrictions) |
 | `MCP_NOT_APPROVED` | [see above](#mcp-and-restrictions) |
 | `MCP_TRANSPORT_UNAVAILABLE` | [see above](#mcp-and-restrictions) |
+| `OPENCODE_GUARD_UNSUPPORTED` | run this cockpit with OpenCode 1 (npm install -g opencode-ai), or remove opencode from [surfaces] tools in cockpit.toml; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config <your cockpit.toml> |
 | `OUTPUT_EXISTS` | choose a new path, or move the existing file aside, then retry |
 | `PORT_FAMILY_COLLISION` | [see above](#common-refusal-guidance) |
 | `PORT_LEASE_EXHAUSTED` | [see above](#common-refusal-guidance) |
@@ -432,6 +443,7 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `PROJECTION_MOUNT_MISMATCH` | [see above](#sibling-projection-and-skills) |
 | `PROJECTION_RESULT_BOUNDS` | [see above](#sibling-projection-and-skills) |
 | `PROJECTION_ROOT_AMBIGUOUS` | [see above](#sibling-projection-and-skills) |
+| `PULL_CHECK_REFUSED` | [see above](#pull_check_refused) |
 | `REGISTRY_INPUT_INVALID` | [see above](#harness-surface-failures) |
 | `RESET_CONFIRMATION_REQUIRED` | this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, or the team declares [environment] seed in cockpit.toml |
 | `RESTRICTION_INPUT_INVALID` | [see above](#mcp-and-restrictions) |

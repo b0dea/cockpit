@@ -249,6 +249,9 @@ describe('environment declarations', () => {
         ['an empty seed command', (config: typeof stackConfig) => { config.environment.seed.argv = [] }],
         ['a seed timeout past one hour', (config: typeof stackConfig) => { config.environment.seed.timeout_seconds = 3601 }],
         ['an unknown seed field', (config: typeof stackConfig) => { Reflect.set(config.environment.seed, 'cwd', 'app') }],
+        // A [pull] table without a check would parse and do nothing.
+        ['an empty pull table', (config: typeof stackConfig) => { Reflect.set(config, 'pull', {}) }],
+        ['an empty pull check command', (config: typeof stackConfig) => { Reflect.set(config, 'pull', { check: { argv: [], timeout_seconds: 60 } }) }],
     ])('rejects %s through runtime and editor schemas', (_name, mutate) => {
         const config = structuredClone(stackConfig)
         mutate(config)

@@ -6,7 +6,7 @@ import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { snapshotJson, type ExecutionPlan, type ExecutionStep } from '../environment/contract.js'
 import { resolveExecutablePath } from '../environment/executable.js'
-import { executeForegroundProcess, executePlan, executeProbe, authenticatedExecutionOutcome, withExecutionSignal } from './execute.js'
+import { executeForegroundProcess, executePlan, executeProbe, authenticatedExecutionOutcome, failedStepStderr, withExecutionSignal } from './execute.js'
 
 // A spawned step reaches its first line in milliseconds when idle and in seconds under load;
 // expect.poll's 1 s default failed these waits whenever a full suite shared the machine. The wait
@@ -941,6 +941,15 @@ done
             { stderrLimitBytes: 65_536, failureOutput: 'stderr-tail' })] })
         if (straddling.kind !== 'refusal') throw new Error('expected a refusal')
         expect(straddling.execution.failedStep.stderr).toBe('fatal: done')
+        // The kept tail of one long line would be a value without the field name that marks it as a secret.
+        const cutLine = await executePlan({ steps: [nodeStep('one-long-line', `process.stderr.write('api_key=' + '7'.repeat(5000)); process.exit(7)`,
+            { stderrLimitBytes: 65_536, failureOutput: 'stderr-tail' })] })
+        if (cutLine.kind !== 'refusal') throw new Error('expected a refusal')
+        expect(cutLine.execution.failedStep).toEqual({ id: 'one-long-line', started: true })
+        // Redaction takes quadratic time on an unbroken run, so it must not see a flood before the last line.
+        const started = performance.now()
+        expect(failedStepStderr(Buffer.from(`${'z'.repeat(200_000)}\nfatal: done\n`))).toBe('fatal: done')
+        expect(performance.now() - started).toBeLessThan(1_000)
     })
 
     it('refuses a pre-aborted signal before spawning', async () => {
