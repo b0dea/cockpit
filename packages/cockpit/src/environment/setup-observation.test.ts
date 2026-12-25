@@ -372,7 +372,7 @@ describe('environment ignore observation', () => {
         await mkdir(cockpitRoot)
         const own = { template: 'stack.env.example', instance: '.env' }
         const configPath = join(cockpitRoot, 'cockpit.toml')
-        const bytes = Buffer.from(`${configText().replace('siblings_root = "."', 'siblings_root = ".."')}\n[environment]\nenv_files = ["shared.env", { template = "${own.template}", instance = "${own.instance}" }]\n`)
+        const bytes = Buffer.from(`${configText().replace('siblings_root = "."', 'siblings_root = ".."')}\n[environment]\ncompose_files = ["compose.yml"]\nenv_files = ["shared.env", { template = "${own.template}", instance = "${own.instance}" }]\n`)
         await writeFile(configPath, bytes)
         await writeFile(join(cockpitRoot, own.template), 'TOKEN={generate:hex:32}\n')
         await run('git', ['-C', root, 'add', 'control'])

@@ -327,11 +327,11 @@ describe('the published cockpit schema', () => {
     })
 
     it('takes a stack env file as a path or as a template and its instance, one instance once', () => {
-        const parse = (env_files: unknown) => CockpitConfig.safeParse({ ...structuredClone(validConfig), environment: { env_files } }).success
+        const parse = (env_files: unknown) => CockpitConfig.safeParse({ ...structuredClone(validConfig), environment: { compose_files: ['compose.yml'], env_files } }).success
         const pair = { template: 'env/stack.env.example', instance: 'env/.env.local' }
 
         expect(parse(['env/.env.shared', pair])).toBe(true)
-        expect(editorAccepts({ ...structuredClone(validConfig), environment: { env_files: ['env/.env.shared', pair] } })).toBe(true)
+        expect(editorAccepts({ ...structuredClone(validConfig), environment: { compose_files: ['compose.yml'], env_files: ['env/.env.shared', pair] } })).toBe(true)
         expect(parse(['env/.env.local', pair])).toBe(false)
         expect(parse([{ ...pair, instance: pair.template }])).toBe(false)
         expect(parse([{ ...pair, instance: '../.env' }])).toBe(false)

@@ -25,6 +25,7 @@ function derivedConfig(): Record<string, unknown> {
         environment_files: [{ template: '.env.worker.example', instance: '.env.worker' }],
         derives: { mcp_sources: [{ path: '.mcp.json' }] },
     } as never)
+    config.environment.compose_files = ['compose.yml']
     config.environment.env_files = ['env/.env.shared', { template: 'env/stack.env.example', instance: 'env/.env.local' }]
     return config as unknown as Record<string, unknown>
 }

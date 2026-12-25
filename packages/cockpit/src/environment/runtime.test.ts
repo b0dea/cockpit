@@ -1303,7 +1303,7 @@ fi
             expect(await readComposeEnvFile(realpathSync(directory), 'absent.env')).toMatchObject({ kind: 'missing' })
             rmSync(envPath)
             const gone = await readComposeEnvFile(realpathSync(directory), 'stack.env')
-            if (gone.kind !== 'unavailable') throw new Error('the removed file was read')
+            if (gone.kind !== 'missing') throw new Error('the removed file was read')
             // Setup creates the file where the entry names a template; elsewhere the project does.
             expect(envFileUnavailable({ template: 'stack.env.example', instance: 'stack.env' }, gone.reason)).toMatchObject({
                 target: 'stack.env', fix: expect.stringContaining('cockpit.mjs setup --config') })
