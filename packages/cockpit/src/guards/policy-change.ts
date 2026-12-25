@@ -97,6 +97,8 @@ const SIBLING_RULES: Rules = {
     // Only the stale-stack warning reads these.
     rebuild_inputs: safe,
     toolchain: safe,
+    // Agents may already edit every declared sibling; `mount` only says which containers see it. The gate below reads it.
+    mount: safe,
     protected_branches: onlyAdds,
     // An operator gate keeps a sibling out of default runs; adding one narrows, removing one widens.
     gate: (before, after, at) => before !== undefined && after === undefined ? [at] : [],
@@ -108,7 +110,10 @@ const siblings: Rule = (before: CockpitConfig['sibling'], after: CockpitConfig['
     ...before.flatMap(row => {
         const now = after.find(candidate => candidate.slug === row.slug)
         // A removed sibling takes its instance protection with it, and its directory leaves the guard's view.
-        return now ? walk(row, now, SIBLING_RULES, `${at}.${row.slug}`) : [`${at}.${row.slug}`]
+        if (!now) return [`${at}.${row.slug}`]
+        // An operator gate holds the profile the sibling is mounted under, so moving it to another opens the gate.
+        const ungated = row.gate !== undefined && row.mount !== now.mount ? [`${at}.${row.slug}.mount`] : []
+        return [...walk(row, now, SIBLING_RULES, `${at}.${row.slug}`), ...ungated]
     }),
     ...after.filter(row => !before.some(candidate => candidate.slug === row.slug)).map(row => `${at}.${row.slug}`),
 ]

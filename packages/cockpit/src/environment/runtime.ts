@@ -27,7 +27,7 @@ import {
     type CockpitId,
     type StackId,
 } from './contract.js'
-import { compareBindSources, composeProjectDirectory, awaitedCompletions } from './compose-topology.js'
+import { compareBindSources, composeJobs, composeProjectDirectory } from './compose-topology.js'
 import { isResolvedDockerExecutable, resolvedDockerExecutable, resolvedExecutable, type ResolvedExecutable } from './executable.js'
 import {
     isIssuedListenerHost,
@@ -1057,7 +1057,7 @@ interface RuntimeTopologyService {
     readonly bindMountSources: readonly string[]
     readonly namedVolumeMounts?: readonly Readonly<{ readonly source: string; readonly name: string; readonly target: string }>[]
     readonly healthcheck: boolean
-    /** A job: another service waits for it with `service_completed_successfully`, so it is done once it exits 0. */
+    /** A job, as `composeJobs` tells one: it is done once it exits 0. */
     readonly runsOnce?: true
 }
 
@@ -1430,8 +1430,7 @@ function parseTopology(stdout: Buffer, stackId: StackId, configSha256: string, a
         if (names.length === 0) return undefined
         names.sort()
         const known = new Set(names)
-        const jobs = new Set(names.flatMap((name) =>
-            awaitedCompletions(((rawServices as Record<string, unknown>)[name] as Record<string, unknown>).depends_on)))
+        const jobs = composeJobs(Object.fromEntries(names.map((name) => [name, (rawServices as Record<string, unknown>)[name]])))
         const byId = new Map<string, RuntimeTopologyService>()
         const runtimeHealth = new Map<string, RuntimeHealthServiceExpectation>()
         let edgeCount = 0
@@ -2201,7 +2200,7 @@ function failedStageReason(stage: RuntimeServiceFailureLogContext['stage'], outc
     // Compose says a container exited with status 0 when a service that should keep running finished,
     // which is what a job does; only a waiting dependent tells the two apart.
     const finished = stage === 'start' && stderr !== undefined && /\bexited \(0\)/.test(stderr)
-        ? '. If this service is a job that runs once, have a service that needs it wait for it with `depends_on: { <job>: { condition: service_completed_successfully } }`' : ''
+        ? '. If this service is a job that runs once, have a service that needs it wait for it with `depends_on: { <job>: { condition: service_completed_successfully } }`, or, when nothing needs it, give it the label `dev.b0dea.cockpit.job: "true"`' : ''
     if (stderr !== undefined) return `${command} failed: ${stderr}${finished}`
     if (outcome.kind === 'refusal') return `${command} failed (${outcome.code})`
     if (outcome.stdout.byteLength > 0) return `${command} printed output cockpit could not read`

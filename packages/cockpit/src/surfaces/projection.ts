@@ -16,7 +16,7 @@ const SHA256 = /^[a-f0-9]{64}$/
 const SLUG = /^[a-z0-9][a-z0-9-]*$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 
-type Mount = 'always' | 'none' | `profile:${string}`
+type Mount = 'always' | 'optional' | 'none' | `profile:${string}`
 
 export interface GuideObservationRequest {
     readonly slug: string

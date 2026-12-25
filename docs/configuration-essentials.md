@@ -19,8 +19,8 @@ siblings_root = ".."
 
 One table per product repository. `mount` says how the stack uses the checkout: `always`
 bind-mounts it, `profile:<name>` mounts it only while that Compose profile is active
-([Compose profiles](environment.md#compose-profiles)), and `none` leaves it read
-but never mounted.
+([Compose profiles](environment.md#compose-profiles)), `optional` lets any service mount it, and `none`
+leaves it read but never mounted.
 `acquire` says how it reaches disk: `auto` clones `remote` during `setup`, `manual` expects a
 person to clone it, and `none` never clones it, so it must already be there. The two are
 [independent](architecture.md#two-axes-mount-and-acquire). `var` carries the checkout's path, and

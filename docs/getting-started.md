@@ -488,7 +488,7 @@ the repository is:
 | `--purpose "<text>"` | what the repository is for; required for a new sibling, never defaulted |
 | `--dir <relative dir>` | directory under the siblings root; defaults to the slug |
 | `--var <NAME>` | exported variable; defaults to the slug as `API_DIR`. A default that would start with a Docker, Compose or host-process control prefix gets `SIBLING_` prepended, and an explicit control variable is refused, because handing it to Compose could change the runtime plan |
-| `--mount <always\|none\|profile:NAME>` | how the stack uses the checkout. Defaults to `always`, except in a compose-first cockpit, where it defaults to `none`: cockpit never edits your Compose files, and `check` and `up` refuse a `mount = "always"` sibling no service bind-mounts. Pass `--mount always` once a service mounts the sibling's variable |
+| `--mount <always\|optional\|none\|profile:NAME>` | how the stack uses the checkout. Defaults to `always`, except in a compose-first cockpit, where it defaults to `none`: cockpit never edits your Compose files, and `check` and `up` refuse a `mount = "always"` sibling no service bind-mounts. Pass `--mount always` once a service mounts the sibling's variable |
 
 A duplicate slug, directory or variable is refused by name. `--create` never creates a GitHub
 repository: it prints the `gh repo create` command to run and the `--remote` call that records the

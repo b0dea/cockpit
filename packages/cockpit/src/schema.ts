@@ -20,10 +20,10 @@ export const STRUCTURED_INPUT_ENTRY_LIMIT = 4_096
 // booking companion can be profile-gated yet cloned by hand. Collapsing them onto one field
 // produces the failure this schema exists to prevent: a preflight that reports healthy
 // while the stack mounts the wrong thing, or nothing.
-export type Mount = 'always' | 'none' | `profile:${string}`
+export type Mount = 'always' | 'optional' | 'none' | `profile:${string}`
 // Zod cannot reflect a regex in a string type; successful parses satisfy this narrower output.
-export const Mount = z.enum(['always', 'none'])
-    .or(z.string().regex(/^profile:[a-z0-9-]+$/, 'expected "always", "none" or "profile:<name>"')) as z.ZodType<Mount>
+export const Mount = z.enum(['always', 'optional', 'none'])
+    .or(z.string().regex(/^profile:[a-z0-9-]+$/, 'expected "always", "optional", "none" or "profile:<name>"')) as z.ZodType<Mount>
 
 // `auto` clones on setup, `manual` expects a human (setup wires the extra remotes), `none`
 // is not a repository at all — a path to local data, referenced and never cloned. A row with
@@ -208,7 +208,7 @@ export const Sibling = z
         // named for local convenience, a remote for whatever the org called it.
         remote: z.string().min(1).optional().describe('Git remote to clone from; required when acquire is auto or manual and not allowed when none.'),
         branch: z.string().min(1).optional().describe('Branch to check out when cloning.'),
-        mount: Mount.describe('How the stack uses the checkout: always mounted, mounted under a profile, or not mounted.'),
+        mount: Mount.describe('How the stack uses the checkout: always mounted, mounted exactly while a profile is active, mounted by whichever services bind it (optional), or not mounted.'),
         acquire: Acquire.describe('How the checkout reaches disk: cloned by setup, cloned by a person, or not a repository.'),
         // The exported `*_DIR`. Recorded because it does not follow from the slug — a
         // `renderer` sibling may export ENGINE_DIR, and deriving RENDERER_DIR instead would
@@ -736,7 +736,7 @@ export type SurfaceDeclaration = z.infer<typeof SurfaceDeclaration>
 export type SurfaceOverlay = z.infer<typeof SurfaceOverlay>
 export type Surfaces = z.infer<typeof Surfaces>
 
-/** Rows the stack bind-mounts under the given profile set — the projection's import list. */
+/** Rows the stack must bind-mount under the given profile set — the projection's import list. */
 export function mounted<Row extends Readonly<Pick<Sibling, 'mount'>>>(cfg: Readonly<{ sibling: readonly Row[] }>, profiles: readonly string[]): Row[] {
     return cfg.sibling.filter(
         (s) => s.mount === 'always' || (s.mount.startsWith('profile:') && profiles.includes(s.mount.slice(8))),

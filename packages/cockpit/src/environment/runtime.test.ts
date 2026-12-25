@@ -1449,6 +1449,7 @@ fi
             [running({ State: 'exited', StartExitCode: 1, StartStderr: 'container synthetic-api-1 exited (0)' })])
         const { outcome } = await serviceRun(topology)
         expect(outcome).toMatchObject({ kind: 'failure', reason: expect.stringContaining('condition: service_completed_successfully') })
+        expect(outcome).toMatchObject({ reason: expect.stringContaining('dev.b0dea.cockpit.job: "true"') })
     })
 
     it('issues mount materialization only from exact current container mounts', async () => {

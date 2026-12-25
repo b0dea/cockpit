@@ -135,8 +135,8 @@ function mountMismatchDiagnostics(
         }),
         ...mismatch.unexpected.map((source) => ({
             severity: 'error' as const, code: ENVIRONMENT_CODES.MOUNT_POSTURE_UNAVAILABLE, target: name.target(source),
-            message: `a Compose service bind-mounts ${name.text(source)}, which lies inside no mount = "always" sibling and no environment.mounted_paths or environment.generated_host_paths entry, so cockpit will not hand it to a container`,
-            fix: 'move the bind inside a mount = "always" sibling, declare it as one, list a path of the cockpit itself under environment.mounted_paths, or under environment.generated_host_paths when reset may delete it, or remove the bind mount; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> and ./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config <your cockpit.toml>',
+            message: `a Compose service bind-mounts ${name.text(source)}, which lies inside no sibling mounted under the active profiles and no environment.mounted_paths or environment.generated_host_paths entry, so cockpit will not hand it to a container`,
+            fix: 'move the bind inside a mounted sibling, declare the repository as one (mount = "optional" when services of several profiles bind it), list a path of the cockpit itself under environment.mounted_paths, or under environment.generated_host_paths when reset may delete it, or remove the bind mount; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> and ./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config <your cockpit.toml>',
         })),
     ]
 }
@@ -660,6 +660,8 @@ export function createLifecycleCommandAdapters(
         const bindSource = bindSourceName([...new Set(declared.flatMap(({ source }) => mountVariables(source, fromEnvFiles)))].sort())
         const own = { root: currentBinding.checkoutRoot,
             paths: (currentBinding.config.environment.mounted_paths ?? []).map((path) => resolve(currentBinding.checkoutRoot, path)) }
+        const optional = currentBinding.config.sibling.filter(({ mount }) => mount === 'optional').map(({ slug }) => servedPath(currentBinding.served, slug))
+        const permittedMountSources = [...new Set([...own.paths, ...optional])]
         const batchId = randomBytes(32).toString('hex')
         const runtime = createRuntimeAdapter({
             runtime: observed.runtime,
@@ -682,7 +684,7 @@ export function createLifecycleCommandAdapters(
         // `${VAR:-default}` fallback.
         }, { ownComposeFiles: true as const, cockpitId: context.cockpitId, stackId: context.stackId,
             ...(ports ? { portLeaseProjection: ports } : {}), siblingDirectories,
-            ...(envFiles.length > 0 ? { envFiles } : {}), ...(own.paths.length > 0 ? { permittedMountSources: own.paths } : {}), ...(purpose === 'teardown' ? { teardown: true as const } : {}) })
+            ...(envFiles.length > 0 ? { envFiles } : {}), ...(permittedMountSources.length > 0 ? { permittedMountSources } : {}), ...(purpose === 'teardown' ? { teardown: true as const } : {}) })
         if (runtime.kind !== 'preview') return runtime.kind === 'refusal' ? refuse?.(runtime.diagnostics) : undefined
         const startedAt = new Date().toISOString()
         const topology = await observeRuntimeTopology({
@@ -712,7 +714,7 @@ export function createLifecycleCommandAdapters(
         }
         if (purpose !== 'teardown') {
             const redirected = await redirectedBindSources(
-                topology.topology.services.flatMap(({ bindMountSources }) => bindMountSources), bindBounds(expectedMountSources, own))
+                topology.topology.services.flatMap(({ bindMountSources }) => bindMountSources), bindBounds([...expectedMountSources, ...optional], own))
             if (redirected.length > 0) return refuse?.(redirectedMountDiagnostics(redirected, currentBinding.config, currentBinding.served, bindSource))
         }
         const disk = await resolveDiskCapacityExecutable()

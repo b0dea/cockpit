@@ -50,7 +50,7 @@ export interface ComposeServiceTopology {
     readonly id: string
     readonly ports: readonly ComposePublishedPort[]
     readonly healthcheck: boolean
-    /** A job another service waits for with `service_completed_successfully`; it exits rather than serving. */
+    /** A job, as `composeJobs` tells one; it exits rather than serving. */
     readonly runsOnce?: true
     readonly image: string | null
     readonly build: boolean
@@ -86,6 +86,11 @@ const SERVICE_LIMIT = 4_096
 const TIMEOUT_MS = 30_000
 const SERVICE_ID = /^[a-z0-9][a-z0-9_.-]*$/
 const PINNED_IMAGE = /@sha256:[a-f0-9]{64}$/
+
+/** The image a reference names when nobody overrides it: `${NAME:-image}` stands for its default. */
+function defaultImage(image: string): string {
+    return /^\$\{[A-Za-z_][A-Za-z0-9_]*:?-(.+)\}$/.exec(image)?.[1] ?? image
+}
 
 function unavailable(reason: string): ComposeTopologyObservation {
     return { kind: 'unavailable', reason }
@@ -182,10 +187,20 @@ export function composePublishedPorts(rawPorts: unknown = []): readonly ComposeP
     return ports.every(port => port !== undefined) ? ports : undefined
 }
 
-/** The dependencies a service waits for to finish, which is how Compose files declare a job. */
-export function awaitedCompletions(dependsOn: unknown): readonly string[] {
-    return Object.entries(record(dependsOn) ?? {}).flatMap(([name, dependency]) =>
-        record(dependency)?.condition === 'service_completed_successfully' ? [name] : [])
+const JOB_LABEL = 'dev.b0dea.cockpit.job'
+
+/**
+ * The services that run once and exit: those another service waits for to finish, which is how Compose files declare a
+ * job, and those labelled as one, since Compose has no way to say it of a job nothing waits for.
+ */
+export function composeJobs(services: Readonly<Record<string, unknown>>): ReadonlySet<string> {
+    return new Set(Object.entries(services).flatMap(([id, value]) => {
+        const service = record(value)
+        const labels = service?.labels
+        const labelled = Array.isArray(labels) ? labels.includes(`${JOB_LABEL}=true`) : String(record(labels)?.[JOB_LABEL]) === 'true'
+        return [...labelled ? [id] : [], ...Object.entries(record(service?.depends_on) ?? {}).flatMap(([name, dependency]) =>
+            record(dependency)?.condition === 'service_completed_successfully' ? [name] : [])]
+    }))
 }
 
 function projectServices(stdout: Buffer): readonly ComposeServiceTopology[] | undefined {
@@ -195,7 +210,7 @@ function projectServices(stdout: Buffer): readonly ComposeServiceTopology[] | un
     if (!services) return undefined
     const names = Object.keys(services).sort()
     if (names.length > SERVICE_LIMIT || names.some(name => !SERVICE_ID.test(name))) return undefined
-    const jobs = new Set(names.flatMap(name => awaitedCompletions(record(services[name])?.depends_on)))
+    const jobs = composeJobs(services)
     const projected: ComposeServiceTopology[] = []
     for (const id of names) {
         const service = record(services[id])
@@ -413,13 +428,14 @@ async function assessBinds(
     const running = services.filter(service => !service.profiles?.length || service.profiles.some(profile => active.includes(profile)))
     const mounted = declarations.siblings.filter(sibling => sibling.mount === 'always'
         || profileOf(sibling) !== undefined && active.includes(profileOf(sibling)!))
+    const optional = declarations.siblings.filter(sibling => sibling.mount === 'optional').map(sibling => sibling.path)
     const declared = [...mounted.map(sibling => sibling.path), ...declarations.hostPaths.map(({ path }) => path)]
     const binds = running.flatMap(service => service.mountSources.map(source => ({
         service: service.id, source, path: composeBindPath(source, declarations.projectDirectory, variables) })))
         .filter(bind => bind.path !== 'volume')
     const resolved = binds.flatMap(bind => bind.path === undefined ? [] : [bind.path])
-    const { missing, unexpected } = compareBindSources(resolved, declared, declarations.own?.paths)
-    const redirected = (await redirectedBindSources(resolved, bindBounds(declared, declarations.own), resolve)).map(({ bind }) => bind)
+    const { missing, unexpected } = compareBindSources(resolved, declared, [...declarations.own?.paths ?? [], ...optional])
+    const redirected = (await redirectedBindSources(resolved, bindBounds([...declared, ...optional], declarations.own), resolve)).map(({ bind }) => bind)
     const under = active.length === 0 ? '' : ` with profile ${active.join(', ')} active`
     for (const sibling of mounted) {
         if (!missing.includes(sibling.path)) continue
@@ -447,7 +463,7 @@ async function assessBinds(
         diagnostics.push({
             severity: 'error' as const, code: 'COMPOSE_BIND_UNDECLARED', target: `compose:${bind.service}:${bind.source}`,
             message: `service ${bind.service} bind-mounts ${bind.path ?? bind.source}, ${why}; up hands a container only the checkouts and host paths cockpit.toml declares, so it would refuse to start`,
-            fix: `bind a directory inside a mounted sibling (its variable, as in "\${VAR}/path", or a path relative to the first Compose file's directory), list a path of the cockpit itself under environment.mounted_paths, or under environment.generated_host_paths when reset may delete it, or remove the bind mount from service ${bind.service}; then run ${cockpitCommand('check')}`,
+            fix: `bind a directory inside a mounted sibling (its variable, as in "\${VAR}/path", or a path relative to the first Compose file's directory), set mount = "optional" on a sibling that services of several profiles bind, list a path of the cockpit itself under environment.mounted_paths, or under environment.generated_host_paths when reset may delete it, or remove the bind mount from service ${bind.service}; then run ${cockpitCommand('check')}`,
         })
     }
     return diagnostics
@@ -534,10 +550,10 @@ export async function assessComposeTopology(
             message: `service ${service.id} declares no Compose healthcheck, so running is treated as ready`,
             fix: `add a healthcheck to service ${service.id} that succeeds only once it serves requests`,
         })
-        if (!service.build && service.image !== null && !PINNED_IMAGE.test(service.image)) diagnostics.push({
+        if (!service.build && service.image !== null && !PINNED_IMAGE.test(defaultImage(service.image))) diagnostics.push({
             severity: 'warning' as const, code: 'COMPOSE_IMAGE_UNPINNED', target: `compose:${service.id}`,
             message: `service ${service.id} runs image ${JSON.stringify(service.image)} by tag, so a later pull can change what runs`,
-            fix: `pin it by digest, for example ${service.image.replace(/:[^/:]*$/, '')}@sha256:<digest> from docker image inspect`,
+            fix: `pin it by digest, for example ${defaultImage(service.image).replace(/:[^/:]*$/, '')}@sha256:<digest> from docker image inspect`,
         })
         if (service.build && service.image !== null && !variesPerStack(service.image, leased)) diagnostics.push({
             severity: 'error' as const, code: 'COMPOSE_IMAGE_TAG_SHARED', target: `compose:${service.id}`,
