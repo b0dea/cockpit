@@ -1151,6 +1151,37 @@ describe('setup process contract', () => {
         expect(readFileSync(instance, 'utf8')).toBe(second)
     })
 
+    it('creates a gitignored directory a fresh clone lacks, unless the template is refused or something is in the way', () => {
+        const checkout = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-directory-')))
+        const home = mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-home-'))
+        scratch.push(checkout, home)
+        execFileSync('git', ['init', '--quiet', checkout])
+        mkdirSync(join(checkout, 'env'))
+        const secrets = join(checkout, 'env/.secrets')
+        writeFileSync(join(checkout, 'env/stack.env.example'), 'TOKEN={generate:hex:32}\n')
+        const configPath = join(checkout, 'cockpit.toml')
+        writeFileSync(configPath, renderSetupConfig({ sections: ['[environment]', 'env_files = [{ template = "env/stack.env.example", instance = "env/.secrets/stack.env" }]'] }))
+        const setup = () => run(['setup', '--config', configPath], { HOME: home })
+
+        expect(setup().stderr).toContain('INSTANCE_NOT_IGNORED')
+        writeFileSync(join(checkout, '.gitignore'), 'env/.secrets/\n')
+        expect(setup().stderr).toContain('TEMPLATE_NOT_TRACKED')
+        expect(existsSync(secrets)).toBe(false)
+
+        execFileSync('git', ['-C', checkout, 'add', '.gitignore', 'env/stack.env.example'])
+        symlinkSync(home, secrets)
+        expect(setup().stderr).toMatch(/SETUP_PATH_SYMLINK.*env\/\.secrets, a directory it needs, is a symbolic link/)
+        rmSync(secrets)
+        writeFileSync(secrets, '')
+        expect(setup().stderr).toMatch(/SETUP_PATH_TYPE_INVALID.*env\/\.secrets, a directory it needs, exists and is not a directory/)
+        rmSync(secrets)
+
+        const created = setup()
+        expect(created.status, created.stderr).toBe(0)
+        expect(readFileSync(join(secrets, 'stack.env'), 'utf8')).toMatch(/^TOKEN=[0-9a-f]{64}\n$/)
+        expect(statSync(secrets).mode & 0o777).toBe(0o700)
+    })
+
     it('does not execute a plan returned by a handler override', async () => {
         const directory = mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-'))
         scratch.push(directory)

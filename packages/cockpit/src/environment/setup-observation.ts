@@ -33,6 +33,7 @@ import { createGitRunner } from './sibling-checkouts.js'
 import { checkoutId as deriveCheckoutId } from './identity.js'
 import { cockpitId as deriveCockpitId } from './identity.js'
 import { confinedPath, sameSource } from './application/shared.js'
+import { observeInstanceParent } from './templates.js'
 import { readCheckoutFiles, type CheckoutFiles } from './checkout-files.js'
 
 const OWNER = 'setup-observation'
@@ -195,6 +196,9 @@ export type EnvironmentIgnoreRefusal = Readonly<{
         | typeof ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED
         | typeof ENVIRONMENT_CODES.TEMPLATE_NOT_TRACKED
         | typeof ENVIRONMENT_CODES.TEMPLATE_IGNORED
+        /** A directory above the instance is a link, or something else; `path` names it. */
+        | typeof ENVIRONMENT_CODES.SETUP_PATH_SYMLINK
+        | typeof ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID
     path: string
 }>
 
@@ -519,6 +523,14 @@ export async function observeEnvironmentIgnore<T>(
     if (!environmentFile || (sibling?.slug ?? null) !== input.siblingSlug || expectedRoot !== root.canonicalPath
         || resolve(dirname(loaded.result.source.path), loaded.result.config.cockpit.siblings_root) !== siblingsDirectory.canonicalPath
         || JSON.stringify(environmentFile) !== JSON.stringify(input.environmentFile)) return undefined
+    // Git cannot answer for a path below a link or a file, so what is in the way is named before it is asked.
+    try {
+        const parent = await observeInstanceParent(root.canonicalPath, input.environmentFile.instance)
+        if (parent.kind === 'refusal') return parent
+    } catch {
+        // An unreadable component yields no authority; the caller reports the failed observation.
+        return undefined
+    }
     const sanitizedInput = { ...input, env: gitEnvironment(input.env) }
     const repository = await ignoreRepositoryChecks(sanitizedInput, root)
     if (!repository) return undefined

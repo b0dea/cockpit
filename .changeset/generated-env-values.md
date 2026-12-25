@@ -10,8 +10,8 @@ SESSION_KEY={generate:hex:32}
 WEBHOOK_SECRET=whsec_{generate:base64:32}
 ```
 
-The stack's own env files can have a template too. `setup` creates the instance, and the guard keeps agents out of it as
-it does for a sibling's:
+The stack's own env files can have a template too. `setup` creates the instance and any directory it needs, such as an
+ignored `env/.secrets`, and the guard keeps agents out of it as it does for a sibling's:
 
 ```toml
 [environment]

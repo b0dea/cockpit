@@ -146,6 +146,8 @@ The guard keeps agents out of an `instance` whatever its name.
 `setup` creates each missing instance from its tracked template, for a sibling's
 [`environment_files`](configuration-reference.md#siblingenvironment_files) and for the stack's own `env_files`.
 The template must be tracked, the instance must be ignored by the repository, and only you can read the new file.
+A directory the instance needs and a fresh clone lacks, such as an ignored `env/.secrets`, is created for you alone.
+`setup` refuses one that is a symbolic link or a file, and names it.
 
 Let `setup` make the throwaway secrets a local stack needs. In the template, write a token where the
 random part of a value goes:

@@ -391,6 +391,40 @@ describe('environment instance seeding', () => {
         expect(readdirSync(root)).toEqual(['.env.example'])
     })
 
+    it('creates the instance\'s missing directories for the owner alone, and none when the template is refused', async () => {
+        const root = workspace()
+        const environmentFile = { template: '.env.example', instance: 'env/.secrets/stack/.env' }
+        mkdirSync(join(root, 'env'))
+        writeFileSync(join(root, '.env.example'), 'TOKEN={generate:hex:8}\n')
+        expect(seedEnvironmentInstanceSync(await planEnvironmentSeed({ siblingRoot: root, environmentFile }))).toMatchObject({ code: 'ENVIRONMENT_FILE_MALFORMED' })
+        expect(readdirSync(join(root, 'env'))).toEqual([])
+
+        writeFileSync(join(root, '.env.example'), 'TOKEN={generate:hex:32}\n')
+        const result = seedEnvironmentInstanceSync(await planEnvironmentSeed({ siblingRoot: root, environmentFile }))
+
+        expect(result).toEqual({ kind: 'created', siblingRoot: root, destination: join(realpathSync(root), environmentFile.instance) })
+        expect(readFileSync(join(root, environmentFile.instance), 'utf8')).toMatch(/^TOKEN=[0-9a-f]{64}\n$/)
+        for (const path of ['env/.secrets', 'env/.secrets/stack']) expect(statSync(join(root, path)).mode & 0o777).toBe(0o700)
+        expect((await planEnvironmentSeed({ siblingRoot: root, environmentFile })).kind).toBe('unchanged')
+    })
+
+    it.each([
+        ['a link', 'SETUP_PATH_SYMLINK', (path: string, outside: string) => symlinkSync(outside, path)],
+        ['a file', 'SETUP_PATH_TYPE_INVALID', (path: string) => writeFileSync(path, '')],
+    ])('names %s in place of a directory the instance needs, before the plan and after it', async (_label, code, block) => {
+        const root = workspace()
+        const outside = workspace()
+        const plan = () => planEnvironmentSeed({ siblingRoot: root, environmentFile: { template: '.env.example', instance: 'env/.secrets/.env' } })
+        writeFileSync(join(root, '.env.example'), 'TOKEN=\n')
+        mkdirSync(join(root, 'env'))
+        const early = await plan()
+        block(join(root, 'env/.secrets'), outside)
+
+        expect(await plan()).toEqual({ kind: 'refusal', code, path: join(realpathSync(root), 'env/.secrets') })
+        expect(seedEnvironmentInstanceSync(early)).toMatchObject({ kind: 'refusal', code: 'TEMPLATE_PATH_OUTSIDE_ROOT' })
+        expect(readdirSync(outside)).toEqual([])
+    })
+
     it('appends exactly the keys a template gained and leaves every existing byte in place', async () => {
         const root = workspace()
         const environmentFile = { template: '.env.example', instance: '.env' }

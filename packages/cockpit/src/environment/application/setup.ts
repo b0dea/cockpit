@@ -339,6 +339,8 @@ function exactKeyNames(value: unknown): readonly string[] | undefined {
         : undefined
 }
 
+const isBlockedParent = (code: unknown) => code === ENVIRONMENT_CODES.SETUP_PATH_SYMLINK || code === ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID
+
 function exactSeedRefusal(
     refusal: Record<string, unknown>,
     authentic: (code: unknown, path: unknown) => boolean,
@@ -354,8 +356,17 @@ function exactSeedRefusal(
         : undefined
 }
 
+function pathRefusalDiagnostic(refusal: EnvironmentSeedRefusal | EnvironmentIgnoreRefusal, message: string): EnvironmentDiagnostic {
+    if (refusal.code !== ENVIRONMENT_CODES.SETUP_PATH_SYMLINK && refusal.code !== ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID) {
+        return ownerDiagnostic(refusal.code, message, refusal.path)
+    }
+    return ownerDiagnostic(refusal.code, `${message}: ${refusal.path}, a directory it needs, ${refusal.code === ENVIRONMENT_CODES.SETUP_PATH_SYMLINK
+        ? 'is a symbolic link' : 'exists and is not a directory'}`, refusal.path,
+        'a person replaces it with a directory, or moves it away so setup creates one, then runs ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again')
+}
+
 function seedRefusalDiagnostic(refusal: EnvironmentSeedRefusal, instance: string, message: string): EnvironmentDiagnostic {
-    if (refusal.line === undefined) return ownerDiagnostic(refusal.code, message, refusal.path)
+    if (refusal.line === undefined) return pathRefusalDiagnostic(refusal, message)
     const place = `${refusal.path} line ${refusal.line}${refusal.key === undefined ? '' : `, key ${refusal.key}`}`
     return refusal.path === instance
         ? ownerDiagnostic(refusal.code, `${message}: ${place} is not a single KEY=value assignment, or repeats a key, so cockpit cannot tell which keys its template added`, refusal.path,
@@ -385,6 +396,7 @@ function exactSeedPlan(
             ? path === source
             : code === ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT
                 ? [siblingRoot, source, destination].includes(path as string)
+                : isBlockedParent(code) ? typeof path === 'string' && destination.startsWith(`${path}/`) && path.startsWith(`${siblingRoot}/`)
                 : [
                       ENVIRONMENT_CODES.ENVIRONMENT_FILE_UNREADABLE,
                       ENVIRONMENT_CODES.ENVIRONMENT_FILE_TOO_LARGE,
@@ -394,7 +406,7 @@ function exactSeedPlan(
     if (plan.kind !== 'ready' && plan.kind !== 'append'
         || Object.keys(plan).sort().join('\0') !== [
             'canonicalRoot', 'destination', ...(plan.kind === 'append' ? ['destinationIdentity'] : []), 'destinationParentIdentity', 'kind',
-            ...(plan.kind === 'append' ? ['missingKeys'] : []), 'rootIdentity', 'siblingRoot', 'source', 'sourceIdentity',
+            ...(plan.missingDirectories === undefined ? [] : ['missingDirectories']), ...(plan.kind === 'append' ? ['missingKeys'] : []), 'rootIdentity', 'siblingRoot', 'source', 'sourceIdentity',
         ].join('\0')
         || plan.siblingRoot !== siblingRoot || plan.canonicalRoot !== siblingRoot
         || plan.source !== source || plan.destination !== destination) return undefined
@@ -403,7 +415,17 @@ function exactSeedPlan(
     const destinationParentIdentity = exactSeedIdentity(plan.destinationParentIdentity)
     if (!rootIdentity || !sourceIdentity || !destinationParentIdentity) return undefined
     const authority = { siblingRoot, canonicalRoot: siblingRoot, source, destination, rootIdentity, sourceIdentity, destinationParentIdentity }
-    if (plan.kind === 'ready') return { kind: 'ready', ...authority }
+    if (plan.kind === 'ready') {
+        if (plan.missingDirectories === undefined) return { kind: 'ready', ...authority }
+        const missing = plan.missingDirectories
+        const needed = environmentFile.instance.split('/').slice(0, -1)
+        // Only the innermost directories the declaration names can be missing.
+        return Array.isArray(missing) && missing.length > 0 && missing.length <= needed.length
+            && missing.every((name, index) => name === needed[needed.length - missing.length + index])
+            ? { kind: 'ready', ...authority, missingDirectories: missing as readonly string[] }
+            : undefined
+    }
+    if (plan.missingDirectories !== undefined) return undefined
     const destinationIdentity = exactSeedIdentity(plan.destinationIdentity)
     const missingKeys = exactKeyNames(plan.missingKeys)
     return destinationIdentity && missingKeys ? { kind: 'append', ...authority, destinationIdentity, missingKeys } : undefined
@@ -543,10 +565,15 @@ function exactIgnoreRefusal(
                 ENVIRONMENT_CODES.TEMPLATE_NOT_TRACKED,
                 ENVIRONMENT_CODES.TEMPLATE_IGNORED,
                 ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED,
+                ENVIRONMENT_CODES.SETUP_PATH_SYMLINK,
+                ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID,
             ].includes(refusal.code as never)
-            && refusal.path === (refusal.code === ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED
-                ? environmentFile.instance
-                : environmentFile.template)) {
+            && typeof refusal.path === 'string'
+            && (isBlockedParent(refusal.code)
+                ? environmentFile.instance.startsWith(`${refusal.path}/`)
+                : refusal.path === (refusal.code === ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED
+                    ? environmentFile.instance
+                    : environmentFile.template))) {
             return {
                 kind: 'refusal',
                 code: refusal.code as EnvironmentIgnoreRefusal['code'],
@@ -565,7 +592,7 @@ function ignoreDiagnostic(
 ): EnvironmentDiagnostic | undefined {
     if (value === true) return undefined
     const refusal = exactIgnoreRefusal(value, environmentFile)
-    if (refusal) return ownerDiagnostic(refusal.code, refusalMessage, refusal.path)
+    if (refusal) return pathRefusalDiagnostic(refusal, refusalMessage)
     return ownerDiagnostic(
         ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID,
         'environment ignore evidence is unavailable',
@@ -753,11 +780,7 @@ export async function runSetup(
                 return sequenceRefusal(
                     context,
                     adapters,
-                    [...diagnostics, ownerDiagnostic(
-                        ignoreRefusal.code,
-                        'environment instance seed failed',
-                        ignoreRefusal.path,
-                    )],
+                    [...diagnostics, pathRefusalDiagnostic(ignoreRefusal, 'environment instance seed failed')],
                     executionEvidence(completedStepIds, true),
                 )
             }
