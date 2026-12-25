@@ -134,10 +134,10 @@ Limits, stated plainly:
 - Sync binds the guard to the cockpit that runs it, which is why it refuses to run from a copy
   ([Cockpit commands an agent can run](#cockpit-commands-an-agent-can-run)).
 - Codex skips a `hooks.json` it no longer trusts. A script that rewrites `.codex/hooks.json` makes the
-  hook untrusted, and the guard stops running until a person trusts the hooks again. The guard's
-  registered command is the same in every release, so upgrading cockpit does not change what a person
-  trusted there; the session-start command can still change, and Codex then asks a person to review
-  that hook. Codex's
+  hook untrusted, and the guard stops running until a person trusts the hooks again. An upgrade that
+  changes either registered hook does the same: its changelog entry says so on an `Upgrade:` line, and
+  `cockpit doctor` reports `CODEX_HOOK_UNTRUSTED`. The guard's own rules change without touching its
+  registration, so that is rare. Codex's
   `workspace-write` sandbox, which cockpit selects once a sibling is granted to Codex, keeps `.codex`
   read-only to a Codex agent; an agent in another tool can still rewrite it where that tool's
   protection does not cover the shell.
@@ -213,8 +213,9 @@ Limits, stated plainly:
   moved rather than removed looks the same and still holds its branch, so from there a Git command that
   acts on the branch (push, commit, reset, rebase, pull) runs only where it names an existing directory in
   full. Any other call is refused with the `cd <directory> && ` prefix that runs it.
-- Claude Code refuses a call whose guard hook times out, through `onFailure: "block"` (measured
-  2026-11-15); what Codex does then is not measured. The guard keeps its own 25-second
+- Claude Code and Codex refuse a call whose guard hook times out, through `onFailure: "block"`
+  (measured 2026-11-15 with Claude Code 2.1.325 and 2026-12-25 with Codex 0.180.0). Codex versions
+  before 0.173.0 ignore that setting and run the call. The guard also keeps its own 25-second
   deadline and refuses at it ([Native adapter behavior](#native-adapter-behavior)).
 
 `[[guards.deny]]` adds commands to the blocked list. No setting admits one command past a built-in refusal:
@@ -1370,11 +1371,11 @@ it cannot tell which is the cockpit's; a script that is missing or exits with an
 the call with `cockpit guard failed (<status>); a person runs cockpit sync in a terminal`. The generated Claude Code and Codex registrations give the guard hook a
 `timeout` of 30 seconds; a guard call starts a Node process, and Git where only Git can say what a
 command reads or changes, which on a loaded machine can exceed Codex's 5-second default. Claude Code 2.1.325 ran the call when a hook timed out,
-and refused it once the hook set `onFailure: "block"` (measured 2026-11-15), so the Claude Code
-registration sets it; what Codex does when its timeout fires is not measured. The guard keeps its own
+and refused it once the hook set `onFailure: "block"` (measured 2026-11-15); Codex 0.180.0 did the same
+(measured 2026-12-25), so both registrations set it. The guard keeps its own
 deadline of 25 seconds: a call still undecided then is refused (`GUARD_TIMED_OUT`), the guard stops
 every process it started, and it starts nothing after. A synchronous stall inside the guard's own
-process can still reach the Codex timeout, which may then fail open;
+process can still reach the tool's timeout, which then refuses the call;
 copied plans, failed transport, signals, oversized output, nonzero handler status and invalid JSON
 become `unavailable`, refused as above. Lexical path normalization in this adapter does not itself verify
 filesystem identity.
