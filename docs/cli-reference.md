@@ -443,6 +443,23 @@ Reads `cockpit.toml` from `--config`.
 | 2 | failure |
 | 130 | cancelled |
 
+## cockpit env siblings
+
+Print the checkout that serves each sibling as lines a shell evaluates, with or without a stack.
+
+Reads `cockpit.toml` from `--config`.
+
+| Flag | Type | Default |
+| --- | --- | --- |
+| `--config` | string | unset |
+| `--json` | boolean | `false` |
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | success |
+| 2 | failure |
+| 130 | cancelled |
+
 ## cockpit env stack
 
 Print the leased ports, local URLs and sibling paths of this checkout's stack as lines a shell evaluates.

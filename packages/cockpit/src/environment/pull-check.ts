@@ -8,7 +8,7 @@ import type { ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { formatShellCommand, oneCommandLine } from '../fix-catalogue.js'
 import type { PullCheck } from '../schema.js'
 import { INHERITED_TOOL_ENVIRONMENT, type ExecutionStep } from './contract.js'
-import { runDeclaredCommand, type DeclaredCommandFailure } from './declared-command.js'
+import { runDeclaredCommand, type DeclaredCommandFailure } from './declared-run.js'
 
 /** Why a commit was refused, and the end of what the command wrote, bounded and redacted. */
 export type PullCheckRefusal = DeclaredCommandFailure

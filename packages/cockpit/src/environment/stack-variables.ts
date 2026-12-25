@@ -10,6 +10,7 @@ import { decodeLifecycleRecord } from './application/lifecycle.js'
 import { shellQuote } from './application/shared.js'
 import { ENVIRONMENT_CODES, errorCause, RefusalError, type Diagnostic } from './contract.js'
 import { decodeCoordinationRecord } from './claims.js'
+import { composeProjectName } from './identity.js'
 import { createLifecycleCommandAdapters } from './lifecycle-composition.js'
 import { deriveEntrypoints, leaseVariables, observeRetainedPortFamily } from './ports.js'
 import { loadServedSiblings, missingServedCheckout, servedSiblingVariables } from './sibling-checkouts.js'
@@ -50,8 +51,14 @@ export async function leasedStackEnvironment(configPath: string, env: Environmen
     }
     const entrypoints = deriveEntrypoints({ lease: retained.lease })
     if (entrypoints.kind !== 'complete') throw new RefusalError(`the stack lease could not be read: ${entrypoints.diagnostics[0]?.message ?? 'declared entrypoints are unavailable'}`)
-    return leaseVariables(retained.lease.ports, entrypoints.values, record.value.activeProfiles)
+    const config = await loadCockpitConfig(configPath)
+    if (config.kind !== 'complete') throw new RefusalError(config.diagnostics.map(row => row.message).join('; '))
+    return leaseVariables({ project: composeProjectName({ cockpitName: config.result.config.cockpit.name, stackId: context.stackId }),
+        ports: retained.lease.ports, entrypoints: entrypoints.values, profiles: record.value.activeProfiles })
 }
+
+const exportLines = (variables: Variables): string =>
+    Object.entries(variables).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`).join('')
 
 /** Each sibling's variable with the checkout that serves it, as the Compose files get it. */
 export async function siblingVariables(configPath: string): Promise<Readonly<{ kind: 'complete'; variables: Variables; stale: () => Promise<readonly Diagnostic[]> }> | Readonly<{ kind: 'refusal'; diagnostics: readonly Diagnostic[] }>> {
@@ -83,5 +90,13 @@ export async function runEnvStack(input: Readonly<{ configPath: string; env: Env
     return { status: 0 as const, diagnostics: await siblings.stale(), destination: null, result: { variables },
         // A shell that evaluated an earlier stack's lines still names the profiles that one ran.
         artifact: Object.keys(input.env).filter(name => name.startsWith('COCKPIT_PROFILE_') && !(name in variables)).map(name => `unset ${name}\n`).join('')
-            + Object.entries(variables).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`).join('') }
+            + exportLines(variables) }
+}
+
+/** `cockpit env siblings`: only the checkouts, for a script that works across them and needs no stack. */
+export async function runEnvSiblings(input: Readonly<{ configPath: string }>) {
+    const siblings = await siblingVariables(input.configPath)
+    return siblings.kind === 'complete'
+        ? { status: 0 as const, diagnostics: [], destination: null, result: { variables: siblings.variables }, artifact: exportLines(siblings.variables) }
+        : { status: 2 as const, result: null, diagnostics: siblings.diagnostics }
 }

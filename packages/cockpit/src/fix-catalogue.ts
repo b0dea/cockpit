@@ -13,7 +13,7 @@ const ROOT_PLACEHOLDER = '<the cockpit root>'
 export const NPX_APPROVE = 'npx --no cockpit approve'
 
 export type ConfiguredCommand = 'setup' | 'sync' | 'check' | 'upgrade' | 'up' | 'sleep' | 'session' | 'down'
-    | 'reset' | 'preflight' | 'doctor' | 'logs' | 'sibling add' | 'sibling remove' | 'stacks' | 'stacks prune' | 'docs check' | 'env keys' | 'env schema' | 'env stack' | 'use' | 'pull'
+    | 'reset' | 'preflight' | 'doctor' | 'logs' | 'sibling add' | 'sibling remove' | 'stacks' | 'stacks prune' | 'docs check' | 'env keys' | 'env schema' | 'env stack' | 'env siblings' | 'use' | 'pull'
 
 export interface FixContext {
     // Supplied by the command boundary from resolved configuration and its generated inventory,

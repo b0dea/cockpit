@@ -9,7 +9,7 @@ import { cockpitCommand } from '../fix-catalogue.js'
 import { configChangedDiagnostic, type SetupApplicationOutcome } from './application/setup.js'
 import { unconfirmedCommandEdit } from './application/siblings.js'
 import { ENVIRONMENT_CODES, type EnvironmentDiagnostic, type ExecutionStep } from './contract.js'
-import { runDeclaredCommand } from './declared-command.js'
+import { runDeclaredCommand } from './declared-run.js'
 import { siblingVariables } from './stack-variables.js'
 
 type CompletedSetup = Extract<SetupApplicationOutcome, { kind: 'complete' }>

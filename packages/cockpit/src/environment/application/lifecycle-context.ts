@@ -208,6 +208,8 @@ interface DestructiveRunContextInput {
 export type UpCommandResult = EnvironmentCommandOutcome<Readonly<{
     stackId: StackId
     change: 'started' | 'resumed' | 'unchanged'
+    /** The Compose project the stack runs as. */
+    project: string
     /** Each `[ports.bases]` name with its leased port, the values the stack's Compose files read. */
     ports: PortLeaseProjection['lease']['ports']
     entrypoints: PortLeaseProjection['entrypoints']

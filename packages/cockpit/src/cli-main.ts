@@ -60,8 +60,8 @@ import { createLifecycleCommandAdapters } from './environment/lifecycle-composit
 import { isProcessStart, listenerHost, observeProcessAncestry, observeProcessStart, processHost, type HolderProcess } from './environment/claims.js'
 import { createReadCommandAdapters } from './environment/read-composition.js'
 import { initializeLocalGitRepository, runSiblingAdd, runSiblingRemove, type SiblingAddInput, type SiblingRemoveInput } from './environment/sibling-registration.js'
-import { runPrepare } from './environment/prepare-command.js'
-import { runEnvStack, siblingVariables } from './environment/stack-variables.js'
+import { runPrepare } from './environment/setup-prepare.js'
+import { runEnvSiblings, runEnvStack, siblingVariables } from './environment/stack-variables.js'
 import { runPull, runUse, type PullCommandInput, type UseCommandInput } from './environment/application/siblings.js'
 import { issueSetupRunContext, setupEnvironment, siblingsRootOf, type SetupCommandAdapters, type SetupRunContext } from './environment/application/setup.js'
 import {
@@ -144,6 +144,7 @@ interface HandlerInputById extends Record<WorkHandlerIdentifier, WorkCommandInpu
     'docs-check': Readonly<{ configPath: string }>
     'env-keys': Readonly<{ configPath: string }>
     'env-stack': Readonly<{ configPath: string }>
+    'env-siblings': Readonly<{ configPath: string }>
     'env-schema': Readonly<{ configPath: string; reference: string; replaceFrom?: string }>
     init: InitApplicationInput
     doctor: DoctorCommandInput
@@ -720,6 +721,7 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
         'docs-check': (input) => runDocsCheck({ configPath: resolve(input.configPath), env }, { execute: executeProbe }),
         'env-keys': (input) => runEnvKeys({ configPath: resolve(input.configPath), env }, { execute: executeProbe }),
         'env-stack': (input) => runEnvStack({ configPath: resolve(input.configPath), env }),
+        'env-siblings': (input) => runEnvSiblings({ configPath: resolve(input.configPath) }),
         'env-schema': (input) => runEnvSchema({ configPath: resolve(input.configPath), reference: input.reference, ...input.replaceFrom === undefined ? {} : { replaceFrom: input.replaceFrom }, env }, { execute: executeProbe }),
         sibling: (request) => request.operation === 'add'
             ? runSiblingAdd({ ...request.input, env }, { execute: executeProbe })
@@ -1117,7 +1119,7 @@ async function decodeRequest(
     }
 
     if (handler === 'check' || handler === 'sleep' || handler === 'down' || handler === 'reset'
-        || handler === 'preflight' || handler === 'doctor' || handler === 'docs-check' || handler === 'env-keys' || handler === 'env-stack') {
+        || handler === 'preflight' || handler === 'doctor' || handler === 'docs-check' || handler === 'env-keys' || handler === 'env-stack' || handler === 'env-siblings') {
         const values = parsed.values as { config?: string; json?: boolean }
         return namedOnly(handler, parsed.positionals) ?? (values.config ? { handler, input: { configPath: values.config } } as HandlerRequest : missingConfig())
     }
@@ -1307,6 +1309,7 @@ async function dispatchHandler(
     if (request.handler === 'check') return handlers.check?.(request.input) ?? unavailable()
     if (request.handler === 'docs-check') return handlers['docs-check']?.(request.input) ?? unavailable()
     if (request.handler === 'env-keys') return handlers['env-keys']?.(request.input) ?? unavailable()
+    if (request.handler === 'env-siblings') return handlers['env-siblings']?.(request.input) ?? unavailable()
     if (request.handler === 'env-stack') return handlers['env-stack']?.(request.input) ?? unavailable()
     if (request.handler === 'env-schema') return handlers['env-schema']?.(request.input) ?? unavailable()
     // A person at approve answers the install; every other run, a person's or an agent's, leaves it for them.

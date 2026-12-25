@@ -613,6 +613,10 @@ the script stops instead of reaching another checkout's stack on the base ports.
 command it cannot read, so an agent runs such a script, or `session -- <command>`. The seed and each
 `test-run` stage already have the variables.
 
+`COCKPIT_COMPOSE_PROJECT` names the stack's Compose project, for a script that needs its network, a volume or a
+container. A script that works across the repositories and needs no stack evaluates `env siblings` the same
+way, which prints only each sibling's variable.
+
 ### Host processes on leased ports
 
 A product can keep some processes on the host, such as a dev server or a fixture server, and give

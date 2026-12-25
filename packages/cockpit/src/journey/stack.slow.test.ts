@@ -154,6 +154,7 @@ it('tells a script the leased ports and the checkout that serves each sibling, a
     bringUp(shop)
     const script = () => spawnSync('sh', ['scripts/show.sh'], { cwd: shop.root, env: shop.env, encoding: 'utf8' })
     expect(shop.cockpit(['env', 'stack']).errors).toEqual(['EVIDENCE_UNAVAILABLE'])
+    expect(shop.cockpit(['env', 'siblings'], { json: false }).stdout).toBe(`export APP_DIR='${app}'\n`)
     expect(script()).toMatchObject({ status: 2, stdout: '' })
 
     ok(shop, ['use', 'app', feature])
@@ -164,7 +165,7 @@ it('tells a script the leased ports and the checkout that serves each sibling, a
     const leased = result.ports.APP_PORT
     expect(started.stdout).toContain(`${leased} ${feature}`)
     expect(script()).toMatchObject({ status: 0, stdout: `${leased} ${feature}` })
-    expect(ok(shop, ['env', 'stack']).json?.result.variables).toMatchObject({ APP_PORT: String(leased), APP_DIR: feature, COCKPIT_ENTRYPOINT_APP_PORT: `http://127.0.0.1:${leased}/` })
+    expect(ok(shop, ['env', 'stack']).json?.result.variables).toMatchObject({ COCKPIT_COMPOSE_PROJECT: result.project, APP_PORT: String(leased), APP_DIR: feature, COCKPIT_ENTRYPOINT_APP_PORT: `http://127.0.0.1:${leased}/` })
     // A shell that evaluated the lines of a stack with more profiles forgets them.
     expect(shop.cockpit(['env', 'stack'], { json: false, env: { COCKPIT_PROFILE_OLD: 'old' } }).stdout).toMatch(/^unset COCKPIT_PROFILE_OLD\nexport /)
     // The running stack still mounts the worktree; the lines stay clean and the warning goes beside them.

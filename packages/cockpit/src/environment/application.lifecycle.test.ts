@@ -121,7 +121,7 @@ describe('lifecycle application contracts', () => {
         }, {
             up: async () => {
                 events.push('up')
-                return { kind: 'complete', status: 0, diagnostics: [], result: { stackId: stack, change: 'started', ports: {}, entrypoints: [] } }
+                return { kind: 'complete', status: 0, diagnostics: [], result: { stackId: stack, change: 'started', project: 'synthetic-stack', ports: {}, entrypoints: [] } }
             },
             resolveExecutable: async () => ({ state: 'available', value: {
                 canonicalPath: '/synthetic/bin/synthetic-agent', invocationPath: '/synthetic/bin/synthetic-agent',
@@ -160,7 +160,7 @@ describe('lifecycle application contracts', () => {
             configPath: '/synthetic/cockpit.toml', argv: ['sh', '-c', script], cwd: tmpdir(), env,
         }, {
             up: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: {
-                stackId: stack, change: 'started', ports: {}, entrypoints: [],
+                stackId: stack, change: 'started', project: 'synthetic-stack', ports: {}, entrypoints: [],
             } }),
             resolveExecutable: (name) => resolveExecutable(name, env),
             executeForeground: executeForegroundProcess,
@@ -183,7 +183,7 @@ describe('lifecycle application contracts', () => {
             configPath: '/synthetic/cockpit.toml', argv: ['sh', '-c', 'exit 0'], cwd: tmpdir(), env,
         }, {
             up: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: {
-                stackId: stack, change: 'unchanged', ports: {}, entrypoints: [],
+                stackId: stack, change: 'unchanged', project: 'synthetic-stack', ports: {}, entrypoints: [],
             } }),
             resolveExecutable: (name) => resolveExecutable(name, env),
             executeForeground: executeForegroundProcess,
@@ -207,7 +207,7 @@ describe('lifecycle application contracts', () => {
             configPath: '/synthetic/cockpit.toml', argv: ['sh', '-c', 'exit 0'], cwd: tmpdir(), env,
         }, {
             up: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: {
-                stackId: stack, change: 'unchanged', ports: {}, entrypoints: [],
+                stackId: stack, change: 'unchanged', project: 'synthetic-stack', ports: {}, entrypoints: [],
             } }),
             resolveExecutable: (name) => resolveExecutable(name, env),
             executeForeground: executeForegroundProcess,
@@ -247,7 +247,7 @@ describe('lifecycle application contracts', () => {
             env: { PATH: '/synthetic/bin', COCKPIT_PROFILE_OFF: 'off', SHOP_HOST_PORT: '80', COCKPIT_ENTRYPOINT_SHOP_HOST_PORT: 'http://stale.localhost/' },
         }, {
             up: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: {
-                stackId: stack, change: 'started', profiles: ['back-office'], ports: { SHOP_HOST_PORT: 8180, ADMIN_HOST_PORT: 8181 },
+                stackId: stack, change: 'started', project: 'synthetic-stack', profiles: ['back-office'], ports: { SHOP_HOST_PORT: 8180, ADMIN_HOST_PORT: 8181 },
                 entrypoints: [
                     { name: 'shop-host-port', kind: 'entrypoint', port: 'SHOP_HOST_PORT', value: 'http://127.0.0.1:8180/' },
                     { name: 'admin-host-port', kind: 'entrypoint', port: 'ADMIN_HOST_PORT', value: 'http://127.0.0.1:8181/' },
@@ -269,6 +269,7 @@ describe('lifecycle application contracts', () => {
             PATH: '/synthetic/bin',
             SHOP_HOST_PORT: '8180',
             ADMIN_HOST_PORT: '8181',
+            COCKPIT_COMPOSE_PROJECT: 'synthetic-stack',
             COCKPIT_PROFILE_BACK_OFFICE: 'back-office',
             COCKPIT_ENTRYPOINT_SHOP_HOST_PORT: 'http://127.0.0.1:8180/',
             COCKPIT_ENTRYPOINT_ADMIN_HOST_PORT: 'http://127.0.0.1:8181/',
@@ -284,7 +285,7 @@ describe('lifecycle application contracts', () => {
             const stack = `stack:${'8'.repeat(64)}` as StackId
             const env = { PATH: '/usr/bin:/bin' }
             const up = vi.fn(async () => ({ kind: 'complete' as const, status: 0 as const, diagnostics: [], result: {
-                stackId: stack, change: 'started' as const, ports: {}, entrypoints: [] } }))
+                stackId: stack, change: 'started' as const, project: 'synthetic-stack', ports: {}, entrypoints: [] } }))
             const sleep = vi.fn(async () => ({ kind: 'complete' as const, status: 0 as const, diagnostics: [],
                 result: { stackId: stack, change: 'stopped' as const } }))
             const session = (argv0: string) => runSession({ configPath: '/synthetic/cockpit.toml', argv: [argv0], cwd: join(root, 'work'), env },
@@ -309,7 +310,7 @@ describe('lifecycle application contracts', () => {
             configPath: '/synthetic/cockpit.toml', argv: ['synthetic-agent'], cwd: '/synthetic', env: { PATH: '/synthetic/bin' },
         }, {
             up: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: {
-                stackId: stack, change: 'started', ports: {}, entrypoints: [],
+                stackId: stack, change: 'started', project: 'synthetic-stack', ports: {}, entrypoints: [],
             } }),
             resolveExecutable: async () => ({ state: 'available', value: {
                 canonicalPath: '/synthetic/bin/synthetic-agent', invocationPath: '/synthetic/bin/synthetic-agent',
@@ -334,7 +335,7 @@ describe('lifecycle application contracts', () => {
             configPath: '/synthetic/cockpit.toml', argv: ['synthetic-agent'], cwd: '/synthetic', env: { PATH: '/synthetic/bin' },
         }, {
             up: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: {
-                stackId: stack, change: 'started', ports: {}, entrypoints: [],
+                stackId: stack, change: 'started', project: 'synthetic-stack', ports: {}, entrypoints: [],
             } }),
             resolveExecutable: async () => ({ state: 'available', value: {
                 canonicalPath: '/synthetic/bin/synthetic-agent', invocationPath: '/synthetic/bin/synthetic-agent',
@@ -571,7 +572,7 @@ describe('lifecycle application contracts', () => {
             steps: Object.freeze([]), resumeBoundary: Object.freeze({ completedStepIds: Object.freeze([]), nextStepId: 'service' }),
             compensation: Object.freeze([]), diagnostics: Object.freeze([]),
         })
-        const topology = Object.freeze({ services: Object.freeze([{ id: 'api' }]) })
+        const topology = Object.freeze({ projectName: 'synthetic-stack', services: Object.freeze([{ id: 'api' }]) })
         const steps = Object.freeze({ start: Object.freeze({ id: 'start' }), status: Object.freeze({ id: 'status' }), identity: Object.freeze({ id: 'identity' }), inspect: Object.freeze({ id: 'inspect' }) })
         const observation = Object.freeze({ service: 'api', containerId })
         const evidence = Object.freeze({ service: 'api', containerId })
@@ -615,7 +616,7 @@ describe('lifecycle application contracts', () => {
         })
 
         expect(result).toMatchObject(expectedKind === 'complete'
-            ? { kind: 'complete', result: { change: 'started', ports: { APP_PORT: 4100 }, entrypoints,
+            ? { kind: 'complete', result: { change: 'started', project: 'synthetic-stack', ports: { APP_PORT: 4100 }, entrypoints,
                 coldStart: { measuredMillis, limitMillis, headroomMillis: limitMillis - measuredMillis } } }
             : { kind: 'refusal', diagnostics: [{ code: 'MACHINE_COLD_START_EXCEEDED', target: 'api',
                 message: 'the runtime took 30.049 s to start its services, over the 30 s that environment.machine.cold_start_seconds allows',

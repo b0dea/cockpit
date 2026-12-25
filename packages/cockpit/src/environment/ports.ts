@@ -191,9 +191,16 @@ export function withoutProfileVariables<T>(env: Readonly<Record<string, T>>): Re
 
 // The variables a command run for a leased stack reads its ports and addresses from: each leased
 // [ports.bases] name with its port, one COCKPIT_ENTRYPOINT_<NAME> per leased port's local URL, and what the Compose files
-// read of the active profiles.
-export function leaseVariables(ports: Readonly<Record<string, number>>, entrypoints: readonly Readonly<{ name: string; value: string }>[], profiles: readonly string[] = []): Readonly<Record<string, string>> {
+// read of the active profiles, beside the Compose project a script names a container, network or volume by.
+export function leaseVariables({ project, ports, entrypoints, profiles = [] }: Readonly<{
+    project: string
+    ports: Readonly<Record<string, number>>
+    entrypoints: readonly Readonly<{ name: string; value: string }>[]
+    profiles?: readonly string[] | undefined
+}>): Readonly<Record<string, string>> {
     return {
+        // Not COMPOSE_PROJECT_NAME, which would point a plain `docker compose down` at the stack.
+        COCKPIT_COMPOSE_PROJECT: project,
         ...profileVariables(profiles),
         ...Object.fromEntries(Object.entries(ports).map(([name, port]) => [name, String(port)])),
         ...Object.fromEntries(entrypoints.map(({ name, value }) => [`COCKPIT_ENTRYPOINT_${name.toUpperCase().replaceAll('-', '_')}`, value])),

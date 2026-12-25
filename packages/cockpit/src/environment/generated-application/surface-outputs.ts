@@ -242,7 +242,7 @@ const AGENT_COCKPIT_COMMANDS = [
     'check *', 'doctor *', 'preflight *', 'logs *', 'ps *', 'restart *', 'rebuild *', 'exec *', 'sync *', 'reset * --apply', 'up *', 'sleep *', 'down *',
     'test-run *',
     'work status *', 'work accept *', 'work check *', 'work note *', 'work decide *', 'work acknowledge *', 'work grade *', 'work signoff *',
-    'work verify *', 'grade *', 'upgrade *', 'docs check *', 'env keys *', 'env schema *', 'env stack *', 'use *', 'pull *', 'stacks *', 'setup *', 'sibling *', 'init *',
+    'work verify *', 'grade *', 'upgrade *', 'docs check *', 'env keys *', 'env schema *', 'env stack *', 'env siblings *', 'use *', 'pull *', 'stacks *', 'setup *', 'sibling *', 'init *',
 ] as const
 
 function claudeCommandAllowances(): Readonly<Record<string, 'allow'>> {
