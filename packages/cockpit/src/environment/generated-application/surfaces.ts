@@ -447,7 +447,8 @@ export async function prepareSurfaces(
         allowedProjectRoots: [...new Set([prepared.root, ...config.sibling.map(row => siblingRoots.get(row.slug)!)])].sort(compareCodeUnits),
         guardTemplate: asset(GUARD_ASSET).bytes, guardPath: '.cockpit/guards/bash-guard.sh',
         instances: prepared.registry.secretPaths.filter(row => siblingRoots.has(row.slug)).map(row => ({
-            kind: 'instance' as const, name: `${row.slug}-${sha256(row.path).slice(0, 12)}`, root: siblingRoots.get(row.slug)!, path: row.path,
+            // A restriction name holds 64 characters and a slug may be as long, so the digest covers the slug too.
+            kind: 'instance' as const, name: `${row.slug.slice(0, 51)}-${sha256(`${row.slug}\0${row.path}`).slice(0, 12)}`, root: siblingRoots.get(row.slug)!, path: row.path,
         })),
         policy: { hosted_db_hosts: config.guards.hosted_db_hosts, protected_branches: config.guards.protected_branches },
         configFile: relative(prepared.root, prepared.configPath),
@@ -469,7 +470,7 @@ export async function prepareSurfaces(
         name: config.cockpit.name,
         configFile: relative(prepared.root, prepared.configPath),
         siblings: config.sibling.map(row => ({ dir: row.dir, purpose: row.purpose, acquire: row.acquire,
-            unreadGuides: selected.includes(row) ? [] : row.guides })),
+            unreadGuides: selected.includes(row) ? [] : projectionGuides(row) })),
         hasStack: config.environment.compose_files.length > 0,
         guards: { declaredDatabaseHosts: config.guards.hosted_db_hosts, declaredVendorHosts: config.guards.vendor_endpoint_hosts,
             pushRefusedBranches: config.guards.protected_branches,

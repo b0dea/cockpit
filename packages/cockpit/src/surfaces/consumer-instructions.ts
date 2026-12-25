@@ -49,7 +49,8 @@ export function renderConsumerInstructions(input: ConsumerInstructionsInput): st
         '| Directory | Purpose | How it reaches disk |', '| --- | --- | --- |',
         ...input.siblings.map(row => `| ${code(row.dir)} | ${cell(row.purpose)} | ${row.acquire}: ${acquire[row.acquire]} |`),
         '',
-        ...unread.length === 0 ? [] : [`Before you edit ${unread.map(row => code(row.dir)).join(', ')}, read the guide in that repository (${[...new Set(unread.flatMap(row => row.unreadGuides))].map(code).join(', ')}): it is not copied below.`, ''],
+        ...unread.length === 0 ? [] : [`Some guides are not copied below. Read them in the repository before you edit it: ${
+            unread.map(row => `${row.unreadGuides.map(code).join(' and ')} in ${code(row.dir)}`).join('; ')}.`, ''],
         '# How to work here', '',
     ]
     if (input.hasStack) lines.push(

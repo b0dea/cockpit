@@ -445,7 +445,7 @@ export async function runSiblingAdd(input: SiblingAddInput, dependencies: Siblin
                 : `recorded the existing directory ${target} as sibling "${slug.data}" (acquire "none") in ${configPath}.`
     const mountNote = input.mount === undefined && mount.value === 'none'
         ? `\nIt is recorded as mount "none" because ${mount.source}. Once a service in ${config.environment.compose_files.join(', ')} bind-mounts \${${varName}}, `
-          + 'change this row to mount = "always" so cockpit checks that mount and grants agents the checkout (pass --mount always when adding a sibling that is already mounted).'
+          + 'change this row to mount = "always" so cockpit checks that mount (pass --mount always when adding a sibling that is already mounted).'
         : ''
     return success(mode === 'create' ? 'created' : 'added', configPath, added, sources, `${note}${mountNote}`, { path: target,
         ...(source === undefined ? {} : { from: source }), ...(mode === 'create' ? { publish } : {}) })
