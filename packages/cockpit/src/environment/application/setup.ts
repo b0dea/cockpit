@@ -200,6 +200,8 @@ export interface SetupCommandAdapters {
 
 export interface SetupApplicationResult extends SetupCommandResult {
     execution?: SetupExecutionEvidence
+    /** Set when `[environment] prepare` ran. */
+    prepared?: true
 }
 
 export type SetupApplicationOutcome =
@@ -511,7 +513,7 @@ function cloneFailureDiagnostics(
     ]
 }
 
-function configChangedDiagnostic(source: SourceProvenance): EnvironmentDiagnostic {
+export function configChangedDiagnostic(source: SourceProvenance): EnvironmentDiagnostic {
     return {
         severity: 'error',
         code: ENVIRONMENT_CODES.CONFIG_CHANGED_DURING_EXECUTION,

@@ -111,6 +111,10 @@ export const Environment = z
         env_files: z.array(StackEnvFile).min(1).max(16).optional().describe('Dotenv files, relative to the cockpit, that set the ${VAR} references of the Compose files, as docker compose --env-file reads them; a later file wins, and a leased port or sibling variable wins over all. Give a template and an instance instead of a path to have setup create the file.'),
         profiles: z.array(ComposeProfileName).max(64).default([]).describe('Compose profiles every up and session activates; up --profile adds more for one run.'),
         install_policies: z.array(InstallPolicy).default([]).describe('Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale.'),
+        prepare: z.object({
+            argv: CommandArgv.max(256).describe('Command, as an argument list, that writes what only the product can make, such as a key pair or values Varlock resolves; it runs on the host in the cockpit directory with each sibling variable in its environment.'),
+            timeout_seconds: z.number().int().min(1).max(3600).describe('Seconds the command may run before it is stopped.'),
+        }).strict().optional().describe('Command every setup runs last, after it created the environment files; write it to be rerun.'),
         // Product data lives in the resettable volumes, so the seed reruns exactly when one of them is
         // new: after `reset`, a `docker volume rm`, or the first start.
         seed: z.object({
@@ -177,10 +181,11 @@ const SiblingDerives = z.object({
 const Gate = z.enum(['operator'])
 
 // Runtime supplies sibling variables to Compose, so declarations must never overlap variables
-// that can change Docker, Compose or the host process before cockpit's authenticated plan runs.
+// that can change Docker, Compose or the host process before cockpit's authenticated plan runs. Sessions, the seed and
+// test stages export them too, so neither may one move Git's repository, the home directory or a cockpit variable.
 const SiblingVariable = z.string().regex(
-    /^(?!(?:DOCKER_|COMPOSE_|LD_|DYLD_|LIBPATH$|SHLIB_PATH$|NODE_OPTIONS$|NODE_PATH$|BASH_ENV$|ENV$|PATH$|IFS$))[A-Z][A-Z0-9_]*$/,
-    'expected an uppercase environment variable that is not a Docker, Compose or host process control',
+    /^(?!(?:DOCKER_|COMPOSE_|LD_|DYLD_|LIBPATH$|SHLIB_PATH$|NODE_OPTIONS$|NODE_PATH$|BASH_ENV$|ENV$|PATH$|IFS$|HOME$|TMPDIR$|GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|EXEC_PATH|TEMPLATE_DIR)$|COCKPIT_(?:SESSION|ENTRYPOINT|STACK|OWNER|PROFILE)_))[A-Z][A-Z0-9_]*$/,
+    'expected an uppercase environment variable that is not a Docker, Compose, Git, cockpit or host process control',
 )
 
 export function deriveSiblingVariable(slug: string): string {
@@ -255,7 +260,7 @@ export const PORT_STACK_COUNT = 27
 const Ports = z
     .object({
         step: z.number().int().positive().default(100).describe('Offset between consecutive stacks\' published ports.'),
-        bases: z.record(z.string().regex(/^[A-Z][A-Z0-9_]*$/), z.number().int().min(1).max(65535)).describe('Base host port for each port variable; stack n publishes base plus n times step.'),
+        bases: z.record(z.string().regex(/^(?!COCKPIT_PROFILE_)[A-Z][A-Z0-9_]*$/), z.number().int().min(1).max(65535)).describe('Base host port for each port variable; stack n publishes base plus n times step.'),
     })
     .strict()
     .superRefine((ports, context) => {
@@ -742,10 +747,10 @@ const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'gui
 
 // What the host checks or reports around the containers: the machine floor and cold-start budget
 // `up` and preflight hold the host to, the volumes `reset` may delete,
-// and the host command that seeds them. Hashing them made raising cold_start_seconds strand a
+// and the host commands that seed them and prepare its files. Hashing them made raising cold_start_seconds strand a
 // healthy stack behind a demand to run `down`.
 const ENVIRONMENT_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set([
-    'machine', 'resettable_volumes', 'seed',
+    'machine', 'resettable_volumes', 'seed', 'prepare',
 ])
 
 // What a declaration says to its reader: why it is so, what a probe proves, how long a start once

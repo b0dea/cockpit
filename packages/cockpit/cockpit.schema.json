@@ -94,7 +94,7 @@
           },
           "var": {
             "type": "string",
-            "pattern": "^(?!(?:DOCKER_|COMPOSE_|LD_|DYLD_|LIBPATH$|SHLIB_PATH$|NODE_OPTIONS$|NODE_PATH$|BASH_ENV$|ENV$|PATH$|IFS$))[A-Z][A-Z0-9_]*$",
+            "pattern": "^(?!(?:DOCKER_|COMPOSE_|LD_|DYLD_|LIBPATH$|SHLIB_PATH$|NODE_OPTIONS$|NODE_PATH$|BASH_ENV$|ENV$|PATH$|IFS$|HOME$|TMPDIR$|GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|EXEC_PATH|TEMPLATE_DIR)$|COCKPIT_(?:SESSION|ENTRYPOINT|STACK|OWNER|PROFILE)_))[A-Z][A-Z0-9_]*$",
             "description": "Name of the exported *_DIR environment variable that points at the checkout."
           },
           "toolchain": {
@@ -268,7 +268,7 @@
           "additionalProperties": false,
           "description": "Base host port for each port variable; stack n publishes base plus n times step.",
           "patternProperties": {
-            "^[A-Z][A-Z0-9_]*$": {
+            "^(?!COCKPIT_PROFILE_)[A-Z][A-Z0-9_]*$": {
               "type": "integer",
               "minimum": 1,
               "maximum": 65535
@@ -910,6 +910,33 @@
             ],
             "additionalProperties": false
           }
+        },
+        "prepare": {
+          "description": "Command every setup runs last, after it created the environment files; write it to be rerun.",
+          "type": "object",
+          "properties": {
+            "argv": {
+              "minItems": 1,
+              "maxItems": 256,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Command, as an argument list, that writes what only the product can make, such as a key pair or values Varlock resolves; it runs on the host in the cockpit directory with each sibling variable in its environment."
+            },
+            "timeout_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600,
+              "description": "Seconds the command may run before it is stopped."
+            }
+          },
+          "required": [
+            "argv",
+            "timeout_seconds"
+          ],
+          "additionalProperties": false
         },
         "seed": {
           "description": "Command up runs once the stack is healthy, whenever a resettable volume was created since the last successful seed.",

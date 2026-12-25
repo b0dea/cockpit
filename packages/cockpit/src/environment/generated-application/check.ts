@@ -15,6 +15,7 @@ import { assessComposeTopology, composeProjectDirectory, observeComposeTopology 
 import { sharedVolumeNames, suppliedVariables, unresolvedComposeVariables } from '../compose-variables.js'
 import { envFileUnavailable, readComposeArtifacts, readComposeEnvFile, unresolvedVariables } from '../runtime.js'
 import { declaredRuntime } from '../declaration.js'
+import { profileVariables } from '../ports.js'
 import { siblingLocation } from '../sibling-checkouts.js'
 import { refusalOutcome as refuse } from '../../refusal.js'
 import {
@@ -273,7 +274,8 @@ async function composeTopologyDiagnostics(
         Promise.all((config.environment.env_files ?? []).map(entry => readComposeEnvFile(root, stackEnvFilePath(entry))))])
     // An env file is often untracked, so a fresh clone or a CI job lacks it; what it would set is unknown there, and `up` judges it.
     const refused = envFiles.flatMap((file, index) => file.kind === 'unavailable' ? [envFileUnavailable(config.environment.env_files![index]!, file.reason)] : [])
-    const supplied = suppliedVariables([...Object.keys(config.ports.bases), ...config.sibling.map(sibling => sibling.var), 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID', 'COMPOSE_PROJECT_NAME'],
+    const supplied = suppliedVariables([...Object.keys(config.ports.bases), ...config.sibling.map(sibling => sibling.var), 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID', 'COMPOSE_PROJECT_NAME',
+        ...Object.keys(profileVariables(config.environment.profiles))],
         envFiles.flatMap(file => file.kind === 'complete' ? [file.file] : []))
     const unset = envFiles.some(file => file.kind !== 'complete') ? [] : (files ?? []).flatMap(({ reference, source }) => {
         const variables = unresolvedComposeVariables(source, supplied)

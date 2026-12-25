@@ -82,7 +82,8 @@ as written ([Compose-first stacks](environment.md#compose-first-stacks)). A smal
 Compose file gets a starting one from `cockpit init --scaffold-compose`
 ([Scaffold a Compose file](environment.md#scaffold-a-compose-file)). `resettable_volumes` names the
 Compose volumes `reset` may delete, and `seed` the command `up` runs to fill them
-([Demo data, test users and roles](environment.md#demo-data-test-users-and-roles)). `profiles`
+([Demo data, test users and roles](environment.md#demo-data-test-users-and-roles)). `prepare` is the command
+`setup` runs to write what a template cannot hold ([the script](environment.md#write-what-a-template-cannot-hold)). `profiles`
 names the Compose profiles every `up` activates; `up --profile <name>` adds one for a run
 ([Compose profiles](environment.md#compose-profiles)). Full entry:
 [`[environment]`](configuration-reference.md#environment).

@@ -353,7 +353,7 @@ export function renderHumanDiagnostics(
         // Work, grade, env and test commands return their whole result as the answer, and an unmet
         // gate, grade, step or unreadable source returns one with a failing status: the person needs that
         // evidence either way.
-        if (command !== undefined && /^(?:(?:work|env) |test-run$|grade$)/.test(command)) return renderHumanValue(outcome.result)
+        if (command !== undefined && /^(?:work |env (?:keys|schema)$|test-run$|grade$)/.test(command)) return renderHumanValue(outcome.result)
         if (outcome.status !== 0) return ''
         if (command === 'sync' && 'dryRun' in outcome.result && outcome.result.dryRun === true
             && 'changes' in outcome.result && Array.isArray(outcome.result.changes)) {

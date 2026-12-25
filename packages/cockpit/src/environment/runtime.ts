@@ -42,6 +42,7 @@ import {
     revalidatePortLeaseProjection,
     type PortLeaseProjection,
     type PortListenerBinding,
+    profileVariables,
 } from './ports.js'
 import type { StateNamespace } from './state.js'
 import { consumeSetupCheckoutProjection, type ConsumedSetupCheckoutObservation, type SetupCheckoutProjection } from './setup-observation.js'
@@ -155,7 +156,7 @@ export async function readComposeEnvFile(root: string, reference: string): Promi
     // looked for on every line, and a file with a line that is no plain assignment is not vouched for.
     const control = artifact.source.split('\n').map((line) => /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[=:]/.exec(line)?.[1])
         .find((name) => name !== undefined && HOST_PROCESS_CONTROL_ENV.test(name))
-    if (control !== undefined) return { kind: 'unavailable', reason: `it sets ${control}, which would change how Docker Compose itself runs` }
+    if (control !== undefined) return { kind: 'unavailable', reason: `it sets ${control}, which ${control.startsWith('COCKPIT_') ? 'cockpit sets for each active profile' : 'would change how Docker Compose itself runs'}` }
     const { keys, unassigned } = parseEnvKeys(artifact.source)
     if (unassigned > 0) return { kind: 'unavailable', reason: 'it holds a line that is not KEY=value' }
     return { kind: 'complete', file: { path: artifact.canonicalPath, sha256: artifact.sha256, names: keys.map(({ name }) => name).sort(),
@@ -171,7 +172,7 @@ export function envFileUnavailable(entry: Parameters<typeof stackEnvFilePath>[0]
         target: reference,
         message: `environment.env_files lists ${reference}, which cockpit cannot hand to Compose: ${reason}`,
         fix: typeof entry === 'string'
-            ? 'create the file with the project\'s own preparation, or in a linked worktree copy it from the checkout that has it, or remove it from environment.env_files in cockpit.toml'
+            ? 'create the file with the project\'s own preparation, which environment.prepare can run in every checkout, or in a linked worktree copy it from the checkout that has it, or remove it from environment.env_files in cockpit.toml'
             : 'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml>, which creates a missing file from its template; correct one that is there but cannot be used',
     }
 }
@@ -916,8 +917,9 @@ export function createRuntimeAdapter(
             || typeof runtimeCockpitId !== 'string' || !/^cockpit:[a-z0-9][a-z0-9-]*:[a-f0-9]{64}$/.test(runtimeCockpitId)) {
             return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'runtime identity labels are unavailable', input.projectName)
         }
-        interpolatedNames = [...interpolatedNames, 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID']
-        input = { ...input, env: { ...input.env,
+        const profiles = profileVariables(input.activeProfiles ?? [])
+        interpolatedNames = [...interpolatedNames, 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID', ...Object.keys(profiles)]
+        input = { ...input, env: { ...input.env, ...profiles,
             COCKPIT_OWNER_ID: runtimeCockpitId, COCKPIT_STACK_ID: runtimeStackId } }
     }
     // Compose sets its project name itself, from the --project-name cockpit passes.

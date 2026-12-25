@@ -272,6 +272,9 @@ cockpit's own checks load.
   values live in the cockpit's central store, name the schema's directory first and
   `env/.secrets/<cockpit-project>/<component>/` after it: the later path wins. Use the Varlock the
   product's manifest and lock name, with `VARLOCK_TELEMETRY_DISABLED=true` set.
+- **Give the stack resolved values** through `[environment] prepare`, the command `setup` runs last: a script
+  that writes Varlock's output to an ignored file under `env/.secrets/`, which `env_files` lists. The person
+  confirms the declaration at `sync`.
 - **Check a schema** with `varlock load --path <schema directory>`. Its output is masked, but an error
   can quote a source line. `preflight` and `doctor` check every committed schema with the central store
   and name the keys that fail. An unavailable row can mean a provider is signed out: ask the person to

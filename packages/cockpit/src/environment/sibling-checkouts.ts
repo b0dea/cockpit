@@ -188,7 +188,7 @@ export async function missingServedCheckout(served: ReadonlyMap<string, ServedSi
 }
 
 /** The directory variables Compose interpolates: each sibling's `var` and the directory that serves it. */
-export function servedSiblingVariables(config: Pick<CockpitConfig, 'sibling'>, served: ReadonlyMap<string, ServedSibling>): Readonly<Record<string, string>> {
+export function servedSiblingVariables(config: Readonly<{ sibling: readonly Readonly<{ slug: string; var: string }>[] }>, served: ReadonlyMap<string, ServedSibling>): Readonly<Record<string, string>> {
     return Object.fromEntries(config.sibling.map(sibling => [sibling.var, servedPath(served, sibling.slug)]))
 }
 

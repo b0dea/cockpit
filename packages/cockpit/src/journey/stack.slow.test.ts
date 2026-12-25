@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, expect, it } from 'vitest'
 import { cloneProduct, createMachine, createProduct, explain, JOURNEY_TIMEOUT, ok, type Product, PRODUCT_FILES, removeScratch } from '../test-support/journey/harness.js'
@@ -123,18 +123,88 @@ it('gives two checkouts of one product their own ports and stacks, and neither c
 }, JOURNEY_TIMEOUT)
 
 it('gives every stage the leased ports of a stack this checkout holds, and leases none for a stage that runs without one', () => {
-    const shop = createProduct('lease', { files: { 'test.mjs': "import { writeFileSync } from 'node:fs'\nwriteFileSync(process.env.TMPDIR + '/port.txt', process.env.APP_PORT ?? 'unset')\n" } })
+    const shop = createProduct('lease', { files: { 'test.mjs': "import { writeFileSync } from 'node:fs'\nwriteFileSync(process.env.TMPDIR + '/port.txt', `${process.env.APP_PORT ?? 'unset'} ${process.env.APP_DIR}`)\n" } })
     bringUp(shop)
     // Written outside the checkout, which a stage that changes it would void.
     const recorded = () => readFileSync(join(shop.env.TMPDIR!, 'port.txt'), 'utf8')
     ok(shop, ['test-run', '--gate', 'unit'])
-    expect(recorded()).toBe('unset')
+    expect(recorded()).toBe(`unset ${join(shop.root, 'app')}`)
     expect(shop.docker.calls().filter((argv) => argv.includes('up'))).toEqual([])
 
     const leased = ok(shop, ['up']).json?.result.ports.APP_PORT
     expect(ok(shop, ['test-run', '--gate', 'unit']).json?.result).toMatchObject({ verdict: 'PASS' })
-    expect(recorded()).toBe(String(leased))
+    expect(recorded()).toBe(`${leased} ${join(shop.root, 'app')}`)
     ok(shop, ['sleep'])
+}, JOURNEY_TIMEOUT)
+
+it('tells a script the leased ports and the checkout that serves each sibling, and nothing where no stack is held', () => {
+    // The script a team already has: it evaluates the lines, and stops where there is no stack rather than reach the base ports.
+    const shop = createProduct('script', { files: {
+        'scripts/show.sh': 'set -eu\nstack="$(npx --no cockpit env stack --config cockpit.toml)"\neval "$stack"\nprintf "%s %s" "$APP_PORT" "$APP_DIR"\n',
+        'compose.yml': PRODUCT_FILES['compose.yml']!.replace('./app:/app', '${APP_DIR}:/app'),
+        '.gitignore': 'node_modules/\napp/\n', 'app/AGENTS.md': null, 'app/CLAUDE.md': null } })
+    const app = join(shop.root, 'app')
+    for (const path of ['app/AGENTS.md', 'app/CLAUDE.md'] as const) shop.write(path, PRODUCT_FILES[path]!)
+    shop.git('init', '--quiet', '--initial-branch=main', app)
+    shop.git('-C', app, 'add', '--all')
+    shop.git('-C', app, 'commit', '--quiet', '--message', 'App')
+    // A path no shell reads as one word unless it is quoted.
+    const feature = join(app, ".worktrees/it's a feature")
+    shop.git('-C', app, 'worktree', 'add', '--quiet', '-b', 'feature', feature)
+    bringUp(shop)
+    const script = () => spawnSync('sh', ['scripts/show.sh'], { cwd: shop.root, env: shop.env, encoding: 'utf8' })
+    expect(shop.cockpit(['env', 'stack']).errors).toEqual(['EVIDENCE_UNAVAILABLE'])
+    expect(shop.cockpit(['env', 'siblings'], { json: false }).stdout).toBe(`export APP_DIR='${app}'\n`)
+    expect(script()).toMatchObject({ status: 2, stdout: '' })
+
+    ok(shop, ['use', 'app', feature])
+    // The session that started the stack ends while an up run beside it still holds the stack, which the script then finds.
+    const started = shop.cockpit(['session', '--config', 'cockpit.toml', '--', 'sh', '-c',
+        'printf "%s %s" "$APP_PORT" "$APP_DIR"; env -u COCKPIT_SESSION_ID -u COCKPIT_SESSION_PROCESS npx --no cockpit up --config cockpit.toml --json > "$TMPDIR/up.json"'], { json: false, config: false })
+    const { result } = JSON.parse(readFileSync(join(shop.env.TMPDIR!, 'up.json'), 'utf8'))
+    const leased = result.ports.APP_PORT
+    expect(started.stdout).toContain(`${leased} ${feature}`)
+    expect(script()).toMatchObject({ status: 0, stdout: `${leased} ${feature}` })
+    expect(ok(shop, ['env', 'stack']).json?.result.variables).toMatchObject({ COCKPIT_COMPOSE_PROJECT: result.project, APP_PORT: String(leased), APP_DIR: feature, COCKPIT_ENTRYPOINT_APP_PORT: `http://127.0.0.1:${leased}/` })
+    // A shell that evaluated the lines of a stack with more profiles forgets them.
+    expect(shop.cockpit(['env', 'stack'], { json: false, env: { COCKPIT_PROFILE_OLD: 'old' } }).stdout).toMatch(/^unset COCKPIT_PROFILE_OLD\nexport /)
+    // The running stack still mounts the worktree; the lines stay clean and the warning goes beside them.
+    ok(shop, ['use', 'app', '--clear'])
+    expect(script()).toMatchObject({ status: 0, stdout: `${leased} ${app}`, stderr: expect.stringContaining('STACK_INPUTS_CHANGED') })
+    ok(shop, ['down'])
+    expect(script()).toMatchObject({ status: 2, stdout: '' })
+}, JOURNEY_TIMEOUT)
+
+it('prepares what no template can hold in the setup of every checkout, and leaves a changed command for a person', () => {
+    const shop = createProduct('prepared', { files: {
+        // Rerun by every setup: it keeps what is there, reads the sibling and prints a value nothing may repeat.
+        'prepare.sh': 'set -eu\necho synthetic-resolved-value\nmkdir -p env/.secrets\ntest -s env/.secrets/derived.env || printf "FROM_SIBLING=%s\\n" "$(cat "$APP_DIR/key.txt")" > env/.secrets/derived.env\n',
+        'app/key.txt': 'synthetic-key\n' } })
+    const declared = shop.read('cockpit.toml').replace('[environment]\n', '[environment]\nenv_files = ["env/.secrets/derived.env"]\nprepare = { argv = ["sh", "prepare.sh"], timeout_seconds = 30 }\n')
+    shop.write('cockpit.toml', declared)
+    const missing = shop.cockpit(['up'])
+    expect(missing.errors, explain(missing)).not.toEqual([])
+    const setup = ok(shop, ['setup'])
+    expect(setup.json?.result.prepared).toBe(true)
+    expect(setup.stdout + setup.stderr).not.toContain('synthetic-resolved-value')
+    expect(shop.read('env/.secrets/derived.env')).toBe('FROM_SIBLING=synthetic-key\n')
+    bringUp(shop)
+    shop.write('env/.secrets/derived.env', 'FROM_SIBLING=kept\n')
+    ok(shop, ['setup'])
+    expect(shop.read('env/.secrets/derived.env')).toBe('FROM_SIBLING=kept\n')
+
+    // What it wrote to stderr says why it failed; an agent's edit of the command waits for a person at sync.
+    shop.write('prepare.sh', 'echo synthetic-resolved-value; echo "no key pair tool" >&2; exit 3\n')
+    const failed = shop.cockpit(['setup'])
+    expect(failed.errors).toEqual(['SETUP_PREPARE_FAILED'])
+    expect(explain(failed)).toMatch(/exited with status 3\. Its stderr ended: no key pair tool/)
+    expect(failed.stdout + failed.stderr).not.toContain('synthetic-resolved-value')
+    shop.write('cockpit.toml', declared.replace('"prepare.sh"]', '"other.sh"]'))
+    shop.write('other.sh', 'touch ran\n')
+    expect(shop.cockpit(['setup']).errors).toEqual(['GUARD_CONFIG_WIDENED'])
+    shop.write('cockpit.toml', declared.replace(/^prepare = .*\n/m, ''))
+    expect(shop.cockpit(['setup']).errors).toEqual(['GUARD_CONFIG_WIDENED'])
+    expect(existsSync(join(shop.root, 'ran'))).toBe(false)
 }, JOURNEY_TIMEOUT)
 
 it('names the commit of each repository it tested, and says when the running stack predates what it tests', () => {

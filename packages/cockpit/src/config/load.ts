@@ -70,7 +70,7 @@ export interface ConsumedWorkEnvironmentConfig {
     readonly cockpitRoot: string
     readonly siblingsRoot: string
     readonly source: SourceProvenance
-    readonly siblings: readonly Readonly<{ slug: string; dir: string; environmentFiles: readonly Readonly<{ template: string; instance: string }>[] }>[]
+    readonly siblings: readonly Readonly<{ slug: string; dir: string; var: string; environmentFiles: readonly Readonly<{ template: string; instance: string }>[] }>[]
     /** The cockpit's own instances, from `environment.env_files`. */
     readonly environmentFiles?: readonly Readonly<{ template: string; instance: string }>[]
     readonly grading: WorkGrading
@@ -115,7 +115,7 @@ export function projectWorkEnvironmentConfig(
         cockpitRoot: dirname(loaded.source.path),
         siblingsRoot: loaded.config.cockpit.siblings_root,
         source: Object.freeze({ ...loaded.source }),
-        siblings: Object.freeze(loaded.config.sibling.map(({ slug, dir, environment_files }) => ({ slug, dir,
+        siblings: Object.freeze(loaded.config.sibling.map(({ slug, dir, var: variable, environment_files }) => ({ slug, dir, var: variable,
             environmentFiles: (environment_files ?? []).map(row => ({ template: row.template, instance: row.instance })),
         }))),
         ...(environmentFiles.length === 0 ? {} : { environmentFiles }),

@@ -13,6 +13,8 @@ export type HandlerIdentifier = WorkHandlerIdentifier
     | 'docs-check'
     | 'env-keys'
     | 'env-schema'
+    | 'env-siblings'
+    | 'env-stack'
     | 'doctor'
     | 'down'
     | 'exec'
@@ -394,6 +396,11 @@ const sources = [
     // is admitted only as the whole call.
     { name: 'env schema', handler: 'env-schema', stage: 'diagnose', summary: 'Print one .env.schema a sibling or the cockpit root holds, verbatim and with nothing resolved, or replace it from a draft', visibility: 'public',
         flags: { ...configured, path: str(), 'replace-from': str() } },
+    // Reads the lease and the sibling paths: no environment file, and nothing it prints is a secret.
+    { name: 'env siblings', handler: 'env-siblings', stage: 'diagnose', summary: 'Print the checkout that serves each sibling as lines a shell evaluates, with or without a stack', visibility: 'public',
+        flags: configured },
+    { name: 'env stack', handler: 'env-stack', stage: 'diagnose', summary: 'Print the leased ports, local URLs and sibling paths of this checkout\'s stack as lines a shell evaluates', visibility: 'public',
+        flags: configured },
     // A gate runs only the stages a person declared in the reviewed cockpit.toml, which is the trust
     // `up` already has; a selector reaches a stage only through the arguments that stage declares.
     { name: 'test-run', handler: 'test-run', stage: 'test-and-grade', summary: 'Run a declared product test gate and report which tests it selected', visibility: 'public',

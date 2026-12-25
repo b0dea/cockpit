@@ -183,6 +183,34 @@ DATABASE_URL=postgres://shop:{generate:hex:16}@db/shop
   [`environment/templates.ts`](../packages/cockpit/src/environment/templates.ts).
 - No generated value is printed, logged or recorded outside the instance.
 
+### Write what a template cannot hold
+
+Some files only the product can make: a key pair whose halves must match, a test key a sibling already has, or
+values Varlock resolves from a password manager. Declare the command that writes them, and `setup` runs it
+last, in every checkout and worktree:
+
+```toml
+[environment]
+env_files = ["env/.secrets/derived.env"]
+prepare = { argv = ["sh", "scripts/prepare-env.sh"], timeout_seconds = 60 }
+```
+
+```sh
+# scripts/prepare-env.sh
+set -eu
+umask 077
+mkdir -p env/.secrets
+test -s env/.secrets/derived.env || varlock load --path env/ --format env > env/.secrets/derived.env
+```
+
+- It runs from the cockpit directory with the caller's environment and each sibling's variable, so
+  `"$API_DIR"` is the checkout `use` recorded.
+- It runs on every `setup`: keep what is already there, as `test -s` does.
+- Write secrets where the guard keeps agents out, such as `env/.secrets/`, and leave them out of Git.
+- When it fails or outlives `timeout_seconds`, `setup` refuses with `SETUP_PREPARE_FAILED` and the end of its
+  stderr. Its stdout is never repeated, because a resolver may print values there.
+- A person confirms the declaration, and any edit of it, at `sync`.
+
 ### Jobs that run once
 
 A migration, a bucket setup or a replica-set initiation runs, finishes and exits. Declare it the way
@@ -254,6 +282,19 @@ checkout chosen with `use` included; otherwise `up` refuses with `LIFECYCLE_PROG
 `down`, then `up --profile <name>`. When one of the added services fails, fix it and run `up` again: it
 continues without rerunning a finished job. Only `down` drops a profile. `check` judges each service's bind mounts under the default set and under the
 default set plus each other profile.
+
+A Compose file can tell which profiles are active: each sets `COCKPIT_PROFILE_` plus its upper-case name, with
+any other character as an underscore. Use it where a service depends on a product only some stacks run:
+
+```yaml
+services:
+  api:
+    environment:
+      BILLING_URL: ${COCKPIT_PROFILE_BILLING:+http://billing:3000}
+```
+
+A service already running keeps what it started with when `up --profile` adds a profile: run `down`, then
+`up --profile <name>`, to change it.
 
 ## Local URLs and port families
 
@@ -515,7 +556,10 @@ The command gets the stack's addresses in its environment:
 
 - each `[ports.bases]` name holds the leased port, as in `API_HOST_PORT=4210`;
 - each entrypoint `up --json` returns is under `COCKPIT_ENTRYPOINT_` plus its upper-case name with
-  hyphens as underscores, as in `COCKPIT_ENTRYPOINT_API_HOST_PORT=http://127.0.0.1:4210/`.
+  hyphens as underscores, as in `COCKPIT_ENTRYPOINT_API_HOST_PORT=http://127.0.0.1:4210/`;
+- each `[[sibling]] var` holds the checkout that serves the sibling, the one `use` recorded included, as in
+  `API_DIR=/work/api`;
+- each active Compose profile sets [its `COCKPIT_PROFILE_` variable](#compose-profiles).
 
 These replace a value of the same name in the calling shell, are read once at start, and do not
 follow a later `down` and `up`. When the command ends, the session releases only its own hold, and
@@ -552,6 +596,26 @@ is not `up` itself or one of its ancestors.
 Docker sends SIGTERM and waits ten seconds before killing. A service whose PID 1 ignores SIGTERM, as
 `node` does unless the program handles it, pays the whole grace at every stop: add `init: true` to
 it in your Compose file, or handle SIGTERM.
+
+### Give your own scripts the stack's addresses
+
+A script that seeds, tests or opens the running product needs the same variables. `env stack` prints them
+as lines a shell evaluates, without starting or holding anything:
+
+```sh
+stack="$(npx --no cockpit env stack --config cockpit.toml)" || exit
+eval "$stack"
+curl --fail "http://127.0.0.1:$API_HOST_PORT/health"
+```
+
+Keep these lines in the script. Where this checkout holds no stack, `env stack` prints nothing and exits 2, so
+the script stops instead of reaching another checkout's stack on the base ports. The guard refuses `eval` of a
+command it cannot read, so an agent runs such a script, or `session -- <command>`. The seed and each
+`test-run` stage already have the variables.
+
+`COCKPIT_COMPOSE_PROJECT` names the stack's Compose project, for a script that needs its network, a volume or a
+container. A script that works across the repositories and needs no stack evaluates `env siblings` the same
+way, which prints only each sibling's variable.
 
 ### Host processes on leased ports
 
@@ -999,8 +1063,8 @@ seed = { argv = ["npm", "run", "db:seed"], timeout_seconds = 300 }
 
 `up` runs the seed once every service is healthy, whenever no successful seed is recorded for the
 stack or one of the `resettable_volumes` was created after the last one. It runs on the host from
-the cockpit directory, with the leased `[ports.bases]` variables and each `COCKPIT_ENTRYPOINT_*`
-address added to the caller's environment. `up --json` reports `seed` as `ran` or `current`.
+the cockpit directory, with the leased `[ports.bases]` variables, each `COCKPIT_ENTRYPOINT_*`
+address and each sibling's variable added to the caller's environment. `up --json` reports `seed` as `ran` or `current`.
 
 A seed that exits nonzero, or outlives `timeout_seconds`, refuses with `DATA_SEED_FAILED`: the stack
 stays up, its data may be partly applied, and the next `up` runs it again, so write it to be rerun.

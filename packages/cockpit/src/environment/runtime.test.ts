@@ -1221,10 +1221,10 @@ fi
             }, { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack, portLeaseProjection: ownProjection,
                 siblingDirectories: { APP_DIR: '/synthetic/siblings/app' } })
             expect(ownPlan, JSON.stringify(ownPlan)).toMatchObject({ kind: 'preview' })
-            const owned = await topologyEvidence({ services: { app: { image: 'busybox', labels: {
+            const owned = await topologyEvidence({ services: { app: { image: 'busybox', profiles: ['billing.eu', 'worker'], labels: {
                 'dev.b0dea.cockpit.stack-id': stack, 'dev.b0dea.cockpit.config-sha256': configSha256,
             } } } }, [], {
-                composeFiles: [ownFile], env: { PATH: process.env.PATH ?? '/usr/bin' }, ports: [expectedPort],
+                composeFiles: [ownFile], env: { PATH: process.env.PATH ?? '/usr/bin' }, ports: [expectedPort], activeProfiles: ['billing.eu', 'worker'],
                 authority: { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack,
                     portLeaseProjection: ownProjection, siblingDirectories: { APP_DIR: '/synthetic/siblings/app' } },
             })
@@ -1239,6 +1239,8 @@ fi
                 COCKPIT_STACK_ID: stack,
                 COMPOSE_DISABLE_ENV_FILE: '1',
             })
+            // The Compose files read which profiles run from variables; one that is off has none.
+            expect(Object.keys(owned.planned.step.env).filter(name => name.startsWith('COCKPIT_PROFILE_'))).toEqual(['COCKPIT_PROFILE_BILLING_EU', 'COCKPIT_PROFILE_WORKER'])
             // A reference with neither a default nor a leased variable would resolve to empty.
             const unset = `${ownCompose}    environment: ["TOKEN=\${UNDECLARED}"]\n`
             writeFileSync(ownPath, unset)

@@ -37,6 +37,7 @@ import {
     type LeasePortFamilyResult,
     type PortLeaseProjection,
     leaseVariables,
+    withoutProfileVariables,
 } from '../ports.js'
 import { consumeLifecycleIssuance, admitUpProgress, planAdmittedUp, recordedForWork } from '../lifecycle.js'
 import {
@@ -561,7 +562,7 @@ async function executeUpRound(
             if (unhealthy.length > 0 && !runtime.topology.services.some(({ id, runsOnce }) => !runsOnce && !unhealthy.includes(id))) return nothingHealthy()
             return { kind: 'complete' as const, result: {
                 kind: 'complete', status: 0, diagnostics: unhealthyDiagnostics,
-                result: { stackId: context.stackId, change: 'unchanged', ports: ports.projection.lease.ports, entrypoints: ports.projection.entrypoints,
+                result: { stackId: context.stackId, change: 'unchanged', ...stackAddresses(ports.projection, runtime),
                     ...unhealthy.length > 0 ? { unhealthy } : {} },
             } }
         }
@@ -674,7 +675,7 @@ async function executeUpRound(
         if (planned.kind === 'noop') {
             return { kind: 'complete' as const, result: {
                 kind: 'complete', status: 0, diagnostics: planned.plan.diagnostics,
-                result: { stackId: context.stackId, change: 'unchanged', ports: ports.projection.lease.ports, entrypoints: ports.projection.entrypoints },
+                result: { stackId: context.stackId, change: 'unchanged', ...stackAddresses(ports.projection, runtime) },
             } satisfies UpCommandResult }
         }
         // The durable progress is a dependency prefix, so it stops at the first service set aside; the
@@ -754,7 +755,7 @@ async function executeUpRound(
         if (startedEvidence.length === 0) return { kind: 'complete' as const, result: {
             kind: 'complete', status: 0, diagnostics: [...planned.plan.diagnostics, ...unhealthyDiagnostics],
             result: { stackId: context.stackId, change: planned.mode === 'start' && !addsProfiles ? 'started' : 'resumed',
-                ports: ports.projection.lease.ports, entrypoints: ports.projection.entrypoints, ...unhealthyResult },
+                ...stackAddresses(ports.projection, runtime), ...unhealthyResult },
         } satisfies UpCommandResult }
         const coldStartObservation = observeRuntimeServiceColdStart({ services: startedEvidence })
         if (coldStartObservation.observed.state !== 'available'
@@ -786,8 +787,7 @@ async function executeUpRound(
             result: {
                 stackId: context.stackId,
                 change: planned.mode === 'start' && !addsProfiles ? 'started' : 'resumed',
-                ports: ports.projection.lease.ports,
-                entrypoints: ports.projection.entrypoints,
+                ...stackAddresses(ports.projection, runtime),
                 coldStart,
                 ...unhealthyResult,
             },
@@ -989,6 +989,11 @@ async function upWithContext(context: LifecycleRunContext, adapters: UpCommandAd
     )
 }
 
+/** What `up` reports of how to reach the stack. */
+function stackAddresses({ lease, entrypoints }: PortLeaseProjection, { topology, activeProfiles: profiles }: RuntimeReadiness) {
+    return { project: topology.projectName, ports: lease.ports, entrypoints, ...profiles.length > 0 ? { profiles } : {} }
+}
+
 // The wrapped agent reaches the stack the way its Compose files do: each `[ports.bases]` name holds
 // the leased port, and each entrypoint `up --json` reports is under COCKPIT_ENTRYPOINT_<NAME>.
 // Without them a command such as `curl "http://127.0.0.1:$API_HOST_PORT/"` falls back to port 80.
@@ -997,7 +1002,7 @@ function sessionChildEnvironment(
     env: Readonly<Record<string, string>>,
     up: Extract<UpCommandResult, { kind: 'complete' }>['result'],
 ): Readonly<Record<string, string>> {
-    return { ...env, ...leaseVariables(up.ports, up.entrypoints) }
+    return { ...withoutProfileVariables(env), ...leaseVariables(up) }
 }
 
 // A session over a stack something else still holds ends with the containers running, which read as

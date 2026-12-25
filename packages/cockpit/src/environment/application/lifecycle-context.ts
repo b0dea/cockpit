@@ -208,9 +208,13 @@ interface DestructiveRunContextInput {
 export type UpCommandResult = EnvironmentCommandOutcome<Readonly<{
     stackId: StackId
     change: 'started' | 'resumed' | 'unchanged'
+    /** The Compose project the stack runs as. */
+    project: string
     /** Each `[ports.bases]` name with its leased port, the values the stack's Compose files read. */
     ports: PortLeaseProjection['lease']['ports']
     entrypoints: PortLeaseProjection['entrypoints']
+    /** The Compose profiles the stack runs, when it runs any. */
+    profiles?: readonly string[]
     coldStart?: Readonly<{ measuredMillis: number; limitMillis: number; headroomMillis: number }>
     /** Present when environment.seed is declared: whether this up ran it or found the data current. */
     seed?: 'ran' | 'current'

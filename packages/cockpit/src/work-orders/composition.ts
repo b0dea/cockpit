@@ -17,7 +17,6 @@ import { ENVIRONMENT_CODES, errorCause, hasErrorCode, INHERITED_TOOL_ENVIRONMENT
 import { authenticatedExecutionOutcome, executeProbe } from '../environment-exec/execute.js'
 import { cockpitCommand } from '../fix-catalogue.js'
 import { stripDevelopmentMarkers } from '../surfaces/development-markers.js'
-import { decodeLifecycleRecord } from '../environment/application/lifecycle.js'
 import type { EnvironmentSnapshot, RuntimeEvidence } from '../environment/evidence.js'
 import { GIT_CHILD_CONFIG, resolveExecutablePath } from '../environment/executable.js'
 import {
@@ -25,15 +24,13 @@ import {
     prepareWorkApplicationAuthorities,
 } from '../environment/generated-application/authorities.js'
 import { writeCockpitLocalFiles } from '../guards/local-identity.js'
-import { createLifecycleCommandAdapters } from '../environment/lifecycle-composition.js'
 import { createReadCommandAdapters } from '../environment/read-composition.js'
-import { deriveEntrypoints, leaseVariables, observeRetainedPortFamily } from '../environment/ports.js'
-import { readState } from '../environment/state.js'
+import { leasedStackEnvironment } from '../environment/stack-variables.js'
 import { parseDiff, type DiffFile } from '../testing/test-protection.js'
 import { judgedByWeakening, testFilePatterns, weakeningFindings, type RepositoryWeakening, type TestFilePatterns } from '../testing/weakening.js'
 import { type StageOutput } from '../testing/verdict.js'
 import { runGate, type GateDependencies, type GateRegistry, type GateRequest, type ProductGateInvocation } from '../testing/gates.js'
-import { readSiblingCheckouts, missingServedCheckout, servedPath, servedSiblings, siblingLocation, type ServedSibling } from '../environment/sibling-checkouts.js'
+import { readSiblingCheckouts, missingServedCheckout, servedPath, servedSiblings, servedSiblingVariables, siblingLocation, type ServedSibling } from '../environment/sibling-checkouts.js'
 import { staleStackDiagnostics } from '../environment/stack-inputs.js'
 import { splitRepositoryPath } from '../repository-path.js'
 import { parseCriteriaFile, parseWorkOrder, scopeMatcher, WORK_ORDER_ID, type ParsedFile, type WorkOrder, type WorkOrderCheck } from './contract.js'
@@ -1083,36 +1080,6 @@ async function saveStageOutput(root: string, invocation: ProductGateInvocation, 
     return failed ? { path: join(root, '.cockpit', 'local', name), tail } : undefined
 }
 
-// What `session` would hand a command, for a stack this checkout holds: the leased ports and entrypoints
-// the stack was started with. A checkout with no stack or lease gives none, so a stage without the
-// stack runs as it would; any other failure to read the lease is raised, because a stage that
-// falls back to the base ports can reach another checkout's stack.
-async function leasedStackEnvironment(configPath: string, env: Readonly<Record<string, string | undefined>>): Promise<Readonly<Record<string, string>>> {
-    const lifecycle = createLifecycleCommandAdapters({ configPath, env, sessionId: 'cockpit-work-application-read-only', timeoutMs: 30_000 }, executeProbe)
-    const loaded = await lifecycle.load({ configPath })
-    if (loaded.kind !== 'complete') {
-        if (loaded.diagnostics.some(({ code }) => code === ENVIRONMENT_CODES.ENVIRONMENT_NOT_DECLARED)) return {}
-        throw new RefusalError(`the stack lease could not be read: ${loaded.diagnostics.map(row => row.message).join('; ') || 'lifecycle context is unavailable'}`)
-    }
-    const context = loaded.result
-    const stored = await readState(context.namespace.paths.lifecycle(context.stackId))
-    if (stored.kind === 'missing') return {}
-    if (stored.kind !== 'complete') throw new RefusalError('the stack lease could not be read: lifecycle state is unavailable')
-    const record = decodeLifecycleRecord(stored.value, context)
-    if (!record) throw new RefusalError('the stack lease could not be read: lifecycle state is malformed')
-    if (record.value.teardownComplete) return {}
-    // The recorded declaration, as sleep reads it: the lease is what the stack started with.
-    const retained = await observeRetainedPortFamily({ namespace: context.namespace, stackId: context.stackId,
-        holderId: record.value.holderId, checkoutId: context.checkoutId, config: 'recorded' })
-    if (retained.kind !== 'complete') {
-        if (retained.diagnostics.some(({ code }) => code === ENVIRONMENT_CODES.CLAIM_CO_TENANT)) return {}
-        throw new RefusalError(`the stack lease could not be read: ${retained.diagnostics[0]?.message ?? 'retained ports are unavailable'}`)
-    }
-    const entrypoints = deriveEntrypoints({ lease: retained.lease })
-    if (entrypoints.kind !== 'complete') throw new RefusalError(`the stack lease could not be read: ${entrypoints.diagnostics[0]?.message ?? 'declared entrypoints are unavailable'}`)
-    return leaseVariables(retained.lease.ports, entrypoints.values)
-}
-
 function executableDirectoriesFromEnvironment(environment: Readonly<Record<string, string | undefined>>): readonly string[] {
     const candidates = (environment.PATH ?? '').split(delimiter).filter(Boolean)
     if (!candidates.length || candidates.length > 64) throw new RefusalError('bounded executable search path is unavailable')
@@ -1198,7 +1165,9 @@ export async function createConfiguredWorkApplicationComposition(input: Readonly
             resolveEvaluator,
             testing: { registry: authority.testing.registry,
                 dependencies: productGateDependencies(config.cockpitRoot, config.source, gateRepositories,
-                    declaredEnvironment, () => leasedStackEnvironment(captured.configPath, captured.env), executableDirectories), runtime: gateRuntime },
+                    declaredEnvironment, async () => ({ ...await leasedStackEnvironment(captured.configPath, captured.env),
+                        // The checkouts this gate hashes, whatever `use` records while it runs.
+                        ...servedSiblingVariables({ sibling: config.siblings }, served) }), executableDirectories), runtime: gateRuntime },
         }, served)
         return { kind: 'complete', composition }
     } catch (error) {

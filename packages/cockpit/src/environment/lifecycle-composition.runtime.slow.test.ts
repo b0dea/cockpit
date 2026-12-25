@@ -983,7 +983,7 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
         expect(result, JSON.stringify(result)).toMatchObject({ kind: 'refusal' })
         expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: 'BIND_SOURCE_MISSING', target: 'app',
             message: expect.stringContaining(join(candidate.checkout, 'app/run/state.json')),
-            fix: expect.stringContaining('cockpit.toml declares no step that creates a bind source') }))
+            fix: expect.stringContaining('before up, as the command environment.prepare declares can do') }))
     })
 
     it('sends an up without its templated env file to setup, and starts once the instance is there', async () => {
