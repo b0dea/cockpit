@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { composeProjectDirectory } from './compose-topology.js'
 import { authenticatedExecutionOutcome, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { snapshotExecutionStep, type ExecutionFailureCode, type ExecutionStep, type StackId, RefusalError } from './contract.js'
@@ -56,14 +57,14 @@ function composeFailurePrefix(context: RuntimeServiceFailureLogContext): readonl
     if (!Array.isArray(prefix) || prefix.length < 7 || prefix[0] !== 'compose'
         || prefix[1] !== '--project-directory'
         // A rendered stack runs from the cockpit root, a cockpit's own files from the first one's directory.
-        || prefix[2] !== context.cwd && (context.paths.length === 0 || prefix[2] !== composeProjectDirectory(context.cwd, context.paths))
-        || prefix.at(-2) !== '--project-name' || prefix.at(-1) !== context.projectName) return undefined
-    const fileArgs = prefix.slice(3, -2)
-    if (fileArgs.length !== context.paths.length * 2) return undefined
-    for (let index = 0; index < context.paths.length; index++) {
-        if (fileArgs[index * 2] !== '--file' || fileArgs[index * 2 + 1] !== context.paths[index]) return undefined
-    }
-    return prefix
+        || prefix[2] !== context.cwd && (context.paths.length === 0 || prefix[2] !== composeProjectDirectory(context.cwd, context.paths))) return undefined
+    const options: (readonly [string, string])[] = []
+    for (let index = 3; index < prefix.length; index += 2) options.push([prefix[index]!, prefix[index + 1]!])
+    // As composeArgv writes them: every Compose file, then the env files, the project and the active profiles.
+    const files = options.filter(([option]) => option === '--file' || option === '--env-file')
+    if (!isDeepStrictEqual(files.map(([, path]) => path), [...context.paths])) return undefined
+    const [project, ...profiles] = options.slice(files.length)
+    return isDeepStrictEqual(project, ['--project-name', context.projectName]) && profiles.every(([option]) => option === '--profile') ? prefix : undefined
 }
 
 export function planFailureLogs(input: FailureLogRequest): FailureLogPlan {

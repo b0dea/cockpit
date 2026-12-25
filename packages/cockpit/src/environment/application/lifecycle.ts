@@ -179,6 +179,17 @@ function changedRuntimeInputs(recorded: RuntimeInputs | undefined, current: Runt
     return `${names(candidates, 'or')} changed since it started`
 }
 
+/**
+ * Whether the stack would run what it was started from, under the same ports, Docker and Compose, plus the services of
+ * more profiles. A recorded profile stays active until `down`, so a changed profile set only ever gains one.
+ */
+function onlyAddsProfiles(stored: LifecycleRecordValue, runtime: RuntimeReadiness, started: StartedWith | undefined): boolean {
+    if (!stored.runtimeInputs || !stored.startedWith || !started || !isDeepStrictEqual(stored.startedWith, started)) return false
+    const files = (inputs: RuntimeInputs) => Object.fromEntries(Object.entries(inputs).filter(([name]) => name !== ACTIVE_PROFILES_INPUT))
+    return stored.runtimeInputs[ACTIVE_PROFILES_INPUT] !== runtime.inputs[ACTIVE_PROFILES_INPUT]
+        && isDeepStrictEqual(files(stored.runtimeInputs), files(runtime.inputs))
+}
+
 export { decodeLifecycleRecord } from '../lifecycle-stage.js'
 
 type ServiceAdmission =
@@ -379,7 +390,10 @@ async function executeUpRound(
         // stopped stack whose Compose files or runtime declarations changed is refused as a running
         // one is: `up` never recreates a recorded stack in place, and `down` removes it by its
         // ownership labels whatever the configuration says now.
-        if (stored && !teardownComplete && stored.value.runtimeInputs !== undefined
+        const addsProfiles = stored !== null && !teardownComplete && onlyAddsProfiles(stored.value, runtime, started)
+            && stored.value.holderId === context.holderId && ports.projection.ownership.holderIds.length === 1
+            && ports.projection.ownership.holderIds[0] === context.holderId
+        if (stored && !teardownComplete && !addsProfiles && stored.value.runtimeInputs !== undefined
             && !isDeepStrictEqual(stored.value.runtimeInputs, runtime.inputs)) {
             return { kind: 'complete' as const, result: runtimeChangedRefusal(context,
                 changedRuntimeInputs(stored.value.runtimeInputs, runtime.inputs, basename(context.source.path),
@@ -420,7 +434,9 @@ async function executeUpRound(
                     'rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config <your cockpit.toml> once nothing else is changing cockpit.toml or bringing the stack up') }
             }
         }
-        const resetProgress = forceReset || teardownComplete
+        // Compose leaves each running container of an unchanged declaration alone, so going through every
+        // service again starts only what the added profiles bring.
+        const resetProgress = forceReset || teardownComplete || addsProfiles
         const completedServiceIds = stored ? new Set(stored.value.completedServices.map(({ service }) => service)) : undefined
         const progressComplete = stored !== null && completedServiceIds?.size === runtime.topology.services.length
             && runtime.topology.services.every(({ id }) => completedServiceIds.has(id))

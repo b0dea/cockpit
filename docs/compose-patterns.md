@@ -55,6 +55,44 @@ under `/data/caddy/pki/authorities/local/`; copy it out with `docker compose cp`
 that public certificate. Leave `caddy-data` out of
 `resettable_volumes`, so a reset does not issue a new root that every client must trust again.
 
+## Install dependencies once
+
+A container that mounts a checkout cannot use the host's `node_modules`: native packages are built for
+the host's system. Give the container its own in a named volume, and install only when the lockfile or
+the Node version changed. Keep the script beside `cockpit.toml` and declare it with
+`mounted_paths = ["scripts/install-once.sh"]`:
+
+```yaml
+services:
+  api:
+    image: node:22-bookworm-slim # pin this by digest
+    working_dir: /app
+    init: true
+    entrypoint: ["sh", "/install-once.sh"]
+    command: ["npm", "run", "dev"]
+    volumes:
+      - "${API_DIR:-./api}:/app"
+      - "api-modules:/app/node_modules"
+      - "./scripts/install-once.sh:/install-once.sh:ro"
+volumes:
+  api-modules: {}
+```
+
+```sh
+#!/bin/sh
+set -eu
+want="$(node --version) $(sha256sum package-lock.json | cut -d' ' -f1)"
+if [ "$(cat node_modules/.installed-for 2>/dev/null || true)" != "$want" ]; then
+  npm ci
+  printf '%s\n' "$want" > node_modules/.installed-for
+fi
+exec "$@"
+```
+
+After a pull that changes the lockfile, `cockpit restart --service api` installs and starts again. Give
+the healthcheck a `start_period` that covers a first install. Docker leaves an empty `node_modules`
+directory in the checkout as the mount point, so keep it ignored there.
+
 ## Seed or restore data
 
 For a seed that talks to the running stack, declare

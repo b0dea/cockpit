@@ -1,8 +1,11 @@
-// Which `${VAR}` references of a Compose file nothing gives a value. Compose fills an unset variable
+// What a Compose file's own text settles that Compose's resolution of it no longer shows: the names it
+// fixes for volumes, and which `${VAR}` references nothing gives a value. Compose fills an unset variable
 // with an empty string and a warning, so a stack would start with an empty secret or address. The
 // file's own spelling decides what counts: a default (`-`), an alternative (`+`) and an escaped `$$`
 // are the author's choice, and a comment is no reference at all.
 import { parseDocument } from 'yaml'
+import { record, variesPerStack } from './compose-topology.js'
+import type { Diagnostic } from './contract.js'
 
 const NAME = /[A-Za-z_][A-Za-z0-9_]*/y
 
@@ -56,4 +59,22 @@ export function unresolvedComposeVariables(source: string, supplied: ReadonlySet
     // A file that is not YAML has no values to read; the caller refuses it for that.
     if (document.errors.length === 0) visit(document.toJS({ maxAliasCount: 100 }))
     return [...found].sort()
+}
+
+/**
+ * The volumes of one Compose file whose fixed `name` every stack shares. cockpit labels a stack's volumes as its own, so
+ * Compose warns about one another stack made, and `up` accepts no start that Compose warned about.
+ */
+export function sharedVolumeNames(source: string, portVariables: readonly string[]): readonly Diagnostic[] {
+    const document = parseDocument(source, { merge: true })
+    if (document.errors.length > 0) return [] // Compose's own resolution of the file names what is wrong with it.
+    const leased = new Set(portVariables)
+    return Object.entries(record(record(document.toJS({ maxAliasCount: 100 }))?.volumes) ?? {}).flatMap(([key, value]) => {
+        const volume = record(value)
+        return typeof volume?.name !== 'string' || volume.external || variesPerStack(volume.name, leased) ? [] : [{
+            severity: 'warning' as const, code: 'COMPOSE_VOLUME_NAME_SHARED', target: `compose:volumes.${key}`,
+            message: `volume ${key} has the fixed name ${JSON.stringify(volume.name)}, which is the same in every worktree and parallel stack, so a second stack that uses it fails to start`,
+            fix: `remove name from volume ${key}, so each stack has its own; or to share one on purpose, create it with docker volume create and declare it external: true`,
+        }]
+    })
 }

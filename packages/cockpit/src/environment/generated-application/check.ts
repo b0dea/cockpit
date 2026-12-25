@@ -12,7 +12,7 @@ import { nodeAuthority, readAnchoredFile, readAnchoredBatches, readAnchoredRoots
 import { errorCause, RefusalError } from '../contract.js'
 import { observationEnvironment, resolveDockerExecutable } from '../executable.js'
 import { assessComposeTopology, composeProjectDirectory, observeComposeTopology } from '../compose-topology.js'
-import { unresolvedComposeVariables } from '../compose-variables.js'
+import { sharedVolumeNames, unresolvedComposeVariables } from '../compose-variables.js'
 import { readComposeArtifacts, readComposeEnvFile, unresolvedVariables } from '../runtime.js'
 import { declaredRuntime } from '../declaration.js'
 import { refusalOutcome as refuse } from '../../refusal.js'
@@ -277,7 +277,8 @@ async function composeTopologyDiagnostics(
         const variables = unresolvedComposeVariables(source, supplied)
         return variables.length > 0 ? [unresolvedVariables(reference, variables)] : []
     })
-    return [...unset, ...await assessComposeTopology(observed.services, {
+    const shared = (files ?? []).flatMap(({ source }) => sharedVolumeNames(source, Object.keys(config.ports.bases)))
+    return [...unset, ...shared, ...await assessComposeTopology(observed.services, {
         projectDirectory: composeProjectDirectory(root, config.environment.compose_files),
         portVariables: Object.keys(config.ports.bases),
         siblings: config.sibling.map(sibling => ({

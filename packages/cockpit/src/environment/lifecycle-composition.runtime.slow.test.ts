@@ -1116,6 +1116,30 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
         expect(stop?.argv).toEqual(expect.arrayContaining(['--profile', 'jobs']))
     })
 
+    it('adds a profile to the running stack this checkout alone holds, and refuses it once something else changed too', async () => {
+        const first = await runStackScenario({ synced: true, profiles: ['jobs'], declaredProfiles: ['jobs', 'mail', 'search'] })
+        expect(first.result, JSON.stringify(first.result)).toMatchObject({ kind: 'complete', status: 0 })
+        const steps: ExecutionStep[] = []
+        const withProfile = (profile: string) => createLifecycleCommandAdapters({
+            configPath: first.candidate.configPath,
+            env: { PATH: `${first.candidate.root}:/usr/bin:/bin`, HOME: first.candidate.home },
+            sessionId: 'stack-production', timeoutMs: 5_000, activeProfiles: [profile],
+        }, async (step) => { steps.push(step); return executeProbe(step) })
+
+        const added = await runUp({ configPath: first.candidate.configPath }, withProfile('mail'))
+
+        expect(added, JSON.stringify(added)).toMatchObject({ kind: 'complete', status: 0 })
+        const recorded = await readState(first.context.namespace.paths.lifecycle(first.context.stackId))
+        if (recorded.kind !== 'complete') throw new Error(JSON.stringify(recorded))
+        expect(decodeLifecycleRecord(recorded.value, first.context)?.value.activeProfiles).toEqual(['jobs', 'mail'])
+        expect(steps.filter(({ id }) => /^runtime:docker-compose:(?:stop|down)/.test(id))).toEqual([])
+
+        await editCompose(first.candidate.checkout)
+        await publishComposeOwnership(first.candidate.checkout, first.context)
+        expect(await runUp({ configPath: first.candidate.configPath }, withProfile('search'))).toMatchObject({ kind: 'refusal',
+            diagnostics: [{ code: 'LIFECYCLE_PROGRESS_INVALID', message: expect.stringContaining('compose.yml') }] })
+    })
+
     // Retiring a stack must not depend on its declaration still matching: a profile the stack started
     // with and the Compose files no longer declare is dropped for teardown instead of refusing it.
     it('stops a stack whose recorded profile the Compose files no longer declare', async () => {
