@@ -15,6 +15,7 @@ import { assessComposeTopology, composeProjectDirectory, observeComposeTopology 
 import { sharedVolumeNames, suppliedVariables, unresolvedComposeVariables } from '../compose-variables.js'
 import { envFileUnavailable, readComposeArtifacts, readComposeEnvFile, unresolvedVariables } from '../runtime.js'
 import { declaredRuntime } from '../declaration.js'
+import { siblingLocation } from '../sibling-checkouts.js'
 import { refusalOutcome as refuse } from '../../refusal.js'
 import {
     type GeneratedEnvironmentCommandAdapters,
@@ -268,7 +269,6 @@ async function composeTopologyDiagnostics(
         target: config.environment.compose_files.join(', '),
         fix: 'install Docker with the Compose plugin on PATH and make `docker compose config` succeed for environment.compose_files' }]
     const root = dirname(loaded.result.source.path)
-    const siblingsRoot = resolve(root, config.cockpit.siblings_root)
     const [files, envFiles] = await Promise.all([readComposeArtifacts(root, config.environment.compose_files),
         Promise.all((config.environment.env_files ?? []).map(entry => readComposeEnvFile(root, stackEnvFilePath(entry))))])
     // An env file is often untracked, so a fresh clone or a CI job lacks it; what it would set is unknown there, and `up` judges it.
@@ -284,7 +284,7 @@ async function composeTopologyDiagnostics(
         projectDirectory: composeProjectDirectory(root, config.environment.compose_files),
         portVariables: Object.keys(config.ports.bases),
         siblings: config.sibling.map(sibling => ({
-            slug: sibling.slug, var: sibling.var, mount: sibling.mount, path: resolve(siblingsRoot, sibling.dir) })),
+            slug: sibling.slug, var: sibling.var, mount: sibling.mount, path: siblingLocation(root, config.cockpit.siblings_root, sibling.dir).directory })),
         hostPaths: config.environment.generated_host_paths.map(declared => ({ declared, path: resolve(root, declared) })),
         own: { root, paths: (config.environment.mounted_paths ?? []).map(path => resolve(root, path)) },
         profiles: config.environment.profiles,

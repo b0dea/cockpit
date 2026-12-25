@@ -57,7 +57,8 @@ its declared remote. It never rewrites Git remotes or edits undeclared files.
 ## Can two agents use the same machine at once?
 
 Yes. Each checkout, a linked worktree included, leases its own port family and runs its own stack
-([Local URLs and port families](environment.md#local-urls-and-port-families)).
+([Local URLs and port families](environment.md#local-urls-and-port-families)). A worktree an agent tool opens for
+itself works too ([Work on a feature in its own worktree](environment.md#work-on-a-feature-in-its-own-worktree)).
 
 ## What happens to my secrets?
 

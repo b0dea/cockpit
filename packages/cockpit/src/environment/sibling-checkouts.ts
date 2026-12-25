@@ -1,20 +1,22 @@
 /**
- * Owns which checkout serves each sibling: the directory cockpit.toml declares under siblings_root,
- * or another checkout of the same repository (a linked worktree, usually) that `cockpit use`
- * recorded for this cockpit checkout alone. Mounts, the guard's allowed roots and the health
- * commands all read the served directory from here, so they describe the same code.
+ * Owns which checkout serves each sibling: the directory cockpit.toml declares under siblings_root
+ * (the main checkout's, where a linked worktree of the cockpit has none beside it), or another checkout
+ * of the same repository (a linked worktree, usually) that `cockpit use` recorded for this cockpit
+ * checkout alone. Mounts, the guard's allowed roots and the health commands all read the served
+ * directory from here, so they describe the same code.
  *
  * The record is machine-local, under `.cockpit/local`, never in cockpit.toml: a worktree path is
  * one person's disk, and a committed one would point every other clone at a directory it lacks.
  * Without it, an agent working on a branch in a sibling's worktree had the stack, the checks and
  * every grade run against the main checkout's branch while reporting green.
  */
-import { lstatIfPresent } from './presence.js'
+import { lstatIfPresent, lstatIfPresentSync } from './presence.js'
 import { lstat, realpath } from 'node:fs/promises'
-import { isAbsolute, join, normalize, resolve } from 'node:path'
+import { isAbsolute, join, normalize, relative, resolve } from 'node:path'
 import { authenticatedExecutionOutcome, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { readBoundedFile } from '../bounded-read.js'
 import { cockpitCommand, formatShellCommand } from '../fix-catalogue.js'
+import { checkoutOf, linkedWorktreeMainCheckout } from '../guards/linked-worktree.js'
 import { GUARD_LOCAL_PATHS, writeCockpitLocalFiles } from '../guards/local-identity.js'
 import type { CockpitConfig, Sibling } from '../schema.js'
 import { ENVIRONMENT_CODES, errorCause, hasErrorCode, RefusalError, tryParseJson, type EnvironmentDiagnostic, type ExecutionStep } from './contract.js'
@@ -84,10 +86,47 @@ export async function writeSiblingCheckouts(cockpitRoot: string, checkouts: Sibl
     return writeCockpitLocalFiles(cockpitRoot, [{ name: RECORD_NAME, bytes: `${JSON.stringify({ format: FORMAT, checkouts: ordered })}\n` }])
 }
 
+export interface SiblingLocation {
+    /** The siblings root the checkout lies under. */
+    readonly siblingsRoot: string
+    readonly directory: string
+    /** Set where the main checkout's sibling is used: the path cockpit.toml names from this worktree, which the committed grants name too. */
+    readonly beside?: string
+}
+
+/** Whether `path` holds anything. One that cannot be inspected does, so the command that reads it says why it cannot. */
+function occupied(path: string): boolean {
+    try { return lstatIfPresentSync(path) !== undefined } catch { return true } // not proven absent
+}
+
+/**
+ * Where the checkout of a sibling declared at `dir` is. Every reader of a sibling's location asks here. Agent tools open
+ * sessions in linked worktrees they keep together inside the cockpit, and `../api` from one names a place no sibling was
+ * ever put. So a linked worktree without the sibling uses the main checkout's location for it, whether or not
+ * it is cloned yet: `setup` in the worktree then clones it where every checkout finds it, not a second copy among the
+ * worktrees. Another worktree of the cockpit that happens to carry the sibling's name is not the sibling.
+ */
+export function siblingLocation(cockpitRoot: string, siblingsRootReference: string, dir: string): SiblingLocation {
+    const siblingsRoot = resolve(cockpitRoot, siblingsRootReference)
+    const directory = resolve(siblingsRoot, dir)
+    const own = { siblingsRoot, directory }
+    const checkout = checkoutOf(cockpitRoot)
+    if (checkout === undefined || checkout.main === checkout.top) return own
+    const mainRoot = resolve(join(checkout.main, relative(checkout.top, cockpitRoot)), siblingsRootReference)
+    const mainDirectory = resolve(mainRoot, dir)
+    // The repository the cockpit is kept in may be a sibling itself, and is then this worktree, whatever that is called.
+    const isSibling = directory === checkout.top ? mainDirectory === checkout.main : linkedWorktreeMainCheckout(directory) !== checkout.main
+    // A repository without a main working tree, such as a bare one named .git, has no index and no siblings beside it.
+    if (mainDirectory === directory || occupied(directory) && isSibling || !occupied(join(checkout.main, '.git/index'))) return own
+    return { siblingsRoot: mainRoot, directory: mainDirectory, beside: directory }
+}
+
 export interface ServedSibling {
     readonly slug: string
-    /** Where cockpit.toml puts the checkout. */
+    /** Where cockpit.toml puts the checkout: see siblingLocation. */
     readonly declared: string
+    /** Set where the main checkout's sibling is used: the path cockpit.toml names from this worktree. */
+    readonly beside?: string
     /** The checkout the stack, the guard and the health commands use. */
     readonly served: string
     readonly overridden: boolean
@@ -97,11 +136,11 @@ export interface ServedSibling {
 export function servedSiblings(cockpitRoot: string,
     config: Readonly<{ cockpit: Readonly<{ siblings_root: string }>; sibling: readonly Readonly<{ slug: string; dir: string }>[] }>,
     checkouts: SiblingCheckoutRecord): ReadonlyMap<string, ServedSibling> {
-    const siblingsRoot = resolve(cockpitRoot, config.cockpit.siblings_root)
     return new Map(config.sibling.map(sibling => {
-        const declared = resolve(siblingsRoot, sibling.dir)
+        const { directory: declared, beside } = siblingLocation(cockpitRoot, config.cockpit.siblings_root, sibling.dir)
         const override = Object.hasOwn(checkouts, sibling.slug) ? checkouts[sibling.slug] : undefined
-        return [sibling.slug, Object.freeze({ slug: sibling.slug, declared, served: override ?? declared, overridden: override !== undefined })]
+        return [sibling.slug, Object.freeze({ slug: sibling.slug, declared, ...beside === undefined ? {} : { beside },
+            served: override ?? declared, overridden: override !== undefined })]
     }))
 }
 

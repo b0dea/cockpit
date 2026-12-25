@@ -191,7 +191,7 @@ export interface FakeDocker {
     stopAll(): void
     /** What the daemon holds now, in the shape `docker inspect` reports it. */
     state(): {
-        containers: { Id: string; project: string; service: string; State: { Status: string }; Config: { Labels: Record<string, string> } }[]
+        containers: { Id: string; project: string; service: string; State: { Status: string }; Config: { Labels: Record<string, string> }; Mounts: { Source: string; Destination: string }[] }[]
         volumes: { Name: string; Labels: Record<string, string> }[]
         networks: { ID: string; Name: string; Labels: Record<string, string> }[]
     }

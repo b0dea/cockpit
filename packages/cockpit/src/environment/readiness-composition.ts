@@ -15,6 +15,7 @@ import { GIT_CHILD_CONFIG, resolveDiskCapacityExecutable, resolveDockerExecutabl
 import { dockerClientEnvironment, measureMachineFloor } from './runtime.js'
 import { gitRepositoryRefusal, inspectTrackedSecretFiles } from './git-observation.js'
 import { declaresNothingToRun } from './declaration.js'
+import { siblingLocation } from './sibling-checkouts.js'
 import { inspectSiblingInstructions } from './sibling-instructions.js'
 import { DEFAULT_SURFACE_TOOLS } from '../surfaces/harness-registry.js'
 import type { ReadinessReport } from '../readiness.js'
@@ -71,8 +72,9 @@ export async function inspectProjectReadiness(
     })
     let repositories = input.repositories ?? []
     if (loaded?.kind === 'complete') {
-        const siblingRoot = resolve(dirname(loaded.result.source.path), loaded.result.config.cockpit.siblings_root)
-        repositories = loaded.result.config.sibling.map((sibling) => ({ slug: sibling.slug, root: resolve(siblingRoot, sibling.dir),
+        const { cockpit, sibling: siblings } = loaded.result.config
+        const cockpitRoot = dirname(loaded.result.source.path)
+        repositories = siblings.map((sibling) => ({ slug: sibling.slug, root: siblingLocation(cockpitRoot, cockpit.siblings_root, sibling.dir).directory,
             templates: (sibling.environment_files ?? []).map(({ template }) => template) }))
     }
     // Only an existing directory has files to ask about; an absent one is reported as missing elsewhere.

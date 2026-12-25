@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterAll, expect, it } from 'vitest'
 import { createMachine, createProduct, explain, JOURNEY_TIMEOUT, linkedWorktree, ok, PRODUCT_FILES, removeScratch, type Machine, type Product } from '../test-support/journey/harness.js'
@@ -188,6 +188,90 @@ it('binds a linked worktree\'s guard in the sync an upgrade there runs, and answ
         message: expect.stringContaining('the approval installs it and syncs, which binds this checkout\'s guard to it') })])
     expect(JSON.parse(bind(mainLauncher, true).stdout)).toMatchObject({ diagnostics: [{ code: 'GUARD_WORKTREE_BIND_REFUSED' }],
         guidance: [{ text: `a person runs \`cd ${feature.root} && npx --no cockpit approve\` in a terminal outside the agent: the upgrade waiting there installs and syncs, which binds the worktree's guard to the cockpit installed there, and no bind follows it` }] })
+}, JOURNEY_TIMEOUT)
+
+// An agent tool's worktree lies inside the cockpit, beside none of its siblings: `../api` named a path among the worktrees,
+// so its guard could not be bound, setup cloned a second copy there and up handed Docker a directory that did not exist.
+it.each([['beside the cockpit', '..'], ['inside it', '.'], ['in an ignored directory the worktree lacks', 'repos']])('serves a worktree nested in the cockpit the main checkout\'s siblings, kept %s', (_, siblingsRoot) => {
+    const name = `nested-${{ '..': 'beside', '.': 'inside' }[siblingsRoot] ?? siblingsRoot}`
+    const machine = createMachine(name)
+    const absent = Object.fromEntries(Object.keys(PRODUCT_FILES).filter(path => path.startsWith('app/')).map(path => [path, null]))
+    const estate = `${name}/cockpit`
+    const main = createProduct(estate, { machine, files: { ...absent, '../origin/README.md': '# Api\n', '../origin/.env.example': 'PORT=\n', '../origin/.gitignore': '.env\n',
+        'compose.yml': PRODUCT_FILES['compose.yml']!.replace('./app:/app', '${API_DIR}:/app') } })
+    const origin = join(main.root, '../origin')
+    const git = (cwd: string, ...args: string[]) => {
+        const run = spawnSync('git', args, { cwd, env: main.env, encoding: 'utf8' })
+        expect(run.status, run.stderr).toBe(0)
+    }
+    git(origin, 'init', '--quiet', '--initial-branch=main')
+    git(origin, 'add', '--all')
+    git(origin, 'commit', '--quiet', '--message', 'Api')
+    main.write('cockpit.toml', main.read('cockpit.toml').replace('siblings_root = "."', `siblings_root = "${siblingsRoot}"`).replaceAll('"app"', '"api"').replace('APP_DIR', 'API_DIR')
+        .replace('acquire = "none"', `acquire = "auto"\nremote = "${origin}"\nenvironment_files = [{ template = ".env.example", instance = ".env" }]`))
+    mkdirSync(join(main.root, siblingsRoot), { recursive: true })
+    ok(main, ['setup'])
+    ok(main, ['sync'])
+    main.git('add', '--all')
+    main.git('commit', '--quiet', '--message', 'Adopt cockpit')
+    const api = join(main.root, siblingsRoot, 'api')
+
+    const feature = linkedWorktree(main, `${estate}/.worktrees/feature`, machine)
+    const beside = join(feature.root, siblingsRoot, 'api')
+    const [, node, module] = main.read('.cockpit/local/guard-identity').split('\n') as [string, string, string]
+    const bind = spawnSync(node, [join(dirname(dirname(module)), 'bin/cockpit.mjs'), 'sync', '--config', join(feature.root, 'cockpit.toml'), '--bind-worktree'], { cwd: feature.root, env: feature.env, encoding: 'utf8' })
+    expect(bind.status, `${bind.stdout}${bind.stderr}`).toBe(0)
+    expect(bind.stdout).toContain(`start Codex with --add-dir ${api}.`)
+    const granted = () => (JSON.parse(feature.read('.claude/settings.local.json')) as { permissions: { additionalDirectories?: string[] } }).permissions.additionalDirectories
+    expect(granted()).toEqual([api])
+    expect(feature.read('.cockpit/local/opencode-grant-api')).toBe(api)
+
+    const hook = (JSON.parse(feature.read('.claude/settings.json')) as { hooks: { PreToolUse: Array<{ hooks: Array<{ command: string }> }> } }).hooks.PreToolUse.at(-1)!.hooks[0]!.command
+    const write = (path: string) => {
+        const run = spawnSync('/bin/sh', ['-c', hook], { cwd: feature.root, encoding: 'utf8', env: { ...feature.env, CLAUDE_PROJECT_DIR: feature.root },
+            input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Write', cwd: feature.root, tool_input: { file_path: path, content: 'synthetic' } }) })
+        expect(run.status, run.stderr).toBe(0)
+        return run.stdout ? (JSON.parse(run.stdout) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision : 'allow'
+    }
+    expect([write(join(api, 'notes.md')), write(join(api, '.env')), write(join(origin, 'notes.md'))]).toEqual(['allow', 'deny', 'deny'])
+
+    feature.install()
+    ok(feature, ['check'])
+    ok(feature, ['setup'])
+    ok(feature, ['up'])
+    expect(machine.docker.state().containers.flatMap(container => container.Mounts.filter(mount => mount.Destination === '/app').map(mount => mount.Source))).toEqual([api])
+    // A remote on this disk has no repository identity to compare, which preflight says of the main checkout as well.
+    expect(feature.cockpit(['preflight']).errors).toEqual(['GIT_COMPARISON_REMOTE_MISMATCH'])
+    expect(ok(feature, ['pull']).json?.result.repositories).toContainEqual(expect.objectContaining({ label: 'api', path: api, state: 'current' }))
+    ok(feature, ['down'])
+    ok(feature, ['work', 'status'])
+    expect(existsSync(beside)).toBe(false)
+    expect(feature.git('status', '--porcelain')).toBe('')
+
+    if (siblingsRoot === '..') {
+        // A sibling no longer declared takes its grant along. Adding one, or adding it back, waits for a person.
+        const confirmed = () => expect(feature.cockpit(['sync'], { json: false, answer: 'y' }).status).toBe(0)
+        const [declared, compose] = [feature.read('cockpit.toml'), feature.read('compose.yml')]
+        feature.write('compose.yml', compose.replaceAll('${API_DIR}', '.'))
+        ok(feature, ['sibling', 'add', 'docs', '--create', '--purpose', 'Synthetic docs'])
+        ok(feature, ['sibling', 'remove', 'api'])
+        confirmed()
+        expect(granted()).toEqual([join(main.root, '../docs')])
+        feature.write('cockpit.toml', declared)
+        feature.write('compose.yml', compose)
+        confirmed()
+        expect(granted()).toEqual([api])
+    }
+
+    // Cloned nowhere, the sibling goes where every checkout finds it. A checkout of its own beside the worktree serves it instead.
+    rmSync(api, { recursive: true })
+    ok(feature, ['setup'])
+    expect([existsSync(join(api, 'README.md')), existsSync(beside)]).toEqual([true, false])
+    git(main.root, 'clone', '--quiet', origin, beside)
+    ok(feature, ['sync'])
+    expect(granted()).toBeUndefined()
+    expect(feature.read('.cockpit/local/opencode-grant-api')).toBe(beside)
+    expect(write(join(beside, 'notes.md'))).toBe('allow')
 }, JOURNEY_TIMEOUT)
 
 // A main checkout that lags leaves a new linked worktree judged by an older cockpit and an older synced configuration. The

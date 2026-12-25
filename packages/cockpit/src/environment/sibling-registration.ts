@@ -27,6 +27,7 @@ import { resolveGitExecutable, type ResolvedExecutable } from './executable.js'
 import { stackId } from './identity.js'
 import { decodeLifecycleRecord } from './lifecycle-stage.js'
 import { observeGeneratedCheckoutIdentity } from './setup-observation.js'
+import { siblingLocation } from './sibling-checkouts.js'
 import { readState, selectStateRoot } from './state.js'
 import { refusalOutcome as refused } from '../refusal.js'
 
@@ -305,10 +306,10 @@ export async function runSiblingAdd(input: SiblingAddInput, dependencies: Siblin
     const configPath = loaded.result.source.path
     const config = loaded.result.config
     const configDir = dirname(configPath)
-    const root = resolve(configDir, config.cockpit.siblings_root)
 
     const existing = config.sibling.findIndex((sibling) => sibling.slug === slug.data)
     const found = existing === -1 ? undefined : config.sibling[existing]!
+    const root = siblingLocation(configDir, config.cockpit.siblings_root, found?.dir ?? input.dir ?? slug.data).siblingsRoot
     if (found !== undefined) {
         const recordsRemoteLater = input.remote !== undefined && found.acquire === 'none'
         if (!recordsRemoteLater) {
@@ -556,7 +557,7 @@ export async function runSiblingRemove(input: SiblingRemoveInput): Promise<Sibli
     const failure = await commit(configPath, loaded.result.source.sha256, prepared, 'remove')
     if (failure) return failure
 
-    const message = `removed sibling "${row.slug}" from ${configPath}. The checkout at ${resolve(dirname(configPath), config.cockpit.siblings_root, row.dir)} and every generated file were left alone.\n`
+    const message = `removed sibling "${row.slug}" from ${configPath}. The checkout at ${siblingLocation(dirname(configPath), config.cockpit.siblings_root, row.dir).directory} and every generated file were left alone.\n`
         + `Comments above the removed table were kept. Run \`${cockpitCommand('sync', { config: configPath, args: '--dry-run' })}\` to see exactly what changes before syncing.\n`
     return { status: 0, diagnostics: [], destination: null, artifact: message,
         result: { action: 'removed', config: configPath, slug: row.slug, dir: row.dir, next: cockpitCommand('sync', { config: configPath, args: '--dry-run' }) } }

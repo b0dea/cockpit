@@ -445,6 +445,9 @@ gives one to the person.
    Code, move it with the EnterWorktree tool and the worktree's path: a Bash `cd` outside the
    session's directories does not persist. Under Codex or OpenCode, start the
    session in the worktree.
+   A sibling with no checkout beside the worktree is the main checkout's (`SIBLING_FROM_MAIN_CHECKOUT`), and
+   an edit there reaches every checkout that uses it: to change one, create a worktree of it and
+   run `use` (step 2) first.
    `Nothing to bind` means the worktree's guard is already bound, as after an upgrade approved
    there; nothing else is needed. When the bind refuses (`GUARD_WORKTREE_BIND_REFUSED`), hand the
    person the one step its fix names. Done when a call in the worktree is judged by its own guard.

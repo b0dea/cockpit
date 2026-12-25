@@ -61,7 +61,7 @@ import { isProcessStart, listenerHost, observeProcessAncestry, observeProcessSta
 import { createReadCommandAdapters } from './environment/read-composition.js'
 import { initializeLocalGitRepository, runSiblingAdd, runSiblingRemove, type SiblingAddInput, type SiblingRemoveInput } from './environment/sibling-registration.js'
 import { runPull, runUse, type PullCommandInput, type UseCommandInput } from './environment/application/siblings.js'
-import { issueSetupRunContext, setupEnvironment, type SetupCommandAdapters, type SetupRunContext } from './environment/application/setup.js'
+import { issueSetupRunContext, setupEnvironment, siblingsRootOf, type SetupCommandAdapters, type SetupRunContext } from './environment/application/setup.js'
 import {
     consumeSetupCheckoutProjection,
     observeEnvironmentIgnore,
@@ -369,13 +369,13 @@ const defaultSetupAdapters: SetupCommandAdapters = {
     load: loadSetupContext,
     observedAt: () => new Date().toISOString(),
     observeGit: ({ context, sibling }) => observeSetupPath(
-        resolve(context.siblingsRoot, sibling.dir),
-        context.siblingsRoot,
+        resolve(siblingsRootOf(context, sibling), sibling.dir),
+        siblingsRootOf(context, sibling),
         context.env,
         context.gitExecutable,
     ),
     planGit: ({ context, sibling, observation }) => planSetup({
-        siblingsRoot: context.siblingsRoot,
+        siblingsRoot: siblingsRootOf(context, sibling),
         sibling,
         observation,
         env: context.env,
@@ -390,7 +390,7 @@ const defaultSetupAdapters: SetupCommandAdapters = {
             siblingIndex,
             siblingSlug: sibling?.slug ?? null,
             mainCheckoutPath: context.mainCheckoutPath,
-            siblingsRoot: context.siblingsRoot,
+            siblingsRoot: sibling === null ? context.siblingsRoot : siblingsRootOf(context, sibling),
             siblingRoot: root,
             checkoutId: checkoutId({ checkoutPath: root }),
             environmentFileIndex,

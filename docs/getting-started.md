@@ -463,7 +463,8 @@ names it and where its content belongs. The file must be plain JSON, without com
 A skill or subagent already in a tool's own folder, such as `.claude/skills/`, stays as it is and only
 the tools that read that folder see it. To give it to every listed tool, move it to
 `cockpit/overlays/skills/<name>/` or `cockpit/overlays/subagents/<name>.md`,
-[declare it](extending.md#write-an-overlay) and run `sync`. Where such a folder is a link, `sync`
+[declare it](extending.md#write-an-overlay) and run `sync`. Rules from `.claude/rules/` go to
+`cockpit/overlays/rules/<name>.md` the same way, [`paths` included](extending.md#rules-read-when-needed). Where such a folder is a link, `sync`
 refuses until a person replaces the link with a real folder.
 
 ### Complete the cutover

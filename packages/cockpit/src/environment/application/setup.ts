@@ -31,6 +31,7 @@ import {
 } from '../setup-observation.js'
 import type { LoadedConfigProjection } from '../../config/load.js'
 import { observeGit } from '../git-observation.js'
+import { siblingLocation } from '../sibling-checkouts.js'
 import { exactEnvironment, ownerDiagnostic, sameSource, uniqueDiagnostics } from './shared.js'
 import { consumeEffectiveConfiguration, registryRefusalMessage } from './lifecycle-context.js'
 
@@ -53,6 +54,8 @@ export interface SetupRunContext {
     readonly source: SourceProvenance
     readonly mainCheckoutPath: string
     readonly siblingsRoot: string
+    /** The siblings root of each sibling the main checkout holds for this linked worktree, by slug. */
+    readonly mainSiblingsRoots?: Readonly<Record<string, string>>
     readonly siblings: readonly Sibling[]
     /** The cockpit's own instances, from `environment.env_files`. */
     readonly environmentFiles: readonly EnvironmentFile[]
@@ -79,6 +82,12 @@ export interface SetupRunContextInput {
     readonly holderId: HolderId
     readonly sessionId: string
     readonly writeInstructionFiles?: boolean
+}
+
+/** The siblings root `sibling` lies under, and is cloned into. */
+export function siblingsRootOf(context: Pick<SetupRunContext, 'siblingsRoot' | 'mainSiblingsRoots'>, sibling: Pick<Sibling, 'slug'>): string {
+    const roots = context.mainSiblingsRoots ?? {}
+    return Object.hasOwn(roots, sibling.slug) ? roots[sibling.slug]! : context.siblingsRoot
 }
 
 function contextRefusal(
@@ -129,6 +138,10 @@ export function issueSetupRunContext(input: SetupRunContextInput): EnvironmentCo
             return contextRefusal(checkout.source.path)
         }
         const config = loaded.config
+        const fromMain = config.sibling.flatMap(sibling => {
+            const { siblingsRoot, beside } = siblingLocation(dirname(loaded.source.path), config.cockpit.siblings_root, sibling.dir)
+            return beside === undefined ? [] : [[sibling.slug, siblingsRoot] as const]
+        })
         const context = {
             source: {
                 path: checkout.source.path,
@@ -137,6 +150,7 @@ export function issueSetupRunContext(input: SetupRunContextInput): EnvironmentCo
             },
             mainCheckoutPath: checkout.mainCheckoutPath,
             siblingsRoot: expectedSiblingsRoot,
+            ...fromMain.length ? { mainSiblingsRoots: Object.fromEntries(fromMain) } : {},
             siblings: config.sibling,
             environmentFiles: stackEnvironmentFiles(config),
             env,
@@ -880,6 +894,7 @@ export async function runSetup(
 
     for (const [siblingIndex, sibling] of context.siblings.entries()) {
         const siblingInput = { context, siblingIndex, sibling }
+        const siblingsRoot = siblingsRootOf(context, sibling)
         const observation = await adapters.observeGit(siblingInput)
         const planned = await adapters.planGit({ ...siblingInput, observation })
         if (planned.kind === 'refusal') {
@@ -890,7 +905,7 @@ export async function runSetup(
                 executionEvidence(completedStepIds, mutationMayHaveOccurred),
             )
         }
-        const plannedResult = exactSetupResult(planned.result, sibling, context.siblingsRoot, planned.kind, observation)
+        const plannedResult = exactSetupResult(planned.result, sibling, siblingsRoot, planned.kind, observation)
         if (!plannedResult) {
             return sequenceRefusal(
                 context,
@@ -898,7 +913,7 @@ export async function runSetup(
                 [...diagnostics, ownerDiagnostic(
                     ENVIRONMENT_CODES.SETUP_POSTCHECK_FAILED,
                     'setup plan returned an invalid repository report',
-                    resolve(context.siblingsRoot, sibling.dir),
+                    resolve(siblingsRoot, sibling.dir),
                 )],
                 executionEvidence(completedStepIds, mutationMayHaveOccurred),
             )
@@ -913,7 +928,7 @@ export async function runSetup(
                 return sequenceRefusal(
                     context,
                     adapters,
-                    [...diagnostics, ...cloneFailureDiagnostics(execution, sibling, context.siblingsRoot, completedStepIds)],
+                    [...diagnostics, ...cloneFailureDiagnostics(execution, sibling, siblingsRoot, completedStepIds)],
                     executionEvidence(
                         [...completedStepIds, ...execution.execution.completedStepIds],
                         mutationMayHaveOccurred,
@@ -928,7 +943,7 @@ export async function runSetup(
             const checked = await adapters.planGit({ ...siblingInput, observation: checkedObservation })
             const after = await adapters.observeSource(context.source.path)
             const checkedResult = checked.kind === 'complete'
-                ? exactSetupResult(checked.result, sibling, context.siblingsRoot, 'complete', checkedObservation)
+                ? exactSetupResult(checked.result, sibling, siblingsRoot, 'complete', checkedObservation)
                 : undefined
             if (!snapshotMatches(context.source, after) || !checkedResult) {
                 const checkedDiagnostics = checked.kind === 'refusal'

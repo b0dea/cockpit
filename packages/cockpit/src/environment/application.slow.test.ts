@@ -1659,8 +1659,8 @@ describe('guard policy construction', () => {
         git('worktree', 'add', '-q', '--detach', worktree)
         git('worktree', 'add', '-q', '--detach', hidden)
         mkdirSync(join(root, '.cockpit/local'), { recursive: true })
-        const policy = async () => {
-            const loaded = await loadCockpitConfig(configPath)
+        const policy = async (path = configPath) => {
+            const loaded = await loadCockpitConfig(path)
             if (loaded.kind !== 'complete') throw new Error('guard fixture did not load')
             const checkout = await observeSetupCheckout({ source: loaded.result.source, cockpitName: loaded.result.config.cockpit.name,
                 observedAt: new Date().toISOString(), env: {}, gitExecutable })
@@ -1676,6 +1676,12 @@ describe('guard policy construction', () => {
             // The sibling kept inside the checkout is inside the worktree too, with its instances and secret paths at the same place.
             expect(own.secretPaths).toEqual(expect.arrayContaining(['.clerk', 'app/tmp/sessions', 'app/.env', 'app/config/runtime.env'].map(path => join(worktree, path))))
             expect(own.secretPaths?.filter(path => path.startsWith(`${hidden}/`))).toEqual([])
+            // A guard bound in a worktree without the sibling uses this checkout's, granting and protecting exactly what this one does.
+            writeFileSync(join(worktree, 'cockpit.toml'), readFileSync(configPath))
+            const bound = await policy(join(worktree, 'cockpit.toml'))
+            expect([...bound.allowedRoots].sort()).toEqual([...own.allowedRoots].sort())
+            const kept = (from: typeof own) => [...from.instances.map(item => item.path), ...from.secretPaths ?? []].sort()
+            expect(kept(bound)).toEqual(kept(own))
             // A checkout `use` recorded at the home directory, or in an agent tool's own directory below it, is no root either.
             for (const served of [home, join(home, '.claude/app')]) {
                 mkdirSync(served, { recursive: true })

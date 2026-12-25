@@ -187,7 +187,9 @@ Limits, stated plainly:
   would bind the worktree's guard to that code. The refusal prints the bind.
   The bind writes no tracked file. It checks for itself that the worktree is a linked worktree of the
   checkout whose cockpit is running, that the configuration it read has the bytes that checkout synced,
-  that each sibling resolves to the same directory or to the same place inside each checkout, and that
+  that each sibling resolves to the same directory or to the same place inside each checkout (a worktree
+  [without a sibling of its own](environment.md#work-on-a-feature-in-its-own-worktree) uses the main
+  checkout's, so its guard allows and protects what that checkout's does), and that
   every tracked input sync reads, adopted settings copies included, and every file it generates hold
   the main checkout's bytes; otherwise it refuses (`GUARD_WORKTREE_BIND_REFUSED`) and a person syncs the
   worktree, or approves the upgrade or sync waiting there. A worktree whose guard is already bound and

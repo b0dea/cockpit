@@ -146,6 +146,8 @@ export async function prepareSurfaces(
     // profile one run adds with `up --profile` reaches the stack, not the agents' instructions.
     const selected = mounted(config, config.environment.profiles)
     const siblingRoots = new Map<string, string>([[COCKPIT_SLUG, prepared.root]])
+    // What the generated files hold is spelled from here, what sync reads from `siblingRoots`: see AuthenticatedSiblingRoots.
+    const spelledRoots = new Map<string, string>([[COCKPIT_SLUG, prepared.root]])
     const sourceRoots: SourceRootIdentity[] = []
     if (!await siblingRootsCurrent(prepared.siblingRoots)) return refuse(
         'GENERATED_SIBLING_ROOT_INVALID', 'a sibling directory changed after its root authority was authenticated', 'sibling',
@@ -158,6 +160,7 @@ export async function prepareSurfaces(
             const status = await lstat(root)
             if (!status.isDirectory() || status.isSymbolicLink()) throw new RefusalError('root')
             siblingRoots.set(sibling.slug, root)
+            spelledRoots.set(sibling.slug, authority.spelled)
             sourceRoots.push({ slug: sibling.slug, root, identity: authority.identity })
         }
     } catch (error) {
@@ -182,16 +185,18 @@ export async function prepareSurfaces(
         const sourcePath = resolve(siblingRoots.get(sibling.slug)!, guide)
         if (!SIBLING_DEFAULT_GUIDES.includes(guide) && observedGuides.missing.includes(sourcePath)) return siblingGuideMissing(sibling.slug, guide, sourcePath)
     }
-    const granted = grantedSiblings(config.sibling, new Set(selected.map(row => row.slug)), row => siblingRoots.get(row.slug)!, prepared.root)
+    const guideObservations = observedGuides.observations.map(row => ({ ...row,
+        sourcePath: join(spelledRoots.get(row.slug)!, relative(siblingRoots.get(row.slug)!, row.sourcePath)) }))
+    const granted = grantedSiblings(config.sibling, new Set(selected.map(row => row.slug)), row => spelledRoots.get(row.slug)!, prepared.root)
     const projectionInput: ProjectionPlannerInput = {
         canonicalMainCheckout: prepared.root,
         siblingsRoot: config.cockpit.siblings_root,
         activeProfiles: [...config.environment.profiles],
         guideCapLines: config.cockpit.guide_cap,
         siblings: config.sibling.map(row => ({ slug: row.slug, mount: row.mount, directoryAuthority: row.dir, guides: [...projectionGuides(row)] })),
-        mountedPaths: selected.map(row => ({ slug: row.slug, path: siblingRoots.get(row.slug)! })),
-        directoryGrants: granted.flatMap(row => tools.map(target => ({ slug: row.slug, target, path: siblingRoots.get(row.slug)! }))),
-        guideObservations: observedGuides.observations,
+        mountedPaths: selected.map(row => ({ slug: row.slug, path: spelledRoots.get(row.slug)! })),
+        directoryGrants: granted.flatMap(row => tools.map(target => ({ slug: row.slug, target, path: spelledRoots.get(row.slug)! }))),
+        guideObservations,
         standingSources: [],
         loadCharacterizations: GUIDE_LOAD_CHARACTERIZATIONS,
         targets: tools,
@@ -199,8 +204,8 @@ export async function prepareSurfaces(
     let projection = planSiblingProjection(projectionInput)
     if (projection.kind !== 'complete') return refuse(projection.diagnostic.code, projection.diagnostic.message, projection.diagnostic.target)
 
-    const evidence: SurfaceInputEvidence[] = observedGuides.observations.map(row => ({
-        kind: 'guide' as const, root: siblingRoots.get(row.slug)!, path: row.sourcePath,
+    const evidence: SurfaceInputEvidence[] = guideObservations.map(row => ({
+        kind: 'guide' as const, root: spelledRoots.get(row.slug)!, path: row.sourcePath,
         sha256: row.contentSha256, identity: row.contentIdentity,
     }))
     const declarations: McpDeclaration[] = []
@@ -214,7 +219,7 @@ export async function prepareSurfaces(
             // undecodable bytes are malformed input the caller refuses.
             return refuse('MCP_DECLARATION_INVALID', 'an MCP declaration source is not UTF-8', source.path)
         }
-        const parsed = parseMcpDeclarationFile({ bytes, source: { kind: 'sibling', slug: source.slug, path: source.path, sha256: read.sha256 }, workingDirectory: root })
+        const parsed = parseMcpDeclarationFile({ bytes, source: { kind: 'sibling', slug: source.slug, path: source.path, sha256: read.sha256 }, workingDirectory: spelledRoots.get(source.slug)! })
         if (parsed.kind !== 'complete') return refuse(parsed.diagnostic.code, parsed.diagnostic.message, source.path)
         declarations.push(...parsed.declarations)
         evidence.push({ kind: 'mcp' as const, root, path: source.path, sha256: read.sha256, identity: sourceIdentity(read.identity) })
@@ -308,7 +313,7 @@ export async function prepareSurfaces(
     }
     // Every sibling directory relative to the cockpit root, whether or not a grant names it.
     const siblingDirectories = [{ slug: COCKPIT_SLUG, path: '' },
-        ...[...prepared.siblingRoots.siblings].map(([slug, sibling]) => ({ slug, path: relative(prepared.root, sibling.root) }))]
+        ...[...prepared.siblingRoots.siblings].map(([slug, sibling]) => ({ slug, path: relative(prepared.root, sibling.spelled) }))]
     const generatedNativeSources = nativeSources(mcp, projection.grants, siblingDirectories, prepared.registry.secretPaths, config.guards.secret_paths,
         config.environment.machine?.cold_start_seconds,
         Object.entries(config.mcp.starts_stack).filter(([, starts]) => starts).map(([name]) => name))
@@ -454,12 +459,12 @@ export async function prepareSurfaces(
     const restrictions = expandRestrictions({
         canonicalProjectRoot: prepared.root,
         restrictedMcpServers: Object.keys(config.mcp.allowed_tools).sort(compareCodeUnits),
-        allowedProjectRoots: [...new Set([prepared.root, ...config.sibling.map(row => siblingRoots.get(row.slug)!)])].sort(compareCodeUnits),
+        allowedProjectRoots: [...new Set([prepared.root, ...config.sibling.map(row => spelledRoots.get(row.slug)!)])].sort(compareCodeUnits),
         guardTemplate: asset(GUARD_ASSET).bytes, guardPath: '.cockpit/guards/bash-guard.sh',
         // A sibling whose directory is the cockpit root may declare the same instance as environment.env_files.
         instances: prepared.registry.secretPaths.filter((row, index, rows) => siblingRoots.has(row.slug)
             && (row.slug !== COCKPIT_SLUG || !rows.slice(0, index).some(other => siblingRoots.get(other.slug) === prepared.root && other.path === row.path)))
-            .map(row => ({ kind: 'instance' as const, name: instanceName(row.slug, row.path), root: siblingRoots.get(row.slug)!, path: row.path })),
+            .map(row => ({ kind: 'instance' as const, name: instanceName(row.slug, row.path), root: spelledRoots.get(row.slug)!, path: row.path })),
         policy: { hosted_db_hosts: config.guards.hosted_db_hosts, protected_branches: config.guards.protected_branches },
         configFile: relative(prepared.root, prepared.configPath),
     })
@@ -615,13 +620,13 @@ export async function prepareSurfaces(
         skillCollectionSha256: skillInspection.collection.source.sha256,
     }
     const compactSurfacePaths = new Set(generated.files.map(file => file.path))
-    const openCodeGrantRoots = projection.grants.filter(grant => grant.target === 'opencode')
-        .map(grant => ({ slug: grant.slug, root: siblingRoots.get(grant.slug)! }))
-    const unsafeGrant = openCodeGrantRoots.find(row => row.root === undefined || openCodePatternUnsafe(row.root) !== undefined)
+    const agentGrantRoots = [...new Set(projection.grants.map(grant => grant.slug))]
+        .map(slug => ({ slug, root: siblingRoots.get(slug)!, spelled: spelledRoots.get(slug)! }))
+    const unsafeGrant = tools.includes('opencode') ? agentGrantRoots.find(row => openCodePatternUnsafe(row.root) !== undefined) : undefined
     if (unsafeGrant) return refuse('SURFACE_INPUT_INVALID',
         `the directory of sibling ${unsafeGrant.slug} contains *, ?, a quote, a backslash or a control character, which OpenCode would read as part of its access pattern; move the checkout to a plain path`,
         unsafeGrant.slug)
-    return { ...prepared, guardHandler, overlays: digests, openCodeGrantRoots, unapprovedMcpServers, mcpApprovals, mcpTransportGaps, mcpServers: mcp.result.servers,
+    return { ...prepared, guardHandler, overlays: digests, agentGrantRoots, unapprovedMcpServers, mcpApprovals, mcpTransportGaps, mcpServers: mcp.result.servers,
         surfaces: surfaceEntries, compactSurfacePaths, configuredHarnesses,
         activeSurfaceOverrides: merge.overrides, changedOverrideOriginals: merge.findings,
         surfaceManifest,

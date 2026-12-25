@@ -43,7 +43,7 @@ export function inside(path: string, root: string): boolean {
  * The directory the OpenCode grant file names: the served checkout when it lies outside the
  * declared one, which the grant would not otherwise reach.
  */
-export function openCodeGrantDirectory(declared: string, served: string | undefined): string {
+function openCodeGrantDirectory(declared: string, served: string | undefined): string {
     return served !== undefined && !inside(served, declared) ? served : declared
 }
 
@@ -87,6 +87,13 @@ function readLocalJson(path: string): Readonly<{ value: unknown; bytes: string }
         if (isMissing(error)) return undefined
         return { reason: `it could not be read as a plain file: ${errorCause(error)}` }
     }
+}
+
+/** The siblings Claude Code holds a machine-local grant for that cockpit added; an unreadable record is planAgentGrants' to refuse. */
+export function locallyGrantedSiblings(root: string): readonly string[] {
+    const recorded = readLocalJson(join(root, ADDED_PATH))
+    const record = recorded && 'value' in recorded ? recorded.value : undefined
+    return plainObject(record) && plainObject(record.directories) ? Object.keys(record.directories) : []
 }
 
 /**

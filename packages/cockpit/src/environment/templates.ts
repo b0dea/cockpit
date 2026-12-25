@@ -350,6 +350,8 @@ export async function observeTemplateHealth(input: {
     readonly stackId: StackId
     readonly observedAt: string
     readonly siblingRoot: string
+    /** The siblings root of one sibling, where it lies under another than `siblingRoot`. */
+    readonly siblingRootOf?: (dir: string) => string
     readonly siblings: readonly unknown[]
     /** The cockpit's own instances, from `environment.env_files`. */
     readonly cockpit?: Readonly<{ root: string; environmentFiles: readonly EnvironmentFileDeclaration[] }>
@@ -370,9 +372,9 @@ export async function observeTemplateHealth(input: {
     }
     for (const value of input.siblings) {
         const sibling = Sibling.parse(value)
-        add(await observeSiblingPresence({ stackId: input.stackId, observedAt: input.observedAt,
-            siblingRoot: input.siblingRoot, sibling }))
-        await addEnvironmentFiles(resolve(input.siblingRoot, sibling.dir), sibling.environment_files ?? [])
+        const siblingRoot = input.siblingRootOf?.(sibling.dir) ?? input.siblingRoot
+        add(await observeSiblingPresence({ stackId: input.stackId, observedAt: input.observedAt, siblingRoot, sibling }))
+        await addEnvironmentFiles(resolve(siblingRoot, sibling.dir), sibling.environment_files ?? [])
     }
     if (input.cockpit) await addEnvironmentFiles(input.cockpit.root, input.cockpit.environmentFiles)
     if (environmentFileCount === 0) {

@@ -41,6 +41,7 @@ import {
 import type { CapturedRuntimeEvidence, EnvironmentSnapshot } from '../evidence.js'
 import { portListenersOutsideStack } from '../runtime.js'
 import { type ReadinessRefusal, consumeEffectiveConfiguration } from './lifecycle-context.js'
+import { siblingLocation } from '../sibling-checkouts.js'
 import { confinedPath, exactEnvironment, sameSource } from './shared.js'
 
 interface ComparisonRemoteInput {
@@ -266,13 +267,12 @@ export function issueHealthObservationSource(
         const expectedPreflight = { stackId: stack, source: loaded.source.path, revision: loaded.source.sha256, stage }
         const preflight = boundPreflightContext(rawPreflight, expectedPreflight)
         if (!preflight) return undefined
-        const siblingsRoot = resolve(dirname(loaded.source.path), loaded.config.cockpit.siblings_root)
         const comparisons = loaded.config.sibling.map((sibling) => {
+            const { siblingsRoot, directory: checkoutRoot } = siblingLocation(dirname(loaded.source.path), loaded.config.cockpit.siblings_root, sibling.dir)
             const declared = sibling.remote === undefined ? undefined : resolveLocalRemote(sibling.remote, siblingsRoot)
             if (declared?.kind === 'unresolvable') {
                 throw new RefusalError(`sibling ${sibling.slug}: cannot resolve declared local remote ${JSON.stringify(declared.declared)} (${declared.errno})`)
             }
-            const checkoutRoot = resolve(siblingsRoot, sibling.dir)
             if (!confinedPath(siblingsRoot, checkoutRoot)) throw new RefusalError('sibling checkout escapes its configured root')
             return {
                 executable,

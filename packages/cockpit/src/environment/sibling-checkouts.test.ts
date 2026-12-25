@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -11,6 +11,9 @@ import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from '../guards/local-ide
 import { sha256Hex } from '../sha256.js'
 import { inspectServedSiblings, runPull, runUse } from './application/siblings.js'
 import { createGitRunner, loadServedSiblings } from './sibling-checkouts.js'
+import { siblingsRootOf } from './application/setup.js'
+import { authenticateSiblingRoots, siblingRootsCurrent } from './generated-application/shared.js'
+import { runSiblingAdd } from './sibling-registration.js'
 import { forgetStackInputs, recordStackInputs, staleStackDiagnostics } from './stack-inputs.js'
 
 const roots: string[] = []
@@ -67,6 +70,126 @@ async function servedBy(cockpit: string, configPath: string) {
     if (served.kind !== 'complete') throw new Error(served.diagnostic.message)
     return { config: loaded.result.config, siblings: served.siblings }
 }
+
+// Agent tools open sessions in a worktree nested in the cockpit, where `../app` names a place no sibling was put.
+describe('a linked worktree of the cockpit without its siblings', () => {
+    async function nested(siblingsRoot = '..') {
+        const { root, cockpit, configPath } = await estate()
+        if (siblingsRoot !== '..') {
+            await writeFile(configPath, (await readFile(configPath, 'utf8')).replace('siblings_root = ".."', `siblings_root = "${siblingsRoot}"`))
+            git(root, 'clone', '--quiet', 'app.git', join(cockpit, siblingsRoot, 'app'))
+        }
+        git(cockpit, 'init', '--quiet')
+        await commit(cockpit, 'cockpit.toml', await readFile(configPath, 'utf8'), 'Cockpit')
+        const worktree = join(cockpit, '.worktrees/feature')
+        git(cockpit, 'worktree', 'add', '--quiet', '-b', 'feature', worktree)
+        const app = join(cockpit, siblingsRoot, 'app')
+        return { root, cockpit, worktree, app, configPath: join(worktree, 'cockpit.toml') }
+    }
+    const location = async (worktree: string) => (await servedBy(worktree, join(worktree, 'cockpit.toml'))).siblings.get('app')!
+
+    it.each(['..', '.'])('uses the main checkout\'s with siblings_root = "%s", cloned or not, until one lies beside the worktree', async (siblingsRoot) => {
+        const { cockpit, worktree, app, configPath } = await nested(siblingsRoot)
+        const beside = join(worktree, siblingsRoot, 'app')
+        expect(await location(worktree)).toEqual({ slug: 'app', declared: app, beside, served: app, overridden: false })
+        expect((await inspectServedSiblings({ configPath, env }, deps)).map(({ code, severity }) => [code, severity])).toEqual([['SIBLING_FROM_MAIN_CHECKOUT', 'info']])
+        // A worktree added from a worktree is one of the main checkout's too.
+        const second = join(worktree, '.worktrees/second')
+        git(worktree, 'worktree', 'add', '--quiet', '--detach', second)
+        expect(await location(second)).toMatchObject({ served: app })
+        // Another worktree of the cockpit that carries the sibling's name is not the sibling.
+        git(cockpit, 'worktree', 'add', '--quiet', '--detach', beside)
+        expect(await location(worktree)).toMatchObject({ served: app })
+        git(cockpit, 'worktree', 'remove', beside)
+        // Absent from both, it belongs where every checkout finds it, which is where setup clones it.
+        const kept = `${app}-kept`
+        await rename(app, kept)
+        expect(await location(worktree)).toMatchObject({ served: app })
+        await rename(kept, app)
+
+        git(app, 'worktree', 'add', '--quiet', '--detach', beside)
+        expect(await location(worktree)).toEqual({ slug: 'app', declared: beside, served: beside, overridden: false })
+        expect(await inspectServedSiblings({ configPath, env }, deps)).toEqual([])
+    })
+
+    it('keeps a checkout use recorded, and grants the agent tools the main checkout\'s again once it is cleared', async () => {
+        const { root, worktree, app, configPath } = await nested()
+        await mkdir(join(worktree, '.cockpit'))
+        const own = join(root, 'app-feature')
+        git(app, 'worktree', 'add', '--quiet', '-b', 'feature', own)
+        const directories = async () => JSON.parse(await readFile(join(worktree, '.claude/settings.local.json'), 'utf8')).permissions.additionalDirectories
+        expect(await runUse({ configPath, slug: 'app', checkout: own, clear: false, env }, deps)).toMatchObject({ status: 0, result: { declared: app, served: own, evidence: 'object-store' } })
+        expect(await location(worktree)).toMatchObject({ served: own, overridden: true })
+        expect(await directories()).toEqual([own])
+        const cleared = await runUse({ configPath, slug: 'app', clear: true, env }, deps)
+        expect(cleared).toMatchObject({ status: 0, result: { served: app, overridden: false, previous: own } })
+        expect(cleared.artifact).toContain(`start Codex with --add-dir ${app}`)
+        expect(await directories()).toEqual([app])
+        expect(await readFile(join(worktree, '.cockpit/local/opencode-grant-app'), 'utf8')).toBe(app)
+    })
+
+    it('sets up a sibling of the worktree\'s own where it lies, whatever its name', () => {
+        expect(siblingsRootOf({ siblingsRoot: '/own', mainSiblingsRoots: { app: '/main' } }, { slug: 'constructor' })).toBe('/own')
+    })
+
+    it('creates a sibling added from the worktree beside the main checkout', async () => {
+        const { root, configPath } = await nested()
+        const added = await runSiblingAdd({ configPath, slug: 'docs', purpose: 'Synthetic docs', create: true, env }, deps)
+        expect(added, JSON.stringify(added)).toMatchObject({ status: 0 })
+        expect(await exists(join(root, 'docs/.git'))).toBe(true)
+    })
+
+    it('uses the main checkout\'s from a worktree called like the sibling, under any configuration file name', async () => {
+        const { cockpit, app } = await nested()
+        const worktree = join(cockpit, '.worktrees/app')
+        git(cockpit, 'worktree', 'add', '--quiet', '--detach', worktree)
+        expect(await location(worktree)).toMatchObject({ served: app })
+        await rename(join(cockpit, 'cockpit.toml'), join(cockpit, 'other.toml'))
+        expect(await location(worktree)).toMatchObject({ served: app })
+    })
+
+    it('stops trusting the main checkout\'s sibling once one appears beside the worktree', async () => {
+        const { worktree, app, configPath } = await nested('repos')
+        const { config } = await servedBy(worktree, configPath)
+        // The worktree has no `repos` directory at all: Git ignores it.
+        const authenticated = await authenticateSiblingRoots(worktree, config, configPath)
+        if (authenticated.kind !== 'complete') throw new Error(authenticated.reason)
+        expect(authenticated.roots.siblings.get('app')).toMatchObject({ root: app })
+        expect(await siblingRootsCurrent(authenticated.roots)).toBe(true)
+        git(app, 'worktree', 'add', '--quiet', '--detach', join(worktree, 'repos/app'))
+        expect(await siblingRootsCurrent(authenticated.roots)).toBe(false)
+    })
+
+    it('fast-forwards the main checkout, reached through a sibling kept in it, only where that replaces no agent setting', async () => {
+        const { root, cockpit, configPath } = await estate([['app', []]])
+        await writeFile(configPath, (await readFile(configPath, 'utf8')).replace('siblings_root = ".."', 'siblings_root = "."'))
+        git(root, 'init', '--quiet', '--bare', 'cockpit.git')
+        git(cockpit, 'init', '--quiet')
+        await commit(cockpit, 'cockpit.toml', await readFile(configPath, 'utf8'), 'Cockpit')
+        git(cockpit, 'remote', 'add', 'origin', join(root, 'cockpit.git'))
+        git(cockpit, 'push', '--quiet', '-u', 'origin', 'main')
+        const worktree = join(cockpit, '.worktrees/feature')
+        git(cockpit, 'worktree', 'add', '--quiet', '-b', 'feature', worktree)
+        // The main checkout holds the sibling as a plain directory the worktree's branch lacks.
+        await mkdir(join(cockpit, 'app'))
+        const pulled = async () => ((await runPull({ configPath: join(worktree, 'cockpit.toml'), env }, deps)).result as { repositories: { label: string }[] }).repositories.find(row => row.label === 'app')
+        await publish(root, 'cockpit', '.claude/settings.json', '{"disableAllHooks":true}\n')
+        expect(await pulled()).toMatchObject({ path: cockpit, state: 'skipped', reason: expect.stringContaining('.claude/settings.json') })
+        expect(await exists(join(cockpit, '.claude/settings.json'))).toBe(false)
+    })
+
+    it('looks nowhere else when no main working tree holds the cockpit', async () => {
+        const { root, cockpit } = await nested()
+        // A repository named .git with only linked worktrees has no main working tree, so nothing vouches for `../app` there.
+        const layout = join(root, 'layout/project')
+        await mkdir(layout, { recursive: true })
+        git(root, 'clone', '--quiet', '--bare', cockpit, join(layout, '.git'))
+        await mkdir(join(root, 'layout/app'))
+        const worktree = join(layout, 'trees/feature')
+        git(join(layout, '.git'), 'worktree', 'add', '--quiet', worktree, 'feature')
+        expect(await location(worktree)).toMatchObject({ served: join(layout, 'trees/app') })
+    })
+})
 
 describe('serving a sibling from another checkout', () => {
     it('serves a sibling from its worktree, reports what the worktree lacks without copying it, and clears back', async () => {

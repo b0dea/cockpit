@@ -277,7 +277,7 @@ export async function prepare(input: unknown, adapters: GeneratedEnvironmentComm
         changedOverrideOriginals: [],
         composeSources,
         guideSources: { requests: [], observations: [], missing: [] },
-        openCodeGrantRoots: [],
+        agentGrantRoots: [],
         sourceEvidence: [],
         sourceRoots: [],
         adoptedSources: [],
