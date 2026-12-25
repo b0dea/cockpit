@@ -4,11 +4,11 @@ import { constants, lstatSync } from 'node:fs'
 import { access, lstat, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describeHandler, GUARD_LOCAL_PATHS, handlerVersion, installedGuardHandler, parseGuardLocalIdentity, pinnedCockpitVersion, writeCockpitLocalFiles, writeGuardLocalIdentity, type GuardHandlerIdentity } from '../../guards/local-identity.js'
+import { describeHandler, GUARD_LOCAL_PATHS, handlerVersion, installedGuardHandler, parseGuardLocalIdentity, pinnedCockpitVersion, writeGuardLocalIdentity, type GuardHandlerIdentity } from '../../guards/local-identity.js'
 import { linkedWorktreeMainCheckout, ownSyncCommand } from '../../guards/linked-worktree.js'
 import { ENVIRONMENT_CODES, errorCause, hasErrorCode } from '../contract.js'
 import { readBoundedFile } from '../../bounded-read.js'
-import { ADOPTABLE_SURFACE_PATHS } from '../../surfaces/contract.js'
+import { ADOPTABLE_SURFACE_PATHS, SURFACE_TARGETS } from '../../surfaces/contract.js'
 import { classifyGeneratedPaths, parseOwnershipManifest, projectGeneratedPathFacts } from '../../surfaces/ownership.js'
 import { publicationCockpitId } from '../identity.js'
 import { adoptedCopyPath } from '../../surfaces/adoption.js'
@@ -36,9 +36,9 @@ import {
 import { syncCommandInput } from './prepare.js'
 import { inputSourcesCurrent, ownedInputOverlap, preparePublication } from './publication.js'
 import { checkCanonicalGeneratedEnvironment, issueRepairAuthority, issuedRepairs } from './check.js'
-import { openCodeGrantFile, staleMcpOutputsOnly } from './surface-outputs.js'
+import { staleMcpOutputsOnly } from './surface-outputs.js'
 import { readSiblingCheckouts } from '../sibling-checkouts.js'
-import { claudeLocalSettingsPaths, openCodeGrantDirectory, openCodePatternUnsafe, writeClaudeLocalGuard } from '../served-checkout-grants.js'
+import { applyAgentGrants, claudeLocalSettingsPaths, planAgentGrants, writeClaudeLocalGuard } from '../served-checkout-grants.js'
 import { GUARD_SCRIPT_PATH, inspectGuardRecord, writeGuardRecord } from '../../guards/guard-record.js'
 import { formatShellCommand, installedSyncLine } from '../../fix-catalogue.js'
 import { readPendingApprovals } from '../../pending-approvals.js'
@@ -409,22 +409,25 @@ export async function applyGeneratedEnvironmentRepair(
             if (await fileBytes(path) !== settingsBefore[index]) localWrites.push(relative(prepared.root, path).startsWith('..') ? path : relative(prepared.root, path))
         }
     }
-    if (prepared.openCodeGrantRoots.length > 0 && settings.dryRun !== true) {
-        // A checkout `use` serves from outside the declared one is what OpenCode is granted, as `use` wrote it.
+    const grantLines: string[] = []
+    if (prepared.agentGrantRoots.length > 0 && settings.dryRun !== true) {
+        const unwritten = (diagnostic: Readonly<{ code: string; message: string; target?: string; fix?: string }>) => refuse(diagnostic.code,
+            `the committed agent settings were published, but the machine-local grants were not written: ${diagnostic.message}`, diagnostic.target, diagnostic.fix)
+        // A checkout the committed grants do not reach, the one `use` serves or the main checkout's sibling in a linked
+        // worktree, is granted in the machine-local settings, as `use` writes them.
+        const targets = SURFACE_TARGETS.filter(target => prepared.configuredHarnesses.includes(target))
         const recorded = await readSiblingCheckouts(prepared.root)
-        if (recorded.kind !== 'complete') return refuse(recorded.diagnostic.code,
-            `the committed OpenCode settings were published, but its grants were not written: ${recorded.diagnostic.message}`,
-            recorded.diagnostic.target, recorded.diagnostic.fix)
-        const grants = prepared.openCodeGrantRoots.map(row => ({ name: basename(openCodeGrantFile(row.slug)),
-            bytes: openCodeGrantDirectory(row.root, Object.hasOwn(recorded.checkouts, row.slug) ? recorded.checkouts[row.slug] : undefined) }))
-        const unsafe = grants.map(row => openCodePatternUnsafe(row.bytes)).find(reason => reason !== undefined)
-        for (const grant of grants) if (await localBytes(grant.name) !== grant.bytes) localWrites.push(`${GUARD_LOCAL_PATHS.directory}/${grant.name}`)
-        if (unsafe) return refuse('GENERATED_PUBLICATION_FAILED', `the committed OpenCode settings were published, but its grants were not written: ${unsafe}`,
-            GUARD_LOCAL_PATHS.directory, 'serve the sibling from a checkout at a plain path with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs use`, then run sync again')
-        const local = await writeCockpitLocalFiles(prepared.root, grants)
-        if (local.kind === 'refusal') return refuse('GENERATED_PUBLICATION_FAILED',
-            `the committed OpenCode settings were published, but ${local.message}; OpenCode refuses to start until it exists`,
-            GUARD_LOCAL_PATHS.directory, `fix the path, then run \`${installedSyncLine(prepared.configPath)}\` again`)
+        if (recorded.kind !== 'complete') return unwritten(recorded.diagnostic)
+        for (const { slug, root, spelled } of prepared.agentGrantRoots) {
+            const planned = await planAgentGrants({ root: prepared.root, slug, declared: spelled, targets,
+                served: Object.hasOwn(recorded.checkouts, slug) ? recorded.checkouts[slug] : root })
+            if (planned.kind !== 'complete') return unwritten(planned.diagnostic)
+            for (const file of planned.plan.local) if (await localBytes(file.name) !== file.bytes) localWrites.push(`${GUARD_LOCAL_PATHS.directory}/${file.name}`)
+            if (planned.plan.settings && !localWrites.includes('.claude/settings.local.json')) localWrites.push('.claude/settings.local.json')
+            const applied = await applyAgentGrants(prepared.root, planned.plan)
+            if (applied.kind !== 'complete') return unwritten(applied.diagnostic)
+            grantLines.push(...planned.plan.lines)
+        }
     }
     const needsApproval = outcome.staleRemoval && !staleMcpOutputsOnly(outcome.staleRemoval.entries.map(entry => entry.path), prepared.configuredHarnesses)
     const completed = complete('sync', prepared, settings.dryRun === true, outcome.changes, settings.dryRun && needsApproval ? outcome.staleRemoval : undefined)
@@ -434,5 +437,7 @@ export async function applyGeneratedEnvironmentRepair(
         && (recordBefore !== 'match' || identityBefore !== await localBytes(basename(GUARD_LOCAL_PATHS.identity)))
     return completed.kind === 'refusal' ? completed : { ...completed, result: { ...completed.result,
         ...bound ? { guard: { root: prepared.root, cockpit: describeHandler(prepared.guardHandler!.module), state: 'bound' as const } } : {},
-        ...localWrites.length ? { local: localWrites } : {} } }
+        ...localWrites.length ? { local: localWrites } : {},
+        // Printed when this sync changed what a session here is granted or guarded by, not on every later one.
+        ...grantLines.length && (bound || localWrites.length) ? { agentGrants: grantLines } : {} } }
 }

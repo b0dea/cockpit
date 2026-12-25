@@ -57,7 +57,7 @@ import {
 import { observeConfiguration, readState, selectStateRoot, type StateNamespace } from './state.js'
 import { observeTemplateHealth } from './templates.js'
 import { inspectServedSiblings } from './application/siblings.js'
-import { loadServedSiblings, servedPath } from './sibling-checkouts.js'
+import { loadServedSiblings, servedPath, siblingLocation } from './sibling-checkouts.js'
 import { observeServedCheckouts } from './sibling-observation.js'
 
 interface HealthCommandCompositionInput {
@@ -528,6 +528,7 @@ function producers(input: {
         }),
         templates: async () => observeTemplateHealth({
             stackId: input.stack, observedAt: observedAt(), siblingRoot,
+            siblingRootOf: dir => siblingLocation(dirname(input.config.result.source.path), input.config.result.config.cockpit.siblings_root, dir).siblingsRoot,
             siblings: input.config.result.config.sibling,
             cockpit: { root: dirname(input.config.result.source.path), environmentFiles: stackEnvironmentFiles(input.config.result.config) },
         }),

@@ -43,7 +43,7 @@ export function inside(path: string, root: string): boolean {
  * The directory the OpenCode grant file names: the served checkout when it lies outside the
  * declared one, which the grant would not otherwise reach.
  */
-export function openCodeGrantDirectory(declared: string, served: string | undefined): string {
+function openCodeGrantDirectory(declared: string, served: string | undefined): string {
     return served !== undefined && !inside(served, declared) ? served : declared
 }
 

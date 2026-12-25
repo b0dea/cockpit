@@ -42,6 +42,7 @@ import { cockpitId, stackId } from '../identity.js'
 import type { BootstrapStateAddress, BootstrapStateRecord, StateResult } from '../state.js'
 import type { GateRegistry } from '../../testing/gates.js'
 import type { GeneratedCheckoutIdentity } from '../setup-observation.js'
+import { siblingLocation } from '../sibling-checkouts.js'
 import { refusalOutcome as refuse } from '../../refusal.js'
 import { GUARD_HELD_CALLS } from '../../surfaces/harness-registry.js'
 
@@ -193,9 +194,10 @@ export interface PreparedEnvironment {
     readonly workEnvironment: ConsumedWorkEnvironmentConfig
     readonly node: ResolvedExecutable
     readonly guardHandler?: GuardHandlerIdentity
-    // Each mounted sibling's absolute directory, which `sync` writes to machine-local files that the
-    // committed OpenCode grant reads; see openCodeExternalDirectories.
-    readonly openCodeGrantRoots: readonly Readonly<{ slug: string; root: string }>[]
+    // Each granted sibling's absolute directory and the path the committed grants name it by, for the machine-local
+    // grants `sync` writes: the directory the OpenCode grant reads (see openCodeExternalDirectories), and Claude Code's
+    // where the committed path does not reach the checkout.
+    readonly agentGrantRoots: readonly Readonly<{ slug: string; root: string; spelled: string }>[]
     readonly now: string
     readonly producedAt: string
 }
@@ -209,7 +211,11 @@ interface AuthenticatedSiblingRoots {
     readonly declaredRoot: string
     readonly canonicalRoot: string
     readonly rootIdentity: DirectoryIdentity
-    readonly siblings: ReadonlyMap<string, Readonly<{ root: string; identity: DirectoryIdentity }>>
+    /**
+     * `root` is the checkout read from; `spelled` the path the generated files name it by. They differ where a linked worktree
+     * uses the main checkout's sibling: the files are committed, so they name it as every other checkout's copy does.
+     */
+    readonly siblings: ReadonlyMap<string, Readonly<{ root: string; spelled: string; siblingsRoot: string; identity: DirectoryIdentity }>>
 }
 
 export function activeClaudeImports(bytes: string): readonly number[] {
@@ -225,7 +231,7 @@ export async function siblingRootsCurrent(authority: AuthenticatedSiblingRoots):
         for (const sibling of authority.siblings.values()) {
             const canonical = await realpath(sibling.root)
             const status = await lstat(canonical)
-            if (canonical !== sibling.root || !containedPath(authority.canonicalRoot, canonical)
+            if (canonical !== sibling.root || !containedPath(sibling.siblingsRoot, canonical)
                 || !status.isDirectory() || status.isSymbolicLink()
                 || status.dev !== sibling.identity.dev || status.ino !== sibling.identity.ino) return false
         }
@@ -266,10 +272,11 @@ export async function authenticateSiblingRoots(
         if (!rootStatus.isDirectory() || rootStatus.isSymbolicLink()) {
             return { kind: 'refusal', reason: 'the declared sibling root is not an ordinary directory' }
         }
-        const siblings = new Map<string, Readonly<{ root: string; identity: DirectoryIdentity }>>()
+        const siblings = new Map<string, Readonly<{ root: string; spelled: string; siblingsRoot: string; identity: DirectoryIdentity }>>()
         for (const sibling of config.sibling) {
-            const declared = resolve(declaredRoot, sibling.dir)
-            if (!containedPath(declaredRoot, declared)) {
+            const location = siblingLocation(root, config.cockpit.siblings_root, sibling.dir)
+            const declared = location.directory
+            if (!containedPath(location.siblingsRoot, declared)) {
                 return { kind: 'refusal', reason: `sibling ${sibling.slug} escapes the declared sibling root` }
             }
             const present = await lstat(declared).then(() => true, (error: unknown) => {
@@ -279,13 +286,14 @@ export async function authenticateSiblingRoots(
             if (!present) return absentSibling(sibling, declared, configPath)
             const canonical = await realpath(declared)
             const status = await lstat(canonical)
-            if (!containedPath(canonicalRoot, canonical)) {
+            const siblingsRoot = location.beside === undefined ? canonicalRoot : await realpath(location.siblingsRoot)
+            if (!containedPath(siblingsRoot, canonical)) {
                 return { kind: 'refusal', reason: `sibling ${sibling.slug} resolves outside the declared sibling root` }
             }
             if (!status.isDirectory() || status.isSymbolicLink()) {
                 return { kind: 'refusal', reason: `sibling ${sibling.slug} is not an ordinary directory` }
             }
-            siblings.set(sibling.slug, { root: canonical, identity: { dev: status.dev, ino: status.ino } })
+            siblings.set(sibling.slug, { root: canonical, spelled: location.beside ?? canonical, siblingsRoot, identity: { dev: status.dev, ino: status.ino } })
         }
         return { kind: 'complete', roots: {
             declaredRoot, canonicalRoot, rootIdentity: { dev: rootStatus.dev, ino: rootStatus.ino }, siblings,
@@ -327,6 +335,8 @@ interface CommandResult {
     readonly guard?: Readonly<{ root: string; cockpit: string; state: 'bound' }>
     /** Machine-local files Git does not track whose bytes sync changed, other than the guard's own. */
     readonly local?: readonly string[]
+    /** What each tool can reach of the sibling checkouts the committed grants miss, one line each, as `use` prints it. */
+    readonly agentGrants?: readonly string[]
 }
 
 export interface GeneratedApplicationProjection {

@@ -378,10 +378,11 @@ export function renderHumanDiagnostics(
             const changes = outcome.result.changes as readonly { operation: unknown; path: unknown }[]
             if (!changes.every((change) => change && (change.operation === 'write' || change.operation === 'remove')
                 && typeof change.path === 'string')) return ''
-            const local = 'local' in outcome.result && Array.isArray(outcome.result.local)
-                ? (outcome.result.local as readonly unknown[]).filter((path): path is string => typeof path === 'string') : []
+            const texts = (value: unknown) => Array.isArray(value) ? value.filter((text): text is string => typeof text === 'string') : []
+            const local = texts('local' in outcome.result ? outcome.result.local : undefined)
+            const grants = texts('agentGrants' in outcome.result ? outcome.result.agentGrants : undefined)
             const also = [bound && `Sync bound ${bound}.`,
-                local.length ? `Sync updated files Git does not track: ${local.map(path => terminalSafeJson(path)).join(', ')}.` : undefined]
+                local.length ? `Sync updated files Git does not track: ${local.map(path => terminalSafeJson(path)).join(', ')}.` : undefined, ...grants.map(escapeForTerminal)]
                 .filter(Boolean).map(line => `${line}\n`).join('')
             const changed = new Set(changes.map(change => change.path))
             const current = (outcome.result.paths as readonly unknown[]).filter(path => !changed.has(path)).length

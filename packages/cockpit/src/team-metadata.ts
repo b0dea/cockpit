@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { parseAllDocuments } from 'yaml'
 import { loadCockpitConfig, readBoundedInput } from './config/load.js'
 import { ENVIRONMENT_CODES, errorCause, hasErrorCode, isMissing, parseJsonText, RefusalError, tryParseJson, type EnvironmentDiagnostic } from './environment/contract.js'
+import { siblingLocation } from './environment/sibling-checkouts.js'
 import type { CockpitConfig } from './schema.js'
 import { compareVersions, EXACT_VERSION, installedPackageMetadata } from './package-metadata.js'
 import { cockpitCommand, formatShellCommand, installedSyncLine, oneCommandLine } from './fix-catalogue.js'
@@ -331,7 +332,9 @@ async function ignoreBlock(root: string, config: Pick<CockpitConfig, 'cockpit' |
     else for (const sibling of config.sibling) {
         const path = resolve(siblings, sibling.dir)
         const pattern = inside(path)
-        if (pattern && !patterns.includes(pattern) && (sibling.acquire !== 'none' || await holdsGitMetadata(path))) patterns.push(pattern)
+        if (pattern && !patterns.includes(pattern) && (sibling.acquire !== 'none'
+            // A linked worktree renders the committed file from the checkout the main one judges.
+            || await holdsGitMetadata(siblingLocation(root, siblingsRoot, sibling.dir).directory))) patterns.push(pattern)
     }
     const body = patterns.join('\n')
     return `${blockHeader(body)}\n${body}\n${END}`
@@ -604,9 +607,8 @@ export async function inspectTeamReadiness(configPath: string): Promise<readonly
     }
     const loaded = await loadCockpitConfig(configPath)
     if (loaded.kind !== 'complete') return findings
-    const siblings = resolve(root, loaded.result.config.cockpit.siblings_root)
     for (const sibling of loaded.result.config.sibling) {
-        const path = resolve(siblings, sibling.dir)
+        const path = siblingLocation(root, loaded.result.config.cockpit.siblings_root, sibling.dir).directory
         // The cockpit's own directory is cloned with the cockpit; a plain directory is tracked by it.
         if (sibling.acquire !== 'none' || path === root || !await holdsGitMetadata(path)) continue
         findings.push({

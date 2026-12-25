@@ -302,6 +302,20 @@ A worktree holds only what Git tracks, so commit the files `sync` writes. If `up
 An agent runs the same steps. In a new worktree the guard first asks it to bind that worktree, and its
 refusal prints the command.
 
+A linked worktree that has no checkout of a sibling where `siblings_root` points uses the main
+checkout's. That is the usual case for a worktree an agent tool opens inside the cockpit, such as
+`claude --worktree` does: `../api` names nothing there. The stack mounts the main checkout's sibling,
+the guard and `pull` act on it, and `setup` clones a missing one there, never among the worktrees.
+`doctor` and `preflight` name each such sibling (`SIBLING_FROM_MAIN_CHECKOUT`). An edit there reaches
+every checkout that serves it, so give a feature that changes the sibling its own worktree of it and
+run `use`, as above. A checkout of the sibling beside the worktree is used without `use`.
+
+`sync` in such a worktree grants Claude Code and OpenCode the main checkout's siblings in the
+machine-local settings [`use` writes](#serve-a-sibling-from-a-worktree), and prints the `--add-dir`
+flag Codex needs. Compose files must name a sibling by its variable (`${API_DIR}`), because `../api` in
+one still points beside the worktree; `check` reports it. An MCP server a sibling declares also starts
+from the committed `../api`, so it does not start there.
+
 When the work is merged, run `down` there and remove both worktrees.
 
 ## Serve a sibling from a worktree

@@ -8,7 +8,7 @@ import { realpath } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 import type { ExecuteProbeOutcome } from '../../environment-exec/execute.js'
 import { loadCockpitConfig, type LoadedCockpitConfig } from '../../config/load.js'
-import { cockpitCommand } from '../../fix-catalogue.js'
+import { cockpitCommand, formatShellCommand } from '../../fix-catalogue.js'
 import { guardWideningUnconfirmedDiagnostic, observeGuardConfigChange } from '../../guards/policy-change.js'
 import { guardWorktreeChanges } from '../../guards/protected-locations.js'
 import { refusalOutcome } from '../../refusal.js'
@@ -82,7 +82,7 @@ export async function runUse(input: UseCommandInput, dependencies: Readonly<{ ex
             `cockpit.toml declares no sibling ${input.slug}; it declares ${config.sibling.map(row => row.slug).join(', ')}`, input.slug,
             `name a declared sibling, or declare this one with ${cockpitCommand('sibling add', { operand: input.slug, config: configPath })}`)
     }
-    const declaredPath = servedSiblings(root, config, {}).get(sibling.slug)!.declared
+    const { declared: declaredPath, beside } = servedSiblings(root, config, {}).get(sibling.slug)!
     // Compared with a resolved candidate, so a siblings root reached through a link still matches. A
     // declared checkout not cloned yet stays as declared; one that cannot be resolved is not guessed at.
     let declared = declaredPath
@@ -110,13 +110,15 @@ export async function runUse(input: UseCommandInput, dependencies: Readonly<{ ex
     // The tools that hold a committed grant for this sibling, as sync writes them.
     const active = new Set(mounted(config, config.environment.profiles).map(row => row.slug))
     const targets = grantedSiblings([sibling], active, () => declared, root).length > 0 ? listedSurfaceTargets(config.surfaces.tools) : []
-    const grants = await planAgentGrants({ root, slug: sibling.slug, declared, served, targets })
+    // The committed grants name the path beside this checkout, which reaches nothing where the main checkout's sibling is used.
+    const granted = beside ?? declared
+    const grants = await planAgentGrants({ root, slug: sibling.slug, declared: granted, served, targets })
     if (grants.kind !== 'complete') return { status: 2, result: null, diagnostics: [grants.diagnostic] }
     const written = previous === checkouts[sibling.slug] ? { kind: 'complete' as const } : await writeSiblingCheckouts(root, checkouts)
     if (written.kind !== 'complete') return recordUnwritable(configPath, root, written.message)
-    const granted = await applyAgentGrants(root, grants.plan)
-    if (granted.kind !== 'complete') return { status: 2, result: null, diagnostics: [{ ...granted.diagnostic,
-        message: `${served} was recorded for sibling ${sibling.slug}, but ${granted.diagnostic.message}` }] }
+    const applied = await applyAgentGrants(root, grants.plan)
+    if (applied.kind !== 'complete') return { status: 2, result: null, diagnostics: [{ ...applied.diagnostic,
+        message: `${served} was recorded for sibling ${sibling.slug}, but ${applied.diagnostic.message}` }] }
     const current = servedSiblings(root, config, checkouts)
     const entry = current.get(sibling.slug)!
     const diagnostics = [
@@ -124,12 +126,12 @@ export async function runUse(input: UseCommandInput, dependencies: Readonly<{ ex
         // A running stack keeps the checkout it mounted until it is brought down and up again.
         ...await staleStackDiagnostics(root, current),
     ]
-    const covered = inside(served, declared)
+    const covered = inside(served, granted)
     const artifact = [
         entry.overridden ? `Sibling ${sibling.slug} is now served from ${served} (${evidence === 'object-store' ? 'a worktree of' : 'a clone with the same origin as'} ${declared}).`
             : `Sibling ${sibling.slug} is served from its declared checkout ${declared}${previous === undefined ? '' : ` again, no longer from ${previous}`}.`,
         `Recorded for this cockpit checkout only, in ${SIBLING_CHECKOUTS_PATH}; up, the guard, doctor and preflight read it.`,
-        ...(grants.plan.lines.length > 0 ? [`${served} lies outside ${declared}, which the committed directory grants name:`, ...grants.plan.lines.map(line => `  ${line}`)] : []),
+        ...(grants.plan.lines.length > 0 ? [`${served} lies outside ${granted}, which the committed directory grants name:`, ...grants.plan.lines.map(line => `  ${line}`)] : []),
         '',
     ].join('\n')
     return { status: 0, diagnostics, destination: null, artifact,
@@ -306,6 +308,12 @@ async function servedSiblingFindings(input: Parameters<typeof inspectServedSibli
         message: `${SIBLING_CHECKOUTS_PATH} names a checkout for ${slug}, which cockpit.toml no longer declares, so nothing serves it`,
         target: SIBLING_CHECKOUTS_PATH,
         fix: `forget it with ${cockpitCommand('use', { operand: slug, args: '--clear' })}`,
+    })
+    for (const entry of served.values()) if (entry.beside !== undefined && !entry.overridden) findings.push({
+        severity: 'info', code: 'SIBLING_FROM_MAIN_CHECKOUT' satisfies typeof ENVIRONMENT_CODES.SIBLING_FROM_MAIN_CHECKOUT,
+        message: `sibling ${entry.slug} is served from the main checkout's ${entry.declared}, since this linked worktree has none at ${entry.beside}; an edit there reaches every checkout that serves it`,
+        target: `sibling:${entry.slug}`,
+        fix: `to work on ${entry.slug} apart from the main checkout, create a worktree of it with ${formatShellCommand(['git', '-C', entry.declared, 'worktree', 'add'])} <path> <branch>, then run ${cockpitCommand('use', { operand: entry.slug, args: '<path>' })}`,
     })
     // A directory that is gone is the served-checkouts row's finding, which `up` refuses as well; it is not repeated here.
     const gone = new Set((await vanishedServedCheckouts(served)).map(entry => entry.slug))

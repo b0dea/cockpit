@@ -103,7 +103,7 @@ import { COCKPIT_SLUG, deriveRegistry, instanceName } from '../../registry-deriv
 import { confinedPath, lifecycleRefusal, ownDataValues, sameSource } from './shared.js'
 import { splitRepositoryPath } from '../../repository-path.js'
 import { GUARD_AGENT_VARIABLES, guardAgentAreas, type GuardAgentEnvironment, type GuardAgentSession } from '../../guards/agent-workspaces.js'
-import { readSiblingCheckouts, servedSiblings, type ServedSibling, type SiblingCheckoutRecordRead } from '../sibling-checkouts.js'
+import { readSiblingCheckouts, servedSiblings, siblingLocation, type ServedSibling, type SiblingCheckoutRecordRead } from '../sibling-checkouts.js'
 
 export interface GuardEvaluationApplicationInput {
     readonly identity: unknown
@@ -1210,14 +1210,15 @@ function operatorProfiles(config: CockpitConfig): readonly string[] {
 type SiblingRoot = Readonly<{ sibling: CockpitConfig['sibling'][number]; root: string }>
 
 /**
- * Every checkout the guard grants for a sibling: each declared directory, then each checkout `use`
- * recorded, which is where the agent works on that sibling. A recorded checkout that is gone grants
- * nothing. Allowed roots and instance protection both come from this one list.
+ * Every checkout the guard grants for a sibling: each declared directory, which in a linked worktree without the
+ * sibling is the one its main checkout's guard grants too, then each checkout `use` recorded, which is where the
+ * agent works on that sibling. A recorded checkout that is gone grants nothing. Allowed roots and instance
+ * protection both come from this one list.
  */
-function siblingRoots(config: CockpitConfig, siblingsRoot: string, served: ReadonlyMap<string, ServedSibling>, rootable: (path: string, trusted: readonly string[]) => boolean): readonly SiblingRoot[] {
+function siblingRoots(config: CockpitConfig, cockpitRoot: string, directory: (path: string) => string, served: ReadonlyMap<string, ServedSibling>, rootable: (path: string, trusted: readonly string[]) => boolean): readonly SiblingRoot[] {
     const declared = config.sibling.map(sibling => {
-        const root = resolve(siblingsRoot, sibling.dir)
-        if (!confinedPath(siblingsRoot, root)) throw new RefusalError('guard policy sibling escapes its declared root')
+        const { siblingsRoot, directory: root } = siblingLocation(cockpitRoot, config.cockpit.siblings_root, sibling.dir)
+        if (!confinedPath(directory(siblingsRoot), root)) throw new RefusalError('guard policy sibling escapes its declared root')
         return { sibling, root }
     })
     const recorded = declared.flatMap(({ sibling }) => {
@@ -1376,7 +1377,7 @@ export async function prepareGuardEvaluationPolicy(
             for (const top of [...otherCheckoutsOfRepository(canonicalRoot)].sort((a, b) => a.length - b.length)) {
                 if (rootable(top, [canonicalRoot, ...ownCheckouts])) ownCheckouts.push(directory(top))
             }
-            checkoutRoots = siblingRoots(config, directory(resolve(canonicalRoot, config.cockpit.siblings_root)), served,
+            checkoutRoots = siblingRoots(config, canonicalRoot, directory, served,
                 (path, declared) => rootable(path, [canonicalRoot, ...ownCheckouts, ...declared]))
             const allowedRoots = new Set([canonicalRoot, ...ownCheckouts])
             const instances: Array<{ readonly name: string; readonly path: string }> = []
@@ -1415,11 +1416,14 @@ export async function prepareGuardEvaluationPolicy(
                 }
             }
             // A sibling kept inside the checkout lies inside every other checkout too, with its instances and secret paths at
-            // the same place, which the guard keeps there as it keeps them here.
+            // the same place, which the guard keeps there as it keeps them here. The checkout holding one is the innermost: a
+            // worktree may lie inside its main checkout, whose sibling it uses while it has none of its own.
+            const tops = [canonicalRoot, ...ownCheckouts]
             for (const path of [...instances.map(item => item.path), ...secretPaths]) {
-                if (!confinedPath(canonicalRoot, path) || ownCheckouts.some(top => confinedPath(top, path))) continue
-                for (const top of ownCheckouts) {
-                    const anchored = join(top, relative(canonicalRoot, path))
+                const holder = tops.filter(top => confinedPath(top, path)).sort((a, b) => b.length - a.length)[0]
+                if (holder === undefined) continue
+                for (const top of tops) {
+                    const anchored = join(top, relative(holder, path))
                     if (secretPaths.includes(anchored) || instances.some(item => item.path === anchored)) continue
                     protect(top, anchored, 'any', 'secret')
                     secretPaths.push(anchored)
