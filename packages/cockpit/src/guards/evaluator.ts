@@ -1,4 +1,5 @@
 import { posix } from 'node:path'
+import { repositoryIdentity } from '../environment/repository-identity.js'
 import { DOTENV_DOCUMENTATION, errorCause, snapshotJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
 import { foldGuardProgram, foldGuardSpelling, GUARD_INPUT_LIMITS, isParsedGuardInput, setsShellState, shownGuardWord, unreadInner, varlockRun, XARGS_INPUT, type ParsedInvocation } from './invocation-parser.js'
 import { GUARD_HOST_LIMITS, isGuardHost, normalizeGuardHost } from './host.js'
@@ -56,7 +57,10 @@ export interface GuardEvaluationPolicy {
     /** Declared environment templates: `.env*` files that are documentation, not data. */
     readonly templates: readonly string[]
     readonly protectedIdentities: readonly GuardProtectedIdentity[]
+    /** Every branch any declared list protects: what holds where the guard cannot tell which repository a command acts on. */
     readonly protectedBranches: readonly string[]
+    /** Which of them each repository protects, where a sibling declares a list of its own; absent, one list holds everywhere. */
+    readonly repositoryBranches?: readonly GuardRepositoryBranches[]
     readonly hostedDatabaseHosts: readonly string[]
     readonly vendorHosts: readonly string[]
     readonly declaredDenies: readonly GuardDeclaredDeny[]
@@ -111,6 +115,13 @@ export interface GuardEvaluationPolicy {
     /** The checkout tops of each repository with more than one checkout among the roots, as Git records them. */
     readonly checkoutGroups?: readonly (readonly string[])[]
 }
+export interface GuardRepositoryBranches {
+    /** The Git directory holding the repository's branches, as `repositoryOf` finds it; null where it could not be told. */
+    readonly repository: string | null
+    readonly branches: readonly string[]
+    /** The remotes cockpit.toml declares for it. */
+    readonly remotes: readonly string[]
+}
 export interface GuardAgentHome { readonly tool: AgentHomeTool; readonly path: string }
 export interface GuardAgentWorkspace { readonly kind: 'scratchpad' | 'temporary'; readonly path: string }
 interface PathInspectionRequest {
@@ -123,7 +134,8 @@ interface PathInspectionRequest {
      * a search reads, and also every declared instance it reads. A `printed` is a Git command run at the path
      * that prints file content; its evidence carries `printed`, every `.env*`, secrets, instance or declared secret
      * path among the files Git's `listing` says it prints. A `branch` is the repository's current branch and push
-     * settings; a `remote` says whether a remote URL Git prints for the repository carries a credential;
+     * settings; a `repository` names the Git directory holding the branches a Git command run at the path acts on, as
+     * `directory`, and whether the path is the `top` of its checkout; a `remote` says whether a remote URL Git prints for the repository carries a credential;
      * a `patch` is a patch file, and its evidence carries `targets`, every path its headers name. A
      * `tree` asks the repository at `cwd` which paths below `paths` would differ between `from` (HEAD
      * when absent, or the work tree itself) and `revision`, as a GitTreeTarget describes them; its
@@ -141,7 +153,7 @@ interface PathInspectionRequest {
      * the remote itself: the evidence carries `tip`, the commit it is at there, and `why` where deleting it would lose work.
      */
     /** `list` reads names only, so it may name a directory, through a link too, where a `read` names a file. */
-    readonly operation: 'cwd' | 'write' | 'stage' | 'read' | 'list' | 'remove' | 'search' | 'unignored-search' | 'printed' | 'branch' | 'remote' | 'patch' | 'tree' | 'manifest' | 'external-write' | 'archive' | 'pathspec' | 'held'
+    readonly operation: 'cwd' | 'write' | 'stage' | 'read' | 'list' | 'remove' | 'search' | 'unignored-search' | 'printed' | 'branch' | 'repository' | 'remote' | 'patch' | 'tree' | 'manifest' | 'external-write' | 'archive' | 'pathspec' | 'held'
     /** For a `pathspec`, Git reads it as naming one path exactly, as `:(literal)` does; otherwise it is a glob. */
     readonly literal?: true
     /**
@@ -359,7 +371,7 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
     if (!record(p) || !keys(p, ['canonicalRoot', 'configPath', 'allowedRoots', 'instances', 'templates', 'protectedIdentities', 'protectedBranches', 'hostedDatabaseHosts', 'vendorHosts', 'declaredDenies', 'ripgrepConfigActive', 'executionDirectories', 'searchDirectories', 'secretFileIdentities', 'protectedFilesLinked', 'cockpitInvocations', ...p.mcpAllowedTools === undefined ? [] : ['mcpAllowedTools'], ...p.homeDirectory === undefined ? [] : ['homeDirectory'], ...p.cockpitPackageDirectories === undefined ? [] : ['cockpitPackageDirectories'],
         ...['secretPaths', 'writePaths', 'externalSearchDirectories', 'guardRuntime',
             'agentHomes', 'agentMemoryKeys', 'agentType', 'agentWorkspaces', 'agentReadAreas', 'recordedGuardScript', 'checkoutGroups',
-            'rules', 'personInvocations'].filter(key => p[key] !== undefined)])
+            'rules', 'personInvocations', 'repositoryBranches'].filter(key => p[key] !== undefined)])
         // A rule that protects the guard or keeps secrets from agents stays deny, whatever produced the policy.
         || p.rules !== undefined && (!record(p.rules) || Object.entries(p.rules).some(([name, action]) => !isGuardRuleName(name)
             || !guardRuleActions(name).includes(action as never)))
@@ -388,6 +400,10 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
         || [p.hostedDatabaseHosts, p.vendorHosts].some((hosts) => hosts.length > GUARD_HOST_LIMITS.rows
         || !hosts.every(isGuardHost) || new Set(hosts.map(normalizeGuardHost)).size !== hosts.length)
         || p.protectedBranches.some((branch) => /[\s:*?\[\\]/.test(branch))
+        // A branch only a repository's own list named would be missing where the repository cannot be told.
+        || p.repositoryBranches !== undefined && (!Array.isArray(p.repositoryBranches) || p.repositoryBranches.length > 513
+            || p.repositoryBranches.some(row => !record(row) || !keys(row, ['repository', 'branches', 'remotes']) || row.repository !== null && !canonical(row.repository)
+                || !strings(row.branches) || !row.branches.every(branch => (p.protectedBranches as readonly string[]).includes(branch)) || !strings(row.remotes)))
         || p.instances.some((item) => !record(item) || !keys(item, ['name', 'path']) || !scalar(item.name) || !confined(item.path))
         || p.secretPaths !== undefined && !p.secretPaths.every(confined)
         || p.checkoutGroups !== undefined && (!Array.isArray(p.checkoutGroups) || p.checkoutGroups.length > 256
@@ -1067,6 +1083,16 @@ function transferOperands(command: 'cp' | 'install' | 'mv' | 'ln', args: readonl
 // Git verbs that write files from a revision or a patch into a work tree, where a symbolic link can arrive.
 // Git verbs that can change which branch is checked out, which a later push or rewrite rests on.
 const BRANCH_SWITCHERS = new Set(['checkout', 'switch', 'rebase', 'bisect', 'pull', 'symbolic-ref', 'update-ref', 'worktree'])
+/** Whether an invocation can put a repository, or a link to one, where a later command of the call then runs. */
+const placesRepository = (invocation: ParsedInvocation) => ['mv', 'ln', 'cp', 'rsync', 'ditto', 'tar', 'unzip', 'gh'].includes(posix.basename(invocation.executable ?? ''))
+    || ['clone', 'init', 'worktree', 'submodule'].includes(gitInvocation(invocation)?.verb ?? '')
+/** Whether an invocation may change where a remote of the repository leads, which the guard read before the call. */
+function changesRemotes(invocation: ParsedInvocation): boolean {
+    const git = gitInvocation(invocation)
+    if (git?.verb === 'config') return !classifyReadOnlyInvocation(invocation, { ripgrepConfigActive: false })
+    const action = git?.verb === 'remote' ? git.args.find(arg => !arg.startsWith('-')) : undefined
+    return action !== undefined && !['show', 'get-url'].includes(action)
+}
 const GIT_TREE_WRITERS = new Set(['checkout', 'switch', 'restore', 'reset', 'merge', 'pull', 'rebase', 'cherry-pick', 'revert', 'stash', 'am', 'apply',
     'clone', 'worktree', 'read-tree', 'checkout-index', 'submodule', 'mv', 'bisect', 'sparse-checkout'])
 
@@ -1559,7 +1585,24 @@ function removedOperands(invocation: ParsedInvocation, git: GitInvocation | unde
  * could not say; `push.default`, whether a remote has configured push refspecs, and whether `git pull`
  * rebases the current branch.
  */
-interface BranchFacts { readonly head: string | null; readonly push: string | null; readonly pushDefault: string | null; readonly pushRefspecs: boolean; readonly pullRebase: boolean }
+interface BranchFacts { readonly head: string | null; readonly push: string | null; readonly pushDefault: string | null; readonly pushRefspecs: boolean; readonly pullRebase: boolean
+    /** Where a push to `origin` goes; undefined where the evidence does not say. */
+    readonly originAddresses: readonly string[] | undefined }
+
+/** The branches protected where a command acts; `unplaced` when that is every declared one, since the guard cannot tell where it acts. */
+interface ProtectedList { readonly branches: readonly string[]; readonly unplaced: boolean }
+const UNPLACED = 'It is protected in at least one repository of this cockpit, and the guard could not tell which repository this command reaches. '
+    + 'Where it is not protected, run the command on its own from that repository\'s checkout, pushing as `git push origin <branch>:<branch>`.'
+const protectedReason = (reason: string, list: ProtectedList) => list.unplaced ? `${reason} ${UNPLACED}` : reason
+
+/**
+ * The path a remote address names its repository by, which its HTTPS, SSH and SSH host alias spellings share, so the host is
+ * left out; the last two segments of an address `repositoryIdentity` does not read, such as one with a port.
+ */
+const remotePath = (address: string) => {
+    const known = repositoryIdentity(address)
+    return fold(known.kind === 'known' ? `${known.identity.owner}/${known.identity.repository}` : address.replace(/\/+$/, '').replace(/\.git$/i, '').split(/[/:]/).filter(Boolean).slice(-2).join('/'))
+}
 
 // Every long option `git push -h` lists, each also spelled with `no-`. Git takes an unambiguous abbreviation as its
 // option; an ambiguous one is judged as every option it may abbreviate, since Git versions differ on which they list.
@@ -1612,9 +1655,10 @@ function leasesOwnBranch(args: readonly string[]): boolean {
  * a remote branch deletion unless the caller finds the branch's work held, a protected branch is never a
  * destination, and a destination the command leaves implicit is resolved from the repository instead of being guessed.
  * All are listed, since a rule a person allows must not hide another the same push breaks. `configured` says the command
- * sets Git configuration of its own, which can send a push elsewhere.
+ * sets Git configuration of its own, which can send a push elsewhere. `protectedFor` gives the branches protected where the
+ * push goes, from the remote it names or the one `@{push}` tracks.
  */
-function pushDecisions(args: readonly string[], branches: readonly string[], facts: BranchFacts | undefined, configured = false): readonly GuardDecision[] {
+function pushDecisions(args: readonly string[], protectedFor: (remote: string | undefined) => ProtectedList, facts: BranchFacts | undefined, configured = false): readonly GuardDecision[] {
     const found: GuardDecision[] = []
     const positionals: string[] = []
     let options = true
@@ -1654,7 +1698,10 @@ function pushDecisions(args: readonly string[], branches: readonly string[], fac
     }
     // Git reads --repo only where no word names the remote.
     if (repository !== undefined && !positionals.length) positionals.push(repository)
-    const protectedDenial = deny('Refusing push to a declared protected branch.', 'protected-push')
+    // A tracked branch with a slash may be a remote's whose own name holds one, so it says no remote.
+    const list = protectedFor(positionals[0] ?? /^refs\/remotes\/([^/]+)\/[^/]+$/.exec(facts?.push ?? '')?.[1])
+    const { branches } = list
+    const protectedDenial = deny(protectedReason('Refusing push to a declared protected branch.', list), 'protected-push')
     if (allBranches && branches.length) found.push(protectedDenial)
     // Git expands a short destination as rev-parse does (`refs/%s`, `refs/heads/%s`), so `heads/main` is main, and a
     // repository on a case-insensitive volume stores MAIN as main.
@@ -1686,7 +1733,7 @@ function pushDecisions(args: readonly string[], branches: readonly string[], fac
     // With no refspec Git pushes where `@{push}` points: `refs/remotes/<remote>/<branch>`, whose remote
     // name may hold a slash, so any protected tail counts.
     if (positionals.length < 2) {
-        if (facts?.push && branches.some((branch) => facts.push!.endsWith(`/${branch}`))) found.push(deny('Refusing push to a declared protected branch: the current branch pushes to it.', 'protected-push'))
+        if (facts?.push && branches.some((branch) => facts.push!.endsWith(`/${branch}`))) found.push(deny(protectedReason('Refusing push to a declared protected branch: the current branch pushes to it.', list), 'protected-push'))
         // `matching` pushes every branch whose name the remote also has, and configured refspecs push what they name.
         else if (facts?.pushDefault === 'matching' && branches.length) found.push(deny('Refusing a push without a refspec under push.default=matching: it pushes every branch of the same name, protected ones included. Name the branch: `git push origin <branch>:<branch>`.', 'protected-push'))
         if (!facts?.push || facts.pushRefspecs) uncertain = true
@@ -2914,25 +2961,28 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         .map(([, value]) => value!.startsWith('~/') && resolved.homeDirectory !== undefined ? resolved.homeDirectory + value!.slice(1) : value!)
     // Words that spell Git skipping its hooks or pushing by force, deleting or to a protected branch, whatever runs them.
     const gitWords = (words: readonly string[]) => { const git = words.findIndex(word => fold(posix.basename(word)) === 'git'); return git < 0 ? [] : words.slice(git + 1) }
+    // Every declared branch, which is what holds until a command's repository is known.
+    const everyBranch: ProtectedList = { branches: resolved.protectedBranches, unplaced: resolved.repositoryBranches !== undefined }
     // Git's own push rules, without the repository facts a spelled push lacks.
-    const spelledPushes = (words: readonly string[]): readonly GuardDecision[] => {
+    const spelledPushes = (words: readonly string[], protectedFor: (remote: string | undefined) => ProtectedList = () => everyBranch): readonly GuardDecision[] => {
         const after = gitWords(words)
         const push = after.indexOf('push')
-        return push < 0 ? [] : pushDecisions(after.slice(push + 1), resolved.protectedBranches, undefined, after.slice(0, push).some(word => /^-c|^--config/.test(word)))
+        return push < 0 ? [] : pushDecisions(after.slice(push + 1), protectedFor, undefined, after.slice(0, push).some(word => /^-c|^--config/.test(word)))
     }
     const noVerifyDenial = deny('Refusing --no-verify: it skips the hooks a commit or push runs.', 'hook-bypass')
     // One refusal per rule a spelled push breaks, each worded alike, so a person's rules decide each on its own.
     const spelledPushText = 'Refusing a forced push, a remote branch deletion or a push that names a protected branch.'
     const spelledPushDenials = new Map<GuardRuleName, Readonly<{ spelled: GuardDecision; code: GuardDecision }>>()
     const spelledPushDenial = (rule: GuardRuleName) => {
-        const text = rule === 'force-push' ? `${spelledPushText} \`git push --force-with-lease --force-if-includes origin <branch>:<branch>\` replaces a work branch.` : spelledPushText
+        const text = rule === 'force-push' ? `${spelledPushText} \`git push --force-with-lease --force-if-includes origin <branch>:<branch>\` replaces a work branch.`
+            : rule === 'protected-push' ? protectedReason(spelledPushText, everyBranch) : spelledPushText
         if (!spelledPushDenials.has(rule)) spelledPushDenials.set(rule, { spelled: deny(text, rule),
             code: deny(`${text} The guard reads inline code as one list of words, so to write prose that mentions a push, use your editor's write tool.`, rule) })
         return spelledPushDenials.get(rule)!
     }
-    const gitWordsDenials = (words: readonly string[]): readonly GuardDecision[] => [
+    const gitWordsDenials = (words: readonly string[], protectedFor?: (remote: string | undefined) => ProtectedList): readonly GuardDecision[] => [
         ...gitWords(words).includes('--no-verify') ? [noVerifyDenial] : [],
-        ...spelledPushes(words).filter(push => push !== uncertainPush).map(push => spelledPushDenial(push.rule!).spelled)]
+        ...spelledPushes(words, protectedFor).filter(push => push !== uncertainPush).map(push => spelledPushDenial(push.rule!).spelled)]
     // Text the guard does not read as commands, an unreadable shell form or inline interpreter code, is judged by the
     // names it spells: a secret, a credential, a declared host, a guard control or agent setting, the installed cockpit,
     // a forced or protected-branch push, skipped hooks, privilege, and downloaded code piped into an interpreter.
@@ -3077,7 +3127,32 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         return record(evidence) && evidence.status === 'resolved' && evidence.path === cwd && ref(evidence.head) && ref(evidence.push)
             && (evidence.pushDefault === null || typeof evidence.pushDefault === 'string') && typeof evidence.pushRefspecs === 'boolean' && typeof evidence.pullRebase === 'boolean'
             ? { head: evidence.head as string | null, push: evidence.push as string | null, pushDefault: evidence.pushDefault as string | null,
-                pushRefspecs: evidence.pushRefspecs, pullRebase: evidence.pullRebase } : undefined
+                pushRefspecs: evidence.pushRefspecs, pullRebase: evidence.pullRebase, originAddresses: strings(evidence.originAddresses) ? evidence.originAddresses : undefined } : undefined
+    }
+    // The branches protected in the repository a Git command acts on: every declared one unless that repository is known.
+    const protectedIn = (invocation: ParsedInvocation, git: GitInvocation): ProtectedList => {
+        if (!resolved.repositoryBranches || gitGlobalOptions(invocation.argv).other) return everyBranch
+        // Outside the roots no one checks that a spelled `..` leaves a link where its text says.
+        if (!inRoots(git.cwd) && [...git.directories.map(({ path }) => path), ...invocations.flatMap(call => call.words.filter(word => word.role === 'directory').map(word => word.value))]
+            .some(path => path.split('/').includes('..'))) return everyBranch
+        let evidence: JsonSnapshot | undefined
+        try { evidence = snapshotJson(inspect({ path: '.', cwd: git.cwd, operation: 'repository' })) } catch { return everyBranch } // no answer leaves the repository unknown
+        if (!record(evidence) || evidence.status !== 'resolved' || evidence.path !== git.cwd) return everyBranch
+        // The answer is from before the call: a repository an earlier command puts at or above the directory is another one.
+        // One at the top of a checkout inside the roots cannot be: its own Git files are refused to every command.
+        if (!(evidence.top === true && inRoots(git.cwd)) && invocations.slice(0, invocations.indexOf(invocation)).some(placesRepository)) return everyBranch
+        const own = resolved.repositoryBranches.find(row => row.repository !== null && row.repository === evidence.directory)
+        return own ? { branches: own.branches, unplaced: false } : everyBranch
+    }
+    // The same for a push, which also acts on the repository its remote is: only `origin`, as Git has it configured, is taken
+    // for the checkout's own, and one that is a declared remote of another repository keeps that one's branches too.
+    const protectedForPush = (invocation: ParsedInvocation, git: GitInvocation) => (remote: string | undefined): ProtectedList => {
+        const own = protectedIn(invocation, git)
+        if (!resolved.repositoryBranches || own.unplaced) return own
+        const addresses = branchFacts(git.cwd)?.originAddresses
+        if (remote !== 'origin' || git.verb !== 'push' || !addresses?.length || gitGlobalOptions(invocation.argv).keys.some(key => !GIT_TERMINAL_KEY.test(key))
+            || invocations.slice(0, invocations.indexOf(invocation)).some(changesRemotes)) return everyBranch
+        return { branches: [...new Set([...own.branches, ...resolved.repositoryBranches.filter(row => row.remotes.some(declared => addresses.some(address => remotePath(address) === remotePath(declared)))).flatMap(row => row.branches)])], unplaced: false }
     }
     // Why deleting origin's `branch` is refused, or undefined where origin holds its changes elsewhere and is still at `expected`.
     const remoteDeletionRefusal = (cwd: string, branch: string, expected: string | undefined): GuardDecision | undefined => {
@@ -4355,8 +4430,12 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // know are refused as the push itself is; Git's own words meet the exact push rules above.
         if (!git) {
             const spelled = [invocation.executable ?? '', ...invocation.argv]
-            const refusal = pick(gitWordsDenials(spelled))
             const launches = invocations[invocations.indexOf(invocation) + 1]
+            // The git a launcher runs, through another launcher too, is judged where it acts.
+            let run = invocation
+            for (let next = launches; next?.wrapped && launchedBy(next, run); next = invocations[invocations.indexOf(next) + 1]) run = next
+            const launched = gitInvocation(run)
+            const refusal = pick(gitWordsDenials(spelled, launched && protectedForPush(run, launched)))
             if (refusal) hold(refusal)
             // A push whose destination Git would resolve is refused, unless the launched git is judged with the repository's facts.
             if ((!refusal || actionOf(refusal) !== 'deny') && spelledPushes(spelled).includes(uncertainPush) && !(launches?.wrapped && launchedBy(launches, invocation))) {
@@ -4512,7 +4591,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // The shell runs a pager or editor, so what its command line names is judged.
         for (const program of globals.terminal) { const refusal = pick(textDenials(program, git.cwd)); if (refusal) hold(refusal) }
         // Another verb is an alias or a `git-<name>` program, which may push: its words meet the push rules.
-        const aliasPush = git.verb && !GIT_VERBS.has(git.verb) ? pick(pushDecisions(git.args, resolved.protectedBranches, undefined, true).filter(push => push !== uncertainPush)) : undefined
+        const aliasPush = git.verb && !GIT_VERBS.has(git.verb) ? pick(pushDecisions(git.args, () => everyBranch, undefined, true).filter(push => push !== uncertainPush)) : undefined
         if (aliasPush) {
             hold(deny(`Refusing ${named(invocation)}: \`git ${shownGuardWord(git.verb).slice(1, -1)}\` is not one of Git's own commands, and its words spell a forced push, a remote branch deletion or a push to a protected branch.`, aliasPush.rule!))
         }
@@ -4529,7 +4608,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             hold(deny('Refusing `--no-verify`: it skips the repository\'s hooks. Run the command without it, and fix what a hook reports.', 'hook-bypass'))
         }
         if (gitProgramOption(git)) hold(deny('Refusing a Git transfer that names the program to run on the other side (--upload-pack, --receive-pack or --exec). Run it without that option.', 'git-environment'))
-        const protectedName = (name: string | undefined) => name !== undefined && resolved.protectedBranches.some(branch => name === branch || name === `refs/heads/${branch}`)
+        const protectedHere = protectedIn(invocation, git)
+        const protectedName = (name: string | undefined) => name !== undefined && protectedHere.branches.some(branch => name === branch || name === `refs/heads/${branch}`)
         // An earlier command in the call (`git switch main && git push`) can move the branch the facts
         // describe, so a decision that rests on the current branch needs every earlier command to be read-only.
         const index = invocations.indexOf(invocation)
@@ -4543,7 +4623,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const deletion = gitRemoteBranchDeletion(git)
             // Alone in its call, so nothing beside it changes what the guard asked.
             const refusal = deletion !== undefined && invocations.length === 1 && !globals.keys.length ? remoteDeletionRefusal(git.cwd, deletion.branch, deletion.expected) : remoteDeletion
-            const decision = pick(pushDecisions(git.args, resolved.protectedBranches, branchFacts(git.cwd), globals.keys.length > 0 || git.uncertain || git.verb !== 'push').map(found => found === remoteDeletion ? refusal : found))
+            const decision = pick(pushDecisions(git.args, protectedForPush(invocation, git), branchFacts(git.cwd), globals.keys.length > 0 || git.uncertain || git.verb !== 'push').map(found => found === remoteDeletion ? refusal : found))
             if (decision === uncertainPush) holdRefusal(invocation, decision)
             else if (decision) hold(decision)
         }
@@ -4564,7 +4644,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if ((rewritesHead || configuredRebase) && headMayMove) holdRefusal(invocation, headMoved('protected-rewrite'))
         if (git.verb === 'update-ref' && git.args.includes('--stdin')) holdRefusal(invocation, deny('Refusing `git update-ref --stdin`: it moves refs the guard cannot see, a protected branch among them. Name the ref on the command line.', 'protected-rewrite'))
         // `git rebase <upstream> <branch>` rewrites that branch.
-        if (git.verb === 'rebase' && protectedName(gitOperands(git.args, ['--onto', '-s', '--strategy', '-X', '--strategy-option'])[1])) hold(deny('Refusing to rewrite history on a declared protected branch. Switch to a work branch first.', 'protected-rewrite'))
+        if (git.verb === 'rebase' && protectedName(gitOperands(git.args, ['--onto', '-s', '--strategy', '-X', '--strategy-option'])[1])) hold(deny(protectedReason('Refusing to rewrite history on a declared protected branch. Switch to a work branch first.', protectedHere), 'protected-rewrite'))
         // A fetch refspec's destination is a local ref: `git fetch . +topic:main` moves or rewrites main.
         // `git fetch origin main:main` only fast-forwards main to a remote's own main: Git refuses a refspec without `+`
         // that is not a fast-forward, or that names the checked-out branch, unless forced. That is how a person brings
@@ -4585,13 +4665,13 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const mirrorsProtected = (arg: string) => fastForwardOnly && !arg.startsWith('+') && !arg.includes('*') && branchName(arg.slice(0, arg.indexOf(':'))) === branchName(arg.slice(arg.indexOf(':') + 1))
         // A pattern destination, `refs/heads/*`, reaches every branch it matches; on a case-insensitive volume a loose
         // `refs/heads/MAIN` is the file `refs/heads/main`.
-        const reachesProtected = (destination: string) => resolved.protectedBranches.some(branch => [branch, `heads/${branch}`, `refs/heads/${branch}`]
+        const reachesProtected = (destination: string) => protectedHere.branches.some(branch => [branch, `heads/${branch}`, `refs/heads/${branch}`]
             .some(name => destination.includes('*') ? new RegExp(`^${destination.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i').test(name)
                 : name.toLowerCase() === destination.toLowerCase()))
         if (git.verb === 'fetch' && git.args.some(arg => !arg.startsWith('-') && !/^[a-z][a-z0-9+.-]*:\/\//i.test(arg) && arg.includes(':')
             && reachesProtected(arg.slice(arg.indexOf(':') + 1))
             && !(fetchOperands.slice(1).includes(arg) && mirrorsProtected(arg)))) {
-            hold(deny('Refusing a fetch into a declared protected branch: its refspec moves or rewrites that branch locally. Fetch into a remote-tracking ref or a work branch.', 'protected-rewrite'))
+            hold(deny(protectedReason('Refusing a fetch into a declared protected branch: its refspec moves or rewrites that branch locally. Fetch into a remote-tracking ref or a work branch.', protectedHere), 'protected-rewrite'))
         }
         if (refsFromElsewhere) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it takes refspecs from a refmap or stdin, which can move or rewrite a protected branch locally. Name the refspecs on the command line.`, 'protected-rewrite'))
         // A remote's URL and fetch rules decide what a later fetch brings into local branches: a new remote adds a name,
@@ -4601,7 +4681,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         }
         if (rewritesHead || configuredRebase) {
             const facts = branchFacts(git.cwd)
-            if ((rewritesHead || facts?.pullRebase) && protectedName(facts?.head ?? undefined)) hold(deny('Refusing to rewrite history on a declared protected branch. Switch to a work branch first.', 'protected-rewrite'))
+            if ((rewritesHead || facts?.pullRebase) && protectedName(facts?.head ?? undefined)) hold(deny(protectedReason('Refusing to rewrite history on a declared protected branch. Switch to a work branch first.', protectedHere), 'protected-rewrite'))
             // A detached HEAD is no branch, so it is never a protected one; only no answer at all leaves the branch unknown.
             else if (!facts) holdRefusal(invocation, deny('Refusing a history rewrite on a branch the guard could not read, which may be protected. Retry, or run it on a named work branch.', 'protected-rewrite'))
         }
@@ -4609,9 +4689,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             || ([['--force', 6], ['--delete', 3], ['--move', 4], ['--copy', 5]] as const).some(([option, shortest]) => abbreviates(arg, option, shortest)))
             || ['checkout', 'switch'].includes(git.verb) && git.args.some(arg => ['-B', '-C', '--force-create'].includes(arg))
             || git.verb === 'update-ref'
-        if (moved && positional.some(arg => protectedName(arg))) hold(deny('Refusing to move, reset or delete a declared protected branch.', 'protected-rewrite'))
+        if (moved && positional.some(arg => protectedName(arg))) hold(deny(protectedReason('Refusing to move, reset or delete a declared protected branch.', protectedHere), 'protected-rewrite'))
         // `worktree add -B` resets the branch it names to the new worktree's start point.
-        else if (git.verb === 'worktree' && git.args.some((arg, at) => arg === '-B' && protectedName(git.args[at + 1]))) hold(deny('Refusing to move, reset or delete a declared protected branch.', 'protected-rewrite'))
+        else if (git.verb === 'worktree' && git.args.some((arg, at) => arg === '-B' && protectedName(git.args[at + 1]))) hold(deny(protectedReason('Refusing to move, reset or delete a declared protected branch.', protectedHere), 'protected-rewrite'))
         // A commit never holds the machine-local guard state sync writes, which ignores itself: one that does carries an
         // identity and configuration that a sync in the new worktree would read as what it last synced there.
         const added = worktreeAddTarget(git)

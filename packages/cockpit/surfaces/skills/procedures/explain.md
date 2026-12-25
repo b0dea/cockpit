@@ -70,7 +70,9 @@ it does not know runs. These reasons say what is protected and not what to do in
   with `varlock run --path <file> -- <command>`; when it does not, name the files it needs.
 - `Refusing mutation of the guard`, `Refusing to write an agent tool's settings`: edit `cockpit.toml`
   or a `[surfaces].overlays` entry and run `sync`, which writes those files.
-- `Refusing push to a declared protected branch`: push a work branch and open a pull request.
+- `Refusing push to a declared protected branch`: push a work branch and open a pull request. Which
+  branches those are is `[guards] protected_branches`, or a sibling's own `protected_branches` in
+  that sibling's repository.
 
 For any other reason, quote it and look up what it protects in
 `./node_modules/@b00dea/cockpit/docs/safety-and-autonomy.md`.

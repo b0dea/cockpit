@@ -31,9 +31,9 @@ import {
 import { renderSurfaceSet, type SurfaceInputEvidence } from '../../surfaces/render.js'
 import { stripDevelopmentMarkers } from '../../surfaces/development-markers.js'
 import { renderConsumerInstructions } from '../../surfaces/consumer-instructions.js'
-import { expandRestrictions } from '../../surfaces/restrictions.js'
+import { expandRestrictions, protectedBranchNames } from '../../surfaces/restrictions.js'
 import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, installedGuardHandler, nodeStatLine, parseGuardLocalIdentity, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { mainCheckoutGuardIdentity, unboundWorktreeBindArgv, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { mainCheckoutGuardIdentity, repositoryOf, unboundWorktreeBindArgv, worktreeBindArgv } from '../../guards/linked-worktree.js'
 import { agentWritablePath, agentWritablePlaces } from '../../guards/agent-writable.js'
 import { formatShellCommand, installedSyncLine, oneCommandLine } from '../../fix-catalogue.js'
 import { fileFingerprint, verifiedDigest } from '../../environment-exec/verified-digest.js'
@@ -427,6 +427,19 @@ export async function prepareSurfaces(
         configInode: String(configStat.ino),
         overlaysSha256: overlaySourcesSha256(overlayPaths.map(path => ({ path, sha256: overlayText.get(path)!.sha256 }))),
         node, nodeSha256: prepared.node.sha256, nodeFingerprint, nodeStat, module: modulePath, moduleSha256: moduleRead.sha256 }
+    for (const { field, names } of [{ field: '[guards] protected_branches', names: config.guards.protected_branches },
+        ...config.sibling.map(row => ({ field: `sibling ${row.slug} protected_branches`, names: row.protected_branches ?? [] }))]) {
+        if (!protectedBranchNames(names)) return refuse('RESTRICTION_INPUT_INVALID',
+            `${field} must be distinct branch names as Git lists them, such as main, without wildcards or refs/heads/`, 'surfaces')
+    }
+    // The cockpit's own repository keeps the [guards] list, so a shorter one on a sibling in it would read as a control and change nothing.
+    const cockpitRepository = repositoryOf(prepared.root)?.directory
+    const shared = config.sibling.find(row => {
+        const root = row.protected_branches === undefined ? undefined : prepared.siblingRoots.siblings.get(row.slug)?.root
+        return root !== undefined && cockpitRepository !== undefined && repositoryOf(root)?.directory === cockpitRepository
+    })
+    if (shared) return refuse('SURFACE_INPUT_INVALID',
+        `sibling ${shared.slug} is in the cockpit's own Git repository, whose protected branches are [guards] protected_branches; set them there and remove the sibling's list`, 'surfaces')
     const restrictions = expandRestrictions({
         canonicalProjectRoot: prepared.root,
         restrictedMcpServers: Object.keys(config.mcp.allowed_tools).sort(compareCodeUnits),
@@ -457,7 +470,8 @@ export async function prepareSurfaces(
         siblings: config.sibling.map(row => ({ dir: row.dir, purpose: row.purpose, acquire: row.acquire })),
         hasStack: config.environment.compose_files.length > 0,
         guards: { declaredDatabaseHosts: config.guards.hosted_db_hosts, declaredVendorHosts: config.guards.vendor_endpoint_hosts,
-            pushRefusedBranches: config.guards.protected_branches },
+            pushRefusedBranches: config.guards.protected_branches,
+            siblingPushRefusedBranches: config.sibling.flatMap(row => row.protected_branches === undefined ? [] : [{ dir: row.dir, branches: row.protected_branches }]) },
         skills: [
             ...merge.surfaces.filter(surface => surface.feature === 'skills').flatMap(surface => surface.sources
                 .filter(source => /^skills\/[^/]+\/SKILL\.md$/.test(source.path))

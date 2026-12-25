@@ -1708,6 +1708,67 @@ describe('guard policy construction', () => {
         for (const command of ['git restore -SW .', 'git reset --hard']) expect(await decide(command), command).toMatchObject({ decision: 'allow' })
     }, 120_000)
 
+    it('finds the repository a Git command acts on through its worktrees, links, clones and the checkout use recorded, and protects its own branches there', async () => {
+        const { root, configPath } = await observedPolicy()
+        const app = join(root, 'app')
+        const git = (directory: string, ...args: string[]) => execFileSync('git', ['-C', directory, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
+        const estate = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-own-branches-')))
+        scratch.push(estate)
+        const declare = (cockpitBranches: string[], appBranches: string[]) => {
+            const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
+            config.guards.protected_branches = cockpitBranches
+            config.sibling[0]!.protected_branches = appBranches
+            writeFileSync(configPath, stringify(config))
+            return generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })
+        }
+        // Until the sibling is a repository of its own, its list would change nothing.
+        expect(await declare(['main'], [])).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'SURFACE_INPUT_INVALID', message: expect.stringContaining('set them there') })] })
+        execFileSync('git', ['init', '-q', app])
+        for (const [directory, name] of [[root, 'cockpit'], [app, 'app']] as const) {
+            git(directory, 'commit', '-q', '--allow-empty', '-m', 'Synthetic history')
+            git(directory, 'branch', '-M', 'main')
+            git(directory, 'remote', 'add', 'origin', `https://git.example.test/shop/${name}.git`)
+        }
+        git(app, 'worktree', 'add', '-q', '--detach', join(root, 'app-topic'))
+        git(root, 'worktree', 'add', '-q', '--detach', join(root, 'worktrees/topic'))
+        execFileSync('git', ['clone', '-q', app, join(root, 'app-copy')])
+        execFileSync('git', ['clone', '-q', '--bare', app, join(root, 'app-bare')])
+        // A link into the sibling, from outside every root.
+        symlinkSync(join(app, 'config'), join(estate, 'link'))
+        // The checkout `use` recorded is a separate clone of the sibling.
+        const served = join(estate, 'app-served')
+        execFileSync('git', ['clone', '-q', app, served])
+        git(served, 'remote', 'set-url', 'origin', 'https://git.example.test/shop/app.git')
+        mkdirSync(join(root, '.cockpit/local'), { recursive: true })
+        writeFileSync(join(root, '.cockpit/local/sibling-checkouts'), JSON.stringify({ format: 'cockpit-sibling-checkouts/v1', checkouts: { app: served } }))
+        // A name the guard cannot match is refused in either list.
+        for (const [cockpitBranches, appBranches] of [[['release/*'], []], [['refs/heads/main'], []], [[], ['release/*']], [[], ['refs/heads/main']]]) {
+            expect(await declare(cockpitBranches!, appBranches!)).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'RESTRICTION_INPUT_INVALID' })] })
+        }
+        const decider = async (cockpitBranches: string[], appBranches: string[]) => {
+            expect(await declare(cockpitBranches, appBranches)).toMatchObject({ kind: 'complete' })
+            const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles, resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
+            const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
+            return async (directory: string, command: string) => (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'codexcli', cwd: root,
+                payload: shellPayload(`git -C '${directory}' ${command}`, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
+        }
+        const push = 'push origin main:main'
+        const strict = await decider([], ['main'])
+        expect(readFileSync(join(root, 'AGENTS.md'), 'utf8')).toContain('Do not push to a protected branch: in `app`, `main`; everywhere else, none.')
+        for (const directory of [root, join(root, 'worktrees/topic')]) expect(await strict(directory, push), directory).toMatchObject({ decision: 'allow' })
+        expect(await strict(root, 'commit --amend -m done')).toMatchObject({ decision: 'allow' })
+        for (const directory of [app, join(app, 'config'), join(root, 'app-topic'), join(root, 'app-copy'), join(root, 'app-bare'), join(estate, 'link'), served]) {
+            expect(await strict(directory, push), directory).toMatchObject({ decision: 'deny', rule: 'protected-push' })
+            expect((await strict(directory, 'branch -f main HEAD')).decision, directory).toBe('deny')
+        }
+        const loose = await decider(['main'], [])
+        expect(await loose(join(estate, 'link'), 'fetch origin main:main')).toMatchObject({ decision: 'defer' })
+        for (const directory of [app, join(root, 'app-topic'), served]) expect(await loose(directory, push), directory).toMatchObject({ decision: 'allow' })
+        for (const directory of [root, join(root, 'worktrees/topic'), join(root, 'app-copy'), join(root, 'app-bare')]) {
+            expect(await loose(directory, push), directory).toMatchObject({ decision: 'deny', rule: 'protected-push' })
+        }
+    }, 180_000)
+
     it('copies an environment file only onto the same place in another checkout of the repository', async () => {
         const { root, configPath } = await observedPolicy()
         const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })

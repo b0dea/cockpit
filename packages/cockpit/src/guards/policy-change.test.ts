@@ -22,7 +22,7 @@ const declared: Declared = {
     sibling: [
         { slug: 'web', dir: 'web', remote: 'https://git.example.test/web.git', mount: 'always', acquire: 'auto', var: 'WEB_DIR',
             toolchain: 'node', purpose: 'the web application', environment_files: [{ template: '.env.example', instance: '.env' }],
-            derives: { mcp_sources: [{ path: '.mcp.json' }] } },
+            derives: { mcp_sources: [{ path: '.mcp.json' }] }, protected_branches: ['main', 'develop'] },
         { slug: 'api', dir: 'api', mount: 'none', acquire: 'none', var: 'API_DIR', purpose: 'the API', gate: 'operator' },
     ],
     ports: { bases: { WEB_PORT: 3000 } },
@@ -58,6 +58,10 @@ describe('policyChange', () => {
         ['a removed hosted database host', config => { config.guards.hosted_db_hosts = [] }, ['guards.hosted_db_hosts']],
         ['a removed vendor host', config => { config.guards.vendor_endpoint_hosts = [] }, ['guards.vendor_endpoint_hosts']],
         ['a removed protected branch', config => { config.guards.protected_branches = ['main'] }, ['guards.protected_branches']],
+        // A sibling's own list replaces the cockpit's, so what it leaves out is no longer protected there.
+        ['a sibling list without a branch the cockpit protects', config => { config.sibling[1].protected_branches = ['main', 'release'] }, ['sibling.api.protected_branches']],
+        ['an emptied sibling list', config => { config.sibling[0].protected_branches = [] }, ['sibling.web.protected_branches']],
+        ['a removed sibling list that named more than the cockpit protects', config => { delete config.sibling[0].protected_branches }, ['sibling.web.protected_branches']],
         ['a removed deny rule', config => { config.guards.deny = [] }, ['guards.deny']],
         // Unsetting a rule returns it to its default, which widens where the setting was stricter.
         ['guard rules moved toward allow', config => { config.guards.rules = { 'force-push': 'approve' } }, ['guards.rules.force-push', 'guards.rules.outside-reach']],
@@ -112,6 +116,10 @@ describe('policyChange', () => {
             config.guards.vendor_endpoint_hosts.push('second.vendor.example.test')
             config.guards.protected_branches = ['main', 'master', 'release']
             config.guards.rules = { 'outside-reach': 'deny', 'unread-shell': 'deny', 'gh-merge-admin': 'approve' }
+        }],
+        ['a sibling list that keeps every branch the cockpit protects, and a longer one', config => {
+            config.sibling[1].protected_branches = ['master', 'main']
+            config.sibling[0].protected_branches.push('release')
         }],
         ['a removed MCP approval', config => { config.mcp.approved = {} }],
         ['a reworded purpose', config => { config.sibling[0].purpose = 'the storefront' }],

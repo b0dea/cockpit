@@ -1205,6 +1205,7 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
 
     it.each([
         ['a sibling purpose', (text: string) => text.replace('purpose = "Synthetic application"', 'purpose = "Synthetic application, described again"')],
+        ['a sibling\'s protected branches', (text: string) => text.replace('purpose = "Synthetic application"', 'purpose = "Synthetic application"\nprotected_branches = [ "main" ]')],
         ['the guards', (text: string) => `${text}\n[guards]\nprotected_branches = [ "main", "release" ]\n`],
         ['the machine floor', (text: string) => text.replace('cold_start_seconds = 30', 'cold_start_seconds = 45')],
     ])('keeps the running stack when only %s changes', async (_label, edit) => {

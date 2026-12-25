@@ -2683,6 +2683,62 @@ git status -s | rg -v "^\?\?"`
         // A push Git cannot resolve names the spelling that works.
         expect(run('git push', open(), onBranch('refs/heads/topic', null))).toEqual({ decision: 'deny', rule: 'protected-push', reason: expect.stringContaining('git push origin <branch>:<branch>') })
     })
+    it('judges each repository by the branches it protects, and by every declared one where it cannot tell the repository', () => {
+        // The cockpit protects only `release`; the web sibling beside it only `main`.
+        const [cockpit, web] = [`${root}/.git`, `${other}/.git`]
+        const declared = () => ({ ...open(), protectedBranches: ['release', 'main'], repositoryBranches: [
+            { repository: cockpit, branches: ['release'], remotes: [] },
+            { repository: web, branches: ['main'], remotes: ['https://git.example.test/shop/web.git'] },
+            // Declared but not cloned, so no directory names it.
+            { repository: null, branches: ['main'], remotes: ['https://git.example.test/shop/api.git'] }] })
+        const at = (branch: string, push = `refs/remotes/origin/${branch}`, origin = 'git@git.example.test:shop/cockpit.git'): PathInspection => request => {
+            const path = posix.resolve(request.cwd, request.path)
+            if (request.operation === 'repository') {
+                // An undeclared clone sits at src/clone.
+                const top = [other, `${root}/src/clone`, root].find(item => path === item || path.startsWith(`${item}/`))
+                return top === undefined || path.endsWith('/unknown') ? { status: 'unavailable', path } : { status: 'resolved', path, directory: `${top}/.git`, top: path === top }
+            }
+            // The branch each command overwrites holds no work of its own, so only its protection decides.
+            if (request.operation === 'held') return { status: 'resolved', path, revision: request.revision, held: true }
+            const evidence = onBranch(`refs/heads/${branch}`, push)(request)
+            return request.operation === 'branch' ? { ...evidence, originAddresses: [path.startsWith(other) ? 'git@git.example.test:shop/web.git' : origin] } : evidence
+        }
+        const judge = (command: string, evidence = at('main')) => run(command, declared(), evidence)
+        const inOther = (command: string) => command.replaceAll('git ', `git -C ${other} `)
+        const pushes = ['git push origin main', 'git push origin main:main', 'git push origin HEAD', 'git push', 'timeout 60 git push origin main', 'corepack pnpm exec git push origin main:main']
+        const rewrites = ['git commit --amend -m done', 'git rebase topic', 'git reset --hard HEAD~1', 'git update-ref refs/heads/main topic', 'git fetch origin +topic:main', 'git checkout -B main topic',
+            'git worktree add -B main worktrees/x topic']
+        for (const command of [...pushes, ...rewrites]) {
+            expect(judge(command), command).toMatchObject({ decision: 'allow' })
+            // Every way to point Git at the sibling meets the sibling's list.
+            for (const spelled of [inOther(command), `cd ../other && ${command}`]) {
+                expect(judge(spelled), spelled).toMatchObject({ decision: 'deny', rule: pushes.includes(command) ? 'protected-push' : 'protected-rewrite' })
+            }
+            const release = command.replaceAll('main', 'release')
+            expect(judge(release, at('release')).decision, release).toBe('deny')
+            expect(judge(inOther(release), at('release')), inOther(release)).toMatchObject({ decision: 'allow' })
+        }
+        // Where the repository a command reaches is not known, a branch any list protects is protected, and the reason names what runs.
+        for (const command of ['git -C src/unknown push origin main:main', 'git -C src/unknown commit --amend -m done', 'git -C /workspace/elsewhere/repo push origin main:main',
+            'git -C src/clone push origin main:main', 'git -C src/clone branch -f main topic',
+            // Another remote may be another repository, and so may what an earlier command puts at the directory.
+            'git push web main:main', 'git push git@git.example.test:shop/web.git main:main', 'git push ../other main:main', 'git push --repo=web', 'git -c user.name=x push origin main:main',
+            'git remote add web git@git.example.test:shop/web.git && git push origin main:main', 'git clone git@git.example.test:shop/web.git src && git -C src push origin main:main',
+            'ln -s ../other src/x && git -C src push origin main:main', 'select x in a; do git push origin main:main; done']) {
+            expect(judge(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('`git push origin <branch>:<branch>`') })
+        }
+        expect(judge('git --git-dir=../other/.git push origin main:main').decision).toBe('deny')
+        expect(judge('git push', at('main', 'refs/remotes/web/main'))).toMatchObject({ decision: 'deny', rule: 'protected-push' })
+        expect(judge('gh api -X PATCH repos/shop/web/git/refs/heads/main -f sha=abc')).toMatchObject({ decision: 'deny', rule: 'protected-push' })
+        // An origin that is another declared repository keeps that repository's branches, cloned here or not.
+        for (const origin of ['https://git.example.test/shop/web', 'work-host:shop/API.git']) {
+            expect(judge('git push origin main:main', at('main', undefined, origin)), origin).toMatchObject({ decision: 'deny', rule: 'protected-push' })
+        }
+        // Commands beside a push that move no repository leave the checkout's own list in force.
+        expect(judge('git remote -v && cp src/a.ts src/b.ts && git push origin main:main')).toMatchObject({ decision: 'allow' })
+        // A list the union leaves out would admit its branch where the repository is unknown, so such a policy is no policy.
+        expect(run('git status', { ...declared(), protectedBranches: ['release'] }).decision).toBe('unavailable')
+    })
     it('leases a push of the one branch it names twice, and refuses any other push that replaces commits with that command filled in', () => {
         const lease = 'git push --force-with-lease --force-if-includes'
         for (const command of [`${lease} origin topic:topic`, `${lease} -u origin fix/a.b:fix/a.b`, `git -C ../other push --force-if-includes --force-with-lease -q fork topic:topic`,

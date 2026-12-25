@@ -176,6 +176,8 @@ export function deriveSiblingVariable(slug: string): string {
 // other declared name is one the row chose, and an absent one is a typo that would copy nothing.
 export const SIBLING_DEFAULT_GUIDES: readonly string[] = Object.freeze(['CLAUDE.md', 'AGENTS.md'])
 
+const ProtectedBranches = z.array(z.string())
+
 export const Sibling = z
     .object({
         // Recorded rather than derived: slug, directory and remote are routinely three different
@@ -205,6 +207,9 @@ export const Sibling = z
         guides: z.array(SafeRelativePath).default([...SIBLING_DEFAULT_GUIDES]).describe('Guide files the sibling publishes, copied into the cockpit\'s root AGENTS.md by sync.'),
         // Printed when the checkout is missing, so it says what the absence costs.
         purpose: z.string().min(1).describe('What the sibling is for; printed when its checkout is missing.'),
+        // Which branches a push deploys from differs per repository, so one list for all either refuses ordinary work or
+        // admits a release. Absent, not empty, takes the cockpit's list: an empty one protects nothing.
+        protected_branches: ProtectedBranches.optional().describe('Branches the guards keep agents from pushing to or rewriting in this sibling, in place of [guards] protected_branches; an empty list protects none. Unset, the sibling takes the [guards] list.'),
         environment_files: z.array(EnvironmentFile).optional().describe('Template and instance environment file pairs the sibling needs.'),
         // A running stack keeps the dependencies and schema it started with; a pulled lockfile or a new
         // migration behind it fails like a product bug. Lockfiles are watched without this list.
@@ -325,7 +330,7 @@ export const Guards = z
     .object({
         hosted_db_hosts: GuardHosts.default([]).describe('Hosted database host names the guards keep agents away from.'),
         vendor_endpoint_hosts: GuardHosts.default([]).describe('Real vendor endpoint host names the guards keep agents away from.'),
-        protected_branches: z.array(z.string()).default(['main', 'master']).describe('Branches the guards keep agents from pushing to or rewriting.'),
+        protected_branches: ProtectedBranches.default(['main', 'master']).describe('Branches the guards keep agents from pushing to or rewriting, in the cockpit\'s own repository and in every sibling without a protected_branches list of its own.'),
         deny: z.array(GuardDeny).max(64).default([]).describe('Commands refused in addition to the built-in rules, whatever [guards.rules] says.'),
         rules: GuardRules.default({}).describe(`The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are ${GUARD_RULE_NAMES.join(', ')}; ${GUARD_RULE_NAMES.filter(name => guardRuleActions(name).length === 1).join(' and ')} are fixed at "deny". Moving a rule toward allow waits for a person at approve.`),
         secret_paths: z.array(GuardSecretPath).max(64).default([]).describe('Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code\'s own file tools are denied them too.'),
@@ -700,7 +705,7 @@ export function mounted<Row extends Readonly<Pick<Sibling, 'mount'>>>(cfg: Reado
 
 // How a sibling is described, fetched, gated for agents, projected into guides or watched for a stale
 // stack. None of it reaches a container, so editing it must leave a running stack alone.
-const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'remote', 'branch', 'acquire', 'gate', 'rebuild_inputs'])
+const SIBLING_NON_RUNTIME_FIELDS: ReadonlySet<string> = new Set(['purpose', 'guides', 'remote', 'branch', 'acquire', 'gate', 'rebuild_inputs', 'protected_branches'])
 
 // What the host checks or reports around the containers: the machine floor and cold-start budget
 // `up` and preflight hold the host to, the volumes `reset` may delete,

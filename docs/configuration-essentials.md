@@ -24,7 +24,9 @@ but never mounted.
 `acquire` says how it reaches disk: `auto` clones `remote` during `setup`, `manual` expects a
 person to clone it, and `none` never clones it, so it must already be there. The two are
 [independent](architecture.md#two-axes-mount-and-acquire). `var` carries the checkout's path, and
-`toolchain` is needed only for a [lockfile row](#environmentinstall_policies). `cockpit sibling add`
+`toolchain` is needed only for a [lockfile row](#environmentinstall_policies). `protected_branches`
+is for a repository whose branches need another answer than the rest
+([Protected branches](safety-and-autonomy.md#protected-branches)). `cockpit sibling add`
 writes these tables for you. Full entries: [`[[sibling]]`](configuration-reference.md#sibling) and
 [`[[sibling.environment_files]]`](configuration-reference.md#siblingenvironment_files).
 
@@ -37,6 +39,7 @@ acquire = "auto"
 remote = "git@example.com:team/api.git"
 var = "API_DIR"
 purpose = "HTTP API for orders"
+protected_branches = ["main", "release"]   # optional: replaces the [guards] list in this repository
 
 [[sibling.environment_files]]
 template = ".env.example"   # tracked in the sibling

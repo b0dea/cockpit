@@ -497,6 +497,36 @@ human run `cockpit sync --config cockpit.toml` in a terminal.
 
 ### Protected branches
 
+`[guards] protected_branches` names the branches protected in the cockpit's own repository and in
+every sibling. A sibling with a `protected_branches` list of its own uses that list instead, so a push
+to `main` can be ordinary work in the cockpit and refused where it deploys:
+
+```toml
+[guards]
+protected_branches = []          # the cockpit's own repository, and siblings without a list
+
+[[sibling]]
+slug = "web"
+protected_branches = ["main"]    # only in web; an empty list protects nothing there
+# ... the rest of the row
+```
+
+The guard judges each Git command by the repository it acts on, whichever way the command points
+there: `git -C`, `cd`, a link, a linked worktree or the checkout `cockpit use` chose. Where it cannot
+tell, a branch protected in any list is protected:
+
+- a clone cockpit.toml does not declare, or a directory an earlier command in the same call may have
+  put a repository at;
+- a push to anything but `origin`, a push by URL, one that sets Git configuration with `-c` or follows
+  a change of the remotes in the same call, or one from a checkout outside the roots;
+- a `gh api` write, a Git alias, and a push spelled in a form the guard does not read.
+
+An `origin` that is the declared `remote` of another repository keeps that repository's branches
+too, and entries that share one Git repository protect every branch any of them names. The refusal
+says when this is why, and names the spelling that works: `git push origin <branch>:<branch>`, on its
+own, from that repository's checkout. `sync` refuses a list on a sibling kept in the cockpit's own Git
+repository: use the `[guards]` list there.
+
 Pushes to declared protected branches are hard denials, including explicit protected destinations
 and `git push --all` or `git push --mirror`, and so are force pushes and remote branch deletion of
 any branch, but for one spelling of each, on a branch that is not protected:
@@ -1295,6 +1325,8 @@ An edit does not widen only when every difference is one of these:
 - removed guard write paths; added guard deny rules,
   secret paths, protected branches, hosted database hosts and vendor endpoint hosts; guard
   rules moved toward `deny`;
+- a sibling's `protected_branches` list added, changed or removed so that every branch protected there
+  before still is;
 - removed MCP approvals and narrowed MCP tool allowlists.
 
 A changed overlay source file widens too, though `cockpit.toml` only names it: its text instructs agents
