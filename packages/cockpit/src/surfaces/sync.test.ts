@@ -48,6 +48,22 @@ describe('surface change planning', () => {
         }
     })
 
+    it('names every file a team already has at a generated path in one refusal, each with the step that keeps it', () => {
+        const members = [{ key: 'instructions', valueBytes: '[]' }]
+        const openCode: SurfaceDesiredEntry = { ...base, harnesses: ['opencode'], kind: 'shared-region', ownership: 'shared-region', path: 'opencode.jsonc',
+            regionId: 'cockpit-opencode-root-properties', region: { format: 'opencode-json-root-properties', members, sha256: digest(JSON.stringify(members)) } }
+        const held = (path: string) => ({ path, kind: 'file', bytes: 'team', sha256: digest('team'), identity: `file:${path}` })
+        const result = planSurfaceChanges({ configuredHarnesses: ['codexcli', 'opencode'], priorOwned: [],
+            desired: [desiredFile('.codex/config.toml', 'a'), desiredFile('agents/a.toml', 'a'), desiredFile('agents/b.toml', 'b'), desiredFile('agents/new.toml', 'c'), openCode],
+            observed: [held('.codex/config.toml'), held('agents/a.toml'), held('agents/b.toml'), held('opencode.json')] })
+        expect(result).toMatchObject({ kind: 'refusal', diagnostic: { code: 'SURFACE_STATE_CONFLICT',
+            message: expect.stringContaining('4 files that sync would replace: .codex/config.toml, agents/a.toml, agents/b.toml, opencode.json') } })
+        expect(result).toMatchObject({ diagnostic: { fix: expect.stringMatching(/below cockpit\/adopted\/.*rename opencode\.json to opencode\.jsonc.*surface overlay/) } })
+        // A rename over a file that exists would lose what it holds.
+        expect(planSurfaceChanges({ configuredHarnesses: ['opencode'], priorOwned: [], desired: [openCode], observed: [held('opencode.json'), held('opencode.jsonc')] }))
+            .toMatchObject({ diagnostic: { target: 'opencode.json', fix: expect.stringMatching(/^have a person move the settings/) } })
+    })
+
     it('preserves shared outside bytes and refuses an unmanaged alternate OpenCode config', () => {
         const body = 'generated\n'
         const desired: SurfaceDesiredEntry = { ...base, kind: 'shared-region', ownership: 'shared-region', path: 'AGENTS.md', regionId: 'cockpit-instructions',

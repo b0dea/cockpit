@@ -9,7 +9,7 @@ import { adoptedCopyPath, mergeAdoptedSurface } from '../../surfaces/adoption.js
 import { generateSurfaceEstate, type SurfaceEstateGenerationOutcome } from '../../surfaces/generator-adapter.js'
 import { keptRenders } from '../../surfaces/kept-renders.js'
 import { mergeSurfaceDeclarations } from '../../surfaces/merge.js'
-import { overlaySourceFile, overlaySourcePaths, overlaySourcesSha256 } from '../../surfaces/overlay-sources.js'
+import { overlaySourceFile, overlaySourcesSha256, resolveOverlays } from '../../surfaces/overlay-sources.js'
 import {
     CORE_EVALUATOR_ASSET as EVALUATOR_ASSET,
     CORE_PROCEDURE_ASSETS as PROCEDURE_ASSETS,
@@ -120,7 +120,8 @@ export async function prepareSurfaces(
         const root = prepared.siblingRoots.siblings.get(source.slug)?.root
         return root ? [{ source, read: { root, path: source.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const } }] : []
     })
-    const overlayPaths = overlaySourcePaths(config)
+    const overlays = resolveOverlays(config)
+    const overlayPaths = overlays.flatMap(overlay => overlay.sources.map(source => source.path))
     const overlayReads = overlayPaths.map(path => ({ root: prepared.root, path: overlaySourceFile(path), maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const }))
     // Only Claude Code renders the Claude guide, so only then is the existing one worth reading early.
     const claudeRead = listedSurfaceTargets(config.surfaces.tools).includes('claudecode')
@@ -292,7 +293,7 @@ export async function prepareSurfaces(
     const coreDeclarations = coreSurfaceDeclarations(coreAssets, tools)
     if (!coreDeclarations) return refuse('SURFACE_INPUT_INVALID', 'the shipped core surface declarations could not be read', 'skills/collection.json')
     const shippedSkills = coreDeclarations.filter(declaration => declaration.feature === 'skills').map(declaration => declaration.name)
-    const merge = mergeSurfaceDeclarations(coreDeclarations, config.surfaces.overlays.map(overlay => ({
+    const merge = mergeSurfaceDeclarations(coreDeclarations, overlays.map(overlay => ({
         ...overlay, source: overlaySourceFile(overlay.sources[0]!.path), sources: overlay.sources.map(({ path }) => ({ path, bytes: overlayText.get(path)?.bytes })) })))
     if (merge.kind !== 'complete') return refuse(merge.code, merge.message, 'surfaces')
     const mergedSources: SurfaceSourceFile[] = []
@@ -339,7 +340,7 @@ export async function prepareSurfaces(
         return { path, bytes, sha256 }
     }
     const skillInspection = await inspectRenderedSkillSet({ sources: skillSources,
-        declaredExtensions: config.surfaces.overlays.filter(overlay => overlay.feature === 'skills')
+        declaredExtensions: overlays.filter(overlay => overlay.feature === 'skills')
             .flatMap(overlay => overlay.sources.flatMap(source => /^skills\/([^/]+)\/SKILL\.md$/.exec(source.path)?.[1] ?? []))
             .filter(name => !shippedSkills.some(shipped => shipped === name))
             .sort(compareCodeUnits),

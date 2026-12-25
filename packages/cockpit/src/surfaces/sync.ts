@@ -93,6 +93,25 @@ function priorMatchesObserved(prior: SurfacePriorOwnedEntry, observed: SurfaceOb
     return observed.kind === 'file'
 }
 
+const RENAME_OPENCODE = 'rename opencode.json to opencode.jsonc, the file cockpit writes for OpenCode, which keeps your other settings'
+const MERGE_OPENCODE = 'have a person move the settings they want kept from opencode.json into opencode.jsonc, which already exists, and then remove opencode.json'
+const RERUN_SYNC = 'then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>'
+const LISTED_PATHS_MAX = 40
+
+// A team that already has agent files meets every one of these on its first sync, so they are named together:
+// one refusal per run made it move a file, sync, and be refused for the next.
+function refuseUnrecorded(paths: readonly string[], alternate: string | undefined): SurfaceChangePlanResult {
+    const settings = paths.filter(path => (ADOPTABLE_SURFACE_PATHS as readonly string[]).includes(path))
+    const others = paths.filter(path => !settings.includes(path))
+    const all = [...paths, ...alternate ? ['opencode.json'] : []]
+    const shown = [...all.slice(0, LISTED_PATHS_MAX), ...all.length > LISTED_PATHS_MAX ? [`${all.length - LISTED_PATHS_MAX} more`] : []]
+    return refuse(`cockpit has no record of writing ${all.length} files that sync would replace: ${shown.join(', ')}`, all[0], [
+        ...settings.length ? [`to keep the settings in ${settings.join(' and ')}, have a person move each to the same path below cockpit/adopted/, which sync merges`] : [],
+        ...alternate ? [alternate] : [],
+        ...others.length ? [`for ${settings.length || alternate ? 'the others' : 'all of them'}, ask the person who owns the cockpit; move what they want kept into a surface overlay, and only with their approval move the files away or delete them`] : [],
+        RERUN_SYNC].join('; '))
+}
+
 export function planSurfaceChanges(input: unknown): SurfaceChangePlanResult {
     const captured = snapshotGeneratedJson(input)
     if (!object(captured) || !exactKeys(captured, ['configuredHarnesses', 'desired', 'priorOwned', 'observed'])
@@ -120,10 +139,12 @@ export function planSurfaceChanges(input: unknown): SurfaceChangePlanResult {
     const desiredByPath = new Map(ownership.entries.map(entry => [entry.path, entry]))
     const priorByPath = new Map(prior.map(entry => [entry.path, entry]))
     const observedByPath = new Map(observed.map(entry => [entry.path, entry]))
-    if (desiredByPath.has('opencode.jsonc')) {
-        const alternate = observedByPath.get('opencode.json')
-        if (alternate && alternate.kind !== 'missing' && !priorByPath.has('opencode.json')) return refuse('unmanaged alternate OpenCode configuration exists', 'opencode.json')
-    }
+    const present = (path: string) => !priorByPath.has(path) && (observedByPath.get(path)?.kind ?? 'missing') !== 'missing'
+    const alternate = !desiredByPath.has('opencode.jsonc') || !present('opencode.json') ? undefined
+        : (observedByPath.get('opencode.jsonc')?.kind ?? 'missing') === 'missing' ? RENAME_OPENCODE : MERGE_OPENCODE
+    const unrecorded = ownership.entries.filter(entry => entry.kind === 'file' && present(entry.path)).map(entry => entry.path)
+    if (unrecorded.length + (alternate ? 1 : 0) > 1) return refuseUnrecorded(unrecorded, alternate)
+    if (alternate) return refuse('OpenCode would read this file beside the opencode.jsonc cockpit writes', 'opencode.json', `${alternate}; ${RERUN_SYNC}`)
     const writes: SurfaceChange[] = []
     for (const desired of ownership.entries) {
         const current = observedByPath.get(desired.path) ?? { path: desired.path, kind: 'missing' as const }

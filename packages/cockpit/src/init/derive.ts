@@ -121,6 +121,14 @@ export async function readBounded(root: string, directory: string, name: string)
     }
 }
 
+/** The visible names in a directory under the inference root; a linked or unreadable one says why it was skipped. */
+export async function readNames(root: string, directory: string): Promise<{ kind: 'absent' } | { kind: 'skipped'; reason: string } | { kind: 'names'; names: readonly string[] }> {
+    const observed = await inspectDirectory(root, directory)
+    if (observed.kind !== 'complete') return observed
+    try { return { kind: 'names', names: (await readdir(observed.path)).filter(name => !name.startsWith('.')).sort() } }
+    catch (error) { return { kind: 'skipped', reason: `could not be read (${errorCause(error)})` } } // The reason reaches the person.
+}
+
 /** Presence only: a lockfile or build marker can exceed the read limit and is never parsed here. */
 async function fileExists(root: string, directory: string, name: string): Promise<Read['kind'] | 'present'> {
     const parent = await inspectDirectory(root, directory)
