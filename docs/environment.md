@@ -172,6 +172,9 @@ DATABASE_URL=postgres://shop:{generate:hex:16}@db/shop
 - The rest of the template is copied as it is. A token in a comment stays text.
 - `setup` refuses a token it cannot fill with `ENVIRONMENT_FILE_MALFORMED`, naming the template, line and key,
   and writes nothing.
+- In a linked worktree, a key a person filled in the main checkout's instance keeps that value, so an agent that takes a
+  worktree has the vendor keys no template can hold. A key the template generates still gets a value of its own. `setup`
+  refuses, naming the main checkout's file, when that file is not one it could add a key to.
 - When a template gains keys, the next `setup` appends them to the existing instance, generated values
   included, and lists their names under `SETUP_ENVIRONMENT_KEYS_ADDED`. It never changes, reorders or removes
   a line that is there. Delete a line to have its value generated again.

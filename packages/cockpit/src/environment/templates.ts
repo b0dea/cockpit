@@ -20,6 +20,8 @@ import { lstat, open, realpath } from 'node:fs/promises'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import { EnvironmentFile, Sibling, type EnvironmentFile as EnvironmentFileDeclaration } from '../schema.js'
+import { readAnchoredBoundedFile } from '../bounded-read.js'
+import { checkoutOf } from '../guards/linked-worktree.js'
 import { ENVIRONMENT_CODES, OBSERVATION_REASON_BYTE_LIMIT, isCanonicalTimestamp, snapshotJson, type EnvironmentObservation, type JsonSnapshot, type StackId, RefusalError, hasErrorCode } from './contract.js'
 
 const OWNER = 'environment-template-seeding'
@@ -427,6 +429,8 @@ interface SeedAuthority {
     destinationParentIdentity: FileIdentity
     /** The directories below that one which the instance needs, outermost first. */
     missingDirectories?: readonly string[]
+    /** The main checkout's own instance, where the root lies in a linked worktree and that file exists. */
+    mainInstance?: string
 }
 
 /** Why a file could not be seeded; `line` and `key` place a fault inside the file, never its text. */
@@ -584,14 +588,27 @@ function refusal(code: SeedRefusalCode, path: string): EnvironmentSeedRefusal {
 const GENERATE_TOKEN = /(?<!\$)\{generate:(?:(hex|base64):(\d\d)\})?/g
 const QUOTED_VALUE = /^\s*(?:"(?:\\.|[^"\\])*"|'[^']*')?/
 
-interface TemplateLine { readonly key: string | null; readonly text: string }
+interface TemplateLine { readonly key: string | null; readonly text: string; readonly inherited: boolean }
+
+/** The assignments of the main checkout's instance, which the plan found to hold one whole assignment per line. */
+function mainCheckoutAssignments(plan: SeedAuthority): ReadonlyMap<string, string> {
+    const main = plan.mainInstance === undefined ? undefined : mainCheckoutInstance(plan.canonicalRoot, plan.destination)
+    if (main === undefined) return new Map()
+    const read = readAnchoredBoundedFile(main.checkout, main.path, DEFAULT_MAX_BYTES)
+    if (read.kind !== 'complete') throw new RefusalError(`${plan.mainInstance} changed since setup read its keys`)
+    return new Map(read.bytes.toString('latin1').split('\n').flatMap(line => {
+        const key = projectAssignment(line.slice(0, Math.max(0, line.indexOf('='))))
+        return key === null ? [] : [[key, line]]
+    }))
+}
 
 /**
- * A template's lines with every generation token in a value replaced by fresh random bytes. The text is read as latin1, one
+ * A template's lines with every generation token in a value replaced by fresh random bytes, and any other assignment the
+ * main checkout's instance holds (`filled`) as it stands there. The text is read as latin1, one
  * character per byte, so a template without a token comes back byte for byte. A token is shorter than what replaces it, so
  * a template within the limit can still render an instance that no later read accepts.
  */
-function renderTemplate(bytes: Buffer, path: string): readonly TemplateLine[] | EnvironmentSeedRefusal {
+function renderTemplate(bytes: Buffer, path: string, filled: ReadonlyMap<string, string>): readonly TemplateLine[] | EnvironmentSeedRefusal {
     const rendered: TemplateLine[] = []
     // One newline fewer than there are lines.
     let size = -1
@@ -615,10 +632,11 @@ function renderTemplate(bytes: Buffer, path: string): readonly TemplateLine[] | 
         if (malformed) {
             return { ...refusal(ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED, path), line: index + 1, ...(key === null ? {} : { key }) }
         }
-        const text = line.slice(0, valueStart) + value + line.slice(end)
+        const inherited = key === null || value !== line.slice(valueStart, end) ? undefined : filled.get(key)
+        const text = inherited ?? line.slice(0, valueStart) + value + line.slice(end)
         size += text.length + 1
         if (size > DEFAULT_MAX_BYTES) return refusal(ENVIRONMENT_CODES.ENVIRONMENT_FILE_TOO_LARGE, path)
-        rendered.push({ key, text })
+        rendered.push({ key, text, inherited: inherited !== undefined })
     }
     return rendered
 }
@@ -639,7 +657,7 @@ function renderPlannedTemplate(plan: SeedAuthority): readonly TemplateLine[] | E
         ) return changed
         const bytes = readFileSync(descriptor)
         return identitiesMatch(identityOf(fstatSync(descriptor, { bigint: true })), plan.sourceIdentity)
-            ? renderTemplate(bytes, plan.source)
+            ? renderTemplate(bytes, plan.source, mainCheckoutAssignments(plan))
             : changed
     } finally {
         closeSync(descriptor)
@@ -649,6 +667,16 @@ function renderPlannedTemplate(plan: SeedAuthority): readonly TemplateLine[] | E
 function writeAll(descriptor: number, bytes: Buffer): void {
     let offset = 0
     while (offset < bytes.length) offset += writeSync(descriptor, bytes, offset)
+}
+
+/**
+ * Where the instance at `path` stands in the main checkout, when the canonical `root` lies in a linked worktree. What a
+ * person filled in there, such as a vendor's test key, no template holds, and an agent that takes a worktree cannot supply.
+ */
+export function mainCheckoutInstance(root: string, path: string): Readonly<{ checkout: string; path: string }> | undefined {
+    const checkout = checkoutOf(root)
+    return checkout === undefined || checkout.main === checkout.top ? undefined
+        : { checkout: checkout.main, path: relative(checkout.top, resolve(root, path)) }
 }
 
 export async function planEnvironmentSeed(input: {
@@ -748,6 +776,15 @@ export async function planEnvironmentSeed(input: {
     const inspection = await inspectEnvironmentKeys({ siblingRoot: input.siblingRoot, templatePath: source, instancePath: destination })
     // Judged before the instance is, so a missing one is never seeded from a template no later read would accept.
     if (inspection.kind === 'unreadable' && inspection.file === 'template') return refusal(inspection.code, source)
+    const main = 'missingKeys' in inspection && inspection.missingKeys.length > 0 ? mainCheckoutInstance(canonicalRoot, destination) : undefined
+    if (main !== undefined) {
+        const mainInstance = join(main.checkout, main.path)
+        const filled = await projectKeys(main.checkout, mainInstance, DEFAULT_MAX_BYTES)
+        if (filled.kind === 'keys') authority.mainInstance = mainInstance
+        else if (filled.code !== ENVIRONMENT_CODES.ENVIRONMENT_FILE_NOT_FOUND) {
+            return { ...refusal(filled.code, mainInstance), ...(filled.kind === 'malformed' ? { line: filled.line } : {}) }
+        }
+    }
     if (destinationIdentity === undefined) return { kind: 'ready', ...authority }
     if (inspection.kind === 'unreadable' || inspection.kind === 'malformed') {
         // A template that is not one assignment per line can still seed an instance, but says nothing about one that exists.
@@ -969,6 +1006,8 @@ function appendMissingKeys(plan: EnvironmentSeedPlan & { kind: 'append' }): Envi
         const addition = Buffer.from(`${continues ? '\n' : ''}${added.map(({ text }) => text).join('\n')}\n`, 'latin1')
         if (size + addition.length > DEFAULT_MAX_BYTES) return refusal(ENVIRONMENT_CODES.ENVIRONMENT_FILE_TOO_LARGE, plan.destination)
         try {
+            // The main checkout's file is private, and this one may have been made by hand.
+            if (added.some(({ inherited }) => inherited)) fchmodSync(descriptor, 0o600)
             writeAll(descriptor, addition)
             fsyncSync(descriptor)
         } catch (error) {

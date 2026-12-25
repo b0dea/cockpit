@@ -21,7 +21,7 @@ import type { SiblingInstructionFilesResult } from '../sibling-instructions.js'
 import { resolvedGitExecutable, type ResolvedExecutable } from '../executable.js'
 import { stackEnvironmentFiles, type EnvironmentFile, type Sibling } from '../../schema.js'
 import { authenticateStateNamespace, type StateNamespace } from '../state.js'
-import type { EnvironmentSeedPlan, EnvironmentSeedRefusal, EnvironmentSeedResult } from '../templates.js'
+import { mainCheckoutInstance, type EnvironmentSeedPlan, type EnvironmentSeedRefusal, type EnvironmentSeedResult } from '../templates.js'
 import { holderId as deriveHolderId, stackId as deriveStackId } from '../identity.js'
 import {
     consumeSetupCheckoutProjection,
@@ -393,10 +393,10 @@ function pathRefusalDiagnostic(refusal: EnvironmentSeedRefusal | EnvironmentIgno
         'a person replaces it with a directory, or moves it away so setup creates one, then runs ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again')
 }
 
-function seedRefusalDiagnostic(refusal: EnvironmentSeedRefusal, instance: string, message: string): EnvironmentDiagnostic {
+function seedRefusalDiagnostic(refusal: EnvironmentSeedRefusal, template: string, message: string): EnvironmentDiagnostic {
     if (refusal.line === undefined) return pathRefusalDiagnostic(refusal, message)
     const place = `${refusal.path} line ${refusal.line}${refusal.key === undefined ? '' : `, key ${refusal.key}`}`
-    return refusal.path === instance
+    return refusal.path !== template
         ? ownerDiagnostic(refusal.code, `${message}: ${place} is not a single KEY=value assignment, or repeats a key, so cockpit cannot tell which keys its template added`, refusal.path,
               'a person writes each key of that file once, on one line, as KEY=value, then runs ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again')
         : ownerDiagnostic(refusal.code, `${message}: ${place} holds a {generate:...} token that cockpit cannot fill`, refusal.path,
@@ -413,6 +413,9 @@ function exactSeedPlan(
     const plan = snapshot as Record<string, unknown>
     const source = resolve(siblingRoot, environmentFile.template)
     const destination = resolve(siblingRoot, environmentFile.instance)
+    const main = mainCheckoutInstance(siblingRoot, environmentFile.instance)
+    const mainInstance = main && join(main.checkout, main.path)
+    const instances = [destination, ...mainInstance === undefined ? [] : [mainInstance]]
     if (plan.kind === 'unchanged') {
         return Object.keys(plan).sort().join('\0') === ['destination', 'kind', 'siblingRoot'].join('\0')
             && plan.siblingRoot === siblingRoot && plan.destination === destination
@@ -423,24 +426,26 @@ function exactSeedPlan(
         return exactSeedRefusal(plan, (code, path) => code === ENVIRONMENT_CODES.TEMPLATE_NOT_FOUND
             ? path === source
             : code === ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT
-                ? [siblingRoot, source, destination].includes(path as string)
+                ? [siblingRoot, source, ...instances].includes(path as string)
                 : isBlockedParent(code) ? typeof path === 'string' && destination.startsWith(`${path}/`) && path.startsWith(`${siblingRoot}/`)
                 : code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_UNREADABLE || code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_TOO_LARGE
-                    ? path === source || path === destination
-                    : code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED && path === destination)
+                    ? path === source || instances.includes(path as string)
+                    : code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED && instances.includes(path as string))
     }
     if (plan.kind !== 'ready' && plan.kind !== 'append'
         || Object.keys(plan).sort().join('\0') !== [
-            'canonicalRoot', 'destination', ...(plan.kind === 'append' ? ['destinationIdentity'] : []), 'destinationParentIdentity', 'kind',
+            'canonicalRoot', 'destination', ...(plan.kind === 'append' ? ['destinationIdentity'] : []), 'destinationParentIdentity', 'kind', ...(plan.mainInstance === undefined ? [] : ['mainInstance']),
             ...(plan.missingDirectories === undefined ? [] : ['missingDirectories']), ...(plan.kind === 'append' ? ['missingKeys'] : []), 'rootIdentity', 'siblingRoot', 'source', 'sourceIdentity',
         ].join('\0')
         || plan.siblingRoot !== siblingRoot || plan.canonicalRoot !== siblingRoot
-        || plan.source !== source || plan.destination !== destination) return undefined
+        || plan.source !== source || plan.destination !== destination
+        || plan.mainInstance !== undefined && plan.mainInstance !== mainInstance) return undefined
     const rootIdentity = exactSeedIdentity(plan.rootIdentity)
     const sourceIdentity = exactSeedIdentity(plan.sourceIdentity)
     const destinationParentIdentity = exactSeedIdentity(plan.destinationParentIdentity)
     if (!rootIdentity || !sourceIdentity || !destinationParentIdentity) return undefined
-    const authority = { siblingRoot, canonicalRoot: siblingRoot, source, destination, rootIdentity, sourceIdentity, destinationParentIdentity }
+    const authority = { siblingRoot, canonicalRoot: siblingRoot, source, destination, rootIdentity, sourceIdentity, destinationParentIdentity,
+        ...(plan.mainInstance === undefined ? {} : { mainInstance }) }
     if (plan.kind === 'ready') {
         if (plan.missingDirectories === undefined) return { kind: 'ready', ...authority }
         const missing = plan.missingDirectories
@@ -736,7 +741,7 @@ export async function runSetup(
             return sequenceRefusal(
                 context,
                 adapters,
-                [...diagnostics, seedRefusalDiagnostic(seedPlan, destination, 'environment instance could not be seeded')],
+                [...diagnostics, seedRefusalDiagnostic(seedPlan, resolve(root, environmentFile.template), 'environment instance could not be seeded')],
                 executionEvidence(completedStepIds, mutationMayHaveOccurred),
             )
         }
@@ -834,7 +839,7 @@ export async function runSetup(
                 return sequenceRefusal(
                     context,
                     adapters,
-                    [...diagnostics, seedRefusalDiagnostic(seeded, destination, 'environment instance seed failed')],
+                    [...diagnostics, seedRefusalDiagnostic(seeded, resolve(root, environmentFile.template), 'environment instance seed failed')],
                     executionEvidence(completedStepIds, true),
                 )
             }

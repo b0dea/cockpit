@@ -39,7 +39,7 @@ const declared: Declared = {
         gates: [{ id: 'quick', tier: 'targeted', stages: ['unit'], changes: 'any change' }],
     },
     environment: {
-        compose_files: ['compose.yml'], resettable_volumes: ['db-data'], profiles: ['jobs'],
+        compose_files: ['compose.yml'], resettable_volumes: ['db-data'], profiles: ['jobs'], mounted_paths: ['stubs', 'proxy'],
         install_policies: [{ toolchain: 'node', lockfile: 'package-lock.json' }],
     },
     surfaces: { tools: ['claudecode', 'codexcli'], overlays: [{ name: 'team-rules', feature: 'rules', sources: [{ path: 'rules/team.md' }] }] },
@@ -76,6 +76,7 @@ describe('policyChange', () => {
         ['a new Compose file', config => config.environment.compose_files.push('extra.yml'), ['environment.compose_files']],
         ['a new Compose profile', config => config.environment.profiles.push('mail'), ['environment.profiles']],
         ['moved decision records', config => { config.docs.decisions = 'src' }, ['docs.decisions']],
+        ['a new mounted path', config => config.environment.mounted_paths.push('scripts'), ['environment.mounted_paths']],
         ['a new resettable volume', config => config.environment.resettable_volumes.push('cache'), ['environment.resettable_volumes']],
         ['a removed declared instance', config => { delete config.sibling[0].environment_files }, ['sibling.web.environment_files']],
         ['a removed sibling', config => { config.sibling.pop() }, ['sibling.api']],
@@ -127,6 +128,8 @@ describe('policyChange', () => {
             config.sibling[1].protected_branches = ['master', 'main']
             config.sibling[0].protected_branches.push('release')
         }],
+        ['a removed mounted path', config => { config.environment.mounted_paths = ['stubs'] }],
+        ['no mounted paths left', config => { delete config.environment.mounted_paths }],
         ['a removed MCP approval', config => { config.mcp.approved = {} }],
         ['another mount, since agents may edit the sibling either way', config => { config.sibling[0].mount = 'optional' }],
         ['a reworded purpose', config => { config.sibling[0].purpose = 'the storefront' }],

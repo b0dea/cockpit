@@ -153,6 +153,8 @@ const CHANGE_RULES: Rules = {
     sibling: siblings,
     ports: safe,
     'environment.compose_files': onlyRemoves,
+    // Files of the cockpit a service may mount.
+    'environment.mounted_paths': onlyRemoves,
     // A profile starts more of the Compose files' services, as a new Compose file does.
     'environment.profiles': onlyRemoves,
     // Only the stale-stack warning reads these.

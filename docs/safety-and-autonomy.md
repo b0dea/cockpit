@@ -1360,7 +1360,7 @@ An edit does not widen only when every difference is one of these:
   `environment.machine` and `docs.living`;
 - a test stage's `timeout_seconds`, since what times out never passes;
 - added agent tools and sibling operator gates;
-- removed Compose files, Compose profiles and resettable volumes;
+- removed Compose files, Compose profiles, mounted paths and resettable volumes;
 - removed guard write paths; added guard deny rules,
   secret paths, protected branches, hosted database hosts and vendor endpoint hosts; guard
   rules moved toward `deny`;

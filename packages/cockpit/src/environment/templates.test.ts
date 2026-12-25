@@ -376,6 +376,75 @@ describe('environment instance seeding', () => {
         expect(result).toEqual({ kind: 'created', siblingRoot: root, destination: join(realpathSync(root), '.env') })
     })
 
+    // An agent that takes a worktree cannot supply a vendor's key, so its stack would wait for a person to fill the same line twice.
+    it('gives a linked worktree what a person filled in the main checkout, and values of its own for the rest', async () => {
+        const main = join(workspace(), 'main')
+        const worktree = join(main, '..', 'worktree')
+        const git = (...args: string[]) => execFileSync('git', ['-C', main, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args])
+        execFileSync('git', ['init', '--quiet', main])
+        const template = ['VENDOR_KEY="[fill in]"', 'PLAIN=value', 'UNFILLED=', 'SESSION_KEY={generate:hex:16}', '']
+        writeFileSync(join(main, '.env.example'), template.join('\n'))
+        git('add', '.env.example')
+        git('commit', '--quiet', '-m', 'template')
+        git('worktree', 'add', '--quiet', '--detach', worktree)
+        const environmentFile = { template: '.env.example', instance: '.env' }
+        const seed = async () => seedEnvironmentInstanceSync(await planEnvironmentSeed({ siblingRoot: worktree, environmentFile }))
+
+        expect((await seed()).kind).toBe('created')
+        expect(readFileSync(join(worktree, '.env'), 'utf8')).toMatch(/^VENDOR_KEY="\[fill in\]"\nPLAIN=value\n/)
+        rmSync(join(worktree, '.env'))
+
+        const kept = 'a'.repeat(32)
+        writeFileSync(join(main, '.env'), `VENDOR_KEY="filled" # mine\nPLAIN=value\nSESSION_KEY=${kept}\nEXTRA=1\n`)
+        const result = await seed()
+
+        expect(result.kind).toBe('created')
+        expect(JSON.stringify(result)).not.toContain('filled')
+        const lines = readFileSync(join(worktree, '.env'), 'utf8').split('\n')
+        expect(lines.slice(0, 3)).toEqual(['VENDOR_KEY="filled" # mine', 'PLAIN=value', 'UNFILLED='])
+        expect(lines[3]).toMatch(/^SESSION_KEY=[0-9a-f]{32}$/)
+        expect(lines[3]).not.toContain(kept)
+        expect(lines.slice(4)).toEqual([''])
+
+        writeFileSync(join(worktree, '.env.example'), [...template.slice(0, -1), 'EXTRA=', ''].join('\n'))
+        chmodSync(join(worktree, '.env'), 0o644)
+        expect(await seed()).toMatchObject({ kind: 'appended', addedKeys: ['EXTRA'] })
+        expect(readFileSync(join(worktree, '.env'), 'utf8').endsWith('\nEXTRA=1\n')).toBe(true)
+        expect(statSync(join(worktree, '.env')).mode & 0o777).toBe(0o600)
+
+        // A file setup would not add a key to itself is not one to take values from, and a placeholder would hide that.
+        rmSync(join(worktree, '.env'))
+        for (const unclear of ['VENDOR_KEY="one\ntwo"\n', 'VENDOR_KEY=one\nVENDOR_KEY=two\n']) {
+            writeFileSync(join(main, '.env'), unclear)
+            expect(await seed()).toMatchObject({ kind: 'refusal', code: 'ENVIRONMENT_FILE_MALFORMED', path: join(realpathSync(main), '.env') })
+        }
+        expect(existsSync(join(worktree, '.env'))).toBe(false)
+    })
+
+    it('finds the main checkout of a cockpit kept below the top of a worktree, and follows no link out of it', async () => {
+        const main = join(workspace(), 'main')
+        const worktree = join(main, '..', 'worktree')
+        const git = (...args: string[]) => execFileSync('git', ['-C', main, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args])
+        execFileSync('git', ['init', '--quiet', main])
+        mkdirSync(join(main, 'tools/env'), { recursive: true })
+        writeFileSync(join(main, 'tools/.env.example'), 'VENDOR_KEY=\n')
+        git('add', '.')
+        git('commit', '--quiet', '-m', 'template')
+        git('worktree', 'add', '--quiet', '--detach', worktree)
+        const environmentFile = { template: '.env.example', instance: 'env/.env' }
+        const seed = async () => seedEnvironmentInstanceSync(await planEnvironmentSeed({ siblingRoot: join(worktree, 'tools'), environmentFile }))
+        writeFileSync(join(main, 'tools/env/.env'), 'VENDOR_KEY=filled\n')
+
+        expect((await seed()).kind).toBe('created')
+        expect(readFileSync(join(worktree, 'tools/env/.env'), 'utf8')).toBe('VENDOR_KEY=filled\n')
+
+        rmSync(join(worktree, 'tools/env/.env'))
+        renameSync(join(main, 'tools/env'), join(main, '../elsewhere'))
+        symlinkSync(join(main, '../elsewhere'), join(main, 'tools/env'))
+        expect((await seed()).kind).toBe('refusal')
+        expect(existsSync(join(worktree, 'tools/env/.env'))).toBe(false)
+    })
+
     it.each([
         ['an unknown encoding', 'TOKEN={generate:base58:32}', 'TOKEN'],
         ['too few bytes', 'TOKEN={generate:hex:15}', 'TOKEN'],
