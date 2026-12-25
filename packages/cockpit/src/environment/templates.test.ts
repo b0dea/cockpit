@@ -23,6 +23,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { inspectEnvironmentKeys, observeTemplateHealth, planEnvironmentSeed, seedEnvironmentInstanceSync } from './templates.js'
 
 const scratch: string[] = []
+/** The most bytes the key reader accepts in one environment file. */
+const LIMIT = 1024 * 1024
 
 function workspace(): string {
     const path = mkdtempSync(join(tmpdir(), 'cockpit-environment-template-'))
@@ -457,6 +459,81 @@ describe('environment instance seeding', () => {
         expect(seedEnvironmentInstanceSync(await planEnvironmentSeed({ siblingRoot: root, environmentFile })).kind).toBe('created')
 
         expect((await planEnvironmentSeed({ siblingRoot: root, environmentFile })).kind).toBe('unchanged')
+    })
+
+    it.each([
+        ['a double-quoted value', 'CERT="first\nPART=last"\n'],
+        ['a single-quoted value', "CERT= 'first\nPART=last'\n"],
+        ['a backquoted value', 'CERT=`first\nPART=last`\n'],
+        ['a triple-quoted value', 'CERT="""first\nPART=last"""\n'],
+        ['an escaped quote', 'CERT="first\\"\nPART=last"\n'],
+    ])('reads no key inside %s that spans lines, in the template or the instance', async (_label, spanning) => {
+        const root = workspace()
+        const instancePath = join(root, '.env')
+        const plan = () => planEnvironmentSeed({ siblingRoot: root, environmentFile: { template: '.env.example', instance: '.env' } })
+        writeFileSync(join(root, '.env.example'), spanning)
+        writeFileSync(instancePath, 'PART=own\n')
+        expect(seedEnvironmentInstanceSync(await plan())).toMatchObject({ kind: 'unchanged' })
+        expect(readFileSync(instancePath, 'utf8')).toBe('PART=own\n')
+
+        writeFileSync(join(root, '.env.example'), 'CERT=\nPART=\nADDED=\n')
+        writeFileSync(instancePath, `OWN=\n${spanning}`)
+        expect(await plan()).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_FILE_MALFORMED', path: join(realpathSync(root), '.env'), line: 2 })
+    })
+
+    it('appends beside values whose quotes close on their own line', async () => {
+        const root = workspace()
+        const original = 'A="it\'s" # don\'t\nB=\'say "hi"\'\nC="a\\"b"\nD="""x"""\nE=it\'s\nF=""\n'
+        writeFileSync(join(root, '.env.example'), 'A=\nB=\nC=\nD=\nE=\nF=\nADDED="one"\n')
+        writeFileSync(join(root, '.env'), original)
+
+        const result = seedEnvironmentInstanceSync(await planEnvironmentSeed({ siblingRoot: root, environmentFile: { template: '.env.example', instance: '.env' } }))
+
+        expect(result).toMatchObject({ kind: 'appended', addedKeys: ['ADDED'] })
+        expect(readFileSync(join(root, '.env'), 'utf8')).toBe(`${original}ADDED="one"\n`)
+    })
+
+    it.each([['no instance', undefined], ['an instance', 'KEY=own\n']])('names a template it cannot read, or that is too large, with %s', async (_label, existing) => {
+        const root = workspace()
+        const templatePath = join(root, '.env.example')
+        const files = existing === undefined ? ['.env.example'] : ['.env', '.env.example']
+        const plan = () => planEnvironmentSeed({ siblingRoot: root, environmentFile: { template: '.env.example', instance: '.env' } })
+        if (existing !== undefined) writeFileSync(join(root, '.env'), existing)
+        writeFileSync(templatePath, `KEY=${'x'.repeat(LIMIT)}\n`)
+        expect(await plan()).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_FILE_TOO_LARGE', path: join(realpathSync(root), '.env.example') })
+
+        writeFileSync(templatePath, 'KEY=\nADDED=\n')
+        chmodSync(templatePath, 0)
+        // Root reads a file whatever its mode.
+        if (process.getuid?.() !== 0) expect(await plan()).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_FILE_UNREADABLE', path: join(realpathSync(root), '.env.example') })
+        expect(readdirSync(root).sort()).toEqual(files)
+    })
+
+    it('writes nothing when the filled-in instance would pass the limit its readers keep', async () => {
+        const root = workspace()
+        const templatePath = join(root, '.env.example')
+        const instancePath = join(root, '.env')
+        const environmentFile = { template: '.env.example', instance: '.env' }
+        const token = 'TOKEN={generate:hex:64}\n'
+        const seed = async () => seedEnvironmentInstanceSync(await planEnvironmentSeed({ siblingRoot: root, environmentFile }))
+        const generatedLine = 'TOKEN=\n'.length + 128
+        const padded = (length: number) => `PAD=${'x'.repeat(length - 'PAD=\n'.length)}\n`
+
+        writeFileSync(templatePath, padded(LIMIT - generatedLine + 1) + token)
+        expect(await seed()).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_FILE_TOO_LARGE', path: join(realpathSync(root), '.env.example') })
+        expect(readdirSync(root)).toEqual(['.env.example'])
+
+        // One byte less is exactly the limit, which the next run still reads.
+        writeFileSync(templatePath, padded(LIMIT - generatedLine) + token)
+        expect(await seed()).toMatchObject({ kind: 'created' })
+        expect(statSync(instancePath).size).toBe(LIMIT)
+        expect(await seed()).toMatchObject({ kind: 'unchanged' })
+
+        writeFileSync(templatePath, `PAD=\n${token}`)
+        const own = padded(LIMIT - generatedLine + 1)
+        writeFileSync(instancePath, own)
+        expect(await seed()).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_FILE_TOO_LARGE', path: join(realpathSync(root), '.env') })
+        expect(readFileSync(instancePath, 'utf8') === own).toBe(true)
     })
 
     it('refuses to append to an instance it cannot read key by key, that changed since the plan, or that has another name', async () => {

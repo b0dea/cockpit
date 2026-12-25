@@ -357,6 +357,18 @@ function exactSeedRefusal(
 }
 
 function pathRefusalDiagnostic(refusal: EnvironmentSeedRefusal | EnvironmentIgnoreRefusal, message: string): EnvironmentDiagnostic {
+    if (refusal.code === ENVIRONMENT_CODES.SECRET_FILE_TRACKED) {
+        return ownerDiagnostic(refusal.code, `${message}: Git tracks ${refusal.path}, so an ignore rule does not keep its values out of a commit`, refusal.path,
+            'a person stops tracking that file with git rm --cached <file>, which leaves it on disk, commits that and rotates any credential it held, then runs ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again')
+    }
+    if (refusal.code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_TOO_LARGE) {
+        return ownerDiagnostic(refusal.code, `${message}: ${refusal.path} is larger than cockpit reads, or would be with its values filled in`, refusal.path,
+            'a person makes that file smaller, then runs ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again')
+    }
+    if (refusal.code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_UNREADABLE) {
+        return ownerDiagnostic(refusal.code, `${message}: ${refusal.path} could not be read`, refusal.path,
+            'a person makes that file readable for the user who runs setup, then runs ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again')
+    }
     if (refusal.code !== ENVIRONMENT_CODES.SETUP_PATH_SYMLINK && refusal.code !== ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID) {
         return ownerDiagnostic(refusal.code, message, refusal.path)
     }
@@ -397,11 +409,9 @@ function exactSeedPlan(
             : code === ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT
                 ? [siblingRoot, source, destination].includes(path as string)
                 : isBlockedParent(code) ? typeof path === 'string' && destination.startsWith(`${path}/`) && path.startsWith(`${siblingRoot}/`)
-                : [
-                      ENVIRONMENT_CODES.ENVIRONMENT_FILE_UNREADABLE,
-                      ENVIRONMENT_CODES.ENVIRONMENT_FILE_TOO_LARGE,
-                      ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED,
-                  ].includes(code as never) && path === destination)
+                : code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_UNREADABLE || code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_TOO_LARGE
+                    ? path === source || path === destination
+                    : code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED && path === destination)
     }
     if (plan.kind !== 'ready' && plan.kind !== 'append'
         || Object.keys(plan).sort().join('\0') !== [
@@ -452,6 +462,7 @@ function exactSeedOutcome(
     }
     return exactSeedRefusal(result, (code, path) => code === ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT
         || code === ENVIRONMENT_CODES.ENVIRONMENT_SEED_PRECONDITION_CHANGED
+        || code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_TOO_LARGE
         ? [source, destination].includes(path as string)
         : code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED
             ? path === source
@@ -565,13 +576,14 @@ function exactIgnoreRefusal(
                 ENVIRONMENT_CODES.TEMPLATE_NOT_TRACKED,
                 ENVIRONMENT_CODES.TEMPLATE_IGNORED,
                 ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED,
+                ENVIRONMENT_CODES.SECRET_FILE_TRACKED,
                 ENVIRONMENT_CODES.SETUP_PATH_SYMLINK,
                 ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID,
             ].includes(refusal.code as never)
             && typeof refusal.path === 'string'
             && (isBlockedParent(refusal.code)
                 ? environmentFile.instance.startsWith(`${refusal.path}/`)
-                : refusal.path === (refusal.code === ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED
+                : refusal.path === (refusal.code === ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED || refusal.code === ENVIRONMENT_CODES.SECRET_FILE_TRACKED
                     ? environmentFile.instance
                     : environmentFile.template))) {
             return {

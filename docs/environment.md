@@ -152,6 +152,8 @@ The guard keeps agents out of an `instance` whatever its name.
 The template must be tracked, the instance must be ignored by the repository, and only you can read the new file.
 A directory the instance needs and a fresh clone lacks, such as an ignored `env/.secrets`, is created for you alone.
 `setup` refuses one that is a symbolic link or a file, and names it.
+An ignore rule does not cover a file Git already tracks, so `setup` refuses a tracked instance with
+`SECRET_FILE_TRACKED`: stop tracking it with `git rm --cached <file>`, which leaves it on disk, and commit that.
 
 Let `setup` make the throwaway secrets a local stack needs. In the template, write a token where the
 random part of a value goes:
@@ -171,7 +173,11 @@ DATABASE_URL=postgres://shop:{generate:hex:16}@db/shop
   included, and lists their names under `SETUP_ENVIRONMENT_KEYS_ADDED`. It never changes, reorders or removes
   a line that is there. Delete a line to have its value generated again.
 - `setup` compares key names line by line, so it refuses to append to an instance that repeats a key or
-  spreads a value over several lines. It leaves the instance alone where the template does.
+  spreads a quoted value over several lines. It leaves the instance alone where the template does.
+- `setup` writes nothing and names the file when it cannot read the template (`ENVIRONMENT_FILE_UNREADABLE`), or
+  when the template, or the instance with its values filled in, is larger than cockpit reads
+  (`ENVIRONMENT_FILE_TOO_LARGE`). The limit is in
+  [`environment/templates.ts`](../packages/cockpit/src/environment/templates.ts).
 - No generated value is printed, logged or recorded outside the instance.
 
 ### Jobs that run once

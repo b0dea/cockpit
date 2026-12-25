@@ -21,4 +21,8 @@ env_files = [{ template = "env/stack.env.example", instance = "env/.env.local" }
 When a template gains keys, `setup` now appends exactly those keys to an existing instance and lists their names. It
 changes no line that is there. Before, it left the instance alone and `doctor` reported the missing keys. `setup` now
 refuses, naming the line, where an existing instance repeats a key or spreads a value over several lines, because it
-cannot tell which keys are missing; `doctor` already failed on such a file. No generated value is printed or recorded.
+cannot tell which keys are missing. `doctor` already failed on most such files, and now also fails where a line inside a
+quoted value looks like a key of its own. No generated value is printed or recorded.
+
+`setup` now refuses an instance Git already tracks with `SECRET_FILE_TRACKED`, because an ignore rule does not keep that
+file out of a commit. It also refuses, naming the file, a template it cannot read and a file larger than cockpit reads.

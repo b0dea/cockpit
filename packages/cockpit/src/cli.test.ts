@@ -1151,6 +1151,40 @@ describe('setup process contract', () => {
         expect(readFileSync(instance, 'utf8')).toBe(second)
     })
 
+    it('leaves an env file alone, and says what to fix, when Git tracks it or a file is over the size limit', () => {
+        const checkout = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-refused-')))
+        const home = mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-home-'))
+        scratch.push(checkout, home)
+        execFileSync('git', ['init', '--quiet', checkout])
+        const template = join(checkout, 'stack.env.example')
+        const instance = join(checkout, '.env')
+        const canary = 'instance-value-canary'
+        writeFileSync(join(checkout, '.gitignore'), '.env\n')
+        writeFileSync(template, 'KEY=\nTOKEN={generate:hex:32}\n')
+        writeFileSync(instance, `KEY=${canary}\n`)
+        execFileSync('git', ['-C', checkout, 'add', '--force', '.gitignore', 'stack.env.example', '.env'])
+        const configPath = join(checkout, 'cockpit.toml')
+        writeFileSync(configPath, renderSetupConfig({ sections: ['[environment]', 'env_files = [{ template = "stack.env.example", instance = ".env" }]'] }))
+        const refused = (expected: string) => {
+            const before = readFileSync(instance, 'utf8')
+            const { status, stdout, stderr } = run(['setup', '--config', configPath], { HOME: home })
+            expect(status).toBe(2)
+            expect(stderr).toContain(expected)
+            expect(stdout + stderr).not.toContain(canary)
+            expect(readFileSync(instance, 'utf8') === before).toBe(true)
+            return stderr
+        }
+
+        expect(refused('SECRET_FILE_TRACKED')).toContain('git rm --cached')
+        execFileSync('git', ['-C', checkout, 'rm', '--quiet', '--cached', '.env'])
+
+        writeFileSync(instance, `KEY=${canary}${'x'.repeat(1024 * 1024 - 64)}\n`)
+        expect(refused('ENVIRONMENT_FILE_TOO_LARGE')).toContain(instance)
+        writeFileSync(instance, `KEY=${canary}\n`)
+        writeFileSync(template, `KEY=${'x'.repeat(1024 * 1024)}\n`)
+        expect(refused('ENVIRONMENT_FILE_TOO_LARGE')).toContain(template)
+    })
+
     it('creates a gitignored directory a fresh clone lacks, unless the template is refused or something is in the way', () => {
         const checkout = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-directory-')))
         const home = mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-home-'))
