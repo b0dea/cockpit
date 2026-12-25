@@ -148,12 +148,13 @@ export interface PullCommandInput {
 const PULL_CONCURRENCY = 4
 
 // An agent may edit cockpit.toml and run pull unprompted, so an edit that adds, drops or replaces the declared check,
-// or one that cannot be shown not to, waits for a person here as it does at sync.
+// or one that cannot be shown not to, waits for a person here as it does at sync. A cockpit with no guard record has
+// nothing to compare: it was never synced.
 async function unconfirmedCheckEdit(loaded: LoadedCockpitConfig): Promise<EnvironmentDiagnostic | undefined> {
     const { source, config } = loaded
     const change = await observeGuardConfigChange(source.path, { sha256: source.sha256, config, overlaysSha256: undefined })
     const fields = change?.kind === 'widening' ? change.fields.filter(field => field === 'pull' || field.startsWith('pull.')) : []
-    if (fields.length === 0 && !(change?.kind === 'unrecorded' && config.pull)) return undefined
+    if (fields.length === 0 && change?.kind !== 'unrecorded') return undefined
     const diagnostic = guardWideningUnconfirmedDiagnostic(fields.length ? fields : 'unrecorded', source.path)
     return { ...diagnostic, message: `${diagnostic.message}; nothing was pulled` }
 }

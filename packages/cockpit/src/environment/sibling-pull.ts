@@ -82,7 +82,10 @@ export async function prepareFastForward(git: GitRunner, path: string, { guardFi
     if (typeof command === 'object') return skipped(command.reason, `inspect it with ${shell('config', '--list')}`)
     if (command !== undefined) return skipped(`its Git configuration sets ${command}, which would run a command during the fetch`,
         `review ${shell('config', '--list', '--show-origin')}; if you trust the setting, run ${shell('fetch')}, then ${check
-            ? 'the [pull] check on the commit it fetched, and only if that exits 0 ' : ''}${shell('merge', '--ff-only', '@{upstream}')} in a call of its own`)
+            // The upstream can move between the check and the merge, so both name the commit read once.
+            ? `${shell('rev-parse', '--verify', '@{upstream}^{commit}')} for the id of the commit it fetched, and with that id as <commit> run ${
+                check.line(path, before.revision, '<commit>')}, and only if it exits 0 ${shell('merge', '--ff-only', '<commit>')}`
+            : shell('merge', '--ff-only', '@{upstream}')} in a call of its own`)
     const fetched = await git.run(path, 'pull:fetch', ['fetch', '--quiet', '--prune'], { timeoutMs: 120_000 })
     if (fetched.kind !== 'complete') {
         return skipped(`fetching ${before.upstream} failed (${fetched.detail})`,
@@ -121,7 +124,7 @@ export async function prepareFastForward(git: GitRunner, path: string, { guardFi
     return { state: 'pending', fastForward: async () => {
         // Other checkouts were fetched and checked since this one was read, long enough for someone to work in it.
         const now = await branchStatus(git, path)
-        if ('reason' in now || now.branch !== after.branch || now.revision !== after.revision || now.trackedDirtyCount > 0) {
+        if ('reason' in now || now.branch !== after.branch || now.upstream !== after.upstream || now.revision !== after.revision || now.trackedDirtyCount > 0) {
             return skipped('it changed while the checkouts were fetched and checked', `see ${shell('status')}, then run pull again`)
         }
         const merged = await git.run(path, 'pull:fast-forward', ['merge', '--ff-only', '--quiet', to], { timeoutMs: 120_000 })

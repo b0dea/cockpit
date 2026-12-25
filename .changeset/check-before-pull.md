@@ -13,4 +13,8 @@ It runs after the fetch, for the cockpit and each sibling that would move, with 
 commit and the fetched commit as arguments. Exit 0 fast-forwards to exactly that commit. Anything else, a timeout
 included, leaves that checkout as it was, reports `PULL_CHECK_REFUSED` and makes `pull` exit nonzero, while the other
 checkouts still move. Adding, changing or removing the check waits for a person. Without a `[pull]` table, `pull` moves
-the same checkouts as before.
+the same checkouts as before, except that it refuses with `GUARD_CONFIG_WIDENED` when it cannot compare `cockpit.toml`
+with the configuration last synced, since the edit may have removed a check.
+
+A failed command's quoted output now leaves out a line that was cut, instead of printing the rest of it: that rest could
+be a secret whose field name was cut off.
