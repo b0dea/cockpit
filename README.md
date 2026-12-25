@@ -19,10 +19,20 @@
   <a href="docs/faq.md">FAQ</a>
 </p>
 
-cockpit is an open-source CLI for people who run [Claude Code](https://code.claude.com/docs),
-[Codex](https://developers.openai.com/codex) or [OpenCode](https://opencode.ai) on a real product. You
-write one <!-- cockpit:ref consumer=cockpit.toml --> `cockpit.toml` and review it like code; cockpit
-turns it into the environment every agent works in:
+Keep your coding agent from pushing to `main`, reading your `.env` or touching the production hosts you
+name, with one reviewed file for [Claude Code](https://code.claude.com/docs),
+[Codex](https://developers.openai.com/codex) and [OpenCode](https://opencode.ai):
+
+| The agent runs | What happens |
+|---|---|
+| `git push origin main` | *Refusing push to a declared protected branch.* |
+| `cat .env` | *Refusing to read or write an environment file*, with the command that lists the variable names instead |
+| `git push origin my-branch` | It runs. The guard never prompts. |
+
+[Set it up](#try-it) in one repository, without Docker.
+
+The same <!-- cockpit:ref consumer=cockpit.toml --> `cockpit.toml` then gives every agent your whole
+product to work in:
 
 - **The same rules in every tool.** Instructions, skills, permissions and one guard hook that refuses
   pushes to protected branches, secret-file reads and commands aimed at production, written into each
@@ -57,13 +67,13 @@ npm install --save-dev --save-exact @b00dea/cockpit
 ```
 
 ```sh
-npx --no cockpit init                          # previews what it would write; writes nothing yet
 npx --no cockpit init --interactive            # ask each question, then write
 npx --no cockpit sync --config cockpit.toml    # rerun after every edit of cockpit.toml
 npx --no cockpit check --config cockpit.toml   # fail on drift; run it in CI too
 ```
 
-`init` proposes values from files it can read (a `package.json` script, a Dockerfile `EXPOSE`, the
+The npm scope is `@b00dea`, with two zeros; the GitHub account is `b0dea`. `init` without
+`--interactive` only previews and writes nothing. It proposes values from files it can read (a `package.json` script, a Dockerfile `EXPOSE`, the
 variable names in `.env.example`) and marks where each came from; review the diff, then commit what it
 wrote. An agent started in the repository now gets the same instructions and skills in each tool you
 listed, with the guard live (in Codex once a person trusts its hook).
@@ -244,6 +254,9 @@ modes.
 
 ## How it compares
 
+- **[HAR](https://github.com/os-factory/har):** a worktree with its own ports and database per agent, and
+  recorded verification, for one repository. cockpit runs a product of several repositories and adds one
+  guard across tools.
 - **[rulesync](https://github.com/dyoshikawa/rulesync), [Ruler](https://github.com/intellectronica/ruler):**
   one set of rules for many tools. cockpit bundles rulesync for that, and adds the guard,
   permissions, a drift check over all of it and a dated record of what each tool enforces.
