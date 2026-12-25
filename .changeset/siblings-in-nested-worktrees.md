@@ -10,3 +10,5 @@ and one `cockpit use` recorded still come first. `doctor` names each sibling ser
 
 A linked worktree elsewhere that lacks a sibling now uses the main checkout's too, where `setup` cloned it a copy before. Clone
 the sibling beside the worktree, or run `cockpit use`, to give it its own.
+
+`sync` now also takes back the Claude Code directory grant cockpit added for a sibling that `cockpit.toml` no longer declares.

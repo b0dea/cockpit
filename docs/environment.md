@@ -375,7 +375,7 @@ checkout, including one `use` recorded, to the upstream of its branch. It never 
 stashes or switches branch, and runs no Git hooks, so an agent may run it without asking, and uses it in
 the cockpit's own checkout, where the guard refuses `git pull`. It leaves that checkout as it is when the
 update would change a guard file, an agent setting or a declared secret path, and says what a person
-runs instead.
+runs instead. The same holds for the main checkout, where a linked worktree uses a sibling kept in it.
 
 A checkout with modified tracked files, a diverged branch, a missing upstream or a failed fetch is left
 as it was and reported with `PULL_SKIPPED` and the command that resolves it; a detached HEAD or a branch

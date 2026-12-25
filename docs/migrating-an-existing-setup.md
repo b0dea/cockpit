@@ -21,10 +21,19 @@ Compose files cockpit reads but never edits.
 List what the old hook refuses and drop the refusals you no longer want. cockpit's guard already makes
 [some of the rest](safety-and-autonomy.md#hard-controls); declare the others as
 [`[[guards.deny]]`](safety-and-autonomy.md#declared-rules) entries in `cockpit.toml` and run `sync`.
+`contains_any` refuses a program's dangerous verbs wherever its options put them, as in
+`kubectl -n shared delete`.
 
 Keep the old hook running until cockpit's guard covers it. Moving the team's settings file under
 `cockpit/adopted/` ([Adopt existing agent settings](getting-started.md#adopt-existing-agent-settings))
 keeps its hooks beside cockpit's guard; delete the old hook from the adopted copy when you retire it.
+
+## Move rules, skills and subagents
+
+Copy each into `cockpit/overlays/` and [declare it](extending.md#write-an-overlay), so every tool gets it.
+Files from `.claude/rules` move as they are: one with `paths` stays out of **AGENTS.md** until
+[the work needs it](extending.md#rules-read-when-needed). Agents that maintain these files can publish them
+without a person once [`agent-instructions`](safety-and-autonomy.md#rule-overrides) is `allow`.
 
 ## Move a local Compose stack
 
@@ -39,6 +48,10 @@ Declare the existing file in `compose_files`. Name the volumes `make reset` wipe
 apply a reset ([Demo data, test users and roles](environment.md#demo-data-test-users-and-roles)).
 cockpit runs the stack under its own [project name](environment.md#compose-project-name), so its
 volumes start empty: seed them, or [restore data](compose-patterns.md#seed-or-restore-data).
+
+Two declarations let an existing file start unchanged: `mount = "optional"` for a checkout
+[several profiles share](environment.md#compose-first-stacks), and a label for a
+[job nothing waits for](environment.md#jobs-that-run-once).
 
 **Stop the old stack before the first `cockpit up`.** Both controllers start the same services from
 the same Compose file against the same checkout, each under its own project, and neither stops the
