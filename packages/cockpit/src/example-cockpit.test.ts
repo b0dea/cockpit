@@ -21,6 +21,7 @@ const DOCUMENTED_SHELL_BLOCKS = new Map<string, readonly (typeof developer | typ
     ['CONTRIBUTING.md', [developer, developer, developer]],
     ['README.md', [packageInstall, operator, runtime]],
     ['docs/contributing/style.md', [developer]],
+    ['docs/compose-patterns.md', [operator]],
     ['docs/environment.md', [operator, operator, runtime, runtime, runtime, runtime]],
     ['docs/getting-started.md', [packageInstall, operator, operator, operator, runtime, operator, operator, operator, operator,
         runtime, runtime, runtime, developer]],
