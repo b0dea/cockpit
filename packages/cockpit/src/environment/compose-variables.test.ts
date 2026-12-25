@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sharedVolumeNames, standInValues, suppliedVariables, unresolvedComposeVariables } from './compose-variables.js'
+import { sharedVolumeNames, standInValues, startedServiceVariables, suppliedVariables, unresolvedComposeVariables } from './compose-variables.js'
 
 describe('unresolved Compose variables', () => {
     it.each([
@@ -45,5 +45,17 @@ describe('compose volume names', () => {
         expect(flagged('{ name: api-modules }')).toEqual([['COMPOSE_VOLUME_NAME_SHARED', 'compose:volumes.modules']])
         expect(flagged('{ name: "${MODULES_VOLUME:-api-modules}" }')).toHaveLength(1)
         for (const own of ['{}', '{ name: api-modules, external: true }', '{ name: "${COMPOSE_PROJECT_NAME}-modules" }', '{ name: "modules-${API_HOST_PORT}" }']) expect(flagged(own), own).toEqual([])
+    })
+})
+
+describe('variables of the services up starts', () => {
+    it('leaves out what only an inactive profile reads, wherever the profile is declared', () => {
+        const sources = [
+            'x-billing: &billing\n  KEY: ${BILLING_KEY}\nservices:\n  api:\n    environment:\n      KEY: $API_KEY\n  billing:\n    environment:\n      <<: *billing\n',
+            'services:\n  billing:\n    profiles: [billing]\n',
+        ]
+        const names = ['API_KEY', 'API', 'BILLING_KEY', 'UNUSED']
+        expect(startedServiceVariables(sources, [], names)).toEqual(['API_KEY'])
+        expect(startedServiceVariables(sources, ['billing'], names)).toEqual(['API_KEY', 'BILLING_KEY'])
     })
 })
