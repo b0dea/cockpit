@@ -13,6 +13,82 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.56
+
+### Patch Changes
+
+- 83e1f7a: Adopting a repository that already has agent files takes fewer rounds.
+  
+  - The first `sync` names every file and every link in its way in one refusal, each with what to do about it, instead of one
+    per run.
+  - `init` lists the skills and subagents a team already has, and an `opencode.json` that needs renaming, before it writes
+    anything.
+  - An `opencode.jsonc` that sets `$schema` no longer stops `sync`. One that sets `permission`, `mcp` or `instructions`, or
+    holds comments, is refused with the keys named and where their content belongs.
+  - A `[[surfaces.overlays]]` entry may leave out `sources` when its text is the one file its feature and name place, such as
+    `rules/<name>.md` or `skills/<name>/SKILL.md`.
+- 0818b67: `[mcp] sources` names MCP declaration files the cockpit repository itself keeps. Before, only a sibling could declare a
+  server, so a team's shared servers had to live in one product's repository. Each server still waits for a person's approval.
+- e884a72: A `[[guards.deny]]` rule can refuse a program given one of several words, wherever its options put them:
+  `prefix = ["kubectl"]` with `contains_any = ["delete", "apply"]` refuses `kubectl -n shared delete pod x`, which
+  `prefix = ["kubectl", "delete"]` lets through. Rules without `contains_any` work as before.
+- 7d4e454: `sync` and `check` name every MCP server that waits for approval in one warning, instead of one long warning per server.
+- 5c27207: More existing Compose stacks start without being rearranged.
+  
+  - `mount = "optional"` on a `[[sibling]]` lets any service bind-mount the checkout and requires none to. `profile:<name>`
+    names one profile, so a checkout shared by an app, its worker and its admin site, each under its own profile, was
+    refused in two of them.
+  - A job no other service waits for, such as one that creates a bucket, is declared with the label
+    `dev.b0dea.cockpit.job: "true"`. Before, `up` refused it after it had finished successfully, unless some service was made to wait for it.
+  - `check` no longer reports `${IMAGE:-name@sha256:...}` as unpinned, and the image it suggests for a tagged default is one
+    you can copy.
+  - Changing a sibling's `mount` no longer waits for a person: agents may edit every declared sibling whatever its mount. A
+    sibling with `gate = "operator"` still does.
+- 38b25e1: More of what a team's own launcher worked out can move into the declaration.
+  
+  - `[environment] prepare` is a command `setup` runs last, for files a template cannot hold: a key pair, a test key from a
+    sibling, or values Varlock resolves. A new worktree then needs only `setup` and `up`. A person confirms the declaration.
+  - Compose files can tell which profiles are active: `${COCKPIT_PROFILE_BILLING:+http://billing:3000}` has a value only while
+    the `billing` profile runs.
+- 7d4e454: `setup` recognises a declared repository however a checkout was cloned. It refused an `acquire = "auto"` checkout cloned
+  over SSH where `cockpit.toml` names the HTTPS address, and rewrote the origin of an `acquire = "manual"` one. An HTTPS
+  origin that names an account, such as `https://someone@github.com/team/api.git`, now also counts for `use` and the Git
+  comparison `doctor` reports.
+- 7293909: Removing an entry from `environment.mounted_paths` no longer waits for a person: it only narrows what containers may mount.
+- b57dd53: Rules can be read when they are needed instead of loading into every session. Give a rules overlay `paths: ["db/**"]`,
+  `when: running a migration`, or both in its frontmatter, and **AGENTS.md** holds one line that names the work and the file.
+  Before, `paths` was ignored and the rule loaded everywhere, `globs` was refused, and a team with many rules passed the
+  32 KiB of **AGENTS.md** that Codex reads. `paths` is the key Claude Code uses, so files from `.claude/rules` move over as they are.
+  
+  `agent-instructions = "allow"` under `[guards.rules]` lets agents publish new and changed rules, skills and agents with
+  `sync` themselves. It stays `deny` until a person sets it. Hooks, and text that registers hooks or runs a command as it loads,
+  always wait for a person.
+- a943131: A session an agent tool opens in a worktree inside the cockpit, as `claude --worktree` does, works with the main
+  checkout's siblings. Before, `../api` named a path among the worktrees: the guard could not be bound, `sync` and `check`
+  refused, `setup` cloned a second copy there and `up` mounted a directory that did not exist. A checkout beside the worktree
+  and one `cockpit use` recorded still come first. `doctor` names each sibling served this way
+  (`SIBLING_FROM_MAIN_CHECKOUT`).
+  
+  A linked worktree elsewhere that lacks a sibling now uses the main checkout's too, where `setup` cloned it a copy before. Clone
+  the sibling beside the worktree, or run `cockpit use`, to give it its own.
+  
+  `sync` now also takes back the Claude Code directory grant cockpit added for a sibling that `cockpit.toml` no longer declares.
+- 38b25e1: A product's own scripts can find this checkout's stack and siblings.
+  
+  - `cockpit env stack` prints the leased ports, the local URLs and each sibling's checkout as lines a shell evaluates, in
+    about half a second and without starting or holding the stack. It exits 2 where this checkout holds no stack, so a
+    script cannot fall back to the base ports and reach another checkout's.
+  - `cockpit env siblings` prints only the checkouts, for a script that needs no stack.
+  - `session`, the seed and every `test-run` stage also get each `[[sibling]] var`, naming the checkout `cockpit use` serves.
+    Before, a script had to guess it and could read the main checkout's code.
+  - A `[[sibling]] var` may no longer be a name that steers Git, the home directory or cockpit itself, such as `GIT_DIR`.
+    `sibling add` picks another name for a repository called `git`.
+- 2960144: `up` starts services that wait for nothing side by side, so their health checks run at the same time. It started each one
+  only after the one before it was healthy, which made waking a sleeping stack of ten services take about a minute.
+- 7293909: `setup` in a linked worktree fills an environment file with what a person already filled in the main checkout's, such as a
+  vendor's test key. Before, the worktree got the template's placeholder and its stack waited for a person. Values the template
+  generates are still made fresh.
+
 ## 0.1.55
 
 ### Patch Changes
