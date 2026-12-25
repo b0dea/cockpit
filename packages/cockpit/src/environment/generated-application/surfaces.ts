@@ -1,4 +1,5 @@
 import { lstat, readFile, realpath } from 'node:fs/promises'
+import { COCKPIT_SLUG, instanceName } from '../../registry-derivation.js'
 import { openCodePatternUnsafe } from '../served-checkout-grants.js'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -143,7 +144,7 @@ export async function prepareSurfaces(
     // profile one run adds with `up --profile` reaches the stack, not the agents' instructions.
     const selected = mounted(config, config.environment.profiles)
     const requiredSlugs = new Set([...selected.map(row => row.slug), ...prepared.registry.mcpSources.map(row => row.slug)])
-    const siblingRoots = new Map<string, string>()
+    const siblingRoots = new Map<string, string>([[COCKPIT_SLUG, prepared.root]])
     const sourceRoots: SourceRootIdentity[] = []
     if (!await siblingRootsCurrent(prepared.siblingRoots)) return refuse(
         'GENERATED_SIBLING_ROOT_INVALID', 'a sibling directory changed after its root authority was authenticated', 'sibling',
@@ -302,7 +303,8 @@ export async function prepareSurfaces(
         mergedSources.push({ path: source.path, bytes: rule.bytes })
     }
     // Every sibling directory relative to the cockpit root, whether or not a grant names it.
-    const siblingDirectories = [...prepared.siblingRoots.siblings].map(([slug, sibling]) => ({ slug, path: relative(prepared.root, sibling.root) }))
+    const siblingDirectories = [{ slug: COCKPIT_SLUG, path: '' },
+        ...[...prepared.siblingRoots.siblings].map(([slug, sibling]) => ({ slug, path: relative(prepared.root, sibling.root) }))]
     const generatedNativeSources = nativeSources(mcp, projection.grants, siblingDirectories, prepared.registry.secretPaths, config.guards.secret_paths,
         config.environment.machine?.cold_start_seconds,
         Object.entries(config.mcp.starts_stack).filter(([, starts]) => starts).map(([name]) => name))
@@ -433,9 +435,10 @@ export async function prepareSurfaces(
         restrictedMcpServers: Object.keys(config.mcp.allowed_tools).sort(compareCodeUnits),
         allowedProjectRoots: [...new Set([prepared.root, ...selected.map(row => siblingRoots.get(row.slug)!)])].sort(compareCodeUnits),
         guardTemplate: asset(GUARD_ASSET).bytes, guardPath: '.cockpit/guards/bash-guard.sh',
-        instances: prepared.registry.secretPaths.filter(row => siblingRoots.has(row.slug)).map(row => ({
-            kind: 'instance' as const, name: `${row.slug}-${sha256(row.path).slice(0, 12)}`, root: siblingRoots.get(row.slug)!, path: row.path,
-        })),
+        // A sibling whose directory is the cockpit root may declare the same instance as environment.env_files.
+        instances: prepared.registry.secretPaths.filter((row, index, rows) => siblingRoots.has(row.slug)
+            && (row.slug !== COCKPIT_SLUG || !rows.slice(0, index).some(other => siblingRoots.get(other.slug) === prepared.root && other.path === row.path)))
+            .map(row => ({ kind: 'instance' as const, name: instanceName(row.slug, row.path), root: siblingRoots.get(row.slug)!, path: row.path })),
         policy: { hosted_db_hosts: config.guards.hosted_db_hosts, protected_branches: config.guards.protected_branches },
         configFile: relative(prepared.root, prepared.configPath),
     })

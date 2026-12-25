@@ -391,6 +391,7 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `CODEX_HOOK_SOURCE_MISMATCH` | have a person review and roll out the matching generated hooks in the original checkout through its normal change process; cockpit does not copy hooks or change that checkout; rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config <your cockpit.toml>, then review and trust the reported source in interactive Codex; [see above](#codex-hooks-in-linked-worktrees) |
 | `CODEX_HOOK_UNTRUSTED` | if the hook source could not be verified, resolve the reported discovery failure first; otherwise a person runs codex -C <hook source directory> in a terminal (not codex exec), trusts the folder if asked, and chooses "Trust all and continue" when Codex shows "Hooks need review" (or enables and trusts the hook in its /hooks view); then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config <your cockpit.toml>; [see above](#codex-hooks-in-linked-worktrees) |
 | `COMPOSE_FILE_UNREADABLE` | make environment.compose_files name a readable Compose file inside the cockpit root, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config <your cockpit.toml> |
+| `COMPOSE_VARIABLE_UNRESOLVED` | write a default in the Compose file, as in ${NAME:-value}, or set the variable in a file listed under environment.env_files in cockpit.toml, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
 | `CONFIG_ENCODING_INVALID` | save the configuration as UTF-8, then retry |
 | `CONFIG_KEYS_REMOVED` | delete each key the message names from cockpit.toml, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
 | `DATA_SEED_DEFERRED` | fix the services named in the SESSION_SERVICES_UNHEALTHY warnings, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config <your cockpit.toml>, which runs the seed once every service is healthy |
@@ -459,10 +460,10 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `RESTRICTION_OUTPUT_LIMIT` | [see above](#mcp-and-restrictions) |
 | `RESTRICTION_TEMPLATE_INVALID` | [see above](#mcp-and-restrictions) |
 | `RUNTIME_UNAVAILABLE` | [see above](#common-refusal-guidance) |
-| `SECRET_FILE_TRACKED` | a person decides with the repository owner: stop tracking each file with git rm --cached <file>, add it to .gitignore, commit, and rotate any credential it held; commit a .env.example with the variable names instead |
 | `SERVICE_NOT_DECLARED` | rerun with --service set to one of the declared services |
 | `SESSION_SERVICES_UNHEALTHY` | fix the cause its logs show (./node_modules/@b00dea/cockpit/bin/cockpit.mjs logs --config <your cockpit.toml> --service <service>), then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs restart --config <your cockpit.toml> --service <service> |
 | `SETUP_CLONE_FAILED` | check that this machine can reach the remote (git ls-remote <remote>) and that the sibling remote in cockpit.toml is right, or clone it into the named directory yourself; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again |
+| `SETUP_ENVIRONMENT_KEYS_ADDED` | a person fills in any added key whose template value is empty or a placeholder; a running stack reads the file only after down and up |
 | `SETUP_INSTRUCTION_FILES_OFFERED` | review the proposed change with a person, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> --write-instruction-files |
 | `SETUP_MANUAL_MISSING` | create the checkout, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again; [see above](#common-refusal-guidance) |
 | `SETUP_REMOTE_MISMATCH` | [see above](#common-refusal-guidance) |

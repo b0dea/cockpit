@@ -214,7 +214,8 @@ function lifecycleSummary(command: string, result: Readonly<Record<string, unkno
             .map(row => `${escapeForTerminal(`${String(row.service)}  ${String(row.state)}${typeof row.status === 'string' ? `  ${row.status}` : ''}`)}\n`).join('')
     }
     if ((command === 'restart' || command === 'rebuild') && typeof result.service === 'string' && typeof result.change === 'string') {
-        return `${escapeForTerminal(`Service ${result.service} ${result.change} and healthy.`)}\n`
+        return `${escapeForTerminal(result.change === 'reran' ? `Job ${result.service} ran again and finished.`
+            : `Service ${result.service} ${result.change} and healthy.`)}\n`
     }
     const headline = Object.hasOwn(LIFECYCLE_CHANGES, command) && typeof result.change === 'string'
         && Object.hasOwn(LIFECYCLE_CHANGES[command]!, result.change) ? LIFECYCLE_CHANGES[command]![result.change] : undefined

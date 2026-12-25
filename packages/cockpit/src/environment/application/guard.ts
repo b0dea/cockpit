@@ -17,7 +17,7 @@ import {
     tryParseJson,
 } from '../contract.js'
 import { GUARD_EXECUTABLE_SEARCH_PATH, resolveExecutable, type ResolvedExecutable } from '../executable.js'
-import { CockpitConfig } from '../../schema.js'
+import { CockpitConfig, stackEnvironmentFiles, type EnvironmentFile } from '../../schema.js'
 import { instructionFrontmatterDenial } from '../../guards/instruction-frontmatter.js'
 import { readAnchoredBoundedFile, readBoundedFile } from '../../bounded-read.js'
 import { guardConfigHeldReason, observeGuardConfigChange, policyChange } from '../../guards/policy-change.js'
@@ -98,7 +98,7 @@ import {
     type SetupCheckoutObservation,
 } from '../setup-observation.js'
 import { loadCockpitConfig, consumeLoadedConfigProjection, type LoadedConfigProjection } from '../../config/load.js'
-import { deriveRegistry } from '../../registry-derivation.js'
+import { COCKPIT_SLUG, deriveRegistry, instanceName } from '../../registry-derivation.js'
 import { confinedPath, lifecycleRefusal, ownDataValues, sameSource } from './shared.js'
 import { splitRepositoryPath } from '../../repository-path.js'
 import { GUARD_AGENT_VARIABLES, guardAgentAreas, type GuardAgentEnvironment, type GuardAgentSession } from '../../guards/agent-workspaces.js'
@@ -1371,20 +1371,24 @@ export async function prepareGuardEvaluationPolicy(
             const allowedRoots = new Set([canonicalRoot, ...ownCheckouts])
             const instances: Array<{ readonly name: string; readonly path: string }> = []
             const templates: string[] = []
-            for (const { sibling, root } of checkoutRoots) {
-                allowedRoots.add(directory(root))
-                for (const file of derived.result.secretPaths.filter(row => row.slug === sibling.slug)) {
-                    const path = resolve(root, file.path)
-                    if (!confinedPath(root, path) || path === root) throw new RefusalError('guard policy instance escapes its sibling root')
-                    protect(root, path, 'file', 'instance')
-                    instances.push({ name: `${sibling.slug}-${createHash('sha256').update(file.path).digest('hex').slice(0, 12)}`, path })
-                }
-                for (const file of sibling.environment_files ?? []) {
-                    const path = resolve(root, file.template)
-                    if (!confinedPath(root, path) || path === root) throw new RefusalError('guard policy environment template escapes its sibling root')
-                    templates.push(path)
+            const protectEnvironmentFiles = (slug: string, root: string, files: readonly EnvironmentFile[]) => {
+                for (const file of files) {
+                    const path = resolve(root, file.instance)
+                    if (!confinedPath(root, path) || path === root) throw new RefusalError('guard policy instance escapes its root')
+                    if (!instances.some(item => item.path === path)) {
+                        protect(root, path, 'file', 'instance')
+                        instances.push({ name: instanceName(slug, file.instance), path })
+                    }
+                    const template = resolve(root, file.template)
+                    if (!confinedPath(root, template) || template === root) throw new RefusalError('guard policy environment template escapes its root')
+                    templates.push(template)
                 }
             }
+            for (const { sibling, root } of checkoutRoots) {
+                allowedRoots.add(directory(root))
+                protectEnvironmentFiles(sibling.slug, root, sibling.environment_files ?? [])
+            }
+            for (const root of [canonicalRoot, ...ownCheckouts]) protectEnvironmentFiles(COCKPIT_SLUG, root, stackEnvironmentFiles(config))
             if (allowedRoots.size > 256 || instances.length > 256) throw new RefusalError('guard policy exceeds restriction root or instance bounds')
             // A declared secret path lies in the cockpit, or in every checkout of the sibling it names.
             const secretPaths: string[] = []

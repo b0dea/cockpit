@@ -384,17 +384,15 @@ const defaultSetupAdapters: SetupCommandAdapters = {
     syncInstructionFiles: synchronizeSiblingInstructionFiles,
     execute: executePlan,
     observeSource: observeConfigSource,
-    withIgnore: async ({ context, siblingIndex, sibling, environmentFileIndex, environmentFile, observedAt }, use) => {
-        const siblingRoot = resolve(context.siblingsRoot, sibling.dir)
-        const siblingCheckoutId = checkoutId({ checkoutPath: siblingRoot })
+    withIgnore: async ({ context, siblingIndex, sibling, root, environmentFileIndex, environmentFile, observedAt }, use) => {
         return observeEnvironmentIgnore({
             source: context.source,
             siblingIndex,
-            siblingSlug: sibling.slug,
+            siblingSlug: sibling?.slug ?? null,
             mainCheckoutPath: context.mainCheckoutPath,
             siblingsRoot: context.siblingsRoot,
-            siblingRoot,
-            checkoutId: siblingCheckoutId,
+            siblingRoot: root,
+            checkoutId: checkoutId({ checkoutPath: root }),
             environmentFileIndex,
             environmentFile,
             observedAt,
@@ -402,10 +400,7 @@ const defaultSetupAdapters: SetupCommandAdapters = {
             gitExecutable: context.gitExecutable,
         }, use)
     },
-    planSeed: ({ context, sibling, environmentFile }) => planEnvironmentSeed({
-        siblingRoot: resolve(context.siblingsRoot, sibling.dir),
-        environmentFile,
-    }),
+    planSeed: ({ root, environmentFile }) => planEnvironmentSeed({ siblingRoot: root, environmentFile }),
     seed: seedEnvironmentInstanceSync,
 }
 

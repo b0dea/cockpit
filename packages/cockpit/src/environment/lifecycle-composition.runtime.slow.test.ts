@@ -986,6 +986,58 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
             fix: expect.stringContaining('cockpit.toml declares no step that creates a bind source') }))
     })
 
+    it('sends an up without its templated env file to setup, and starts once the instance is there', async () => {
+        const candidate = await stackFixture()
+        const configPath = candidate.configPath
+        await writeFile(configPath, (await readFile(configPath, 'utf8')).replace('compose_files = ["compose.yml"]',
+            'compose_files = ["compose.yml"]\nenv_files = [{ template = "stack.env.example", instance = ".env.stack" }]'))
+        const env = { PATH: `${candidate.root}:/usr/bin:/bin`, HOME: candidate.home }
+        const adapters = createLifecycleCommandAdapters({ configPath, env, sessionId: 'templated-env', timeoutMs: 5_000 }, executeProbe)
+        const loaded = await adapters.load({ configPath })
+        if (loaded.kind !== 'complete') throw new Error(JSON.stringify(loaded))
+        await configureStackDocker(candidate, loaded.result)
+        listenerProbeControl.enabled = true
+
+        expect(await runUp({ configPath }, adapters)).toMatchObject({ kind: 'refusal', diagnostics: [{
+            code: 'COMPOSE_ENV_FILE_UNAVAILABLE', target: '.env.stack', fix: expect.stringContaining('cockpit.mjs setup --config') }] })
+
+        await writeFile(join(candidate.checkout, '.env.stack'), 'TOKEN=synthetic\n')
+        const started = await runUp({ configPath }, adapters)
+        expect(started, JSON.stringify(started)).toMatchObject({ kind: 'complete' })
+
+        await writeFile(join(candidate.checkout, '.env.stack'), 'TOKEN=changed\n')
+        const steps: ExecutionStep[] = []
+        const { services } = createReadCommandAdapters({ configPath, env, sessionId: 'templated-env', timeoutMs: 5_000 },
+            async (step) => { steps.push(step); return executeProbe(step) })
+        for (const verb of ['restart', 'rebuild'] as const) {
+            expect(await runServiceRestart({ configPath, service: 'app', verb }, services)).toMatchObject({ kind: 'refusal', diagnostics: [{
+                target: '.env.stack', message: expect.stringContaining('.env.stack changed since the stack started'), fix: expect.stringContaining('down --config') }] })
+        }
+        expect(steps.filter(({ argv }) => argv.includes('up') || argv.includes('restart'))).toEqual([])
+        expect(await runServicePs({ configPath }, services)).toMatchObject({ kind: 'complete' })
+    })
+
+    it('names the variable, never the value, of a bind an env file is part of', async () => {
+        const candidate = await stackFixture()
+        const { configPath } = candidate
+        await writeFile(configPath, (await readFile(configPath, 'utf8')).replace('compose_files = ["compose.yml"]',
+            'compose_files = ["compose.yml"]\nenv_files = ["shared.values"]'))
+        const compose = join(candidate.checkout, 'compose.yml')
+        await writeFile(compose, (await readFile(compose, 'utf8')).replace('"./app:/workspace/source"', '"./app:/workspace/source", "./${SESSION_KEY}:/keys"'))
+        await writeFile(join(candidate.checkout, 'shared.values'), 'SESSION_KEY=synthetic-value\n')
+        const env = { PATH: `${candidate.root}:/usr/bin:/bin`, HOME: candidate.home }
+        const adapters = createLifecycleCommandAdapters({ configPath, env, sessionId: 'env-bind', timeoutMs: 5_000 }, executeProbe)
+        const loaded = await adapters.load({ configPath })
+        if (loaded.kind !== 'complete') throw new Error(JSON.stringify(loaded))
+        await configureStackDocker(candidate, loaded.result, ['synthetic-value'])
+
+        const refused = await runUp({ configPath }, adapters)
+
+        expect(refused).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'MOUNT_POSTURE_UNAVAILABLE', target: 'environment.env_files',
+            message: expect.stringContaining('${SESSION_KEY}') }] })
+        expect(JSON.stringify(refused)).not.toContain('synthetic-value')
+    })
+
     // A session ended on its up's refusal without the closing sleep, so an up that had started a
     // service left the session's hold, and the service, behind.
     it('releases a session whose up refused after starting a service', async () => {
@@ -1094,6 +1146,61 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
         expect(slept, JSON.stringify(slept)).toMatchObject({ kind: 'complete', status: 0, result: { change: 'stopped' } })
         const stop = steps.find(({ id }) => id.startsWith('runtime:docker-compose:stop'))
         expect(stop?.argv).toEqual(expect.arrayContaining(['--profile', 'jobs']))
+    })
+
+    it('adds a profile to the running stack this checkout alone holds, and refuses it once something else changed too', async () => {
+        const first = await runStackScenario({ synced: true, profiles: ['jobs'], declaredProfiles: ['jobs', 'mail', 'search'] })
+        expect(first.result, JSON.stringify(first.result)).toMatchObject({ kind: 'complete', status: 0 })
+        const steps: ExecutionStep[] = []
+        const withProfile = (profile: string) => createLifecycleCommandAdapters({
+            configPath: first.candidate.configPath,
+            env: { PATH: `${first.candidate.root}:/usr/bin:/bin`, HOME: first.candidate.home },
+            sessionId: 'stack-production', timeoutMs: 5_000, activeProfiles: [profile],
+        }, async (step) => { steps.push(step); return executeProbe(step) })
+
+        const added = await runUp({ configPath: first.candidate.configPath }, withProfile('mail'))
+
+        expect(added, JSON.stringify(added)).toMatchObject({ kind: 'complete', status: 0 })
+        const recorded = await readState(first.context.namespace.paths.lifecycle(first.context.stackId))
+        if (recorded.kind !== 'complete') throw new Error(JSON.stringify(recorded))
+        expect(decodeLifecycleRecord(recorded.value, first.context)?.value.activeProfiles).toEqual(['jobs', 'mail'])
+        expect(steps.filter(({ id }) => /^runtime:docker-compose:(?:stop|down)/.test(id))).toEqual([])
+
+        await editCompose(first.candidate.checkout)
+        await publishComposeOwnership(first.candidate.checkout, first.context)
+        expect(await runUp({ configPath: first.candidate.configPath }, withProfile('search'))).toMatchObject({ kind: 'refusal',
+            diagnostics: [{ code: 'LIFECYCLE_PROGRESS_INVALID', message: expect.stringContaining('compose.yml') }] })
+    })
+
+    it('keeps what already ran when an added profile fails, and resumes the addition without starting it again', async () => {
+        const first = await runStackScenario({ joining: true })
+        expect(first.result, JSON.stringify(first.result)).toMatchObject({ kind: 'complete', status: 0 })
+        const starts: string[] = []
+        const up = async (activeProfiles?: readonly string[]) => runUp({ configPath: first.candidate.configPath }, createLifecycleCommandAdapters({
+            configPath: first.candidate.configPath, env: { PATH: `${first.candidate.root}:/usr/bin:/bin`, HOME: first.candidate.home },
+            sessionId: 'stack-production', timeoutMs: 5_000, ...activeProfiles ? { activeProfiles } : {},
+        }, async (step) => {
+            if (step.argv.includes('--detach')) starts.push(step.argv.at(-1)!)
+            return executeProbe(step)
+        }))
+        const record = async () => {
+            const stored = await readState(first.context.namespace.paths.lifecycle(first.context.stackId))
+            if (stored.kind !== 'complete') throw new Error(JSON.stringify(stored))
+            return decodeLifecycleRecord(stored.value, first.context)?.value
+        }
+        const app = { service: 'app', containerId: first.docker.containerId }
+        await writeFile(join(first.candidate.root, 'docker-failure-needle'), '--no-deps addition\n')
+
+        expect(await up(['mail'])).toMatchObject({ kind: 'refusal' })
+        expect(await record()).toMatchObject({ completedServices: [], carriedServices: [app], activeProfiles: ['mail'] })
+
+        await writeFile(join(first.candidate.root, 'docker-failure-needle'), '\n')
+        const resumed = await up()
+        expect(resumed, JSON.stringify(resumed)).toMatchObject({ kind: 'complete', status: 0 })
+        expect(starts).toEqual(['addition', 'addition'])
+        const finished = await record()
+        expect(finished?.completedServices.map(({ service }) => service)).toEqual(['addition', 'app'])
+        expect(finished).not.toHaveProperty('carriedServices')
     })
 
     // Retiring a stack must not depend on its declaration still matching: a profile the stack started

@@ -21,6 +21,8 @@ import {
     observeRuntimeTopology,
     stopRuntime,
     startRuntimeService,
+    envFileUnavailable,
+    readComposeEnvFile,
     revalidateRuntimeService,
     type RuntimeServiceOutcome,
     type RuntimeTopologyEvidence,
@@ -732,7 +734,7 @@ describe('authenticated runtime topology and service health', () => {
                 const labels = typeof value.Labels === 'string'
                     ? Object.fromEntries(value.Labels.split(',').map((item) => [item.slice(0, item.indexOf('=')), item.slice(item.indexOf('=') + 1)]))
                     : value.Labels
-                return JSON.stringify({ ID: value.ID, State: value.State, Health: value.Health, Labels: labels,
+                return JSON.stringify({ ID: value.ID, State: value.State, Health: value.Health, ExitCode: value.ExitCode, Labels: labels,
                     Mounts: value.Mounts ?? [], Ports: value.Ports ?? {} })
             })()
             : '{}'
@@ -800,6 +802,11 @@ suffix_7_is_start() {
   shift $(( $# - 7 ))
   [ "$1" = --progress ] && [ "$2" = quiet ] && [ "$3" = up ] && [ "$4" = --detach ] && [ "$5" = --wait ] && [ "$6" = --no-deps ] && [ "$7" = api ]
 }
+suffix_6_is_job_start() {
+  [ "$#" -ge 6 ] || return 1
+  shift $(( $# - 6 ))
+  [ "$1" = --progress ] && [ "$2" = quiet ] && [ "$3" = up ] && [ "$4" = --detach ] && [ "$5" = --no-deps ] && [ "$6" = api ]
+}
 suffix_5_is_status() {
   [ "$#" -ge 5 ] || return 1
   shift $(( $# - 5 ))
@@ -844,7 +851,7 @@ suffix_has_abi_command() {
 if has_argument config "$@" && has_argument --no-env-resolution "$@"; then
   printf '%s' ${shellQuote(topologyStderr)} >&2
   ${topologyInvalidUtf8 ? "printf '\\377'" : `printf '%s' ${shellQuote(topologyOutput)}`}
-elif suffix_7_is_start "$@"; then
+elif suffix_7_is_start "$@" || suffix_6_is_job_start "$@"; then
   printf '%s' ${shellQuote(startStderr)} >&2
   ${startDelayMs === 0 ? ':' : `/bin/sleep ${(startDelayMs / 1_000).toFixed(3)}`}
   exit ${startExitCode}
@@ -866,6 +873,8 @@ elif suffix_11_is_launcher "$@"; then
   exit ${launcherExitCode}
 elif suffix_5_is_running "$@"; then
   exit 0
+elif has_argument container "$@" && has_argument wait "$@"; then
+  printf '%s\\n' ${Number(controls.ExitCode ?? 0)}
 elif has_argument inspect "$@" && has_dependency_inspect_argument "$@"; then
   printf '%s' ${shellQuote(dependencyInspectOutput)}
 elif has_argument exec "$@" && suffix_2_is_architecture "$@"; then
@@ -1239,10 +1248,69 @@ fi
                 env: { PATH: process.env.PATH ?? '/usr/bin' }, ports: [expectedPort],
                 labels: { stackId: stack, configSha256, batchId }, stackId: stack,
                 coldStartLimitMillis: 60_000, expectedMountSources: [],
-            }, { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack,
+            }, { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack, siblingDirectories: { APP_DIR: '/synthetic/siblings/app' },
                 portLeaseProjection: projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })! })).toMatchObject({
-                kind: 'refusal', diagnostics: [{ message: 'compose artifact contains unresolved or unsafe data' }],
+                kind: 'refusal', diagnostics: [{ code: 'COMPOSE_VARIABLE_UNRESOLVED', target: 'compose.own.yml', message: expect.stringContaining('${UNDECLARED}') }],
             })
+            // A declared env file that sets it reaches Compose by path; its value never enters the plan.
+            const envPath = join(directory, 'stack.env')
+            writeFileSync(envPath, 'UNDECLARED=synthetic-value\n')
+            const envFile = await readComposeEnvFile(realpathSync(directory), 'stack.env')
+            if (envFile.kind !== 'complete') throw new Error(envFile.reason)
+            const filled = createRuntimeAdapter({
+                ...runtimeInput, operation: 'validate', cwd: directory, projectName: 'synthetic',
+                composeFiles: [{ ...ownFile, source: unset, sha256: sha(unset) }],
+                env: { PATH: process.env.PATH ?? '/usr/bin' }, ports: [expectedPort],
+                labels: { stackId: stack, configSha256, batchId }, stackId: stack,
+                coldStartLimitMillis: 60_000, expectedMountSources: [],
+            }, { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack, envFiles: [envFile.file], siblingDirectories: { APP_DIR: '/synthetic/siblings/app' },
+                portLeaseProjection: projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })! })
+            if (filled.kind !== 'preview') throw new Error(JSON.stringify(filled))
+            const step = filled.plan.steps[0]!
+            expect(step.argv).toEqual(expect.arrayContaining(['--env-file', envFile.file.path]))
+            expect(JSON.stringify(filled.plan)).not.toContain('synthetic-value')
+            // Its digest is held to what was read, so an edit between the read and the start is refused.
+            expect(step.consumedFiles.find(({ path }) => path === envFile.file.path)).toMatchObject({ sha256: sha('UNDECLARED=synthetic-value\n'),
+                argvIndexes: [step.argv.indexOf(envFile.file.path)] })
+            // The value could be a remote repository, which a literal context may not be.
+            const remote = `${ownCompose}    build: "\${UNDECLARED}"\n`
+            expect(createRuntimeAdapter({
+                ...runtimeInput, operation: 'validate', cwd: directory, projectName: 'synthetic',
+                composeFiles: [{ ...ownFile, source: remote, sha256: sha(remote) }],
+                env: { PATH: process.env.PATH ?? '/usr/bin' }, ports: [expectedPort],
+                labels: { stackId: stack, configSha256, batchId }, stackId: stack,
+                coldStartLimitMillis: 60_000, expectedMountSources: [],
+            }, { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack, envFiles: [envFile.file], siblingDirectories: { APP_DIR: '/synthetic/siblings/app' },
+                portLeaseProjection: projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })! })).toMatchObject({
+                kind: 'refusal', diagnostics: [{ code: 'RUNTIME_COMPOSE_REMOTE' }] })
+            // Removing the stack needs no value, so a file deleted since the start does not leave the stack behind.
+            const removed = createRuntimeAdapter({
+                ...runtimeInput, operation: 'validate', cwd: directory, projectName: 'synthetic',
+                composeFiles: [{ ...ownFile, source: unset, sha256: sha(unset) }],
+                env: { PATH: process.env.PATH ?? '/usr/bin' }, ports: [expectedPort],
+                labels: { stackId: stack, configSha256, batchId }, stackId: stack,
+                coldStartLimitMillis: 60_000, expectedMountSources: [],
+            }, { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack, teardown: true, siblingDirectories: { APP_DIR: '/synthetic/siblings/app' },
+                portLeaseProjection: projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })! })
+            if (removed.kind !== 'preview') throw new Error(JSON.stringify(removed))
+            expect(removed.plan.steps[0]!.env).toMatchObject({ UNDECLARED: '1', APP_DIR: '/synthetic/siblings/app' })
+            writeFileSync(envPath, 'COMPOSE_PROFILES=all\n')
+            expect(await readComposeEnvFile(realpathSync(directory), 'stack.env')).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining('COMPOSE_PROFILES') })
+            for (const [text, reason] of [['COMPOSE_PROFILES: all\n', 'COMPOSE_PROFILES'], ['TOKEN: value\n', 'not KEY=value'], ['A=`\nDOCKER_HOST=tcp://x\nB=`\n', 'DOCKER_HOST']] as const) {
+                writeFileSync(envPath, text)
+                expect(await readComposeEnvFile(realpathSync(directory), 'stack.env'), text).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining(reason) })
+            }
+            expect(await readComposeEnvFile(realpathSync(directory), 'absent.env')).toMatchObject({ kind: 'missing' })
+            // Compose reads a quoted empty value as empty, so ${FLAG:-…} falls back for it.
+            writeFileSync(envPath, 'BARE=\nDOUBLE=""\nSINGLE=\'\' # none\nSET="x"\n')
+            expect(await readComposeEnvFile(realpathSync(directory), 'stack.env')).toMatchObject({ kind: 'complete', file: { empty: ['BARE', 'DOUBLE', 'SINGLE'] } })
+            rmSync(envPath)
+            const gone = await readComposeEnvFile(realpathSync(directory), 'stack.env')
+            if (gone.kind !== 'missing') throw new Error('the removed file was read')
+            // Setup creates the file where the entry names a template; elsewhere the project does.
+            expect(envFileUnavailable({ template: 'stack.env.example', instance: 'stack.env' }, gone.reason)).toMatchObject({
+                target: 'stack.env', fix: expect.stringContaining('cockpit.mjs setup --config') })
+            expect(envFileUnavailable('stack.env', gone.reason).fix).not.toContain('setup')
             rmSync(ownPath, { force: true })
         } finally {
             rmSync(home, { recursive: true, force: true })
@@ -1349,6 +1417,38 @@ fi
         }))
         expect(isRuntimeServiceEvidence(evidence)).toBe(true)
         expect(isRuntimeServiceEvidence({ ...evidence })).toBe(false)
+    })
+
+    it('waits for a job another service needs finished, and admits it only once it exited with status 0', async () => {
+        const services = { api: {}, web: { depends_on: { api: { condition: 'service_completed_successfully' } } } }
+        const finished = await serviceRun(await admittedTopology({ services }, [running({ State: 'exited' })]))
+        expect(finished.stages).toEqual(['start', 'status', 'identity', 'wait', 'health'])
+        // Compose's own --wait reports a container that exits as a failure, whatever its status.
+        expect(finished.steps[0]!.argv).not.toContain('--wait')
+        if (finished.outcome.kind !== 'observed') throw new Error(finished.outcome.kind)
+        expect(admitRuntimeServiceHealth(finished.outcome.observation)).toMatchObject({ service: 'api', state: 'exited', health: null })
+
+        // An image shared with a long-running service brings its health check along.
+        const imageChecked = await serviceRun(await admittedTopology({ services }, [running({ State: 'exited', Health: 'unhealthy' })]))
+        if (imageChecked.outcome.kind !== 'observed') throw new Error(imageChecked.outcome.kind)
+        expect(admitRuntimeServiceHealth(imageChecked.outcome.observation)).toMatchObject({ service: 'api', state: 'exited' })
+
+        for (const [controls, shortfall] of [
+            [{ State: 'exited', ExitCode: 3 }, 'the job exited with status 3'],
+            [{ State: 'running' }, "Docker reported the job's container running, not exited"],
+        ] as const) {
+            const { outcome } = await serviceRun(await admittedTopology({ services }, [running(controls)]))
+            if (outcome.kind !== 'observed') throw new Error(outcome.kind)
+            expect(admitRuntimeServiceHealth(outcome.observation)).toBeUndefined()
+            expect(runtimeServiceHealthShortfall(outcome.observation)).toBe(shortfall)
+        }
+    })
+
+    it('refuses a finished service nothing waits for, and says how to declare a job', async () => {
+        const topology = await admittedTopology({ services: { api: {}, web: { depends_on: { api: { condition: 'service_started' } } } } },
+            [running({ State: 'exited', StartExitCode: 1, StartStderr: 'container synthetic-api-1 exited (0)' })])
+        const { outcome } = await serviceRun(topology)
+        expect(outcome).toMatchObject({ kind: 'failure', reason: expect.stringContaining('condition: service_completed_successfully') })
     })
 
     it('issues mount materialization only from exact current container mounts', async () => {
@@ -1641,6 +1741,13 @@ fi
             { type: 'bind', source: '/workspace/应用', target: '/app' },
         ] } } }, [], { expectedMountSources: ['/workspace/应用', '/workspace/应用/.cache'] })
         expect(held.admitted.kind).toBe('complete')
+        // The cockpit's own mounted paths admit a bind and ask for none.
+        const permitted = async (source: string) => (await topologyEvidence({ services: { api: { volumes: [
+            { type: 'bind', source: '/workspace/应用', target: '/app' }, { type: 'bind', source, target: '/stub' },
+        ] } } }, [], { expectedMountSources: ['/workspace/应用'], authority: { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack,
+            permittedMountSources: ['/cockpit/proxy', '/cockpit/stubs'] } })).admitted
+        expect((await permitted('/cockpit/stubs/payments')).kind).toBe('complete')
+        expect(await permitted('/cockpit/env')).toMatchObject({ kind: 'unavailable', mounts: { missing: [], unexpected: ['/cockpit/env'] } })
     })
 
     it('rejects service evidence after the clock moves before its observation window', async () => {

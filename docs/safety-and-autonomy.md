@@ -254,7 +254,8 @@ complete, then allow.
 
 ### Instances, secrets and hosted endpoints
 
-The guard denies mutation or staging of a declared environment instance, and mutation below a
+The guard denies mutation or staging of a declared environment instance, which is the `instance` of a
+sibling's `environment_files` or of an `environment.env_files` entry, and mutation below a
 secrets directory. That covers command and patch removals as well as writes, removing a directory
 that contains either, and staging a containing directory that could include either.
 
@@ -1118,8 +1119,8 @@ whether a path exists, is ignored or is tracked and never what it holds.
 
 The guard hook sees shell commands and edits only. Claude Code's own Read, Grep and Glob tools never
 reach it, so `sync` also writes Claude `Read` deny rules into `.claude/settings.json`: one for every
-`.env` and `.env.*` file, every `.secrets` directory and every declared instance of every sibling,
-mounted or not, and for every `[guards] secret_paths` entry and everything below it, which is
+`.env` and `.env.*` file, every `.secrets` directory and every declared instance, the stack's own and
+every sibling's, mounted or not, and for every `[guards] secret_paths` entry and everything below it, which is
 denied to `Edit` as well. A sibling instance's rule is anchored on the path below the sibling's parent, so the
 committed file is identical on every clone; it can match more than the instance (any file with the
 same sibling-relative suffix), never less. In the probe below, Claude refused a symbolic link whose

@@ -66,9 +66,11 @@ ones name no relative paths.
 | `COMPOSE_PORT_ALL_INTERFACES` | warns | With no host interface, as in `"${API_HOST_PORT}:3000"`, Docker binds every interface and the service is reachable from the network. Name `127.0.0.1`, or `0.0.0.0` when you mean the wider exposure. |
 | `COMPOSE_CONTAINER_NAME_FIXED` | fails | Docker allows one container of a name, so a second checkout's stack would fail to start. Remove `container_name` and address the service by its Compose name. |
 | `COMPOSE_IMAGE_TAG_SHARED` | fails | With `build` and a fixed `image`, one checkout's build replaces the image another's stack runs. Remove `image`. |
+| `COMPOSE_VOLUME_NAME_SHARED` | warns | A volume with a fixed `name` belongs to the first stack that creates it, and a second stack fails to start on it. Remove `name`, or declare a volume you share on purpose `external: true` and create it yourself. |
 | `COMPOSE_PROFILE_UNDEFINED` | fails | A profile in `environment.profiles` or a `profile:<name>` mount that no service declares: Compose would accept it and start nothing. |
-| `COMPOSE_HEALTHCHECK_MISSING` | warns | Without a healthcheck, running is treated as ready. |
+| `COMPOSE_HEALTHCHECK_MISSING` | warns | Without a healthcheck, running is treated as ready. A [job](#jobs-that-run-once) needs none. |
 | `COMPOSE_IMAGE_UNPINNED` | warns | An image referenced by tag rather than digest. |
+| `COMPOSE_VARIABLE_UNRESOLVED` | fails | A `${VAR}` that nothing sets, which Compose would replace with an empty string. [Set it](#set-the-variables-your-compose-files-read) or write a default. |
 
 `doctor` reports a refusal from this check as itself, with its fix. `init` shows the port, container
 name, shared image tag and healthcheck findings beside the drafted `cockpit.toml` as warnings; it
@@ -82,9 +84,8 @@ reads an included file from disk, outside the verified snapshot, and cockpit cou
 services; list the file in `environment.compose_files` instead.
 
 Runtime commands give Compose only the leased `[ports.bases]` variables, each `[[sibling]] var` set
-to that sibling's absolute directory, and cockpit's own stack and holder identities. Any other
-`${VAR}` reference needs a `:-default`. Compose's automatic loading of the project `.env` file is
-turned off, because a file cockpit has not checked must not change the topology it has checked. The
+to that sibling's absolute directory, cockpit's own stack and holder identities, and the
+[env files you declare](#set-the-variables-your-compose-files-read). The caller's shell is not read. The
 topology check does not read service `env_file` contents either, so service secrets never enter
 cockpit's records; Compose still passes those files to the containers.
 
@@ -96,13 +97,118 @@ Mounts must match the declaration in both directions:
 - Each `environment.generated_host_paths` entry must reach a container: bound itself, through a
   directory inside it, or inside a bound directory. Otherwise `check` fails with
   `GENERATED_HOST_PATH_UNMOUNTED`.
+- List a path of the cockpit itself that a service bind-mounts, such as a stub's sources or a proxy's
+  configuration, in `environment.mounted_paths`: `mounted_paths = ["stubs", "proxy/Caddyfile"]`. A
+  service may bind one or anything inside it, no service has to, and `reset` never deletes one, so it
+  cannot lie inside a `generated_host_paths` entry. Use
+  `generated_host_paths` for output the stack writes and `reset` may delete.
 - A container gets only what `cockpit.toml` declares. A bind outside those, or one that leaves its
-  sibling through a symbolic link, fails `check` with `COMPOSE_BIND_UNDECLARED`, and `up` refuses
-  it.
+  sibling or the cockpit through a symbolic link, fails `check` with `COMPOSE_BIND_UNDECLARED`, and
+  `up` refuses it.
 - Docker creates a missing bind source as an empty directory, so a service that expects a file
   there fails. When a service fails to start, `up` adds `BIND_SOURCE_MISSING` for each of its bind
   sources that did not exist beforehand. `cockpit.toml` has no step that creates one: create it with
   the project's own preparation before `up`.
+
+### Set the variables your Compose files read
+
+Keep the values your Compose files interpolate in dotenv files and declare them, in the order
+`docker compose --env-file` would take them:
+
+```toml
+[environment]
+compose_files = ["compose.yml"]
+env_files = [
+  "env/.env.shared",
+  { template = "env/stack.env.example", instance = "env/.env.local" },
+]
+```
+
+- A path names a file the project prepares itself. A `template` and an `instance` name a file `setup`
+  [creates from the tracked template](#create-environment-files-from-templates).
+- A later file wins over an earlier one. A leased port or a sibling variable wins over every file, so
+  a file that also serves plain `docker compose` cannot move a stack onto another checkout's port.
+- cockpit reads the names and a digest. It records no value, prints none, and hands Compose the path.
+- `up` and `check` refuse with `COMPOSE_ENV_FILE_UNAVAILABLE` a file that is a symbolic link, holds a
+  line that is not `KEY=value`, or sets a variable that steers Docker itself (`COMPOSE_*`, `DOCKER_*`).
+  `up` refuses a missing one too; `check` accepts it, because a fresh clone and a CI job have none.
+  `down` and `reset` need no file. Where the entry has a template, the refusal says to run `setup`.
+- A build context cannot come from an env file: cockpit never reads the value, and it could name a
+  remote repository.
+- A changed file changes the stack's inputs: run `down`, then `up`. `restart` and `rebuild` refuse until
+  then, since one service would get values the others do not have.
+
+A `${VAR}` that neither cockpit nor a declared file sets, and that has no default, is refused with
+`COMPOSE_VARIABLE_UNRESOLVED`. Write `${VAR:-}` where empty is what you mean. Compose does not load a
+project's `.env` by itself here: declare that file if the stack needs it.
+
+An untracked file that holds secrets belongs where the guard keeps agents out: a name starting
+`.env`, a `.secrets` directory, or a path listed in [`[guards] secret_paths`](configuration-reference.md#guards).
+The guard keeps agents out of an `instance` whatever its name.
+
+### Create environment files from templates
+
+`setup` creates each missing instance from its tracked template, for a sibling's
+[`environment_files`](configuration-reference.md#siblingenvironment_files) and for the stack's own `env_files`.
+The template must be tracked, the instance must be ignored by the repository, and only you can read the new file.
+A directory the instance needs and a fresh clone lacks, such as an ignored `env/.secrets`, is created for you alone.
+`setup` refuses one that is a symbolic link or a file, and names it.
+An ignore rule does not cover a file Git already tracks, so `setup` refuses a tracked instance with
+`SECRET_FILE_TRACKED`: stop tracking it with `git rm --cached <file>`, which leaves it on disk, and commit that.
+
+Let `setup` make the throwaway secrets a local stack needs. In the template, write a token where the
+random part of a value goes:
+
+```dotenv
+SESSION_KEY={generate:hex:32}
+WEBHOOK_SECRET=whsec_{generate:base64:32}
+DATABASE_URL=postgres://shop:{generate:hex:16}@db/shop
+```
+
+- Each token becomes that many fresh random bytes, from 16 to 64, written as `hex` or `base64`. Use `hex`
+  inside a URL. Every token gets its own value, so write a secret two services share under one name.
+- The rest of the template is copied as it is. A token in a comment stays text.
+- `setup` refuses a token it cannot fill with `ENVIRONMENT_FILE_MALFORMED`, naming the template, line and key,
+  and writes nothing.
+- When a template gains keys, the next `setup` appends them to the existing instance, generated values
+  included, and lists their names under `SETUP_ENVIRONMENT_KEYS_ADDED`. It never changes, reorders or removes
+  a line that is there. Delete a line to have its value generated again.
+- `setup` compares key names line by line, so it refuses to append to an instance that repeats a key or
+  spreads a quoted value over several lines. It leaves the instance alone where the template does.
+- `setup` writes nothing and names the file when it cannot read the template (`ENVIRONMENT_FILE_UNREADABLE`), or
+  when the template, or the instance with its values filled in, is larger than cockpit reads
+  (`ENVIRONMENT_FILE_TOO_LARGE`). The limit is in
+  [`environment/templates.ts`](../packages/cockpit/src/environment/templates.ts).
+- No generated value is printed, logged or recorded outside the instance.
+
+### Jobs that run once
+
+A migration, a bucket setup or a replica-set initiation runs, finishes and exits. Declare it the way
+Compose does, by having each service that needs it wait for it to finish:
+
+```yaml
+services:
+  api:
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  migrate:
+    build: ${API_DIR:-./api}
+    command: ["npm", "run", "db:migrate"]
+```
+
+`up` then waits until the job exits, counts exit status 0 as ready, and refuses any other status with
+the job's last log lines. `cold_start_seconds` covers the wait. A later `up` of a stack that is already
+up does not run the job again; one that starts a stopped stack does, as Compose would, so write the
+job to be rerun. `restart --service <job>` runs it again and `preflight` accepts it as finished.
+
+`up` starts services one after another in dependency order and waits for each, so a healthcheck must not
+wait for what a later job does. A database whose healthcheck passes only once its replica set exists,
+initiated by a job that depends on it, never becomes healthy: let the healthcheck say the server
+answers, and let the services that need the replica set wait for the job.
+
+A service that exits while nothing waits for it to finish is refused, whatever its status, because
+cockpit cannot tell a finished job from a server that quit.
 
 ### Scaffold a Compose file
 
@@ -131,9 +237,12 @@ the cockpit root already holds any Compose file.
 the generated agent files follow `environment.profiles`.
 
 The stack records the profiles it started with, and every later command on it activates the same
-set, so `down` removes the profile services too. Adding a profile changes what the stack runs, so
-`up` refuses it on a running stack with `LIFECYCLE_PROGRESS_INVALID`: run `down`, then
-`up --profile <name>`. `check` judges each service's bind mounts under the default set and under the
+set, so `down` removes the profile services too. `up --profile <name>` adds a profile to a running
+stack: it starts that profile's services and leaves the containers already there alone. It needs this
+checkout to be the stack's only holder and nothing else the stack started from to have changed, a
+checkout chosen with `use` included; otherwise `up` refuses with `LIFECYCLE_PROGRESS_INVALID`: run
+`down`, then `up --profile <name>`. When one of the added services fails, fix it and run `up` again: it
+continues without rerunning a finished job. Only `down` drops a profile. `check` judges each service's bind mounts under the default set and under the
 default set plus each other profile.
 
 ## Local URLs and port families
@@ -163,10 +272,12 @@ cleanup, even when its holder is no longer running.
 exist inside the siblings root, both as written and after following links. Get missing checkouts
 onto disk, for example with `cockpit setup`, before `sync`.
 
-`doctor` and `preflight` inspect every declared environment file in every sibling and list all
-failing paths, so one healthy file cannot hide another's missing instance or stale key names.
-Restore the checkout or bring its instance keys in line with its template. When no sibling declares
-an environment file, these checks pass.
+`doctor` and `preflight` inspect every declared environment file in every sibling, and each `env_files`
+entry with a template, and list all failing paths, so one healthy file cannot hide another's missing
+instance or stale key names. Restore the checkout, or run `setup` to
+[create the instance or add the missing keys](#create-environment-files-from-templates); a key the template
+no longer has is a person's to remove. When nothing declares an environment file with a template, these
+checks pass.
 
 ## Serve a sibling from a worktree
 
@@ -274,8 +385,8 @@ The check covers `pull` only: `setup` clones a missing sibling without running i
 ## Lifecycle and ownership
 
 `setup` gets the declared sibling checkouts onto disk and wires them up. `mount` controls how the
-stack uses a checkout and `acquire` how it gets onto disk; the two are independent. Setup looks at
-declared secret-file paths but never reads or copies their contents.
+stack uses a checkout and `acquire` how it gets onto disk; the two are independent. It also
+[creates the declared environment files from their templates](#create-environment-files-from-templates).
 
 **Instruction files.** An agent started inside a sibling loads only what its own tool reads: Codex
 and OpenCode read **AGENTS.md**, Claude Code reads **CLAUDE.md**, as runs of each tool beside a
@@ -936,7 +1047,8 @@ started by `up` from this checkout; after `down` they refuse and name `up`.
 - `ps` lists every service with its container state, health and status; a service with no container
   is `absent`.
 - `restart --service <name>` restarts the container in place, without its dependents, then waits for
-  it as `up` does and reports its last log lines when it does not become healthy.
+  it as `up` does and reports its last log lines when it does not become healthy. A
+  [job](#jobs-that-run-once) runs again.
 - `rebuild --service <name>` builds the image, replaces the container and waits the same way, for a
   change baked into the image. It also works on a stack whose start stopped at that service, and
   records the new container so `preflight` follows it.

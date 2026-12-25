@@ -1588,6 +1588,33 @@ describe('guard policy construction', () => {
         expect((await prepareGuardEvaluationPolicy(input)).kind).toBe('refusal')
     })
 
+    it('keeps the stack\'s own env instance from agents in every checkout, as it keeps a sibling\'s', async () => {
+        const { root, configPath } = await observedPolicy()
+        const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
+        config.environment.compose_files = ['compose.yml']
+        config.environment.env_files = ['shared.values', { template: '.env.stack', instance: 'stack.values' }]
+        // A sibling row for the cockpit itself may name the same instance.
+        config.sibling.push({ ...config.sibling[0]!, slug: 'self', dir: '.', var: 'SELF_DIR', environment_files: [{ template: '.env.stack', instance: 'stack.values' }] })
+        writeFileSync(configPath, stringify(config))
+        writeFileSync(join(root, 'compose.yml'), 'services: { app: { image: busybox } }\n')
+        writeFileSync(join(root, '.env.stack'), 'TOKEN={generate:hex:32}\n')
+        for (const name of ['shared.values', 'stack.values']) writeFileSync(join(root, name), 'TOKEN=synthetic\n')
+        const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
+        git('commit', '-q', '--allow-empty', '-m', 'Synthetic history')
+        const estate = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-own-instances-')))
+        scratch.push(estate)
+        git('worktree', 'add', '-q', '--detach', join(estate, 'wt'))
+        expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
+        const decide = async (command: string) => (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'claudecode', cwd: root, payload: shellPayload(command, root) },
+            { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles, resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) })).decision
+
+        for (const command of ['cat stack.values', 'echo TOKEN=x >> stack.values', `cat ${join(estate, 'wt/stack.values')}`]) {
+            expect(await decide(command), command).toMatchObject({ decision: 'deny' })
+        }
+        for (const command of ['cat shared.values', 'cat .env.stack']) expect(verdict(await decide(command)), command).not.toBe('deny')
+    }, 120_000)
+
     it('admits the checkout use recorded as another root, with its own instances, while it exists', async () => {
         const { root, configPath } = await observedPolicy()
         const worktree = join(root, 'app-feature')

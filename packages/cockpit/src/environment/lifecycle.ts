@@ -146,7 +146,9 @@ function workBasis(
         const identity = canonicalExecution(runtimeService.identity)
         const inspect = canonicalExecution(runtimeService.inspect)
         if (!start || !status || !identity || !inspect) return undefined
-        topologyServices.push({ id: service.id, dependsOn: dependencies, bindMountSources: mounts, healthcheck: service.healthcheck })
+        topologyServices.push({ id: service.id, dependsOn: dependencies, bindMountSources: mounts, healthcheck: service.healthcheck,
+            // Named only for a job, so a stack without one keeps the basis an earlier release recorded.
+            ...service.runsOnce ? { runsOnce: true } : {} })
         serviceSemantics.push({ id: runtimeService.id, start, status, identity, inspect, healthAcceptance: { ...runtimeService.healthAcceptance } })
     }
     const expectedMountSources = canonicalSet(semantics.runtimeChecks.expectedMountSources, String)
@@ -242,6 +244,11 @@ export function consumeLifecycleIssuance(plan: LifecyclePlan): LifecycleIssuance
     if (!issuance) return undefined
     issuedPlans.delete(plan)
     return issuance
+}
+
+/** Whether `progress` was recorded for exactly this work; it consumes no authority and admits nothing. */
+export function recordedForWork(runtime: RuntimeLifecycleProjection, ports: PortLeaseProjection, progress: LifecycleProgress): boolean {
+    return isRuntimeTopologyEvidence(runtime.topology) && workBasis('up', runtime.semantics, ports) === progress.workBasisSha256
 }
 
 export function admitUpProgress(input: {

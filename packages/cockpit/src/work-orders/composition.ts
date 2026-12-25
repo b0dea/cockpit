@@ -642,10 +642,11 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
     // A sibling is read where it is served, which `cockpit use` may have moved to a worktree, so a grade
     // judges the code the stack runs. One served at the cockpit root is that same repository, under the cockpit's key.
     const servedRoot = (slug: string) => servedPath(served, slug)
-    const siblingRoots = config.siblings.map(row => ({ root: servedRoot(row.slug), environmentFiles: row.environmentFiles }))
+    const instanceRoots = [...config.siblings.map(row => ({ root: servedRoot(row.slug), environmentFiles: row.environmentFiles })),
+        { root, environmentFiles: config.environmentFiles ?? [] }]
     const repositories = [{ key: '.', identity: config.cockpitName, root }, ...config.siblings.flatMap(row => servedRoot(row.slug) === root ? []
         : [{ key: row.slug, identity: `siblings/${row.slug}`, root: servedRoot(row.slug) }])]
-        .map(repository => ({ ...repository, sensitivePaths: repositoryEnvironmentInstancePaths(repository.root, siblingRoots) }))
+        .map(repository => ({ ...repository, sensitivePaths: repositoryEnvironmentInstancePaths(repository.root, instanceRoots) }))
     const keyOf = (key: string) => config.siblings.some(row => row.slug === key && servedRoot(row.slug) === root) ? '.' : key
     const qualified = (key: string, path: string) => key === '.' ? path : `${key}:${path}`
     const located = (reference: string) => {
@@ -1164,12 +1165,13 @@ export async function createConfiguredWorkApplicationComposition(input: Readonly
         const gone = await missingServedCheckout(served)
         if (gone) return { kind: 'refusal', reason: `${gone.code}: ${gone.message}; ${gone.fix}` }
         const siblingRoots = config.siblings.map(row => ({ root: servedPath(served, row.slug), environmentFiles: row.environmentFiles }))
+        const instanceRoots = [...siblingRoots, { root: config.cockpitRoot, environmentFiles: config.environmentFiles ?? [] }]
         const gateRepositories = [
             { identity: config.cockpitName, root: config.cockpitRoot,
-                sensitivePaths: repositoryEnvironmentInstancePaths(config.cockpitRoot, siblingRoots) },
+                sensitivePaths: repositoryEnvironmentInstancePaths(config.cockpitRoot, instanceRoots) },
             // A sibling served at the cockpit root is the repository above, so it is neither hashed nor reported twice.
             ...siblingRoots.map((row, index) => ({ identity: `siblings/${config.siblings[index]!.slug}`, root: row.root,
-                sensitivePaths: repositoryEnvironmentInstancePaths(row.root, siblingRoots) })).filter(row => row.root !== config.cockpitRoot),
+                sensitivePaths: repositoryEnvironmentInstancePaths(row.root, instanceRoots) })).filter(row => row.root !== config.cockpitRoot),
         ]
         const reads = createReadCommandAdapters({ configPath: captured.configPath, env: captured.env,
             sessionId: 'cockpit-work-gate-read-only', timeoutMs: 30_000 }, executeProbe)

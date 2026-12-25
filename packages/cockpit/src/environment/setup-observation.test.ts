@@ -366,6 +366,29 @@ describe('environment ignore observation', () => {
         expect(calls).toBe(1)
     })
 
+    it('judges the cockpit\'s own env files by the repository that holds the cockpit, which may start above it', async () => {
+        const root = await repository()
+        const cockpitRoot = join(root, 'control')
+        await mkdir(cockpitRoot)
+        const own = { template: 'stack.env.example', instance: '.env' }
+        const configPath = join(cockpitRoot, 'cockpit.toml')
+        const bytes = Buffer.from(`${configText().replace('siblings_root = "."', 'siblings_root = ".."')}\n[environment]\ncompose_files = ["compose.yml"]\nenv_files = ["shared.env", { template = "${own.template}", instance = "${own.instance}" }]\n`)
+        await writeFile(configPath, bytes)
+        await writeFile(join(cockpitRoot, own.template), 'TOKEN={generate:hex:32}\n')
+        await run('git', ['-C', root, 'add', 'control'])
+        const observe = async (change: object = {}) => observeEnvironmentIgnore({
+            ...await authority(root), siblingIndex: null, siblingSlug: null, siblingRoot: cockpitRoot, checkoutId: checkoutId({ checkoutPath: cockpitRoot }), environmentFile: own,
+            source: { path: configPath, byteLength: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }, ...change,
+        }, () => 'authorized')
+
+        expect(await observe()).toBe('authorized')
+        // The declaration and the directory are the cockpit's, whatever the caller names.
+        expect(await observe({ environmentFile: declaration })).toBeUndefined()
+        expect(await observe({ siblingRoot: root, checkoutId: checkoutId({ checkoutPath: root }) })).toBeUndefined()
+        await writeFile(join(root, '.gitignore'), '')
+        expect(await observe()).toEqual({ kind: 'refusal', code: 'INSTANCE_NOT_IGNORED', path: own.instance })
+    })
+
     it('reports exact Git exit-one facts without treating them as execution failures', async () => {
         const root = await repository()
         await writeFile(join(root, '.gitignore'), '')
@@ -445,6 +468,35 @@ describe('environment ignore observation', () => {
         await expect(observeEnvironmentIgnore(await authority(untrackedTemplateRoot), () => 'used')).resolves.toEqual({
             kind: 'refusal', code: 'TEMPLATE_NOT_TRACKED', path: declaration.template,
         })
+    })
+
+    it('refuses an instance Git already tracks, whatever its ignore rule says', async () => {
+        const root = await repository()
+        await writeFile(join(root, declaration.instance), 'PUBLIC_NAME=\n')
+        await run('git', ['-C', root, 'add', '--force', declaration.instance])
+        let calls = 0
+        const observe = async () => observeEnvironmentIgnore(await authority(root), () => { calls += 1; return 'authorized' })
+
+        expect(await observe()).toEqual({ kind: 'refusal', code: 'SECRET_FILE_TRACKED', path: declaration.instance })
+        expect(calls).toBe(0)
+
+        await run('git', ['-C', root, 'rm', '--quiet', '--cached', '--', declaration.instance])
+        expect(await observe()).toBe('authorized')
+    })
+
+    it('asks the index for the declared names, not for what they match as patterns', async () => {
+        const root = await repository()
+        const patterns = { template: '.env.exampl[e]', instance: '.gitignor[e]' }
+        await writeFile(join(root, 'cockpit.toml'), configText()
+            .replace('template = ".env.example"', `template = "${patterns.template}"`)
+            .replace('instance = ".env"', `instance = "${patterns.instance}"`))
+        await writeFile(join(root, patterns.template), 'PUBLIC_NAME=\n')
+        await writeFile(join(root, '.gitignore'), '.gitignor\\[e]\n')
+        const observe = async () => observeEnvironmentIgnore({ ...await authority(root), environmentFile: patterns }, () => 'authorized')
+
+        expect(await observe()).toEqual({ kind: 'refusal', code: 'TEMPLATE_NOT_TRACKED', path: patterns.template })
+        await run('git', ['-C', root, '--literal-pathspecs', 'add', '--', patterns.template])
+        expect(await observe()).toBe('authorized')
     })
 
     it('parses quoted Git path output without weakening the paired decision', async () => {

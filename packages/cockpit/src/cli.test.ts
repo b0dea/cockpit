@@ -1109,6 +1109,113 @@ describe('setup process contract', () => {
         expect(result.stderr).toBe('')
     })
 
+    it('creates the stack\'s own env file from its template, then appends the keys the template gains, by name only', () => {
+        const checkout = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-stack-')))
+        const home = mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-home-'))
+        scratch.push(checkout, home)
+        execFileSync('git', ['init', '--quiet', checkout])
+        mkdirSync(join(checkout, 'env'))
+        const template = join(checkout, 'env/stack.env.example')
+        const instance = join(checkout, 'env/.env.local')
+        writeFileSync(join(checkout, '.gitignore'), 'env/.env.local\n')
+        writeFileSync(template, 'SESSION_KEY={generate:hex:32}\n')
+        execFileSync('git', ['-C', checkout, 'add', '.gitignore', 'env/stack.env.example'])
+        const configPath = join(checkout, 'cockpit.toml')
+        writeFileSync(configPath, renderSetupConfig({ sections: ['[environment]', 'env_files = [{ template = "env/stack.env.example", instance = "env/.env.local" }]'] }))
+        const setup = (...options: string[]) => run(['setup', '--config', configPath, ...options], { HOME: home })
+
+        const created = setup('--json')
+
+        expect(created.status, `${created.stdout}\n${created.stderr}`).toBe(0)
+        expect(JSON.parse(created.stdout).result.environmentFiles).toEqual([{ kind: 'created', siblingRoot: checkout, destination: instance }])
+        const first = readFileSync(instance, 'utf8')
+        const key = /^SESSION_KEY=([0-9a-f]{64})\n$/.exec(first)?.[1]
+        expect(key).toBeDefined()
+
+        writeFileSync(template, 'SESSION_KEY={generate:hex:32}\nWEBHOOK_SECRET=whsec_{generate:base64:32}\n')
+        const appended = setup()
+
+        expect(appended.status, `${appended.stdout}\n${appended.stderr}`).toBe(0)
+        const second = readFileSync(instance, 'utf8')
+        expect(second.startsWith(first)).toBe(true)
+        const secret = /^WEBHOOK_SECRET=(whsec_\S{44})\n$/.exec(second.slice(first.length))?.[1]
+        expect(secret).toBeDefined()
+        expect(appended.stderr).toContain('has and env/.env.local lacked: WEBHOOK_SECRET')
+        for (const { stdout, stderr } of [created, appended]) for (const value of [key!, secret!]) expect(stdout + stderr).not.toContain(value)
+
+        writeFileSync(template, 'SESSION_KEY=\nWEBHOOK_SECRET=\nBROKEN={generate:hex:8}\n')
+        const refused = setup()
+
+        expect(refused.status).toBe(2)
+        expect(refused.stderr).toContain(`${template} line 3, key BROKEN`)
+        expect(readFileSync(instance, 'utf8')).toBe(second)
+    })
+
+    it('leaves an env file alone, and says what to fix, when Git tracks it or a file is over the size limit', () => {
+        const checkout = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-refused-')))
+        const home = mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-home-'))
+        scratch.push(checkout, home)
+        execFileSync('git', ['init', '--quiet', checkout])
+        const template = join(checkout, 'stack.env.example')
+        const instance = join(checkout, '.env')
+        const canary = 'instance-value-canary'
+        writeFileSync(join(checkout, '.gitignore'), '.env\n')
+        writeFileSync(template, 'KEY=\nTOKEN={generate:hex:32}\n')
+        writeFileSync(instance, `KEY=${canary}\n`)
+        execFileSync('git', ['-C', checkout, 'add', '--force', '.gitignore', 'stack.env.example', '.env'])
+        const configPath = join(checkout, 'cockpit.toml')
+        writeFileSync(configPath, renderSetupConfig({ sections: ['[environment]', 'env_files = [{ template = "stack.env.example", instance = ".env" }]'] }))
+        const refused = (expected: string) => {
+            const before = readFileSync(instance, 'utf8')
+            const { status, stdout, stderr } = run(['setup', '--config', configPath], { HOME: home })
+            expect(status).toBe(2)
+            expect(stderr).toContain(expected)
+            expect(stdout + stderr).not.toContain(canary)
+            expect(readFileSync(instance, 'utf8') === before).toBe(true)
+            return stderr
+        }
+
+        expect(refused('SECRET_FILE_TRACKED')).toContain('git rm --cached')
+        execFileSync('git', ['-C', checkout, 'rm', '--quiet', '--cached', '.env'])
+
+        writeFileSync(instance, `KEY=${canary}${'x'.repeat(1024 * 1024 - 64)}\n`)
+        expect(refused('ENVIRONMENT_FILE_TOO_LARGE')).toContain(instance)
+        writeFileSync(instance, `KEY=${canary}\n`)
+        writeFileSync(template, `KEY=${'x'.repeat(1024 * 1024)}\n`)
+        expect(refused('ENVIRONMENT_FILE_TOO_LARGE')).toContain(template)
+    })
+
+    it('creates a gitignored directory a fresh clone lacks, unless the template is refused or something is in the way', () => {
+        const checkout = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-directory-')))
+        const home = mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-home-'))
+        scratch.push(checkout, home)
+        execFileSync('git', ['init', '--quiet', checkout])
+        mkdirSync(join(checkout, 'env'))
+        const secrets = join(checkout, 'env/.secrets')
+        writeFileSync(join(checkout, 'env/stack.env.example'), 'TOKEN={generate:hex:32}\n')
+        const configPath = join(checkout, 'cockpit.toml')
+        writeFileSync(configPath, renderSetupConfig({ sections: ['[environment]', 'env_files = [{ template = "env/stack.env.example", instance = "env/.secrets/stack.env" }]'] }))
+        const setup = () => run(['setup', '--config', configPath], { HOME: home })
+
+        expect(setup().stderr).toContain('INSTANCE_NOT_IGNORED')
+        writeFileSync(join(checkout, '.gitignore'), 'env/.secrets/\n')
+        expect(setup().stderr).toContain('TEMPLATE_NOT_TRACKED')
+        expect(existsSync(secrets)).toBe(false)
+
+        execFileSync('git', ['-C', checkout, 'add', '.gitignore', 'env/stack.env.example'])
+        symlinkSync(home, secrets)
+        expect(setup().stderr).toMatch(/SETUP_PATH_SYMLINK.*env\/\.secrets, a directory it needs, is a symbolic link/)
+        rmSync(secrets)
+        writeFileSync(secrets, '')
+        expect(setup().stderr).toMatch(/SETUP_PATH_TYPE_INVALID.*env\/\.secrets, a directory it needs, exists and is not a directory/)
+        rmSync(secrets)
+
+        const created = setup()
+        expect(created.status, created.stderr).toBe(0)
+        expect(readFileSync(join(secrets, 'stack.env'), 'utf8')).toMatch(/^TOKEN=[0-9a-f]{64}\n$/)
+        expect(statSync(secrets).mode & 0o777).toBe(0o700)
+    })
+
     it('does not execute a plan returned by a handler override', async () => {
         const directory = mkdtempSync(join(tmpdir(), 'cockpit-cli-setup-'))
         scratch.push(directory)

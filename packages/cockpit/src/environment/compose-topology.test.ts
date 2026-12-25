@@ -65,6 +65,22 @@ describe('compose topology mount posture', () => {
             siblings: [{ slug: 'shop', var: 'SHOP_DIR', mount: 'always', path: root }],
         })).map(row => row.code)).toEqual([])
     })
+
+    it('admits a bind of the cockpit\'s own declared path, asks for none, and follows no link out of the cockpit', async () => {
+        const root = product()
+        const cockpit = product()
+        mkdirSync(join(cockpit, 'stubs'))
+        symlinkSync(product(), join(cockpit, 'linked'), 'dir')
+        const withOwn = async (mountSources: readonly string[]) => (await assessComposeTopology([service([root, ...mountSources])], {
+            projectDirectory: cockpit, portVariables: [], hostPaths: [], own: { root: cockpit, paths: [join(cockpit, 'stubs'), join(cockpit, 'linked')] },
+            siblings: [{ slug: 'shop', var: 'SHOP_DIR', mount: 'always', path: root }],
+        })).map(row => [row.code, row.target])
+        expect(await withOwn(['./stubs', './stubs/payments'])).toEqual([])
+        // Which services use one depends on the active profiles, so an unused one is no finding.
+        expect(await withOwn([])).toEqual([])
+        expect(await withOwn(['./secrets'])).toEqual([['COMPOSE_BIND_UNDECLARED', 'compose:api:./secrets']])
+        expect(await withOwn(['./linked'])).toEqual([['COMPOSE_BIND_UNDECLARED', 'compose:api:./linked']])
+    })
 })
 
 describe('compose topology port exposure', () => {
