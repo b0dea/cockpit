@@ -170,6 +170,9 @@ DATABASE_URL=postgres://shop:{generate:hex:16}@db/shop
 - Each token becomes that many fresh random bytes, from 16 to 64, written as `hex` or `base64`. Use `hex`
   inside a URL. Every token gets its own value, so write a secret two services share under one name.
 - The rest of the template is copied as it is. A token in a comment stays text.
+- Write `{fill}` for a value only a person has, such as a vendor's test key: `API_KEY={fill} # the test key, from the
+  vendor's dashboard`. `up` stops before it starts anything while one is left, and names the file and the keys. Leave a
+  value the stack runs without empty instead. This covers the stack's own `env_files`, not a sibling's.
 - `setup` refuses a token it cannot fill with `ENVIRONMENT_FILE_MALFORMED`, naming the template, line and key,
   and writes nothing.
 - In a linked worktree, a key a person filled in the main checkout's instance keeps that value, so an agent that takes a
