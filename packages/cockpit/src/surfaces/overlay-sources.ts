@@ -9,6 +9,7 @@ import { readBoundedFile } from '../bounded-read.js'
 import { hasErrorCode } from '../environment/contract.js'
 import { instructionRisk } from '../guards/instruction-frontmatter.js'
 import { guardRuleAction, type GuardRuleOverrides } from '../guards/rules.js'
+import { markdownFrontmatter } from '../markdown-frontmatter.js'
 import { sha256Hex } from '../sha256.js'
 import { OVERLAY_SOURCE_ROOT, SURFACE_FILE_MAX_BYTES } from './contract.js'
 
@@ -26,22 +27,42 @@ export const overlaySourceFile = (path: string): string => `${OVERLAY_SOURCE_ROO
 export const overlayTextOpen = (config: Readonly<{ guards: Readonly<{ rules?: GuardRuleOverrides | undefined }> }>): boolean =>
     guardRuleAction('agent-instructions', config.guards.rules) === 'allow'
 
+// What runs something, or runs it without asking, wherever a frontmatter sets it: a section such as `claudecode:` reaches
+// that tool's own frontmatter.
+const RUNNING_KEY = /^(?:hooks|mcp-?servers|permission-?mode)$/i
+
+function setsRunningKey(value: unknown): boolean {
+    return value !== null && typeof value === 'object'
+        && Object.entries(value).some(([key, item]) => RUNNING_KEY.test(key.trim()) || setsRunningKey(item))
+}
+
 /** Whether a source can run something by being loaded: hooks do, and so does a rule, skill or agent that registers or embeds one. */
 function runsSomething({ path, bytes }: OverlaySource): boolean {
-    return path === 'hooks.jsonc' || instructionRisk(typeof bytes === 'string' ? bytes : new TextDecoder().decode(bytes)) !== undefined
+    if (path === 'hooks.jsonc') return true
+    const text = typeof bytes === 'string' ? bytes : new TextDecoder().decode(bytes)
+    if (instructionRisk(text) !== undefined) return true
+    const frontmatter = markdownFrontmatter(text)
+    return frontmatter.kind === 'invalid' || frontmatter.kind === 'present' && setsRunningKey(frontmatter.value)
+}
+
+/** One digest over the declared path and content of overlay sources, whatever order they are declared in. */
+export function overlaySourcesSha256(sources: readonly OverlaySource[]): string {
+    return sha256Hex(JSON.stringify(sources.map(({ path, bytes }) => [path, sha256Hex(bytes)]).sort(([left], [right]) => left! < right! ? -1 : 1)))
 }
 
 /**
- * One digest over the declared path and content of every overlay source a person approves, whatever order they are
- * declared in: all of them, or, where plain instructions are `open` to agents, those that can run something.
+ * The digest of the sources a person approves under `config`: every one, or, with plain instructions open to agents, those
+ * that can run something. `running` is always of the latter, for judging a configuration that has just closed the rule.
  */
-export function overlaySourcesSha256(sources: readonly OverlaySource[], open = false): string {
-    return sha256Hex(JSON.stringify(sources.filter(source => !open || runsSomething(source))
-        .map(({ path, bytes }) => [path, sha256Hex(bytes)]).sort(([left], [right]) => left! < right! ? -1 : 1)))
+export interface OverlayDigests { readonly approved: string; readonly running: string }
+
+export function overlayDigests(sources: readonly OverlaySource[], open: boolean): OverlayDigests {
+    const running = overlaySourcesSha256(sources.filter(runsSomething))
+    return { approved: open ? running : overlaySourcesSha256(sources), running }
 }
 
-/** The digest of the overlay sources on disk now, or undefined when one cannot be read, which rendering refuses by name. */
-export function currentOverlaySourcesSha256(root: string, config: OverlayDeclarations & Parameters<typeof overlayTextOpen>[0]): string | undefined {
+/** The digests of the overlay sources on disk now, or undefined when one cannot be read, which rendering refuses by name. */
+export function currentOverlayDigests(root: string, config: OverlayDeclarations & Parameters<typeof overlayTextOpen>[0]): OverlayDigests | undefined {
     const sources: OverlaySource[] = []
     for (const path of overlaySourcePaths(config)) {
         try {
@@ -53,5 +74,5 @@ export function currentOverlaySourcesSha256(root: string, config: OverlayDeclara
             throw error
         }
     }
-    return overlaySourcesSha256(sources, overlayTextOpen(config))
+    return overlayDigests(sources, overlayTextOpen(config))
 }

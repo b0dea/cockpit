@@ -9,13 +9,17 @@ describe('a rules overlay', () => {
             expect(rule(everywhere), everywhere).toMatchObject({ kind: 'always', bytes: expect.stringContaining('Keep migrations additive.') })
         }
         expect(readRuleOverlay('Keep migrations additive.\n')).toMatchObject({ kind: 'always' })
+        // Rulesync takes `globs` only as a list, and a rule for every file needs none.
+        expect(rule('globs: "**/*"\n')).toMatchObject({ kind: 'always', bytes: expect.not.stringContaining('globs') })
     })
 
     it('is read when needed once it names files or work', () => {
-        expect(rule('paths:\n  - "db/**"\n  - "*.sql"\n')).toEqual({ kind: 'when-needed', before: 'editing `db/**` or `*.sql`' })
-        expect(rule('globs: "db/**"\n')).toEqual({ kind: 'when-needed', before: 'editing `db/**`' })
-        expect(rule('when: pushing a branch or opening a pull request\n')).toEqual({ kind: 'when-needed', before: 'pushing a branch or opening a pull request' })
-        expect(rule('paths: db/**\nwhen: running a migration\n')).toEqual({ kind: 'when-needed', before: 'editing `db/**`; running a migration' })
+        expect(rule('paths:\n  - "db/**"\n  - "*.sql"\n')).toEqual({ kind: 'when-needed', before: 'editing `db/**` or `*.sql`', bytes: 'Keep migrations additive.\n' })
+        expect(rule('globs: "db/**"\n')).toMatchObject({ kind: 'when-needed', before: 'editing `db/**`' })
+        expect(rule('when: pushing a branch or opening a pull request\n')).toMatchObject({ kind: 'when-needed', before: 'pushing a branch or opening a pull request' })
+        expect(rule('paths: db/**\nwhen: running a migration\n')).toMatchObject({ kind: 'when-needed', before: 'editing `db/**`; running a migration' })
+        // Editors on Windows write these; the scope must not disappear with them.
+        expect(readRuleOverlay('\uFEFF---\r\npaths: db/**\r\n---\r\nKeep migrations additive.\r\n')).toMatchObject({ kind: 'when-needed', before: 'editing `db/**`' })
     })
 
     it('is refused where its scope cannot be read, rather than loaded everywhere', () => {

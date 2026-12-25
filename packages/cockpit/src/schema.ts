@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { parseDocument } from 'yaml'
+import { markdownFrontmatter } from './markdown-frontmatter.js'
 import { GUARD_HOST_LIMITS, GUARD_HOST_PATTERN, normalizeGuardHost } from './guards/host.js'
 import { GUARD_RULE_ACTIONS, GUARD_RULE_NAMES, guardRuleActions, isGuardRuleName, type GuardRuleOverrides } from './guards/rules.js'
 import { OVERLAY_SOURCE_ROOT, SURFACE_FEATURES, SURFACE_OUTPUT_MAX_FILES, SURFACE_TARGETS, surfaceSourcesMatchFeature, type SurfaceFeature } from './surfaces/contract.js'
@@ -497,16 +497,7 @@ const SurfaceBytes = z.string().max(65_536).refine((bytes) => Buffer.byteLength(
 
 function hasYamlOnlyMarkdownFrontmatter(path: string, bytes: string): boolean {
     if (!path.endsWith('.md')) return true
-    const normalized = bytes.charCodeAt(0) === 0xFEFF ? bytes.slice(1) : bytes
-    if (!normalized.startsWith('---')) return true
-    const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(normalized)
-    if (!match) return false
-    try {
-        const document = parseDocument(match[1]!, { uniqueKeys: true })
-        if (document.errors.length > 0 || document.warnings.length > 0) return false
-        document.toJS({ maxAliasCount: 0 })
-        return true
-    } catch { return false } // The caller reports front matter that is not plain YAML; parser text would quote the file.
+    return markdownFrontmatter(bytes).kind !== 'invalid'
 }
 
 /** One source with its text: a built-in asset, or an overlay's file as sync read it. */

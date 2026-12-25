@@ -44,6 +44,7 @@ import type { GateRegistry } from '../../testing/gates.js'
 import type { GeneratedCheckoutIdentity } from '../setup-observation.js'
 import { refusalOutcome as refuse } from '../../refusal.js'
 import { GUARD_HELD_CALLS } from '../../surfaces/harness-registry.js'
+import type { OverlayDigests } from '../../surfaces/overlay-sources.js'
 
 export const OWNER = 'generated-environment-application'
 
@@ -193,6 +194,8 @@ export interface PreparedEnvironment {
     readonly workEnvironment: ConsumedWorkEnvironmentConfig
     readonly node: ResolvedExecutable
     readonly guardHandler?: GuardHandlerIdentity
+    /** The digests of the overlay text this render read; `guardHandler` records the approved one. */
+    readonly overlays?: OverlayDigests
     // Each mounted sibling's absolute directory, which `sync` writes to machine-local files that the
     // committed OpenCode grant reads; see openCodeExternalDirectories.
     readonly openCodeGrantRoots: readonly Readonly<{ slug: string; root: string }>[]

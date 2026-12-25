@@ -1,6 +1,6 @@
 import { basename, join } from 'node:path'
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
-import { parseDocument } from 'yaml'
+import { markdownFrontmatter } from '../../markdown-frontmatter.js'
 import { SURFACE_TARGETS, type SurfaceFeature, type SurfaceSourceFile, type SurfaceTarget } from '../../surfaces/contract.js'
 import { harnessFact } from '../../surfaces/harness-registry.js'
 import { RULESYNC_VERSION, type SurfaceGenerationOutcome } from '../../surfaces/generator-adapter.js'
@@ -76,13 +76,12 @@ const EVERY_FILE = new Set(['**/*', '**'])
  * says when it applies, by files (`paths`, or `globs`) or in words (`when`), costs a session one line there: the work it
  * is for and the file to read first. No harness but Claude Code loads a rule by path, and a line serves them all.
  */
-export function readRuleOverlay(bytes: string): Readonly<{ kind: 'always'; bytes: string }> | Readonly<{ kind: 'when-needed'; before: string }>
+export function readRuleOverlay(bytes: string): Readonly<{ kind: 'always'; bytes: string }> | Readonly<{ kind: 'when-needed'; before: string; bytes: string }>
     | Readonly<{ kind: 'refusal'; reason: string }> {
-    if (!bytes.startsWith('---\n')) return { kind: 'always', bytes: `---\nroot: true\ntargets: ["*"]\n---\n${bytes}` }
-    const end = bytes.indexOf('\n---\n', 4)
-    if (end < 0) return { kind: 'refusal', reason: 'opens a frontmatter block that never closes with a `---` line' }
-    const document = parseDocument(bytes.slice(4, end + 1), { uniqueKeys: true })
-    const frontmatter: unknown = document.errors.length === 0 ? document.toJS({ maxAliasCount: 0 }) : undefined
+    const read = markdownFrontmatter(bytes)
+    if (read.kind === 'absent') return { kind: 'always', bytes: `---\nroot: true\ntargets: ["*"]\n---\n${read.body}` }
+    if (read.kind === 'invalid') return { kind: 'refusal', reason: 'opens a frontmatter block that does not close with a `---` line or is not YAML' }
+    const { document, value: frontmatter, body } = read
     if (!frontmatter || typeof frontmatter !== 'object' || Array.isArray(frontmatter)) {
         return { kind: 'refusal', reason: 'has frontmatter that is not a YAML mapping' }
     }
@@ -100,11 +99,11 @@ export function readRuleOverlay(bytes: string): Readonly<{ kind: 'always'; bytes
         if (typeof when !== 'string' || when.trim() === '' || when.length > 200 || /[\n\r]/.test(when.trim())) return { kind: 'refusal', reason: 'has a `when` that is not one line of at most 200 characters' }
         scopes.push(when.trim())
     }
-    if (scopes.length > 0) return { kind: 'when-needed', before: scopes.join('; ') }
-    document.delete('paths')
+    if (scopes.length > 0) return { kind: 'when-needed', before: scopes.join('; '), bytes: body }
+    for (const consumed of ['paths', 'globs']) document.delete(consumed)
     document.set('root', true)
     if (!document.has('targets')) document.set('targets', ['*'])
-    return { kind: 'always', bytes: `---\n${document.toString()}---\n${bytes.slice(end + 5)}` }
+    return { kind: 'always', bytes: `---\n${document.toString()}---\n${body}` }
 }
 
 

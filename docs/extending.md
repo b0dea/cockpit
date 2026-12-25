@@ -54,7 +54,7 @@ Keep migrations additive.
 ```
 
 **AGENTS.md** then holds one line, telling agents to read the file before editing `db/**` or running a
-migration, and the text stays in the overlay file. `paths` is the key Claude Code uses in
+migration, and `sync` publishes the text under `.cockpit/rules/`. `paths` is the key Claude Code uses in
 `.claude/rules`, so those files move over as they are.
 
 ## Build beside cockpit

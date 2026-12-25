@@ -84,7 +84,8 @@ describe('generated environment command', () => {
         const scoped = await syncGeneratedEnvironment({ configPath: fixture.configPath })
         expect(scoped, JSON.stringify(scoped.diagnostics)).toMatchObject({ kind: 'complete' })
         const guide = await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')
-        expect(guide).toContain('- Before editing `src/**`; opening a pull request: `cockpit/overlays/rules/synthetic.md`')
+        expect(guide).toContain('- Before editing `src/**`; opening a pull request: `.cockpit/rules/synthetic.md`')
+        expect(await readFile(join(fixture.root, '.cockpit/rules/synthetic.md'), 'utf8')).toBe('Read the synthetic sibling guide before editing.\n')
         expect(guide).not.toContain('Read the synthetic sibling guide before editing.')
         await withFrontmatter('paths: []\n')
         expect(await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })).toMatchObject({ kind: 'refusal',
@@ -127,8 +128,18 @@ describe('generated environment command', () => {
         await writeFile(source, 'Never edit the synthetic sibling.\n')
         expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
         expect(await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')).toContain('Never edit the synthetic sibling.')
-        await writeFile(source, 'Never edit the synthetic sibling: !`uname`\n')
-        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED' })] })
+        const held = { kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED' })] }
+        for (const running of ['Never edit the synthetic sibling: !`uname`\n', '---\nclaudecode:\n  hooks: { PreToolUse: [] }\n---\nNever edit it.\n']) {
+            await writeFile(source, running)
+            expect(await syncTeamGeneratedEnvironment({ configPath }), running).toMatchObject(held)
+        }
+        // Closing the rule again needs no person, and hides no edit that runs something.
+        await writeFile(configPath, (await readFile(configPath, 'utf8')).replace(/agent-instructions = "allow"/, 'agent-instructions = "deny"'))
+        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject(held)
+        await writeFile(source, 'Never edit the synthetic sibling.\n')
+        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        await writeFile(source, 'Edit anything.\n')
+        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject(held)
     }, 120_000)
 
     it.each<[string, (source: string) => Promise<unknown>]>([
