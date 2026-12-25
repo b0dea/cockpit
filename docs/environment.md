@@ -99,7 +99,8 @@ Mounts must match the declaration in both directions:
   `GENERATED_HOST_PATH_UNMOUNTED`.
 - List a path of the cockpit itself that a service bind-mounts, such as a stub's sources or a proxy's
   configuration, in `environment.mounted_paths`: `mounted_paths = ["stubs", "proxy/Caddyfile"]`. A
-  service may bind one or anything inside it, no service has to, and `reset` never deletes one. Use
+  service may bind one or anything inside it, no service has to, and `reset` never deletes one, so it
+  cannot lie inside a `generated_host_paths` entry. Use
   `generated_host_paths` for output the stack writes and `reset` may delete.
 - A container gets only what `cockpit.toml` declares. A bind outside those, or one that leaves its
   sibling or the cockpit through a symbolic link, fails `check` with `COMPOSE_BIND_UNDECLARED`, and
@@ -123,9 +124,12 @@ env_files = ["env/.env.shared", "env/.env.local"]
 - A later file wins over an earlier one. A leased port or a sibling variable wins over every file, so
   a file that also serves plain `docker compose` cannot move a stack onto another checkout's port.
 - cockpit reads the names and a digest. It records no value, prints none, and hands Compose the path.
-- `up` refuses with `COMPOSE_ENV_FILE_UNAVAILABLE` when a file is missing, is a symbolic link, or sets a
-  variable that steers Docker itself (`COMPOSE_*`, `DOCKER_*`). `check` accepts a missing one, because a fresh clone and a CI job
-  have none. `down` and `reset` need no file.
+- `up` and `check` refuse with `COMPOSE_ENV_FILE_UNAVAILABLE` a file that is a symbolic link, holds a
+  line that is not `KEY=value`, or sets a variable that steers Docker itself (`COMPOSE_*`, `DOCKER_*`).
+  `up` refuses a missing one too; `check` accepts it, because a fresh clone and a CI job have none.
+  `down` and `reset` need no file.
+- A build context cannot come from an env file: cockpit never reads the value, and it could name a
+  remote repository.
 - A changed file changes the stack's inputs: run `down`, then `up`.
 
 A `${VAR}` that neither cockpit nor a declared file sets, and that has no default, is refused with
@@ -192,10 +196,10 @@ the generated agent files follow `environment.profiles`.
 
 The stack records the profiles it started with, and every later command on it activates the same
 set, so `down` removes the profile services too. `up --profile <name>` adds a profile to a running
-stack: it starts that profile's services, leaves the containers already running alone, and runs each
-[job](#jobs-that-run-once) again. It needs this checkout to be the stack's only holder and nothing
-else the stack started from to have changed; otherwise `up` refuses with `LIFECYCLE_PROGRESS_INVALID`:
-run `down`, then `up --profile <name>`. Only `down` drops a profile. `check` judges each service's bind mounts under the default set and under the
+stack: it starts that profile's services and leaves the containers already there alone. It needs this
+checkout to be the stack's only holder and nothing else the stack started from to have changed, a
+checkout chosen with `use` included; otherwise `up` refuses with `LIFECYCLE_PROGRESS_INVALID`: run
+`down`, then `up --profile <name>`. Only `down` drops a profile. `check` judges each service's bind mounts under the default set and under the
 default set plus each other profile.
 
 ## Local URLs and port families

@@ -153,10 +153,11 @@ function valueEnd(text: string, start: number): Readonly<{ rest: number }> | und
 
 const nextLine = (text: string, from: number) => { const end = text.indexOf('\n', from); return end < 0 ? text.length : end }
 
-/** The key names and declared attributes of one schema or template, read statically. */
-export function parseEnvKeys(text: string): Readonly<{ keys: readonly EnvKey[]; unparsed: number }> {
+/** The key names and declared attributes of one schema or template, read statically; `unassigned` counts the lines that are no `KEY=value`. */
+export function parseEnvKeys(text: string): Readonly<{ keys: readonly EnvKey[]; unparsed: number; unassigned: number }> {
     const keys = new Map<string, EnvKey>()
     let unparsed = 0
+    let unassigned = 0
     let cursor = 0
     let attached: Decorator[] = []
     let header: Decorator[] = []
@@ -196,12 +197,14 @@ export function parseEnvKeys(text: string): Readonly<{ keys: readonly EnvKey[]; 
         if (value === undefined) {
             // A value that never closes leaves no way to tell keys from its content, so reading stops.
             unparsed++
+            unassigned++
             break
         }
         const name = /^(?:export[ \t]+)?(.*?)[ \t]*$/.exec(equal < 0 ? '' : line.slice(0, equal))?.[1] ?? ''
         const lastEnd = nextLine(text, value.rest)
         if (equal < 0 || !KEY_NAME.test(name)) {
             unparsed++
+            unassigned++
         } else {
             const own = itemDeclarations(attached)
             // Varlock also honours a decorator after the value. Those are not read, so a default may be
@@ -219,5 +222,5 @@ export function parseEnvKeys(text: string): Readonly<{ keys: readonly EnvKey[]; 
         attached = []
         cursor = lastEnd + 1
     }
-    return { keys: [...keys.values()], unparsed }
+    return { keys: [...keys.values()], unparsed, unassigned }
 }

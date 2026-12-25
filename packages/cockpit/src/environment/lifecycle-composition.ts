@@ -601,7 +601,7 @@ export function createLifecycleCommandAdapters(
             'lifecycle progress record is malformed', context.namespace.paths.lifecycle(context.stackId).path))
         const recordedProfiles = recordedValue?.activeProfiles ?? []
         const activeProfiles = [...new Set([...currentBinding.config.environment.profiles,
-            ...input.activeProfiles ?? [], ...recordedProfiles])].filter((profile) => !droppedProfiles.includes(profile)).sort()
+            ...purpose === 'recorded' ? [] : input.activeProfiles ?? [], ...recordedProfiles])].filter((profile) => !droppedProfiles.includes(profile)).sort()
         let expectedMountSources: readonly string[]
         const declared = await readComposeArtifacts(currentBinding.checkoutRoot, currentBinding.config.environment.compose_files)
         if (!declared) return undefined

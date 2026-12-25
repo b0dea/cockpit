@@ -11,8 +11,8 @@ import { nodeAuthority, readAnchoredFile, readAnchoredBatches, readAnchoredRoots
 import { errorCause, RefusalError } from '../contract.js'
 import { observationEnvironment, resolveDockerExecutable } from '../executable.js'
 import { assessComposeTopology, composeProjectDirectory, observeComposeTopology } from '../compose-topology.js'
-import { sharedVolumeNames, unresolvedComposeVariables } from '../compose-variables.js'
-import { readComposeArtifacts, readComposeEnvFile, unresolvedVariables } from '../runtime.js'
+import { sharedVolumeNames, suppliedVariables, unresolvedComposeVariables } from '../compose-variables.js'
+import { envFileUnavailable, readComposeArtifacts, readComposeEnvFile, unresolvedVariables } from '../runtime.js'
 import { declaredRuntime } from '../declaration.js'
 import { refusalOutcome as refuse } from '../../refusal.js'
 import {
@@ -270,14 +270,15 @@ async function composeTopologyDiagnostics(
     const [files, envFiles] = await Promise.all([readComposeArtifacts(root, config.environment.compose_files),
         Promise.all((config.environment.env_files ?? []).map(reference => readComposeEnvFile(root, reference)))])
     // An env file is often untracked, so a fresh clone or a CI job lacks it; what it would set is unknown there, and `up` judges it.
-    const names = envFiles.flatMap(file => file.kind === 'complete' ? file.file.names : [])
-    const supplied = new Set([...Object.keys(config.ports.bases), ...config.sibling.map(sibling => sibling.var), 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID', ...names])
+    const refused = envFiles.flatMap((file, index) => file.kind === 'unavailable' ? [envFileUnavailable(config.environment.env_files![index]!, file.reason)] : [])
+    const supplied = suppliedVariables([...Object.keys(config.ports.bases), ...config.sibling.map(sibling => sibling.var), 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID', 'COMPOSE_PROJECT_NAME'],
+        envFiles.flatMap(file => file.kind === 'complete' ? [file.file] : []))
     const unset = envFiles.some(file => file.kind !== 'complete') ? [] : (files ?? []).flatMap(({ reference, source }) => {
         const variables = unresolvedComposeVariables(source, supplied)
         return variables.length > 0 ? [unresolvedVariables(reference, variables)] : []
     })
     const shared = (files ?? []).flatMap(({ source }) => sharedVolumeNames(source, Object.keys(config.ports.bases)))
-    return [...unset, ...shared, ...await assessComposeTopology(observed.services, {
+    return [...refused, ...unset, ...shared, ...await assessComposeTopology(observed.services, {
         projectDirectory: composeProjectDirectory(root, config.environment.compose_files),
         portVariables: Object.keys(config.ports.bases),
         siblings: config.sibling.map(sibling => ({

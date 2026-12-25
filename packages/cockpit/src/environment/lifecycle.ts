@@ -246,6 +246,11 @@ export function consumeLifecycleIssuance(plan: LifecyclePlan): LifecycleIssuance
     return issuance
 }
 
+/** Whether `progress` was recorded for exactly this work; it consumes no authority and admits nothing. */
+export function recordedForWork(runtime: RuntimeLifecycleProjection, ports: PortLeaseProjection, progress: LifecycleProgress): boolean {
+    return isRuntimeTopologyEvidence(runtime.topology) && workBasis('up', runtime.semantics, ports) === progress.workBasisSha256
+}
+
 export function admitUpProgress(input: {
     readonly lifecycleStage: LifecycleStageProjection
     readonly runtime: RuntimeLifecycleProjection

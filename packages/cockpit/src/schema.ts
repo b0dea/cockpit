@@ -130,6 +130,13 @@ export const Environment = z
             }
         }
 
+        // `reset` deletes a generated host path whole, and with it whatever is kept inside.
+        environment.mounted_paths?.forEach((path, index) => {
+            const generated = environment.generated_host_paths.find((entry) => path === entry || path.startsWith(`${entry}/`))
+            if (generated !== undefined) ctx.addIssue({ code: 'custom', path: ['mounted_paths', index],
+                message: `${JSON.stringify(path)} lies in generated_host_paths entry ${JSON.stringify(generated)}, which reset deletes` })
+        })
+
         // A seed reruns only when a resettable volume is new, so without one it would run once and
         // never again while reading as a control.
         if (environment.seed && environment.resettable_volumes.length === 0) {
@@ -646,6 +653,9 @@ export const CockpitConfig = z
                     code: 'custom', path: ['environment', 'profiles', index],
                     message: `profile ${JSON.stringify(name)} activates nothing: the environment declares no compose_files`,
                 })
+            })
+            for (const field of ['env_files', 'mounted_paths'] as const) if (cfg.environment[field]) ctx.addIssue({
+                code: 'custom', path: ['environment', field], message: `${field} serves no Compose file: the environment declares no compose_files`,
             })
         }
         if (cfg.docs) {

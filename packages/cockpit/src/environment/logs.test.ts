@@ -329,7 +329,7 @@ describe('authenticated failure logs', () => {
         writeFileSync(envPath, envSource)
         const evidence = await earlyFailureEvidence(`${new Date().toISOString()} it broke\n`, 0, input.composeFiles, {
             ownComposeFiles: true, cockpitId: cockpitId({ name: 'synthetic', mainCheckoutPath: '/tmp/main' }), stackId: stack,
-            envFiles: [{ path: envPath, sha256: sha(envSource), names: ['TOKEN'] }],
+            envFiles: [{ path: envPath, sha256: sha(envSource), names: ['TOKEN'], empty: [] }],
         }, ['jobs', 'mail'])
         const plan = planFailureLogs({ evidence, ...bounds })
         if (plan.kind !== 'planned') throw new Error(plan.reason)

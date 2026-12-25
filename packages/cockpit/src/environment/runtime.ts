@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path'
-import { realpath } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import { parseDocument } from 'yaml'
 import { readBoundedFile } from '../bounded-read.js'
 import { authenticatedExecutionOutcome, failedStepStderr, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
@@ -11,6 +11,7 @@ import {
     DOCKER_CLIENT_ENVIRONMENT,
     ENVIRONMENT_CODES,
     errorCause,
+    hasErrorCode,
     isCanonicalTimestamp,
     HOST_PROCESS_CONTROL_ENV,
     snapshotExecutionPlan,
@@ -45,7 +46,7 @@ import {
 import type { StateNamespace } from './state.js'
 import { consumeSetupCheckoutProjection, type ConsumedSetupCheckoutObservation, type SetupCheckoutProjection } from './setup-observation.js'
 import { composeProcessEnvironment } from './compose-environment.js'
-import { unresolvedComposeVariables } from './compose-variables.js'
+import { standInValues, suppliedVariables, unresolvedComposeVariables } from './compose-variables.js'
 import { parseEnvKeys } from './env-keys.js'
 import { exactOwnKeys } from '../exact-keys.js'
 
@@ -143,13 +144,22 @@ export async function readComposeArtifact(root: string, reference: string, expec
 
 /** An `environment.env_files` entry inside `root`: the names it sets and its digest. Its values stay in the file. */
 export async function readComposeEnvFile(root: string, reference: string): Promise<
-    Readonly<{ kind: 'complete'; file: ComposeEnvFile }> | Readonly<{ kind: 'unavailable'; reason: string }>> {
+    Readonly<{ kind: 'complete'; file: ComposeEnvFile }> | Readonly<{ kind: 'missing' | 'unavailable'; reason: string }>> {
     const artifact = await readComposeArtifact(root, reference)
-    if (!artifact) return { kind: 'unavailable', reason: 'it is missing, larger than 1 MiB, not UTF-8 text, or reached through a symbolic link' }
-    const names = [...new Set(parseEnvKeys(artifact.source).keys.map(({ name }) => name))].sort()
-    const control = names.find((name) => HOST_PROCESS_CONTROL_ENV.test(name))
+    if (!artifact) {
+        const absent = await lstat(resolve(root, reference)).then(() => false, (error: unknown) => hasErrorCode(error, 'ENOENT'))
+        return absent ? { kind: 'missing', reason: 'it does not exist' }
+            : { kind: 'unavailable', reason: 'it is larger than 1 MiB, not UTF-8 text, or reached through a symbolic link' }
+    }
+    // Compose reads some lines cockpit does not, such as KEY: value and a value in backticks, so a control variable is
+    // looked for on every line, and a file with a line that is no plain assignment is not vouched for.
+    const control = artifact.source.split('\n').map((line) => /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[=:]/.exec(line)?.[1])
+        .find((name) => name !== undefined && HOST_PROCESS_CONTROL_ENV.test(name))
     if (control !== undefined) return { kind: 'unavailable', reason: `it sets ${control}, which would change how Docker Compose itself runs` }
-    return { kind: 'complete', file: { path: artifact.canonicalPath, sha256: artifact.sha256, names } }
+    const { keys, unassigned } = parseEnvKeys(artifact.source)
+    if (unassigned > 0) return { kind: 'unavailable', reason: 'it holds a line that is not KEY=value' }
+    return { kind: 'complete', file: { path: artifact.canonicalPath, sha256: artifact.sha256, names: keys.map(({ name }) => name).sort(),
+        empty: keys.filter(({ valueless }) => valueless).map(({ name }) => name).sort() } }
 }
 
 // A literal fix, so the diagnostic inventory captures it.
@@ -186,16 +196,17 @@ export type RuntimeAdapterAuthority =
         teardown?: true }>
 
 /** An `environment.env_files` entry as Compose is handed it: the names it sets, never their values. */
-export interface ComposeEnvFile { readonly path: string; readonly sha256: string; readonly names: readonly string[] }
+export interface ComposeEnvFile { readonly path: string; readonly sha256: string; readonly names: readonly string[]; readonly empty: readonly string[] }
 
 const RUNTIME_AUTHORITY_OPTIONS = ['portLeaseProjection', 'siblingDirectories', 'envFiles', 'permittedMountSources', 'teardown'] as const
 
 function composeEnvFiles(value: unknown): readonly ComposeEnvFile[] | undefined {
     if (value === undefined) return []
     if (!Array.isArray(value) || value.length > 16 || value.some((file) => file === null || typeof file !== 'object'
-        || !exactOwnKeys(file, ['path', 'sha256', 'names']) || typeof file.path !== 'string' || !isAbsolute(file.path)
+        || !exactOwnKeys(file, ['path', 'sha256', 'names', 'empty']) || typeof file.path !== 'string' || !isAbsolute(file.path)
         || normalize(file.path) !== file.path || !SHA256.test(file.sha256)
-        || !Array.isArray(file.names) || file.names.some((name: unknown) => typeof name !== 'string' || HOST_PROCESS_CONTROL_ENV.test(name)))) return undefined
+        || !Array.isArray(file.names) || file.names.some((name: unknown) => typeof name !== 'string' || HOST_PROCESS_CONTROL_ENV.test(name))
+        || !Array.isArray(file.empty) || file.empty.some((name: unknown) => !file.names.includes(name)))) return undefined
     return value as readonly ComposeEnvFile[]
 }
 
@@ -801,7 +812,9 @@ function localBuildContext(value: unknown): boolean {
         && !/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[^/\s]+@[^:]+:/i.test(value)
 }
 
-function composeBuildContextsSafe(source: string): boolean {
+function composeBuildContextsSafe(source: string, unread: ReadonlySet<string>): boolean {
+    // A context an env file decides could name a remote repository, and cockpit never reads the value.
+    const local = (value: unknown) => localBuildContext(value) && ![...(value as string).matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].some(([, name]) => unread.has(name!))
     try {
         if (Buffer.byteLength(source) > 1_048_576) return false
         const document = parseDocument(source, { merge: true })
@@ -820,18 +833,18 @@ function composeBuildContextsSafe(source: string): boolean {
             const build = serviceRecord.build
             if (build === undefined) continue
             if (typeof build === 'string') {
-                if (!localBuildContext(build)) return false
+                if (!local(build)) return false
                 continue
             }
             if (build === null || typeof build !== 'object' || Array.isArray(build)) return false
             const buildRecord = build as Record<string, unknown>
-            if (buildRecord.context !== undefined && !localBuildContext(buildRecord.context)) return false
+            if (buildRecord.context !== undefined && !local(buildRecord.context)) return false
             const additional = buildRecord.additional_contexts
             if (additional === undefined) continue
             if (Array.isArray(additional)) {
-                if (additional.some((entry) => typeof entry !== 'string' || !entry.includes('=') || !localBuildContext(entry.slice(entry.indexOf('=') + 1)))) return false
+                if (additional.some((entry) => typeof entry !== 'string' || !entry.includes('=') || !local(entry.slice(entry.indexOf('=') + 1)))) return false
             } else if (additional !== null && typeof additional === 'object') {
-                if (Object.values(additional as Record<string, unknown>).some((entry) => !localBuildContext(entry))) return false
+                if (Object.values(additional as Record<string, unknown>).some((entry) => !local(entry))) return false
             } else return false
         }
         return true
@@ -904,15 +917,16 @@ export function createRuntimeAdapter(
         input = { ...input, env: { ...input.env,
             COCKPIT_OWNER_ID: runtimeCockpitId, COCKPIT_STACK_ID: runtimeStackId } }
     }
-    const supplied = new Set([...interpolatedNames, ...envFiles.flatMap(({ names }) => names)])
+    // Compose sets its project name itself, from the --project-name cockpit passes.
+    let supplied = suppliedVariables([...interpolatedNames, 'COMPOSE_PROJECT_NAME'], envFiles)
     if (capturedAuthority?.teardown === true) {
         // Removing a stack uses none of these values, but Compose warns about an unset variable and
         // refuses a required one, so an env file deleted before `down` would leave the stack behind.
-        const unset = [...new Set(input.composeFiles.flatMap(({ source }) => unresolvedComposeVariables(source, supplied)))]
-            .filter((name) => !HOST_PROCESS_CONTROL_ENV.test(name))
-        interpolatedNames = [...interpolatedNames, ...unset]
-        unset.forEach((name) => supplied.add(name))
-        input = { ...input, env: { ...input.env, ...Object.fromEntries(unset.map((name) => [name, 'unset'])) } }
+        const standIns = Object.assign({}, ...input.composeFiles.map(({ source }) => standInValues(source,
+            unresolvedComposeVariables(source, supplied).filter((name) => !HOST_PROCESS_CONTROL_ENV.test(name))))) as Record<string, string>
+        interpolatedNames = [...interpolatedNames, ...Object.keys(standIns)]
+        supplied = suppliedVariables([...interpolatedNames, 'COMPOSE_PROJECT_NAME'], envFiles)
+        input = { ...input, env: { ...input.env, ...standIns } }
     }
     if (hasUnresolvedInput(input)) {
         return refusal(
@@ -966,6 +980,7 @@ export function createRuntimeAdapter(
         return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'compose reference contains an unresolved placeholder', unresolvedCompose.reference)
     }
     const files: string[] = []
+    const unreadNames = new Set(envFiles.flatMap(({ names }) => names).filter((name) => !interpolatedNames.includes(name)))
     for (const source of input.composeFiles) {
         // Only the cockpit's own Compose files, declared as such by readiness, interpolate.
         const unset = ownComposeFiles ? unresolvedComposeVariables(source.source, supplied) : []
@@ -977,8 +992,8 @@ export function createRuntimeAdapter(
         if (createHash('sha256').update(source.source).digest('hex') !== source.sha256) {
             return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'compose artifact digest does not match its source', source.reference)
         }
-        if (!composeBuildContextsSafe(source.source)) {
-            return refusal(ENVIRONMENT_CODES.RUNTIME_COMPOSE_REMOTE, 'compose build contexts must be local, parseable, and structurally supported', source.reference)
+        if (!composeBuildContextsSafe(source.source, unreadNames)) {
+            return refusal(ENVIRONMENT_CODES.RUNTIME_COMPOSE_REMOTE, 'compose build contexts must be local, parseable, structurally supported and named without a variable from an env file', source.reference)
         }
         const local = localComposePath(input.cwd, source)
         if (local === undefined) {

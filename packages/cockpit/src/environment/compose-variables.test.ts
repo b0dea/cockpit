@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sharedVolumeNames, unresolvedComposeVariables } from './compose-variables.js'
+import { sharedVolumeNames, standInValues, suppliedVariables, unresolvedComposeVariables } from './compose-variables.js'
 
 describe('unresolved Compose variables', () => {
     it.each([
@@ -15,7 +15,27 @@ describe('unresolved Compose variables', () => {
         ['a template Compose does not read', "CMD: docker ps --format '{{.Names}}'", []],
         ['a comment', 'A: b # reads ${TOKEN} and ${a || b.c}', []],
     ])('judges %s', (_name, line, expected) => {
-        expect(unresolvedComposeVariables(`services:\n  api:\n    environment:\n      ${line}\n`, new Set(['API_PORT']))).toEqual(expected)
+        expect(unresolvedComposeVariables(`services:\n  api:\n    environment:\n      ${line}\n`, suppliedVariables(['API_PORT'], []))).toEqual(expected)
+    })
+
+    it('reads a name an env file leaves empty as Compose does, and lets a later file and cockpit fill it', () => {
+        const unresolved = (value: string, ...files: Parameters<typeof suppliedVariables>[1]) =>
+            unresolvedComposeVariables(`services:\n  api:\n    command: "${value}"\n`, suppliedVariables(['API_PORT'], files))
+        const empty = { names: ['FLAG', 'API_PORT'], empty: ['FLAG', 'API_PORT'] }
+        expect(unresolved('${FLAG:+${TOKEN}}', empty)).toEqual([])
+        expect(unresolved('${FLAG:-${TOKEN}}', empty)).toEqual(['TOKEN'])
+        expect(unresolved('${FLAG+${TOKEN}}${FLAG}', empty)).toEqual(['TOKEN'])
+        expect(unresolved('${FLAG:?}', empty)).toEqual(['FLAG'])
+        expect(unresolved('${FLAG:?}${API_PORT:?}', empty, { names: ['FLAG'], empty: [] })).toEqual([])
+    })
+})
+
+describe('stand-in values for removing a stack', () => {
+    it('gives each variable a value of the kind Compose wants where the file uses it', () => {
+        const source = ['services:', '  api:', '    cpus: ${CPUS}', '    init: ${INIT}', '    stop_grace_period: ${GRACE}', '    volumes: ["${DATA}:/data", "cache:${INSIDE}"]',
+            '    healthcheck: { interval: "${EVERY}" }', ''].join('\n')
+        expect(standInValues(source, ['CPUS', 'INIT', 'GRACE', 'DATA', 'INSIDE', 'EVERY']))
+            .toEqual({ CPUS: '1', INIT: 'false', GRACE: '1s', DATA: '/unset', INSIDE: '1', EVERY: '1s' })
     })
 })
 

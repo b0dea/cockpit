@@ -24,7 +24,21 @@ function closingBrace(text: string, start: number): number {
     return text.length
 }
 
-function scan(text: string, supplied: ReadonlySet<string>, found: Set<string>): void {
+/** The names a set of env files gives Compose, and those of them it leaves empty, which `:-`, `:+` and `:?` read as unset. */
+export interface SuppliedVariables { readonly names: ReadonlySet<string>; readonly empty: ReadonlySet<string> }
+
+/** What Compose reads: the last file that sets a name wins, and a variable cockpit itself supplies wins over every file. */
+export function suppliedVariables(own: readonly string[], envFiles: readonly Readonly<{ names: readonly string[]; empty: readonly string[] }>[]): SuppliedVariables {
+    const empty = new Set<string>()
+    for (const file of envFiles) for (const name of file.names) {
+        if (file.empty.includes(name)) empty.add(name)
+        else empty.delete(name)
+    }
+    own.forEach((name) => empty.delete(name))
+    return { names: new Set([...own, ...envFiles.flatMap(({ names }) => names)]), empty }
+}
+
+function scan(text: string, supplied: SuppliedVariables, found: Set<string>): void {
     for (let index = text.indexOf('$'); index !== -1; index = text.indexOf('$', index)) {
         if (text[index + 1] === '$') { index += 2; continue }
         const braced = text[index + 1] === '{'
@@ -32,23 +46,24 @@ function scan(text: string, supplied: ReadonlySet<string>, found: Set<string>): 
         // Compose itself refuses a `$` that starts no reference, and names it.
         if (name === undefined) { index += 1; continue }
         if (!braced) {
-            if (!supplied.has(name)) found.add(name)
+            if (!supplied.names.has(name)) found.add(name)
             index += 1 + name.length
             continue
         }
         const end = closingBrace(text, index + 2)
-        const [, operator, word] = /^:?([-+?]?)([\s\S]*)$/.exec(text.slice(index + 2 + name.length, end))!
+        const [, colon, operator, word] = /^(:?)([-+?]?)([\s\S]*)$/.exec(text.slice(index + 2 + name.length, end))!
+        const set = supplied.names.has(name) && !(colon && supplied.empty.has(name))
         if (operator === '-') {
-            if (!supplied.has(name)) scan(word!, supplied, found)
+            if (!set) scan(word!, supplied, found)
         } else if (operator === '+') {
-            if (supplied.has(name)) scan(word!, supplied, found)
-        } else if (!supplied.has(name)) found.add(name)
+            if (set) scan(word!, supplied, found)
+        } else if (!set) found.add(name)
         index = end + 1
     }
 }
 
 /** The names a Compose file's values read with neither a value in `supplied` nor a fallback of their own, sorted. */
-export function unresolvedComposeVariables(source: string, supplied: ReadonlySet<string>): readonly string[] {
+export function unresolvedComposeVariables(source: string, supplied: SuppliedVariables): readonly string[] {
     const found = new Set<string>()
     const visit = (value: unknown): void => {
         if (typeof value === 'string') scan(value, supplied, found)
@@ -59,6 +74,32 @@ export function unresolvedComposeVariables(source: string, supplied: ReadonlySet
     // A file that is not YAML has no values to read; the caller refuses it for that.
     if (document.errors.length === 0) visit(document.toJS({ maxAliasCount: 100 }))
     return [...found].sort()
+}
+
+const BOOLEAN_KEYS = new Set(['init', 'privileged', 'read_only', 'tty', 'stdin_open', 'oom_kill_disable', 'disable', 'external', 'internal',
+    'attachable', 'enable_ipv4', 'enable_ipv6', 'nocopy', 'create_host_path', 'attach', 'no_cache'])
+const DURATION_KEYS = new Set(['interval', 'timeout', 'start_period', 'start_interval', 'stop_grace_period', 'delay', 'monitor', 'window'])
+
+/**
+ * A value for each of `names` that Compose accepts where this file uses it, for removing a stack whose env file is gone:
+ * Compose reads the whole file again to do that, and refuses text where it wants a number, a duration or a path.
+ */
+export function standInValues(source: string, names: readonly string[]): Readonly<Record<string, string>> {
+    const values: Record<string, string> = Object.fromEntries(names.map((name) => [name, '1']))
+    const visit = (value: unknown, key: string): void => {
+        if (Array.isArray(value)) value.forEach((item) => visit(item, key))
+        else if (value !== null && typeof value === 'object') Object.entries(value).forEach(([child, item]) => visit(item, child))
+        else if (typeof value === 'string') for (const name of names) {
+            const at = value.search(new RegExp(`\\$\\{?${name}(?![A-Za-z0-9_])`))
+            if (at < 0) continue
+            if (BOOLEAN_KEYS.has(key)) values[name] = 'false'
+            else if (DURATION_KEYS.has(key)) values[name] = '1s'
+            else if (at === 0 && (key === 'volumes' || key === 'source')) values[name] = '/unset'
+        }
+    }
+    const document = parseDocument(source, { merge: true })
+    if (document.errors.length === 0) visit(document.toJS({ maxAliasCount: 100 }), '')
+    return values
 }
 
 /**

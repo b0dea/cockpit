@@ -37,7 +37,7 @@ import {
     type PortLeaseProjection,
     leaseVariables,
 } from '../ports.js'
-import { consumeLifecycleIssuance, admitUpProgress, planAdmittedUp } from '../lifecycle.js'
+import { consumeLifecycleIssuance, admitUpProgress, planAdmittedUp, recordedForWork } from '../lifecycle.js'
 import {
     admitRuntimeServiceHealth,
     runtimeServiceSettled,
@@ -179,12 +179,9 @@ function changedRuntimeInputs(recorded: RuntimeInputs | undefined, current: Runt
     return `${names(candidates, 'or')} changed since it started`
 }
 
-/**
- * Whether the stack would run what it was started from, under the same ports, Docker and Compose, plus the services of
- * more profiles. A recorded profile stays active until `down`, so a changed profile set only ever gains one.
- */
-function onlyAddsProfiles(stored: LifecycleRecordValue, runtime: RuntimeReadiness, started: StartedWith | undefined): boolean {
-    if (!stored.runtimeInputs || !stored.startedWith || !started || !isDeepStrictEqual(stored.startedWith, started)) return false
+/** Whether only the profile set differs from what the stack started from. A recorded profile stays until `down`, so the set only gains. */
+function onlyAddsProfiles(stored: LifecycleRecordValue, runtime: RuntimeReadiness): boolean {
+    if (!stored.runtimeInputs) return false
     const files = (inputs: RuntimeInputs) => Object.fromEntries(Object.entries(inputs).filter(([name]) => name !== ACTIVE_PROFILES_INPUT))
     return stored.runtimeInputs[ACTIVE_PROFILES_INPUT] !== runtime.inputs[ACTIVE_PROFILES_INPUT]
         && isDeepStrictEqual(files(stored.runtimeInputs), files(runtime.inputs))
@@ -390,9 +387,24 @@ async function executeUpRound(
         // stopped stack whose Compose files or runtime declarations changed is refused as a running
         // one is: `up` never recreates a recorded stack in place, and `down` removes it by its
         // ownership labels whatever the configuration says now.
-        const addsProfiles = stored !== null && !teardownComplete && onlyAddsProfiles(stored.value, runtime, started)
+        // Without the added profiles the stack must be exactly the work it was recorded for: mounts, Docker and the
+        // commands included, which the inputs above do not name.
+        const addsProfiles = stored !== null && !teardownComplete && onlyAddsProfiles(stored.value, runtime)
             && stored.value.holderId === context.holderId && ports.projection.ownership.holderIds.length === 1
             && ports.projection.ownership.holderIds[0] === context.holderId
+            && await adapters.withRuntimeReadiness(context, async (recorded) => recordedForWork(recorded.lifecycle, ports.projection, stored.value),
+                ports.projection, undefined, 'recorded') === true
+        // Compose would replace a running container whose image tag moved, so the ones already there are only read.
+        const kept = new Map<string, RuntimeServiceEvidence>()
+        for (const completed of addsProfiles ? stored.value.completedServices : []) {
+            const running = await revalidateService(runtime.topology, completed, adapters)
+            if (running.kind !== 'complete') return { kind: 'complete' as const, result: lifecycleRefusal(
+                ENVIRONMENT_CODES.LIFECYCLE_EVIDENCE_INVALID,
+                `${completed.service} is no longer running healthy, so no profile was added; run \`${lifecycleSuggestion(context, 'up')}\` without --profile to bring it back first`,
+                completed.service,
+            ) }
+            kept.set(completed.service, running.evidence)
+        }
         if (stored && !teardownComplete && !addsProfiles && stored.value.runtimeInputs !== undefined
             && !isDeepStrictEqual(stored.value.runtimeInputs, runtime.inputs)) {
             return { kind: 'complete' as const, result: runtimeChangedRefusal(context,
@@ -434,8 +446,6 @@ async function executeUpRound(
                     'rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config <your cockpit.toml> once nothing else is changing cockpit.toml or bringing the stack up') }
             }
         }
-        // Compose leaves each running container of an unchanged declaration alone, so going through every
-        // service again starts only what the added profiles bring.
         const resetProgress = forceReset || teardownComplete || addsProfiles
         const completedServiceIds = stored ? new Set(stored.value.completedServices.map(({ service }) => service)) : undefined
         const progressComplete = stored !== null && completedServiceIds?.size === runtime.topology.services.length
@@ -539,7 +549,7 @@ async function executeUpRound(
                     }
                 }
             }
-            if (unhealthy.length > 0 && unhealthy.length === runtime.topology.services.length) return nothingHealthy()
+            if (unhealthy.length > 0 && !runtime.topology.services.some(({ id, runsOnce }) => !runsOnce && !unhealthy.includes(id))) return nothingHealthy()
             return { kind: 'complete' as const, result: {
                 kind: 'complete', status: 0, diagnostics: unhealthyDiagnostics,
                 result: { stackId: context.stackId, change: 'unchanged', ports: ports.projection.lease.ports, entrypoints: ports.projection.entrypoints,
@@ -667,9 +677,12 @@ async function executeUpRound(
                 setAside(service.id, [], { dependency: blocked })
                 continue
             }
-            ports.retainOnFailure()
-            rememberRuntimeStart()
-            const admitted = await startService(issuance.topology, service.id, adapters)
+            const running = kept.get(service.id)
+            if (!running) {
+                ports.retainOnFailure()
+                rememberRuntimeStart()
+            }
+            const admitted: ServiceStart = running ? { kind: 'complete', evidence: running } : await startService(issuance.topology, service.id, adapters)
             if (admitted.kind !== 'complete') {
                 const logDiagnostics = [...await reportFailedService(
                     admitted.kind === 'failure' ? admitted.logs : undefined,
@@ -694,7 +707,7 @@ async function executeUpRound(
                 } }
             }
             completedEvidence.push(admitted.evidence)
-            startedEvidence.push(admitted.evidence)
+            if (!running) startedEvidence.push(admitted.evidence)
             if (!recording) continue
             const nextValue: LifecycleRecordValue = {
                 ...plannedValue,
@@ -722,12 +735,13 @@ async function executeUpRound(
                 context.stackId,
             ) }
         }
-        if (unhealthy.length > 0 && completedEvidence.length === 0) return nothingHealthy()
+        // A finished job serves nothing a command could use.
+        if (unhealthy.length > 0 && !completedEvidence.some(({ service }) => !orderedServices.find(({ id }) => id === service)?.runsOnce)) return nothingHealthy()
         const unhealthyResult = unhealthy.length > 0 ? { unhealthy } : {}
         // Every service this run started was set aside, so there is no start to time.
         if (startedEvidence.length === 0) return { kind: 'complete' as const, result: {
             kind: 'complete', status: 0, diagnostics: [...planned.plan.diagnostics, ...unhealthyDiagnostics],
-            result: { stackId: context.stackId, change: planned.mode === 'start' ? 'started' : 'resumed',
+            result: { stackId: context.stackId, change: planned.mode === 'start' && !addsProfiles ? 'started' : 'resumed',
                 ports: ports.projection.lease.ports, entrypoints: ports.projection.entrypoints, ...unhealthyResult },
         } satisfies UpCommandResult }
         const coldStartObservation = observeRuntimeServiceColdStart({ services: startedEvidence })
@@ -759,7 +773,7 @@ async function executeUpRound(
             kind: 'complete', status: 0, diagnostics: [...planned.plan.diagnostics, ...unhealthyDiagnostics],
             result: {
                 stackId: context.stackId,
-                change: planned.mode === 'start' ? 'started' : 'resumed',
+                change: planned.mode === 'start' && !addsProfiles ? 'started' : 'resumed',
                 ports: ports.projection.lease.ports,
                 entrypoints: ports.projection.entrypoints,
                 coldStart,

@@ -1271,6 +1271,17 @@ fi
             // Its digest is held to what was read, so an edit between the read and the start is refused.
             expect(step.consumedFiles.find(({ path }) => path === envFile.file.path)).toMatchObject({ sha256: sha('UNDECLARED=synthetic-value\n'),
                 argvIndexes: [step.argv.indexOf(envFile.file.path)] })
+            // The value could be a remote repository, which a literal context may not be.
+            const remote = `${ownCompose}    build: "\${UNDECLARED}"\n`
+            expect(createRuntimeAdapter({
+                ...runtimeInput, operation: 'validate', cwd: directory, projectName: 'synthetic',
+                composeFiles: [{ ...ownFile, source: remote, sha256: sha(remote) }],
+                env: { PATH: process.env.PATH ?? '/usr/bin' }, ports: [expectedPort],
+                labels: { stackId: stack, configSha256, batchId }, stackId: stack,
+                coldStartLimitMillis: 60_000, expectedMountSources: [],
+            }, { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack, envFiles: [envFile.file], siblingDirectories: { APP_DIR: '/synthetic/siblings/app' },
+                portLeaseProjection: projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })! })).toMatchObject({
+                kind: 'refusal', diagnostics: [{ code: 'RUNTIME_COMPOSE_REMOTE' }] })
             // Removing the stack needs no value, so a file deleted since the start does not leave the stack behind.
             const removed = createRuntimeAdapter({
                 ...runtimeInput, operation: 'validate', cwd: directory, projectName: 'synthetic',
@@ -1281,9 +1292,14 @@ fi
             }, { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack, teardown: true, siblingDirectories: { APP_DIR: '/synthetic/siblings/app' },
                 portLeaseProjection: projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })! })
             if (removed.kind !== 'preview') throw new Error(JSON.stringify(removed))
-            expect(removed.plan.steps[0]!.env).toMatchObject({ UNDECLARED: 'unset', APP_DIR: '/synthetic/siblings/app' })
+            expect(removed.plan.steps[0]!.env).toMatchObject({ UNDECLARED: '1', APP_DIR: '/synthetic/siblings/app' })
             writeFileSync(envPath, 'COMPOSE_PROFILES=all\n')
             expect(await readComposeEnvFile(realpathSync(directory), 'stack.env')).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining('COMPOSE_PROFILES') })
+            for (const [text, reason] of [['COMPOSE_PROFILES: all\n', 'COMPOSE_PROFILES'], ['TOKEN: value\n', 'not KEY=value'], ['A=`\nDOCKER_HOST=tcp://x\nB=`\n', 'DOCKER_HOST']] as const) {
+                writeFileSync(envPath, text)
+                expect(await readComposeEnvFile(realpathSync(directory), 'stack.env'), text).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining(reason) })
+            }
+            expect(await readComposeEnvFile(realpathSync(directory), 'absent.env')).toMatchObject({ kind: 'missing' })
             rmSync(envPath)
             rmSync(ownPath, { force: true })
         } finally {
