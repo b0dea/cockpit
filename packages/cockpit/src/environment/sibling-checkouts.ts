@@ -112,12 +112,12 @@ export function siblingLocation(cockpitRoot: string, siblingsRootReference: stri
     const own = { siblingsRoot, directory }
     const checkout = checkoutOf(cockpitRoot)
     if (checkout === undefined || checkout.main === checkout.top) return own
-    if (occupied(directory) && (directory === checkout.top || linkedWorktreeMainCheckout(directory) !== checkout.main)) return own
-    const main = join(checkout.main, relative(checkout.top, cockpitRoot))
-    const mainRoot = resolve(main, siblingsRootReference)
+    const mainRoot = resolve(join(checkout.main, relative(checkout.top, cockpitRoot)), siblingsRootReference)
     const mainDirectory = resolve(mainRoot, dir)
-    // A repository without a main working tree, such as a bare one named .git, holds no cockpit whose siblings these could be.
-    if (mainDirectory === directory || !occupied(join(main, 'cockpit.toml'))) return own
+    // The repository the cockpit is kept in may be a sibling itself, and is then this worktree, whatever that is called.
+    const isSibling = directory === checkout.top ? mainDirectory === checkout.main : linkedWorktreeMainCheckout(directory) !== checkout.main
+    // A repository without a main working tree, such as a bare one named .git, has no index and no siblings beside it.
+    if (mainDirectory === directory || occupied(directory) && isSibling || !occupied(join(checkout.main, '.git/index'))) return own
     return { siblingsRoot: mainRoot, directory: mainDirectory, beside: directory }
 }
 

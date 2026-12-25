@@ -38,7 +38,7 @@ import { inputSourcesCurrent, ownedInputOverlap, preparePublication } from './pu
 import { checkCanonicalGeneratedEnvironment, issueRepairAuthority, issuedRepairs } from './check.js'
 import { staleMcpOutputsOnly } from './surface-outputs.js'
 import { readSiblingCheckouts } from '../sibling-checkouts.js'
-import { applyAgentGrants, claudeLocalSettingsPaths, planAgentGrants, writeClaudeLocalGuard } from '../served-checkout-grants.js'
+import { applyAgentGrants, claudeLocalSettingsPaths, locallyGrantedSiblings, planAgentGrants, writeClaudeLocalGuard } from '../served-checkout-grants.js'
 import { GUARD_SCRIPT_PATH, inspectGuardRecord, writeGuardRecord } from '../../guards/guard-record.js'
 import { formatShellCommand, installedSyncLine } from '../../fix-catalogue.js'
 import { readPendingApprovals } from '../../pending-approvals.js'
@@ -410,7 +410,10 @@ export async function applyGeneratedEnvironmentRepair(
         }
     }
     const grantLines: string[] = []
-    if (prepared.agentGrantRoots.length > 0 && settings.dryRun !== true) {
+    // A sibling no longer declared or mounted keeps no grant cockpit added for it. A bootstrap sync renders no grants to compare.
+    const dropped = prepared.guardHandler && settings.dryRun !== true
+        ? locallyGrantedSiblings(prepared.root).filter(slug => !prepared.agentGrantRoots.some(row => row.slug === slug)) : []
+    if (prepared.agentGrantRoots.length + dropped.length > 0 && settings.dryRun !== true) {
         const unwritten = (diagnostic: Readonly<{ code: string; message: string; target?: string; fix?: string }>) => refuse(diagnostic.code,
             `the committed agent settings were published, but the machine-local grants were not written: ${diagnostic.message}`, diagnostic.target, diagnostic.fix)
         // A checkout the committed grants do not reach, the one `use` serves or the main checkout's sibling in a linked
@@ -418,9 +421,10 @@ export async function applyGeneratedEnvironmentRepair(
         const targets = SURFACE_TARGETS.filter(target => prepared.configuredHarnesses.includes(target))
         const recorded = await readSiblingCheckouts(prepared.root)
         if (recorded.kind !== 'complete') return unwritten(recorded.diagnostic)
-        for (const { slug, root, spelled } of prepared.agentGrantRoots) {
-            const planned = await planAgentGrants({ root: prepared.root, slug, declared: spelled, targets,
-                served: Object.hasOwn(recorded.checkouts, slug) ? recorded.checkouts[slug] : root })
+        const grants = [...dropped.map(slug => ({ slug, declared: undefined, served: undefined })), ...prepared.agentGrantRoots.map(({ slug, root, spelled }) =>
+            ({ slug, declared: spelled, served: Object.hasOwn(recorded.checkouts, slug) ? recorded.checkouts[slug] : root }))]
+        for (const grant of grants) {
+            const planned = await planAgentGrants({ root: prepared.root, targets, ...grant })
             if (planned.kind !== 'complete') return unwritten(planned.diagnostic)
             for (const file of planned.plan.local) if (await localBytes(file.name) !== file.bytes) localWrites.push(`${GUARD_LOCAL_PATHS.directory}/${file.name}`)
             if (planned.plan.settings && !localWrites.includes('.claude/settings.local.json')) localWrites.push('.claude/settings.local.json')

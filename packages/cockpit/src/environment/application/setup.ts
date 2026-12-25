@@ -86,7 +86,8 @@ export interface SetupRunContextInput {
 
 /** The siblings root `sibling` lies under, and is cloned into. */
 export function siblingsRootOf(context: Pick<SetupRunContext, 'siblingsRoot' | 'mainSiblingsRoots'>, sibling: Pick<Sibling, 'slug'>): string {
-    return context.mainSiblingsRoots?.[sibling.slug] ?? context.siblingsRoot
+    const roots = context.mainSiblingsRoots ?? {}
+    return Object.hasOwn(roots, sibling.slug) ? roots[sibling.slug]! : context.siblingsRoot
 }
 
 function contextRefusal(

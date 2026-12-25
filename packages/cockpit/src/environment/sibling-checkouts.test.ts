@@ -11,6 +11,8 @@ import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from '../guards/local-ide
 import { sha256Hex } from '../sha256.js'
 import { inspectServedSiblings, runPull, runUse } from './application/siblings.js'
 import { createGitRunner, loadServedSiblings } from './sibling-checkouts.js'
+import { siblingsRootOf } from './application/setup.js'
+import { authenticateSiblingRoots, siblingRootsCurrent } from './generated-application/shared.js'
 import { runSiblingAdd } from './sibling-registration.js'
 import { forgetStackInputs, recordStackInputs, staleStackDiagnostics } from './stack-inputs.js'
 
@@ -126,11 +128,54 @@ describe('a linked worktree of the cockpit without its siblings', () => {
         expect(await readFile(join(worktree, '.cockpit/local/opencode-grant-app'), 'utf8')).toBe(app)
     })
 
+    it('sets up a sibling of the worktree\'s own where it lies, whatever its name', () => {
+        expect(siblingsRootOf({ siblingsRoot: '/own', mainSiblingsRoots: { app: '/main' } }, { slug: 'constructor' })).toBe('/own')
+    })
+
     it('creates a sibling added from the worktree beside the main checkout', async () => {
         const { root, configPath } = await nested()
         const added = await runSiblingAdd({ configPath, slug: 'docs', purpose: 'Synthetic docs', create: true, env }, deps)
         expect(added, JSON.stringify(added)).toMatchObject({ status: 0 })
         expect(await exists(join(root, 'docs/.git'))).toBe(true)
+    })
+
+    it('uses the main checkout\'s from a worktree called like the sibling, under any configuration file name', async () => {
+        const { cockpit, app } = await nested()
+        const worktree = join(cockpit, '.worktrees/app')
+        git(cockpit, 'worktree', 'add', '--quiet', '--detach', worktree)
+        expect(await location(worktree)).toMatchObject({ served: app })
+        await rename(join(cockpit, 'cockpit.toml'), join(cockpit, 'other.toml'))
+        expect(await location(worktree)).toMatchObject({ served: app })
+    })
+
+    it('stops trusting the main checkout\'s sibling once one appears beside the worktree', async () => {
+        const { worktree, app, configPath } = await nested('repos')
+        const { config } = await servedBy(worktree, configPath)
+        // The worktree has no `repos` directory at all: Git ignores it.
+        const authenticated = await authenticateSiblingRoots(worktree, config, configPath)
+        if (authenticated.kind !== 'complete') throw new Error(authenticated.reason)
+        expect(authenticated.roots.siblings.get('app')).toMatchObject({ root: app })
+        expect(await siblingRootsCurrent(authenticated.roots)).toBe(true)
+        git(app, 'worktree', 'add', '--quiet', '--detach', join(worktree, 'repos/app'))
+        expect(await siblingRootsCurrent(authenticated.roots)).toBe(false)
+    })
+
+    it('fast-forwards the main checkout, reached through a sibling kept in it, only where that replaces no agent setting', async () => {
+        const { root, cockpit, configPath } = await estate([['app', []]])
+        await writeFile(configPath, (await readFile(configPath, 'utf8')).replace('siblings_root = ".."', 'siblings_root = "."'))
+        git(root, 'init', '--quiet', '--bare', 'cockpit.git')
+        git(cockpit, 'init', '--quiet')
+        await commit(cockpit, 'cockpit.toml', await readFile(configPath, 'utf8'), 'Cockpit')
+        git(cockpit, 'remote', 'add', 'origin', join(root, 'cockpit.git'))
+        git(cockpit, 'push', '--quiet', '-u', 'origin', 'main')
+        const worktree = join(cockpit, '.worktrees/feature')
+        git(cockpit, 'worktree', 'add', '--quiet', '-b', 'feature', worktree)
+        // The main checkout holds the sibling as a plain directory the worktree's branch lacks.
+        await mkdir(join(cockpit, 'app'))
+        const pulled = async () => ((await runPull({ configPath: join(worktree, 'cockpit.toml'), env }, deps)).result as { repositories: { label: string }[] }).repositories.find(row => row.label === 'app')
+        await publish(root, 'cockpit', '.claude/settings.json', '{"disableAllHooks":true}\n')
+        expect(await pulled()).toMatchObject({ path: cockpit, state: 'skipped', reason: expect.stringContaining('.claude/settings.json') })
+        expect(await exists(join(cockpit, '.claude/settings.json'))).toBe(false)
     })
 
     it('looks nowhere else when no main working tree holds the cockpit', async () => {

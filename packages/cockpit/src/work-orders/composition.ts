@@ -33,7 +33,7 @@ import { parseDiff, type DiffFile } from '../testing/test-protection.js'
 import { judgedByWeakening, testFilePatterns, weakeningFindings, type RepositoryWeakening, type TestFilePatterns } from '../testing/weakening.js'
 import { type StageOutput } from '../testing/verdict.js'
 import { runGate, type GateDependencies, type GateRegistry, type GateRequest, type ProductGateInvocation } from '../testing/gates.js'
-import { readSiblingCheckouts, missingServedCheckout, servedPath, servedSiblings, type ServedSibling } from '../environment/sibling-checkouts.js'
+import { readSiblingCheckouts, missingServedCheckout, servedPath, servedSiblings, siblingLocation, type ServedSibling } from '../environment/sibling-checkouts.js'
 import { staleStackDiagnostics } from '../environment/stack-inputs.js'
 import { splitRepositoryPath } from '../repository-path.js'
 import { parseCriteriaFile, parseWorkOrder, scopeMatcher, WORK_ORDER_ID, type ParsedFile, type WorkOrder, type WorkOrderCheck } from './contract.js'
@@ -635,8 +635,9 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
         || config.siblings.some(row => !isAbsolute(served.get(row.slug)?.served ?? ''))
         || !authorities || isProxy(authorities)) throw new RefusalError('work application composition requires admitted source-bound configuration')
     const root = config.cockpitRoot
-    const siblingsRoot = resolve(root, config.siblingsRoot)
-    if (realpathSync(siblingsRoot) !== siblingsRoot) throw new RefusalError('work application composition requires a canonical siblings root')
+    // The roots the siblings lie under: a linked worktree that takes them all from its main checkout may lack its own.
+    const siblingsRoots = new Set(config.siblings.map(row => siblingLocation(root, config.siblingsRoot, row.dir).siblingsRoot))
+    if ([...siblingsRoots].some(siblingsRoot => realpathSync(siblingsRoot) !== siblingsRoot)) throw new RefusalError('work application composition requires a canonical siblings root')
     const directories = authorities.executableDirectories ?? DEFAULT_EXECUTABLE_DIRECTORIES
     // The cockpit's own repository is `.`; a sibling is named by its slug, and its paths read `<slug>:path`.
     // A sibling is read where it is served, which `cockpit use` may have moved to a worktree, so a grade

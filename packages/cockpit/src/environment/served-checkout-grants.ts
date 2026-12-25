@@ -89,6 +89,13 @@ function readLocalJson(path: string): Readonly<{ value: unknown; bytes: string }
     }
 }
 
+/** The siblings Claude Code holds a machine-local grant for that cockpit added; an unreadable record is planAgentGrants' to refuse. */
+export function locallyGrantedSiblings(root: string): readonly string[] {
+    const recorded = readLocalJson(join(root, ADDED_PATH))
+    const record = recorded && 'value' in recorded ? recorded.value : undefined
+    return plainObject(record) && plainObject(record.directories) ? Object.keys(record.directories) : []
+}
+
 /**
  * Plans the machine-local grants for one sibling. `served` is the checkout that serves it, or
  * undefined when the sibling is no longer declared; `targets` are the listed tools that hold a

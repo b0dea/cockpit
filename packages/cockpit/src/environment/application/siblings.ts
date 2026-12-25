@@ -10,6 +10,7 @@ import type { ExecuteProbeOutcome } from '../../environment-exec/execute.js'
 import { loadCockpitConfig, type LoadedCockpitConfig } from '../../config/load.js'
 import { cockpitCommand, formatShellCommand } from '../../fix-catalogue.js'
 import { guardWideningUnconfirmedDiagnostic, observeGuardConfigChange } from '../../guards/policy-change.js'
+import { repositoryOf } from '../../guards/linked-worktree.js'
 import { guardWorktreeChanges } from '../../guards/protected-locations.js'
 import { refusalOutcome } from '../../refusal.js'
 import { mounted } from '../../schema.js'
@@ -199,10 +200,15 @@ export async function runPull(input: PullCommandInput, dependencies: Readonly<{ 
     // Two targets in one repository (an in-repo cockpit is its own sibling) move once, under the first one's label.
     const distinct = new Map<string, PullTarget>()
     located.forEach((toplevel, index) => { if (typeof toplevel === 'string' && !distinct.has(toplevel)) distinct.set(toplevel, targets[index]!) })
-    // The cockpit's own checkout holds the guard. An agent may push a work branch and run pull unprompted, so a fast-forward
-    // that replaces the guard's files, which the guard refuses through Git, is refused here by the same comparison.
+    // A checkout of the cockpit's repository holds a guard: this one, or the main checkout a linked worktree reaches through
+    // a sibling kept inside it. An agent may push a work branch and run pull unprompted, so a fast-forward that replaces the
+    // guard's files, which the guard refuses through Git, is refused here by the same comparison.
+    const cockpitTop = typeof located[0] === 'string' ? located[0] : undefined
+    const holdsGuard = (toplevel: string) => cockpitTop !== undefined && (toplevel === cockpitTop
+        || repositoryOf(toplevel)?.directory === repositoryOf(cockpitTop)?.directory)
     const guardFiles = (toplevel: string) => async (commit: string) => {
-        const paths = await configuredGuardProtectedPaths(join(await realpath(root), basename(loaded.result.source.path)), git.executable, { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout })
+        const configPath = join(await realpath(root), basename(loaded.result.source.path))
+        const paths = await configuredGuardProtectedPaths(join(toplevel, relative(cockpitTop!, configPath)), git.executable, { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckout })
         if ('reason' in paths) return { reason: `the guard's protected files could not be listed: ${paths.reason}` }
         const facts = await guardWorktreeChanges(toplevel, { revision: commit }, paths, git.executable, dependencies.execute)
         return facts ? [...facts.changed, ...facts.instructions ?? []].map(path => relative(toplevel, path)) : { reason: 'Git did not say whether its upstream changes the guard\'s files' }
@@ -211,7 +217,7 @@ export async function runPull(input: PullCommandInput, dependencies: Readonly<{ 
     // Every checkout is judged before the first one moves: the check runs from the work tree, so an update of the cockpit,
     // or of the sibling that holds the script, would otherwise replace the judge of the checkouts after it.
     const prepared = await mapLimit([...distinct], PULL_CONCURRENCY, async ([toplevel, target]) =>
-        [toplevel, target.label, await prepareFastForward(git, toplevel, { guardFiles: toplevel === located[0] ? guardFiles(toplevel) : undefined, check })] as const)
+        [toplevel, target.label, await prepareFastForward(git, toplevel, { guardFiles: holdsGuard(toplevel) ? guardFiles(toplevel) : undefined, check })] as const)
     const pulled = new Map(await mapLimit(prepared, PULL_CONCURRENCY, async ([toplevel, label, outcome]) =>
         [toplevel, { label, ...outcome.state === 'pending' ? await outcome.fastForward() : outcome }] as const))
     const rows: (PullRow & { readonly label: string })[] = []

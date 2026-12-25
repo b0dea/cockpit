@@ -192,8 +192,8 @@ it('binds a linked worktree\'s guard in the sync an upgrade there runs, and answ
 
 // An agent tool's worktree lies inside the cockpit, beside none of its siblings: `../api` named a path among the worktrees,
 // so its guard could not be bound, setup cloned a second copy there and up handed Docker a directory that did not exist.
-it.each([['beside the cockpit', '..'], ['inside it', '.']])('serves a worktree nested in the cockpit the main checkout\'s siblings, kept %s', (_, siblingsRoot) => {
-    const name = `nested-${siblingsRoot === '.' ? 'inside' : 'beside'}`
+it.each([['beside the cockpit', '..'], ['inside it', '.'], ['in an ignored directory the worktree lacks', 'repos']])('serves a worktree nested in the cockpit the main checkout\'s siblings, kept %s', (_, siblingsRoot) => {
+    const name = `nested-${{ '..': 'beside', '.': 'inside' }[siblingsRoot] ?? siblingsRoot}`
     const machine = createMachine(name)
     const absent = Object.fromEntries(Object.keys(PRODUCT_FILES).filter(path => path.startsWith('app/')).map(path => [path, null]))
     const estate = `${name}/cockpit`
@@ -209,6 +209,7 @@ it.each([['beside the cockpit', '..'], ['inside it', '.']])('serves a worktree n
     git(origin, 'commit', '--quiet', '--message', 'Api')
     main.write('cockpit.toml', main.read('cockpit.toml').replace('siblings_root = "."', `siblings_root = "${siblingsRoot}"`).replaceAll('"app"', '"api"').replace('APP_DIR', 'API_DIR')
         .replace('acquire = "none"', `acquire = "auto"\nremote = "${origin}"\nenvironment_files = [{ template = ".env.example", instance = ".env" }]`))
+    mkdirSync(join(main.root, siblingsRoot), { recursive: true })
     ok(main, ['setup'])
     ok(main, ['sync'])
     main.git('add', '--all')
@@ -243,8 +244,24 @@ it.each([['beside the cockpit', '..'], ['inside it', '.']])('serves a worktree n
     expect(feature.cockpit(['preflight']).errors).toEqual(['GIT_COMPARISON_REMOTE_MISMATCH'])
     expect(ok(feature, ['pull']).json?.result.repositories).toContainEqual(expect.objectContaining({ label: 'api', path: api, state: 'current' }))
     ok(feature, ['down'])
+    ok(feature, ['work', 'status'])
     expect(existsSync(beside)).toBe(false)
     expect(feature.git('status', '--porcelain')).toBe('')
+
+    if (siblingsRoot === '..') {
+        // A sibling no longer declared takes its grant along. Adding one, or adding it back, waits for a person.
+        const confirmed = () => expect(feature.cockpit(['sync'], { json: false, answer: 'y' }).status).toBe(0)
+        const [declared, compose] = [feature.read('cockpit.toml'), feature.read('compose.yml')]
+        feature.write('compose.yml', compose.replaceAll('${API_DIR}', '.'))
+        ok(feature, ['sibling', 'add', 'docs', '--create', '--purpose', 'Synthetic docs'])
+        ok(feature, ['sibling', 'remove', 'api'])
+        confirmed()
+        expect(granted()).toEqual([join(main.root, '../docs')])
+        feature.write('cockpit.toml', declared)
+        feature.write('compose.yml', compose)
+        confirmed()
+        expect(granted()).toEqual([api])
+    }
 
     // Cloned nowhere, the sibling goes where every checkout finds it. A checkout of its own beside the worktree serves it instead.
     rmSync(api, { recursive: true })

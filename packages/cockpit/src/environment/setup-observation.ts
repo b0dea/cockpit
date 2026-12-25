@@ -512,9 +512,10 @@ export async function observeEnvironmentIgnore<T>(
     if (loaded.kind === 'refusal' || !sameSource(loaded.result.source, input.source)) return undefined
     const [mainCheckout, siblingsDirectory] = await Promise.all([
         stableDirectory(input.mainCheckoutPath),
-        stableDirectory(input.siblingsRoot),
+        // The cockpit's own files lie outside the siblings root, which a linked worktree may lack.
+        input.siblingIndex === null ? undefined : stableDirectory(input.siblingsRoot),
     ])
-    if (!mainCheckout || !siblingsDirectory) return undefined
+    if (!mainCheckout || input.siblingIndex !== null && !siblingsDirectory) return undefined
     const { config } = loaded.result
     const sibling = input.siblingIndex === null ? undefined : config.sibling[input.siblingIndex]
     const declared = input.siblingIndex === null ? stackEnvironmentFiles(config) : sibling?.environment_files
@@ -525,7 +526,7 @@ export async function observeEnvironmentIgnore<T>(
     const expectedRoot = input.siblingIndex === null ? cockpitRoot
         : sibling ? resolve(input.siblingsRoot, sibling.dir) : undefined
     if (!environmentFile || (sibling?.slug ?? null) !== input.siblingSlug || expectedRoot !== root.canonicalPath
-        || expectedSiblingsRoot !== siblingsDirectory.canonicalPath
+        || expectedSiblingsRoot !== (siblingsDirectory?.canonicalPath ?? input.siblingsRoot)
         || JSON.stringify(environmentFile) !== JSON.stringify(input.environmentFile)) return undefined
     // Git cannot answer for a path below a link or a file, so what is in the way is named before it is asked.
     try {
