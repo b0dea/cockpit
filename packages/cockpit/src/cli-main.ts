@@ -99,6 +99,7 @@ import {
 import type { GeneratedStaleRemovalApproval, GeneratedStaleRemovalApprovalRequest } from './environment/generated-application/shared.js'
 import { personApproveCommand, runUpgrade } from './environment/upgrade-application.js'
 import { inspectCodexHookTrust } from './environment/codex-hook-trust.js'
+import { inspectOpenCodeGuardSupport } from './environment/opencode-guard-support.js'
 import { loadOperatorPolicy, runResetOperatorApplication, runStacksPruneOperatorApplication, type StacksPruneOperatorSession } from './environment/operator-application.js'
 import { beginStacksPrune, type StacksPruneScope } from './environment/stack-inventory-prune.js'
 import { runStacksInventory } from './environment/stack-inventory-report.js'
@@ -647,14 +648,16 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
             const guardChange = await inspectGuardConfigChange(loaded.result.source.path,
                 { sha256: loaded.result.source.sha256, config: loaded.result.config })
             // Codex hook trust concerns a Codex user only; a leftover hooks.json of an unlisted Codex is stale, which check reports.
-            const [outcome, hookTrust] = await Promise.all([checkGeneratedEnvironment(input),
-                loaded.result.config.surfaces.tools.includes('codexcli')
-                    ? inspectCodexHookTrust({ root: dirname(resolve(input.configPath)), env, timeoutMs: RUNTIME_STEP_TIMEOUT_MS }, executeProbe) : Promise.resolve([])])
+            const tools = loaded.result.config.surfaces.tools
+            const [outcome, hookTrust, openCodeGuard] = await Promise.all([checkGeneratedEnvironment(input),
+                tools.includes('codexcli')
+                    ? inspectCodexHookTrust({ root: dirname(resolve(input.configPath)), env, timeoutMs: RUNTIME_STEP_TIMEOUT_MS }, executeProbe) : Promise.resolve([]),
+                tools.includes('opencode') ? inspectOpenCodeGuardSupport({ env, timeoutMs: RUNTIME_STEP_TIMEOUT_MS }, executeProbe) : Promise.resolve([])])
             // Every other command only warns about keys a release removed; check fails, so CI and an upgrade's last step catch them.
             const leftover = loaded.diagnostics.map(row => ({ ...row, severity: 'error' as const }))
             if (leftover.length || guardChange.some(row => row.severity === 'error')) return { kind: 'refusal', status: 2, result: null,
-                diagnostics: [...leftover, ...guardChange, ...outcome.diagnostics, ...hookTrust] }
-            return { ...outcome, diagnostics: [...guardChange, ...outcome.diagnostics, ...hookTrust], result: outcome.report
+                diagnostics: [...leftover, ...guardChange, ...outcome.diagnostics, ...hookTrust, ...openCodeGuard] }
+            return { ...outcome, diagnostics: [...guardChange, ...outcome.diagnostics, ...hookTrust, ...openCodeGuard], result: outcome.report
                 ? outcome.kind === 'complete' ? { ...outcome.result, currentness: outcome.report } : outcome.report
                 : outcome.result }
         },

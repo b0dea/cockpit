@@ -417,6 +417,7 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `MCP_INPUT_INVALID` | [see above](#mcp-and-restrictions) |
 | `MCP_NOT_APPROVED` | [see above](#mcp-and-restrictions) |
 | `MCP_TRANSPORT_UNAVAILABLE` | [see above](#mcp-and-restrictions) |
+| `OPENCODE_GUARD_UNSUPPORTED` | run this cockpit with OpenCode 1 (npm install -g opencode-ai), or remove opencode from [surfaces] tools in cockpit.toml; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config <your cockpit.toml> |
 | `OUTPUT_EXISTS` | choose a new path, or move the existing file aside, then retry |
 | `PORT_FAMILY_COLLISION` | [see above](#common-refusal-guidance) |
 | `PORT_LEASE_EXHAUSTED` | [see above](#common-refusal-guidance) |
