@@ -13,7 +13,7 @@ import { loadCockpitConfig, type ConsumedWorkEnvironmentConfig } from '../config
 import { observeGuardConfigChange, wideningLine } from '../guards/policy-change.js'
 import { chainUnavailable, defaultEvaluatorOrder, evaluate, locateEvaluators, type EvaluatorChain } from '../grading/evaluate.js'
 import { gradingDocument, gradingSchema, readGradingAnswer, type ChangedFile, type GradingSubject, type Verdict } from '../grading/grade.js'
-import { ENVIRONMENT_CODES, errorCause, hasErrorCode, INHERITED_TOOL_ENVIRONMENT, type ConsumedFile, type ExecutionFailureCode, type FilesystemCheck, type SourceProvenance, type ExecutionStep, RefusalError } from '../environment/contract.js'
+import { ENVIRONMENT_CODES, errorCause, hasErrorCode, INHERITED_TOOL_ENVIRONMENT, type ConsumedFile, type EnvironmentDiagnostic, type ExecutionFailureCode, type FilesystemCheck, type SourceProvenance, type ExecutionStep, RefusalError } from '../environment/contract.js'
 import { authenticatedExecutionOutcome, executeProbe } from '../environment-exec/execute.js'
 import { cockpitCommand } from '../fix-catalogue.js'
 import { stripDevelopmentMarkers } from '../surfaces/development-markers.js'
@@ -34,6 +34,7 @@ import { judgedByWeakening, testFilePatterns, weakeningFindings, type Repository
 import { type StageOutput } from '../testing/verdict.js'
 import { runGate, type GateDependencies, type GateRegistry, type GateRequest, type ProductGateInvocation } from '../testing/gates.js'
 import { readSiblingCheckouts, missingServedCheckout, servedPath, servedSiblings, type ServedSibling } from '../environment/sibling-checkouts.js'
+import { staleStackDiagnostics } from '../environment/stack-inputs.js'
 import { splitRepositoryPath } from '../repository-path.js'
 import { parseCriteriaFile, parseWorkOrder, scopeMatcher, WORK_ORDER_ID, type ParsedFile, type WorkOrder, type WorkOrderCheck } from './contract.js'
 import { createWorkStore, outputTail, WORK_RECORD_DIRECTORY, type CheckResult, type WorkStore } from './store.js'
@@ -57,6 +58,8 @@ interface WorkApplicationAuthorities {
         runtime?: () => Promise<Readonly<{
             stack: NonNullable<GateRequest['stack']>
             evidence?: Readonly<{ snapshot: EnvironmentSnapshot; capture: () => Promise<RuntimeEvidence> }>
+            /** What changed since the stack came up that it may still run the old version of. */
+            warnings: readonly EnvironmentDiagnostic[]
         }>>
     }>
     readonly evaluator?: EvaluatorAuthority
@@ -103,7 +106,7 @@ export interface WorkApplicationComposition {
     readonly readDocsFile: (reference: string) => Promise<string | undefined>
     /** Writes each record, a new one exclusively and an existing one replaced. */
     readonly writeDecisionRecords: (writes: readonly Readonly<{ reference: string; text: string; create: boolean }>[]) => Promise<void>
-    readonly gate: (request: WorkApplicationGateRequest) => Promise<Readonly<{ registry: GateRegistry; request: GateRequest; dependencies: GateDependencies }>>
+    readonly gate: (request: WorkApplicationGateRequest) => Promise<Readonly<{ registry: GateRegistry; request: GateRequest; dependencies: GateDependencies; warnings: readonly EnvironmentDiagnostic[] }>>
 }
 type TestWeakeningObservation = Readonly<{ patterns: TestFilePatterns; findings: readonly RepositoryWeakening[] }>
 /**
@@ -125,7 +128,7 @@ type VerificationObservation =
     | Readonly<{ kind: 'executed'; exitCode: number; stdout: string; stderr: string; truncated: boolean }>
     // `code` is the execution failure that stopped the command, where the executor named one.
     | Readonly<{ kind: 'error' | 'unavailable'; reason: string; code?: ExecutionFailureCode }>
-type RepositorySubject = Readonly<{ path: string; revision: string; worktreeDigest: string }>
+type RepositorySubject = Readonly<{ path: string; revision: string; uncommittedFiles: number; worktreeDigest: string }>
 
 const issuedCompositions = new WeakSet<object>()
 const MAX_DOCUMENT_BYTES = 8 * 1_048_576
@@ -613,7 +616,7 @@ async function observeRepositorySubject(repository: Readonly<{ identity: string;
             throw new RefusalError(`repository subject ${repository.identity} changed during hashing`)
         }
     }
-    return { path: repository.identity, revision: observedStatus.revision,
+    return { path: repository.identity, revision: observedStatus.revision, uncommittedFiles: changes.length,
         worktreeDigest: sha256Hex(JSON.stringify({ revision: observedStatus.revision, changes })) }
 }
 
@@ -749,7 +752,7 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
             ? { ...authorities.testing.dependencies, runtime: runtime.evidence }
             : authorities.testing.dependencies
         return { registry: authorities.testing.registry, request: { gate: request.gate,
-            ...(request.select ? { select: request.select } : {}), ...(stack ? { stack } : {}) }, dependencies }
+            ...(request.select ? { select: request.select } : {}), ...(stack ? { stack } : {}) }, dependencies, warnings: runtime?.warnings ?? [] }
     }
     const orderIds = async () => {
         let names: string[]
@@ -777,7 +780,7 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
             const prepared = await gate({ operation: 'test-run', gate: check.gate,
                 ...check.select ? { select: { kind: check.select.slice(0, check.select.indexOf(':')) as 'file' | 'test', value: check.select.slice(check.select.indexOf(':') + 1) } } : {} })
             const run = await runGate(prepared.registry, prepared.request, prepared.dependencies)
-            return { criterion, kind: 'gate', passed: run.satisfiesGate, outcome: `gate ${check.gate}: ${run.verdict}`.slice(0, 256), output: outputTail(run.reasons.join('\n') || run.verdict),
+            return { criterion, kind: 'gate', passed: run.satisfiesGate, outcome: `gate ${check.gate}: ${run.verdict}`.slice(0, 256), output: outputTail([...run.reasons, ...prepared.warnings.map(row => row.message)].join('\n') || run.verdict),
                 ...run.verdict === 'PASS' || run.verdict === 'FAIL' ? {} : { inconclusive: true as const }, ...run.environmental ? { cockpitError: true as const } : {} }
         } catch (error) {
             return { criterion, kind: 'gate', passed: false, outcome: `gate ${check.gate} did not run`, output: outputTail(errorCause(error)), inconclusive: true, cockpitError: true }
@@ -1043,12 +1046,13 @@ function productGateDependencies(root: string, source: SourceProvenance,
     return {
         subject: async () => {
             if (!exactSource(source)) throw new RefusalError('configuration source changed during product gate')
-            const observed = []
-                        for (const repository of repositories) {
+            const observed: RepositorySubject[] = []
+            for (const repository of repositories) {
                 observed.push(await observeRepositorySubject(repository, repository.root === root ? COORDINATION_PATHS : new Set(),
                     executableDirectories ?? DEFAULT_EXECUTABLE_DIRECTORIES, repository.sensitivePaths))
             }
-            return sha256Hex(JSON.stringify({ source: sha256Hex(readBounded(root, relative(root, source.path))), repositories: observed }))
+            return { digest: sha256Hex(JSON.stringify({ source: sha256Hex(readBounded(root, relative(root, source.path))), repositories: observed })),
+                repositories: observed.map(row => ({ repository: row.path, commit: row.revision, uncommittedFiles: row.uncommittedFiles })) }
         },
         runProductTool: async (invocation: ProductGateInvocation) => {
             const observed = await executeBounded(root, invocation.command, executableDirectories ?? DEFAULT_EXECUTABLE_DIRECTORIES,
@@ -1163,23 +1167,26 @@ export async function createConfiguredWorkApplicationComposition(input: Readonly
         const gateRepositories = [
             { identity: config.cockpitName, root: config.cockpitRoot,
                 sensitivePaths: repositoryEnvironmentInstancePaths(config.cockpitRoot, siblingRoots) },
+            // A sibling served at the cockpit root is the repository above, so it is neither hashed nor reported twice.
             ...siblingRoots.map((row, index) => ({ identity: `siblings/${config.siblings[index]!.slug}`, root: row.root,
-                sensitivePaths: repositoryEnvironmentInstancePaths(row.root, siblingRoots) })),
+                sensitivePaths: repositoryEnvironmentInstancePaths(row.root, siblingRoots) })).filter(row => row.root !== config.cockpitRoot),
         ]
         const reads = createReadCommandAdapters({ configPath: captured.configPath, env: captured.env,
             sessionId: 'cockpit-work-gate-read-only', timeoutMs: 30_000 }, executeProbe)
         const gateRuntime = async (): Promise<Readonly<{
             stack: NonNullable<GateRequest['stack']>
             evidence?: Readonly<{ snapshot: EnvironmentSnapshot; capture: () => Promise<RuntimeEvidence> }>
+            warnings: readonly EnvironmentDiagnostic[]
         }>> => {
+            const warnings = await staleStackDiagnostics(config.cockpitRoot, served)
             try {
                 const initial = await reads.environment.observe({ configPath: captured.configPath })
-                return { stack: { state: 'available' as const }, evidence: {
+                return { warnings, stack: { state: 'available' as const }, evidence: {
                     snapshot: initial.snapshot,
                     capture: async () => (await reads.environment.observe({ configPath: captured.configPath })).evidence,
                 } }
             } catch (error) {
-                return { stack: { state: 'unavailable' as const,
+                return { warnings, stack: { state: 'unavailable' as const,
                     reason: `authenticated runtime observation failed: ${errorCause(error)}` } }
             }
         }

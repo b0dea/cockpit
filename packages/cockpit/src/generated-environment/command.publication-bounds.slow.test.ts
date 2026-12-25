@@ -27,6 +27,46 @@ describe('public surface publication transaction', () => {
             ]))
         })
 
+        // Many skills with reference files of their own, one copy per skill root: more files, more
+        // directories and longer path lists than one publication used to admit.
+        it('publishes, checks and removes more than 256 generated files across many skill directories', async () => {
+            const names = Array.from({ length: 16 }, (_, index) => `synthetic-shop-topic-${index}`)
+            const long = 'synthetic-reference-note-'.repeat(6)
+            // Each tool caps the bytes its installed skills' frontmatter may cost, so these stay short.
+            const overlays = names.map(name => ({ name, feature: 'skills' as const, files: {
+                [`skills/${name}/SKILL.md`]: `---\nname: ${name}\ndescription: "Synthetic ${name}."\ntargets: ["*"]\n---\n\nRead the reference notes.\n`,
+                ...Object.fromEntries(Array.from({ length: 10 }, (_, index) =>
+                    [`skills/${name}/references/${long}${index}.md`, `Synthetic reference note ${index}.\n`])) } }))
+            const fixture = await surfaceConsumer('many-generated-files', { overlays })
+
+            const result = await syncGeneratedEnvironment({ configPath: fixture.configPath })
+
+            expect(result, JSON.stringify(result.diagnostics)).toMatchObject({ kind: 'complete' })
+            if (result.kind !== 'complete') return
+            expect(result.result.paths.length).toBeGreaterThan(256)
+            const checked = await checkGeneratedEnvironment({ configPath: fixture.configPath })
+            expect(checked, JSON.stringify(checked.diagnostics)).toMatchObject({ kind: 'complete' })
+
+            // Taking the overlays away removes as many files and directories as adding them wrote.
+            const declaration = await readFile(fixture.configPath, 'utf8')
+            await writeFile(fixture.configPath, declaration.slice(0, declaration.indexOf('[[surfaces.overlays]]')))
+            const removed = await syncGeneratedEnvironment({ configPath: fixture.configPath }, {
+                authorizeStaleRemoval: async request => ({ format: 'cockpit-stale-removal-approval/v1' as const, digest: request.digest }),
+            })
+            expect(removed, JSON.stringify(removed.diagnostics)).toMatchObject({ kind: 'complete' })
+        }, 300_000)
+
+        it('names the file count, the limit and the fix when the overlays would exceed it', async () => {
+            const files = { 'skills/many/SKILL.md': '---\nname: many\ndescription: "Synthetic."\ntargets: ["*"]\n---\n\nRead.\n',
+                ...Object.fromEntries(Array.from({ length: 520 }, (_, index) => [`skills/many/references/note-${index}.md`, 'Note.\n'])) }
+            const fixture = await surfaceConsumer('too-many-generated-files', { overlays: [{ name: 'many', feature: 'skills', files }] })
+
+            const result = await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })
+
+            expect(result).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'SURFACE_GENERATION_FAILED',
+                message: expect.stringMatching(/surfaces would hold 1\d{3} files.*more than the 1024.*fewer overlay files or list fewer tools in \[surfaces\] tools/) })] })
+        })
+
         it('restores prior outputs after the forward publication deadline expires', async () => {
             const fixture = await consumer('forward-deadline')
             const initial = await syncGeneratedEnvironment({ configPath: fixture.configPath })

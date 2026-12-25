@@ -15,7 +15,9 @@ export type JsonSnapshot = null | boolean | number | string | JsonSnapshotArray 
 interface JsonSnapshotArray extends ReadonlyArray<JsonSnapshot> {}
 export interface JsonSnapshotObject { readonly [key: string]: JsonSnapshot }
 
-const JSON_LIMITS = { bytes: 1_048_576, nodes: 65_536, entries: 4_096, scalarBytes: 65_536, depth: 64 } as const
+/** The encoded bytes one bounded JSON value may hold; declarations and generation input are captured under it. */
+export const JSON_MAX_BYTES = 1_048_576
+const JSON_LIMITS = { bytes: JSON_MAX_BYTES, nodes: 65_536, entries: 4_096, scalarBytes: 65_536, depth: 64 } as const
 interface JsonTraversal {
     bytes: number
     nodes: number
@@ -263,6 +265,7 @@ export const ENVIRONMENT_CODES = Object.freeze({
     WORK_ORDER_CLOSED: 'WORK_ORDER_CLOSED',
     CODEX_HOOK_UNTRUSTED: 'CODEX_HOOK_UNTRUSTED',
     CODEX_HOOK_SOURCE_MISMATCH: 'CODEX_HOOK_SOURCE_MISMATCH',
+    OPENCODE_GUARD_UNSUPPORTED: 'OPENCODE_GUARD_UNSUPPORTED',
     CLAUDE_LOCAL_HOOK_MISSING: 'CLAUDE_LOCAL_HOOK_MISSING',
     AGENT_SETTINGS_NESTED: 'AGENT_SETTINGS_NESTED',
     AGENT_HOOKS_DISABLED: 'AGENT_HOOKS_DISABLED',
@@ -312,6 +315,7 @@ export const ENVIRONMENT_CODES = Object.freeze({
     SIBLING_CHECKOUT_OVERRIDDEN: 'SIBLING_CHECKOUT_OVERRIDDEN',
     SIBLING_ENVIRONMENT_FILE_MISSING: 'SIBLING_ENVIRONMENT_FILE_MISSING',
     PULL_SKIPPED: 'PULL_SKIPPED',
+    PULL_CHECK_REFUSED: 'PULL_CHECK_REFUSED',
     STACK_INPUTS_CHANGED: 'STACK_INPUTS_CHANGED',
     STACK_INPUTS_UNRECORDED: 'STACK_INPUTS_UNRECORDED',
 } as const)

@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { parseDocument } from 'yaml'
 import { GUARD_HOST_LIMITS, GUARD_HOST_PATTERN, normalizeGuardHost } from './guards/host.js'
 import { GUARD_RULE_ACTIONS, GUARD_RULE_NAMES, guardRuleActions, isGuardRuleName, type GuardRuleOverrides } from './guards/rules.js'
-import { OVERLAY_SOURCE_ROOT, SURFACE_FEATURES, SURFACE_TARGETS, surfaceSourcesMatchFeature, type SurfaceFeature } from './surfaces/contract.js'
+import { OVERLAY_SOURCE_ROOT, SURFACE_FEATURES, SURFACE_OUTPUT_MAX_FILES, SURFACE_TARGETS, surfaceSourcesMatchFeature, type SurfaceFeature } from './surfaces/contract.js'
 import { DEFAULT_SURFACE_TOOLS } from './surfaces/harness-registry.js'
 import { REPOSITORY_FILE, REPOSITORY_PATH, splitRepositoryPath } from './repository-path.js'
 
@@ -451,6 +451,15 @@ export const Testing = z.object({
     }
 })
 
+// An upstream commit is untrusted until it is read: a dev server, a build or a linter runs what it carries as soon
+// as a checkout holds it. `check` is required, so a [pull] table cannot parse and do nothing.
+const Pull = z.object({
+    check: z.object({
+        argv: CommandArgv.max(256).describe('Command, as an argument list. Pull appends the absolute path of the checkout, the full id of its current commit and the full id of the fetched commit it would move to. It runs from the cockpit directory with PATH, HOME, USER and the locale, not the caller\'s other variables. Exit 0 lets the checkout move; anything else leaves it as it was.'),
+        timeout_seconds: z.number().int().min(1).max(3600).describe('Seconds the check of one checkout may run before it is stopped and the commit refused.'),
+    }).strict().describe('Command pull runs on each fetched commit before a checkout moves to it.'),
+}).strict()
+
 const CockpitMeta = z
     .object({
         name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe('Name of this cockpit.'),
@@ -526,7 +535,7 @@ export const SurfaceDeclaration = z.object({
     ...DECLARATION_FIELDS,
     source: SurfacePath,
     feature: z.enum(SURFACE_FEATURES),
-    sources: z.array(SurfaceSource).min(1).max(256),
+    sources: z.array(SurfaceSource).min(1).max(SURFACE_OUTPUT_MAX_FILES),
 }).strict().superRefine(checkSurfaceDeclaration)
 
 const OverlayFeature = z.enum(['rules', 'subagents', 'skills', 'hooks']).describe('Kind of surface the overlay provides.')
@@ -539,7 +548,7 @@ export const SurfaceOverlay = z.object({
     feature: OverlayFeature,
     sources: z.array(z.object({
         path: SurfacePath.describe(`Path of the source file below ${OVERLAY_SOURCE_ROOT}/ beside cockpit.toml. Sync reads its text there: UTF-8, at most 65536 bytes.`),
-    }).strict()).min(1).max(256).describe('Files that make up the declaration.'),
+    }).strict()).min(1).max(SURFACE_OUTPUT_MAX_FILES).describe('Files that make up the declaration.'),
     replaces: DECLARATION_FIELDS.replaces,
 }).strict().superRefine(checkSurfaceDeclaration)
 
@@ -608,6 +617,7 @@ export const CockpitConfig = z
         testing: Testing.optional().describe('Test stages and gates.'),
         environment: Environment.prefault({}).describe('How the stack is built, addressed and kept.'),
         surfaces: Surfaces.prefault({}).describe('Instructions, skills and settings generated for agent tools.'),
+        pull: Pull.optional().describe('What cockpit pull runs before it moves a checkout.'),
         docs: Docs.optional().describe('Living documents and decision records: docs check keeps them true, and work orders record their decisions there.'),
     })
     .strict()
@@ -689,6 +699,7 @@ export type ResettableVolumeId = z.infer<typeof ResettableVolumeId>
 export type GeneratedHostPath = z.infer<typeof GeneratedHostPath>
 export type InstallPolicy = z.infer<typeof InstallPolicy>
 export type Testing = z.infer<typeof Testing>
+export type PullCheck = z.infer<typeof Pull>['check']
 export type Docs = z.infer<typeof Docs>
 type SurfaceSource = z.infer<typeof SurfaceSource>
 type SurfaceOverrideReference = z.infer<typeof SurfaceOverrideReference>
@@ -734,7 +745,7 @@ function canonicalJson(value: unknown): string {
  * until it was torn down.
  *
  * It covers everything except what is known not to reach a container: comments and formatting,
- * guards, MCP, work orders, surfaces, testing, the guide settings, the descriptive sibling fields,
+ * guards, MCP, work orders, surfaces, testing, the pull check, the guide settings, the descriptive sibling fields,
  * the host-only environment fields, siblings with mount "none", and descriptive prose anywhere.
  * A new field is therefore counted as runtime until someone decides otherwise: the failure is a needless down, never a stack running
  * an older declaration than the one on disk. The contents of `environment.compose_files` are

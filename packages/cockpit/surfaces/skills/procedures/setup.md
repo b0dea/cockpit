@@ -402,7 +402,8 @@ gives one to the person.
    only fetches and fast-forwards the cockpit and every sibling. In the cockpit's own checkout use it
    instead of `git pull`, which the guard refuses there. A checkout it skips (`PULL_SKIPPED`) stays as
    it was: follow the fix the finding names. An update that changes a guard file or agent setting in the
-   cockpit's checkout is the person's to merge. Done when every checkout is current or reported.
+   cockpit's checkout is the person's to merge. `PULL_CHECK_REFUSED` means the team's own check did not
+   pass the fetched commit: never bring that commit in another way, and give the person the finding. Done when every checkout is current or reported.
 2. **Serve a sibling from a worktree** with
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs use sibling-slug /absolute/path/to/worktree --config cockpit.toml`,
    and go back with `use sibling-slug --clear`. The choice holds for this cockpit checkout only. A
@@ -410,7 +411,7 @@ gives one to the person.
    ignored environment files (`SIBLING_ENVIRONMENT_FILE_MISSING`), and cockpit never copies them: copy
    each yourself to the same place in the worktree, as in `cp <declared checkout>/.env <worktree>/.env`,
    alone in its call. Done when `doctor` names the checkout under `SIBLING_CHECKOUT_OVERRIDDEN`.
-3. **A stale stack.** `STACK_INPUTS_CHANGED` from `doctor`, `preflight` or `pull` means a mounted
+3. **A stale stack.** `STACK_INPUTS_CHANGED` from `doctor`, `preflight`, `pull` or `test-run` means a mounted
    sibling's lockfile or declared `rebuild_inputs` changed under the running stack. While the stack
    still runs, rebuild each service whose image installs those dependencies with
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs rebuild --config cockpit.toml --service service-id`, then run

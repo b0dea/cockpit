@@ -12,6 +12,7 @@ import { decodeLifecycleRecord, revalidateService } from './application/lifecycl
 import { type RuntimeReadiness } from './application/lifecycle-context.js'
 import { decodeCoordinationRecord, isProcessGone, listenerHost, observeClaimState, observeProcessStart, processHost, readRootPortInventory } from './claims.js'
 import { inspectCodexHookTrust } from './codex-hook-trust.js'
+import { inspectOpenCodeGuardSupport } from './opencode-guard-support.js'
 import { observeEnvSchemas } from './env-schema-observation.js'
 import {
     hasErrorCode,
@@ -827,6 +828,7 @@ export function createHealthCommandAdapters(
     // Codex skips a project hook nobody on this machine has trusted, so doctor says so.
     const inspectHookTrust = inherited ? () => inspectCodexHookTrust({ root: dirname(inherited.configPath), env: inherited.env, timeoutMs: inherited.timeoutMs }, execute)
         : undefined
+    const inspectOpenCodeGuard = inherited ? () => inspectOpenCodeGuardSupport({ env: inherited.env, timeoutMs: inherited.timeoutMs }, execute) : undefined
     const inspectEvaluator = inherited ? (work: WorkGradingInspection) => inspectWorkEvaluator(dirname(inherited.configPath), inherited.env, work) : undefined
     const inspectReadiness = inherited ? () => inspectProjectReadiness({ root: dirname(inherited.configPath), configPath: inherited.configPath,
         checkRoot: false, env: inherited.env, ...(input ? { observationEnv: input.env } : {}), timeoutMs: inherited.timeoutMs }, execute) : undefined
@@ -844,7 +846,7 @@ export function createHealthCommandAdapters(
     } : undefined
     const inspectGeneratedCurrentness = input ? () => prepareGeneratedEnvironmentCurrentness({ configPath: input.configPath },
         { execute, observationEnv: input.env }) : undefined
-    return { load, inspectSurfaceOverrides, ...(inspectHookTrust ? { inspectHookTrust } : {}), ...(inspectServed ? { inspectServedSiblings: inspectServed } : {}),
+    return { load, inspectSurfaceOverrides, ...(inspectHookTrust ? { inspectHookTrust } : {}), ...(inspectOpenCodeGuard ? { inspectOpenCodeGuard } : {}), ...(inspectServed ? { inspectServedSiblings: inspectServed } : {}),
         ...(inspectGeneratedCurrentness ? { inspectGeneratedCurrentness } : {}),
         ...(inspectEvaluator ? { inspectEvaluator } : {}), ...(inspectReadiness ? { inspectReadiness } : {}), readUnreadableState, inspectStacks,
         execute: (step: ExecutionStep) => execute(step) }

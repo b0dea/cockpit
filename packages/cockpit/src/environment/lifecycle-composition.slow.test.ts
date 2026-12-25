@@ -224,6 +224,19 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
         expect(message).not.toContain('early-line-past-the-bound')
     }, 120_000)
 
+    it('runs a seed named by a path relative to the cockpit, and refuses one that climbs out of it', async () => {
+        const inside = await runStackScenario({ seed: ['./seed.sh'] })
+        expect(inside.result).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'DATA_SEED_FAILED', message: expect.stringContaining('ENOENT') }] })
+        await writeFile(join(inside.candidate.checkout, 'seed.sh'), '#!/bin/sh\nprintf ran >> seeded.log\n', { mode: 0o700 })
+        const seeded = await runUp({ configPath: inside.candidate.configPath }, inside.adapters)
+        expect(seeded, JSON.stringify(seeded)).toMatchObject({ kind: 'complete', result: { seed: 'ran' } })
+        expect(await readFile(join(inside.candidate.checkout, 'seeded.log'), 'utf8')).toBe('ran')
+
+        const outside = await runStackScenario({ seed: ['../seed.sh'] })
+        expect(outside.result).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'DATA_SEED_FAILED',
+            message: 'environment.seed names ../seed.sh, which lies outside the cockpit directory' }] })
+    }, 120_000)
+
     it('refuses an up whose seed fails and runs the seed again on the next up', async () => {
         const scenario = await runStackScenario({ seed: ['/bin/sh', '-c', 'printf x >> attempts.log; exit 3'] })
         expect(scenario.result).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'DATA_SEED_FAILED', target: 'environment.seed',

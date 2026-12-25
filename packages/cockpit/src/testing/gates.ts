@@ -83,12 +83,21 @@ export interface GateRequest {
     readonly select?: GateSelector
     readonly stack?: Readonly<{ state: 'available' }> | Readonly<{ state: 'unavailable'; reason: string }>
 }
+/** One repository the gate tested, as it stood when the gate started. */
+export interface TestedRepository {
+    readonly repository: string
+    readonly commit: string
+    readonly uncommittedFiles: number
+}
 export interface GateDependencies {
-    readonly subject: () => Promise<string>
+    /** The code under test: a digest of every repository's commit and uncommitted files, and what a person reads of each. */
+    readonly subject: () => Promise<Readonly<{ digest: string; repositories: readonly TestedRepository[] }>>
     readonly runProductTool: (invocation: ProductGateInvocation) => Promise<StageResult>
     readonly runtime?: Readonly<{ snapshot: EnvironmentSnapshot; capture: () => Promise<RuntimeEvidence> }>
 }
 export interface GateRun extends RunClassification {
+    /** Empty when the repositories could not be read, which also keeps the gate from PASS. */
+    readonly tested: readonly TestedRepository[]
     readonly observations: readonly StageObservation[]
 }
 
@@ -102,6 +111,13 @@ export async function runGate(registry: GateRegistry, request: GateRequest, deps
     // The stages the environment kept from running; the observation itself stays the stage's result alone.
     const stopped: string[] = []
     let before: string | undefined
+    let tested: readonly TestedRepository[] = []
+    // The subject's digest, refused unless it is one, so a malformed digest never compares equal to another.
+    const subject = async () => {
+        const observed = await deps.subject()
+        if (!/^[a-f0-9]{64}$/.test(observed.digest)) throw new RefusalError('subject digest must be SHA-256')
+        return observed
+    }
     let stability: RunInput['stability'] = 'stable'
     const stabilityReasons: string[] = []
     // Without an available stack every stage needing it is reported unavailable and never runs, so
@@ -122,7 +138,7 @@ export async function runGate(registry: GateRegistry, request: GateRequest, deps
             return undefined
         }
     }
-    try { before = await deps.subject(); if (!/^[a-f0-9]{64}$/.test(before)) throw new RefusalError('subject digest must be SHA-256') }
+    try { ({ digest: before, repositories: tested } = await subject()) }
     catch (error) { stability = 'unavailable'; stabilityReasons.push(`subject before: ${errorCause(error)}`) }
     if (needsRuntime) runtimeBefore = await capture()
     for (const id of gate.stages) {
@@ -145,8 +161,7 @@ export async function runGate(registry: GateRegistry, request: GateRequest, deps
         observations.push({ ...result, id })
     }
     try {
-        const after = await deps.subject()
-        if (!/^[a-f0-9]{64}$/.test(after)) throw new RefusalError('subject digest must be SHA-256')
+        const { digest: after } = await subject()
         if (before !== undefined && before !== after && stability !== 'unavailable') stability = 'void'
     } catch (error) { stability = 'unavailable'; stabilityReasons.push(`subject after: ${errorCause(error)}`) }
     if (needsRuntime) {
@@ -164,7 +179,7 @@ export async function runGate(registry: GateRegistry, request: GateRequest, deps
     }
     const result = classifyRun({ declared: gate.stages, selected: gate.stages, observations, stopped,
         scope: select ? 'subset' : 'full', stability })
-    return { ...result, observations, reasons: [...result.reasons, ...stabilityReasons] }
+    return { ...result, tested, observations, reasons: [...result.reasons, ...stabilityReasons] }
 }
 
 // Without a declared gate there is nothing for test-run to run, and a tier table would send agents

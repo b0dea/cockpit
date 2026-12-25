@@ -119,6 +119,15 @@ check` read Codex's configuration without changing it and report `CODEX_HOOK_UNT
 source is trusted, or when discovery or trust cannot be verified, but only once Codex has run on the
 machine (a Codex home exists); before that, no Codex session can skip the hook.
 
+### OpenCode version
+
+Use OpenCode 1. The guard is a version 1 plugin, and OpenCode 2
+[does not run those](https://opencode.ai/docs/build/plugins/migrate-v1). Both install a command named
+`opencode`, so an update can replace one with the other while the generated plugin stays in place.
+`cockpit doctor` and `cockpit check` ask the `opencode` on `PATH` for its version and report
+`OPENCODE_GUARD_UNSUPPORTED` for any other major version, or when it does not answer. Without OpenCode
+installed they say nothing.
+
 ### Session-start drift check
 
 The generated `.claude/settings.json` and `.codex/hooks.json` register a `SessionStart` hook that

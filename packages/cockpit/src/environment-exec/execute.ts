@@ -582,18 +582,21 @@ export type ExecuteProbeOutcome =
     | { kind: 'complete'; execution: ProbeStepExecution; receipt: ExecutionReceipt; stdout: Buffer; stderr: Buffer }
     | { kind: 'refusal'; code: ExecutionFailureCode; execution: ProbeStepExecution; receipt?: ExecutionReceipt; stdout: Buffer; stderr: Buffer }
 
-const FAILED_STEP_STDERR_CHARACTERS = 2_048
+const FAILED_STEP_STDERR_BYTES = 2_048
 
 // A failed step's last words, bounded and redacted: for a tool such as git clone they are the only
 // statement of the cause (an unreachable host, a missing repository). A plan's failed step carries
 // them only when it declares `failureOutput`.
 export function failedStepStderr(stderr: Buffer): string | undefined {
-    // Redact before cutting, so a cut inside a URL cannot leave its credentials behind the cut, and
-    // drop a partial first line.
-    const text = new TextDecoder('utf-8').decode(stderr)
+    // Only whole lines are kept: what is left of a cut line can be a secret whose field name or URL went with the
+    // cut, which no redaction recognises. A last line too long to keep is therefore left out altogether. The cut
+    // comes first because the redaction patterns take quadratic time on one long run of characters.
+    const cut = stderr.byteLength - FAILED_STEP_STDERR_BYTES
+    const lineBreak = cut > 0 ? stderr.indexOf('\n', cut - 1) : -1
+    if (cut > 0 && lineBreak === -1) return undefined
+    const tail = new TextDecoder('utf-8').decode(stderr.subarray(lineBreak + 1))
         .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '').replace(/(\w+:\/\/)[^/@\s]+@/g, '$1[redacted]@')
-    const cut = text.slice(-FAILED_STEP_STDERR_CHARACTERS)
-    const tail = (cut.length < text.length ? cut.slice(cut.indexOf('\n') + 1) : cut).trim().replace(/\s*\n\s*/g, ' ')
+        .trim().replace(/\s*\n\s*/g, ' ')
     return tail === '' ? undefined : redactSensitiveMessage(tail)
 }
 

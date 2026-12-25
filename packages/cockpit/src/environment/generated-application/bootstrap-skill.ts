@@ -48,6 +48,7 @@ import {
     sourceIdentity,
 } from './shared.js'
 import { prepare, readOwnership } from './prepare.js'
+import { obstructedRefusal } from './path-obstacle.js'
 
 function selectedBootstrapInput(input: unknown): SelectedBootstrapSurfaceInput | undefined {
     const record = ownRecord(input)
@@ -139,7 +140,8 @@ export async function prepareSelectedBootstrapSurface(
         path: file.path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-entry' as const,
     })), node, adapters)
     if (!reads || reads.kind !== 'complete' || reads.results.length !== inspected.files.length) {
-        return refuse('SURFACE_STATE_CONFLICT', 'selected bootstrap destinations could not be authenticated', captured.target)
+        return obstructedRefusal(root, inspected.files.map(file => file.path),
+            'SURFACE_STATE_CONFLICT', 'selected bootstrap destinations could not be authenticated', captured.target)
     }
     const mutations: PublicationMutation[] = []
     for (const [index, file] of inspected.files.entries()) {
@@ -231,7 +233,8 @@ export async function resumeSelectedBootstrapSurface(
         const reads = await readAnchoredBatches(captured.root, inspected.files.map(file => ({
             path: file.path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-entry' as const,
         })), node, adapters)
-        if (!reads || reads.kind !== 'complete' || reads.results.length !== inspected.files.length) return refuse(
+        if (!reads || reads.kind !== 'complete' || reads.results.length !== inspected.files.length) return obstructedRefusal(
+            captured.root, inspected.files.map(file => file.path),
             'SURFACE_STATE_CONFLICT', 'bootstrap refresh destinations could not be authenticated', captured.target,
         )
         const mutations: PublicationMutation[] = []

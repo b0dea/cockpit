@@ -106,6 +106,16 @@ owned manifest:
 Do not edit the ownership manifest or lifecycle state. If changed bytes belong to a formerly
 owned path, preserve them until the declaration and ownership transition are understood.
 
+## PULL_CHECK_REFUSED
+
+**Cause.** The [`[pull]` check](environment.md#check-fetched-commits-before-they-land) did not exit 0 for the
+commit the message names, so that checkout stays at its earlier commit. The message gives the exit status,
+or says that the command timed out, wrote too much or could not start, and ends with the command's output.
+
+**Remedy.** Treat the commit as unsafe until someone has read it: do not merge, build or lint it. Read it
+where it is with the `git log -p` command the fix prints, have the branch corrected upstream, then run
+`pull` again. Where the check itself is at fault, correct it and try it with the command line the fix prints.
+
 ## Harness surface failures
 
 1. Read the target and message in the diagnostic.
@@ -203,6 +213,16 @@ core declaration and update
 <!-- cockpit:ref schema=surfaces.overlays[].replaces.sha256 --> `surfaces.overlays[].replaces.sha256` only after reviewing the
 new original. For a path conflict, change the declarations so only one produces the path; do not
 delete the existing path as a workaround.
+
+One set of surfaces holds a bounded number of files and bytes, counting each tool's copy of every
+overlay file. A refusal that passes a bound names the count, the limit and what to shorten: declare
+fewer or shorter overlay files, or list fewer tools in
+<!-- cockpit:ref schema=surfaces.tools --> `[surfaces] tools`.
+
+Cockpit writes through no symbolic link. When a directory on the way to a destination is a link, a
+file stands where a directory is needed, or an entry cannot be read, `sync`, `check` and `init` name
+that path. Replace a linked directory with a real one: skills that several tools share belong in
+[overlays](extending.md#write-an-overlay), and `sync` writes each tool's copy.
 
 `SURFACE_STATE_CONFLICT` means a shared region, stale entry, symlink, or prior ownership record no
 longer matches the bytes cockpit wrote. Keep the current bytes: a hand edit belongs in
@@ -397,6 +417,7 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `GENERATED_CHECKOUT_STANDALONE` | in a terminal, outside the agent, run git init if this directory has no repository, remove a stale .git entry or repair it with git worktree repair, and install Git on an absolute PATH entry if it is missing; held calls then continue without a sync |
 | `GENERATED_OWNERSHIP_DRIFT` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
 | `GENERATED_OWNERSHIP_INVALID` | [see above](#common-refusal-guidance) |
+| `GENERATED_OWNERSHIP_MISSING` | restore the last trusted ownership metadata before syncing |
 | `GENERATED_STALE_APPROVAL_INVALID` | [see above](#merge-ownership-and-generation) |
 | `GENERATED_STALE_APPROVAL_REQUIRED` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>, which removes the stale entries it lists; [see above](#merge-ownership-and-generation) |
 | `GENERATED_STALE_ARTIFACT` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>, which removes it |
@@ -417,6 +438,7 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `MCP_INPUT_INVALID` | [see above](#mcp-and-restrictions) |
 | `MCP_NOT_APPROVED` | [see above](#mcp-and-restrictions) |
 | `MCP_TRANSPORT_UNAVAILABLE` | [see above](#mcp-and-restrictions) |
+| `OPENCODE_GUARD_UNSUPPORTED` | run this cockpit with OpenCode 1 (npm install -g opencode-ai), or remove opencode from [surfaces] tools in cockpit.toml; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs doctor --config <your cockpit.toml> |
 | `OUTPUT_EXISTS` | choose a new path, or move the existing file aside, then retry |
 | `PORT_FAMILY_COLLISION` | [see above](#common-refusal-guidance) |
 | `PORT_LEASE_EXHAUSTED` | [see above](#common-refusal-guidance) |
@@ -430,6 +452,7 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `PROJECTION_MOUNT_MISMATCH` | [see above](#sibling-projection-and-skills) |
 | `PROJECTION_RESULT_BOUNDS` | [see above](#sibling-projection-and-skills) |
 | `PROJECTION_ROOT_AMBIGUOUS` | [see above](#sibling-projection-and-skills) |
+| `PULL_CHECK_REFUSED` | [see above](#pull_check_refused) |
 | `REGISTRY_INPUT_INVALID` | [see above](#harness-surface-failures) |
 | `RESET_CONFIRMATION_REQUIRED` | this needs a person: they run `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, or the team declares [environment] seed in cockpit.toml |
 | `RESTRICTION_INPUT_INVALID` | [see above](#mcp-and-restrictions) |

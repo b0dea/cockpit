@@ -152,4 +152,5 @@ The reference also lists the [defaults](configuration-reference.md#defaults) and
 | Guard rules | [`[guards]`](configuration-reference.md#guards): `deny`, `rules`, `write_paths`, `secret_paths` | [Safety and autonomy](safety-and-autonomy.md) |
 | MCP approvals and tool restrictions | [`[mcp]`](configuration-reference.md#mcp) | [MCP servers and restrictions](harness-surfaces.md#mcp-servers-and-restrictions) |
 | Surface overlays | [`[[surfaces.overlays]]`](configuration-reference.md#surfacesoverlays) | [Ownership and extension](harness-surfaces.md#ownership-and-extension) |
+| A check of fetched commits before `pull` moves a checkout | [`[pull]`](configuration-reference.md#pull) | [Check fetched commits before they land](environment.md#check-fetched-commits-before-they-land) |
 | Living documents and decision records | [`[docs]`](configuration-reference.md#docs) | [Check living documents and decision records](docs-check.md) |

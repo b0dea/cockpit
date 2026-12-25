@@ -1,7 +1,7 @@
 import { sha256Hex } from '../sha256.js'
 
 import { snapshotGeneratedJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
-import { ADOPTABLE_SURFACE_PATHS, safeSurfacePath as safePath } from './contract.js'
+import { ADOPTABLE_SURFACE_PATHS, OWNED_FILES_MAX, safeSurfacePath as safePath } from './contract.js'
 import {
     classifySurfaceOwnership,
     removeSharedOwnership,
@@ -97,8 +97,8 @@ export function planSurfaceChanges(input: unknown): SurfaceChangePlanResult {
     const captured = snapshotGeneratedJson(input)
     if (!object(captured) || !exactKeys(captured, ['configuredHarnesses', 'desired', 'priorOwned', 'observed'])
         || !Array.isArray(captured.configuredHarnesses) || !Array.isArray(captured.desired)
-        || !Array.isArray(captured.priorOwned) || captured.priorOwned.length > 256
-        || !Array.isArray(captured.observed) || captured.observed.length > 257) return refuse('surface change input must be bounded exact data')
+        || !Array.isArray(captured.priorOwned) || captured.priorOwned.length > OWNED_FILES_MAX
+        || !Array.isArray(captured.observed) || captured.observed.length > OWNED_FILES_MAX + 1) return refuse('surface change input must be bounded exact data')
     const ownership = classifySurfaceOwnership({ configuredHarnesses: captured.configuredHarnesses, entries: captured.desired })
     if (ownership.kind === 'refusal') return ownership
     const prior: SurfacePriorOwnedEntry[] = []

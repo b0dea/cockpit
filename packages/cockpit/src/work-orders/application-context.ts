@@ -3,7 +3,7 @@
 // checks), bound to one composition.
 import { z } from 'zod'
 
-import { errorCause, RefusalError } from '../environment/contract.js'
+import { errorCause, RefusalError, type EnvironmentDiagnostic } from '../environment/contract.js'
 import type { Approval } from '../operator-confirmation.js'
 import { REPOSITORY_FILE } from '../repository-path.js'
 import { GRADING } from '../schema.js'
@@ -40,13 +40,14 @@ export function captureWorkApplicationRequest(value: unknown): WorkApplicationRe
 // What a person reads before approving a step, and what their yes applies.
 interface WorkApplicationContinuation { readonly approval: Approval; readonly approve: () => Promise<WorkApplicationOutcome> }
 export type WorkApplicationOutcome =
-    | Readonly<{ kind: 'complete'; operation: Operation; value: unknown }>
+    // `warnings` is what the operation noticed that changes no verdict.
+    | Readonly<{ kind: 'complete'; operation: Operation; value: unknown; warnings?: readonly EnvironmentDiagnostic[] }>
     | Readonly<{ kind: 'human-needed'; operation: Operation; continuation: WorkApplicationContinuation }>
     | Readonly<{ kind: 'refusal'; operation: Operation | 'invalid'; reason: string }>
     // The operation ran and its result does not meet the bar (a gate short of PASS, a failed check, an
     // unmet criterion); the result is the evidence to act on.
     // `weakening` is the part of the failure that is test weakening, which has its own diagnostic and fix.
-    | Readonly<{ kind: 'unsatisfied'; operation: Operation; value: unknown; reason: string; weakening?: string }>
+    | Readonly<{ kind: 'unsatisfied'; operation: Operation; value: unknown; reason: string; weakening?: string; warnings?: readonly EnvironmentDiagnostic[] }>
     // A cockpit or machine error ended a grade before it reached a verdict on the product, so it spent no attempt.
     // `reason` names the diagnostic code of that error, what failed and its own fix; the order's record keeps it.
     | Readonly<{ kind: 'interrupted'; operation: Operation; reason: string }>

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
-import { basename, delimiter, isAbsolute, join, normalize, resolve } from 'node:path'
+import { basename, delimiter, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 import { errorCause } from './contract.js'
 import { fileFingerprint, recordVerifiedDigest, verifiedDigest } from '../environment-exec/verified-digest.js'
 import { exactKeys } from '../exact-keys.js'
@@ -197,6 +197,16 @@ async function searchExecutable<T extends Readonly<{ state: string }>>(
         if (found(result)) return result
     }
     return miss(`Executable was not found in the supplied search path: ${name}`)
+}
+
+/**
+ * The program `command` names when it runs in `cwd`: a relative path such as `./scripts/seed.sh` is a file under `cwd`,
+ * and anything else is as given. Undefined where the path climbs out of `cwd`, which a caller refuses.
+ */
+export function commandPathWithin(cwd: string, command: string): string | undefined {
+    if (isAbsolute(command) || !command.includes('/')) return command
+    const path = resolve(cwd, command)
+    return path.startsWith(`${cwd}${sep}`) ? path : undefined
 }
 
 export async function resolveExecutable(name: string, env: Readonly<Record<string, string | undefined>>): Promise<ExecutableResolution> {

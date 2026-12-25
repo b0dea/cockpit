@@ -70,10 +70,11 @@ function inventory(root, limits) {
             if (status.isSymbolicLink()) throw new Error('generated symbolic link')
             if (status.isDirectory()) walk(target, relative)
             else if (status.isFile()) {
-                if (status.size > limits.fileMaxBytes) throw new Error('generated file limit exceeded')
+                if (status.size > limits.fileMaxBytes) throw new Error(`generated file ${relative} holds ${status.size} bytes, more than the ${limits.fileMaxBytes} cockpit writes`)
                 const bytes = fs.readFileSync(target)
                 total += bytes.length
-                if (files.length >= limits.outputMaxFiles || total > limits.outputMaxBytes) throw new Error('generated output limit exceeded')
+                if (files.length >= limits.outputMaxFiles) throw new Error(`generated output holds more than ${limits.outputMaxFiles} files; declare fewer overlay files`)
+                if (total > limits.outputMaxBytes) throw new Error(`generated output holds more than ${limits.outputMaxBytes} bytes; declare fewer or shorter overlay files`)
                 files.push({ path: relative, bytes: bytes.length, sha256: digest(bytes) })
             } else throw new Error('generated non-regular entry')
         }

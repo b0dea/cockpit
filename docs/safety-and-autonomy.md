@@ -1336,7 +1336,7 @@ until a person approves it.
 Every other difference widens. That includes any other change, in either direction, to `[work] grading`,
 `[testing]` (whose stages `test-run` runs unprompted); new or changed MCP
 approvals, removed or expanded MCP tool allowlists, new write paths or removed guard restrictions; a new sibling; a sibling's changed `dir`, `guides`, environment files or
-derived MCP sources; and every command field, such as `environment.seed`. A field the classification
+derived MCP sources; and every command field, such as `environment.seed` or the `[pull]` check. A field the classification
 has no rule for widens too. A missing or mismatched copy of the generated configuration holds every
 guarded call. `check` reports the same classification: `GUARD_CONFIG_UNSYNCED` as a warning,
 `GUARD_CONFIG_WIDENED` as an error naming the fields.
