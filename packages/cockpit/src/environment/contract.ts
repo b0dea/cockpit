@@ -15,7 +15,9 @@ export type JsonSnapshot = null | boolean | number | string | JsonSnapshotArray 
 interface JsonSnapshotArray extends ReadonlyArray<JsonSnapshot> {}
 export interface JsonSnapshotObject { readonly [key: string]: JsonSnapshot }
 
-const JSON_LIMITS = { bytes: 1_048_576, nodes: 65_536, entries: 4_096, scalarBytes: 65_536, depth: 64 } as const
+/** The encoded bytes one bounded JSON value may hold; declarations and generation input are captured under it. */
+export const JSON_MAX_BYTES = 1_048_576
+const JSON_LIMITS = { bytes: JSON_MAX_BYTES, nodes: 65_536, entries: 4_096, scalarBytes: 65_536, depth: 64 } as const
 interface JsonTraversal {
     bytes: number
     nodes: number

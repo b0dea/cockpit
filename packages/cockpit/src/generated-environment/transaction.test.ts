@@ -313,15 +313,38 @@ describe('portable publication names', () => {
 const approve = async (request: { digest: string }) => ({ format: 'cockpit-stale-removal-approval/v1' as const, digest: request.digest })
 
 describe('generated publication transaction', () => {
-    it('refuses a compact cluster whose longer pre-existing-directory receipts exceed the frame bound', async () => {
-        const nearLimit = await compactPublication({ count: 144, segmentLength: 12, preexisting: true })
-        const admitted = await admitPublicationPlan(nearLimit.input, { execute: executeProbe })
+    it('publishes a compact cluster that outgrows one frame as several bounded units', async () => {
+        const overFrame = await compactPublication({ count: 144, segmentLength: 12, preexisting: true })
+        const admitted = await admitPublicationPlan(overFrame.input, { execute: executeProbe })
+        expect(admitted).toMatchObject({ kind: 'complete' })
+        if (admitted.kind !== 'complete') return
+        const frames: number[] = []
+        const published = await runPublicationPlan(admitted.plan, { revalidate: async () => true, execute: async step => {
+            if (step.labels.action === 'prepare-batch') frames.push(...(JSON.parse(step.argv[3]!) as { groups: { parent: string }[] })
+                .groups.filter(group => group.parent.startsWith('.cursor')).map(() => Buffer.byteLength(step.argv[3]!)))
+            return executeProbe(step)
+        } })
+
+        expect(published).toMatchObject({ kind: 'complete' })
+        // Far fewer groups than the 144 directories, which the schedule would refuse.
+        expect(frames.length).toBeGreaterThan(1)
+        expect(frames.length).toBeLessThan(8)
+        for (const bytes of frames) expect(bytes).toBeLessThanOrEqual(65_536)
+        expect(await Promise.all(overFrame.files.map(file => readFile(join(overFrame.root, file.path), 'utf8'))))
+            .toEqual(overFrame.files.map(file => file.bytes))
+    }, 120_000)
+
+    it('refuses more parents than the schedule holds when no anchor gathers them', async () => {
+        const fixture = await compactPublication({ preexisting: true })
+        const mutations = fixture.input.mutations.map(({ compactAnchor: _anchor, ...mutation }) => mutation)
+
+        const admitted = await admitPublicationPlan({ ...fixture.input, mutations }, { execute: executeProbe })
 
         expect(admitted).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({
             code: 'GENERATED_PUBLICATION_FAILED',
             message: 'generated publication exceeds the bounded helper schedule',
         })] })
-        await Promise.all(nearLimit.files.map(file => expect(lstat(join(nearLimit.root, file.path))).rejects.toMatchObject({ code: 'ENOENT' })))
+        await Promise.all(fixture.files.map(file => expect(lstat(join(fixture.root, file.path))).rejects.toMatchObject({ code: 'ENOENT' })))
     })
 
     it('publishes more than sixty bounded parents as one compact helper unit and refuses a partial rollback', async () => {
