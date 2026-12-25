@@ -13,6 +13,8 @@ export interface EnvKey {
     readonly type?: string
     /** The schema writes no value for the name, so only the shell or a provider can supply it. */
     readonly valueless?: true
+    /** `KEY=""` or `KEY=''`, which declares an empty value where `KEY=` may declare none. Compose reads both as empty. */
+    readonly quotedEmpty?: true
 }
 type DecoratorValue =
     | Readonly<{ kind: 'none' }>
@@ -217,7 +219,8 @@ export function parseEnvKeys(text: string): Readonly<{ keys: readonly EnvKey[]; 
             while (text[valueAt] === ' ' || text[valueAt] === '\t') valueAt++
             const valueless = value.rest === valueAt && (valueAt >= text.length || '\r\n#'.includes(text[valueAt]!))
             keys.set(name, { name, ...required === undefined ? {} : { required }, ...sensitive === undefined ? {} : { sensitive },
-                ...own.type === undefined ? {} : { type: own.type }, ...valueless ? { valueless: true as const } : {} })
+                ...own.type === undefined ? {} : { type: own.type }, ...valueless ? { valueless: true as const } : {},
+                ...!valueless && /^(?:""|'')$/.test(text.slice(valueAt, value.rest)) ? { quotedEmpty: true as const } : {} })
         }
         attached = []
         cursor = lastEnd + 1

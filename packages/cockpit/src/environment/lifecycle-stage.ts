@@ -61,6 +61,11 @@ export interface LifecycleRecordValue extends LifecycleProgress {
      * command on the stack activates the same set, so down removes the profile services too.
      */
     readonly activeProfiles?: readonly string[]
+    /**
+     * The services that had already completed when an `up --profile` added to the stack, kept until that `up` completes:
+     * an addition that fails part-way is resumed without running their jobs again or replacing their containers.
+     */
+    readonly carriedServices?: LifecycleProgress['completedServices']
     /** Set once an `up` has completed; later commands then check the stack as running, and down keeps it. */
     readonly steady?: true
     /** When `environment.seed` last succeeded, so the next `up` seeds again only into volumes created since. */
@@ -145,20 +150,34 @@ export function earlierNameRefusalMessage(configPath: string, earlierName: strin
     return `cockpit.name was changed from "${earlierName}" while a stack started under that name is still recorded; the stack keeps the earlier name, so only down run under that name removes its containers — fix: set name = "${earlierName}" in ${configPath} again, run \`${cockpitCommand('down', { config: configPath })}\`, then rename the cockpit and run \`${cockpitCommand('sync', { config: configPath })}\``
 }
 
+function decodeCompletedServices(value: unknown): LifecycleProgress['completedServices'] | undefined {
+    if (!Array.isArray(value) || value.length > 4_096) return undefined
+    const completed = value.map((item: unknown) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)
+            || !exactKeys(item, ['containerId', 'service'])) return undefined
+        const { service, containerId } = item as Record<string, unknown>
+        return typeof service === 'string' && lifecycleService.test(service)
+            && typeof containerId === 'string' && lifecycleDigest.test(containerId)
+            ? { service, containerId }
+            : undefined
+    })
+    return completed.some((item) => item === undefined) ? undefined : completed as LifecycleProgress['completedServices']
+}
+
 export function decodeLifecycleRecord(
     record: StateRecord,
     context: Readonly<{ cockpitId: CockpitId; stackId: StackId }>,
 ): CurrentLifecycleRecord | undefined {
     const value = snapshotJson(record.value)
     if (!value || typeof value !== 'object' || Array.isArray(value)
-        || !exactKeys(value, ['completedServices', 'holderId', 'operationGeneration', 'workBasisSha256'], ['activeProfiles', 'runtimeInputs', 'seededAt', 'startedWith', 'steady', 'teardownComplete'])
+        || !exactKeys(value, ['completedServices', 'holderId', 'operationGeneration', 'workBasisSha256'], ['activeProfiles', 'carriedServices', 'runtimeInputs', 'seededAt', 'startedWith', 'steady', 'teardownComplete'])
         || record.format !== 'cockpit-state/v1' || record.kind !== 'lifecycle'
         || record.cockpitId !== context.cockpitId || record.subjectId !== context.stackId) return undefined
     const candidate = value as Record<string, unknown>
     if (typeof candidate.holderId !== 'string' || !HOLDER_ID.test(candidate.holderId)
         || typeof candidate.workBasisSha256 !== 'string' || !lifecycleDigest.test(candidate.workBasisSha256)
         || typeof candidate.operationGeneration !== 'string' || !lifecycleDigest.test(candidate.operationGeneration)
-        || !Array.isArray(candidate.completedServices) || candidate.completedServices.length > 4_096) return undefined
+        || !Array.isArray(candidate.completedServices)) return undefined
     if (Object.hasOwn(candidate, 'steady') && candidate.steady !== true
         || Object.hasOwn(candidate, 'seededAt') && !isCanonicalTimestamp(candidate.seededAt)) return undefined
     const teardownComplete = Object.hasOwn(candidate, 'teardownComplete')
@@ -182,17 +201,10 @@ export function decodeLifecycleRecord(
                 || index > 0 && value[index - 1]! >= profile)) return undefined
         activeProfiles = value as string[]
     }
-    const completed = candidate.completedServices.map((item) => {
-        if (!item || typeof item !== 'object' || Array.isArray(item)
-            || !exactKeys(item, ['containerId', 'service'])) return undefined
-        const service = (item as Record<string, unknown>).service
-        const containerId = (item as Record<string, unknown>).containerId
-        return typeof service === 'string' && lifecycleService.test(service)
-            && typeof containerId === 'string' && lifecycleDigest.test(containerId)
-            ? { service, containerId }
-            : undefined
-    })
-    if (completed.some((item) => item === undefined)) return undefined
+    const completed = decodeCompletedServices(candidate.completedServices)
+    if (!completed) return undefined
+    const carriedServices = Object.hasOwn(candidate, 'carriedServices') ? decodeCompletedServices(candidate.carriedServices) : undefined
+    if (Object.hasOwn(candidate, 'carriedServices') && (teardownComplete || !carriedServices?.length)) return undefined
     return {
         record,
         value: {
@@ -200,12 +212,13 @@ export function decodeLifecycleRecord(
             ...(teardownComplete ? { teardownComplete: true as const } : {}),
             ...(runtimeInputs ? { runtimeInputs } : {}),
             ...(activeProfiles ? { activeProfiles } : {}),
+            ...(carriedServices ? { carriedServices } : {}),
             ...(startedWith ? { startedWith } : {}),
             ...(candidate.steady === true ? { steady: true as const } : {}),
             ...(typeof candidate.seededAt === 'string' ? { seededAt: candidate.seededAt } : {}),
             workBasisSha256: candidate.workBasisSha256,
             operationGeneration: candidate.operationGeneration,
-            completedServices: completed as LifecycleProgress['completedServices'],
+            completedServices: completed,
         },
     }
 }

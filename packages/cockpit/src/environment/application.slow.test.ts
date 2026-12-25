@@ -1596,6 +1596,7 @@ describe('guard policy construction', () => {
         // A sibling row for the cockpit itself may name the same instance.
         config.sibling.push({ ...config.sibling[0]!, slug: 'self', dir: '.', var: 'SELF_DIR', environment_files: [{ template: '.env.stack', instance: 'stack.values' }] })
         writeFileSync(configPath, stringify(config))
+        writeFileSync(join(root, 'compose.yml'), 'services: { app: { image: busybox } }\n')
         writeFileSync(join(root, '.env.stack'), 'TOKEN={generate:hex:32}\n')
         for (const name of ['shared.values', 'stack.values']) writeFileSync(join(root, name), 'TOKEN=synthetic\n')
         const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })

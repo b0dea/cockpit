@@ -1301,6 +1301,9 @@ fi
                 expect(await readComposeEnvFile(realpathSync(directory), 'stack.env'), text).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining(reason) })
             }
             expect(await readComposeEnvFile(realpathSync(directory), 'absent.env')).toMatchObject({ kind: 'missing' })
+            // Compose reads a quoted empty value as empty, so ${FLAG:-…} falls back for it.
+            writeFileSync(envPath, 'BARE=\nDOUBLE=""\nSINGLE=\'\' # none\nSET="x"\n')
+            expect(await readComposeEnvFile(realpathSync(directory), 'stack.env')).toMatchObject({ kind: 'complete', file: { empty: ['BARE', 'DOUBLE', 'SINGLE'] } })
             rmSync(envPath)
             const gone = await readComposeEnvFile(realpathSync(directory), 'stack.env')
             if (gone.kind !== 'missing') throw new Error('the removed file was read')
@@ -1424,6 +1427,11 @@ fi
         expect(finished.steps[0]!.argv).not.toContain('--wait')
         if (finished.outcome.kind !== 'observed') throw new Error(finished.outcome.kind)
         expect(admitRuntimeServiceHealth(finished.outcome.observation)).toMatchObject({ service: 'api', state: 'exited', health: null })
+
+        // An image shared with a long-running service brings its health check along.
+        const imageChecked = await serviceRun(await admittedTopology({ services }, [running({ State: 'exited', Health: 'unhealthy' })]))
+        if (imageChecked.outcome.kind !== 'observed') throw new Error(imageChecked.outcome.kind)
+        expect(admitRuntimeServiceHealth(imageChecked.outcome.observation)).toMatchObject({ service: 'api', state: 'exited' })
 
         for (const [controls, shortfall] of [
             [{ State: 'exited', ExitCode: 3 }, 'the job exited with status 3'],

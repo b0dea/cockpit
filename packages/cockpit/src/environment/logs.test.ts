@@ -558,7 +558,7 @@ describe('logs of one service', () => {
         await failureEvidence(undefined, output, errorOutput)
         const steps: ExecutionStep[] = []
         const outcome = await runServiceLogs({ configPath: '/synthetic/cockpit.toml', service: 'api', since: '15m', tail: 20 }, {
-            observe: async () => ({ topology: observedTopology, completedServices: [], recordContainer: async () => [] }),
+            observe: async () => ({ topology: observedTopology, completedServices: [], changedEnvFiles: [], recordContainer: async () => [] }),
             execute: async step => { steps.push(step); return executeProbe(step) },
             executeForeground: async () => { throw new Error('logs runs no foreground command') },
         })

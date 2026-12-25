@@ -24,6 +24,8 @@ import { lifecycleRefusal } from './shared.js'
 export interface ServiceObservation {
     readonly topology: RuntimeTopologyEvidence
     readonly completedServices: LifecycleProgress['completedServices']
+    /** The `environment.env_files` whose content differs from what the stack started with. */
+    readonly changedEnvFiles: readonly string[]
     /** Records the container a rebuild put in place of the one the stack was started with. */
     readonly recordContainer: (service: string, containerId: string) => Promise<readonly EnvironmentDiagnostic[]>
 }
@@ -100,6 +102,11 @@ export async function runServiceRestart(
 ): Promise<EnvironmentCommandOutcome<Readonly<{ service: string; containerId: string; change: 'restarted' | 'rebuilt' | 'reran' }>>> {
     const observed = await observeStack(input.verb, input.configPath, adapters, input.service)
     if ('kind' in observed) return observed
+    if (observed.changedEnvFiles.length > 0) return forwardedRefusal([{
+        severity: 'error', code: 'LIFECYCLE_PROGRESS_INVALID' satisfies typeof ENVIRONMENT_CODES.LIFECYCLE_PROGRESS_INVALID, target: observed.changedEnvFiles[0]!,
+        message: `${observed.changedEnvFiles.join(', ')} changed since the stack started, so ${input.verb} would leave service ${input.service} and the others on different values`,
+        fix: 'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs down --config <your cockpit.toml>, then ./node_modules/@b00dea/cockpit/bin/cockpit.mjs up --config <your cockpit.toml>, so every service reads the file as it is now',
+    }])
     const run = { topology: observed.topology, service: input.service, execute: adapters.execute }
     const outcome = input.verb === 'rebuild' ? await startRuntimeService({ ...run, rebuild: true }) : await restartRuntimeService(run)
     const evidence = outcome.kind === 'observed' ? admitRuntimeServiceHealth(outcome.observation) : undefined

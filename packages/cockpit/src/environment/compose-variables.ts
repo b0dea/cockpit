@@ -76,6 +76,15 @@ export function unresolvedComposeVariables(source: string, supplied: SuppliedVar
     return [...found].sort()
 }
 
+/** Those of `names` that a service's `volumes` read, so a path Compose resolved may hold one of their values. */
+export function mountVariables(source: string, names: readonly string[]): readonly string[] {
+    const document = parseDocument(source, { merge: true })
+    if (document.errors.length > 0) return [] // Compose's own resolution of the file names what is wrong with it.
+    const services = record(record(document.toJS({ maxAliasCount: 100 }))?.services) ?? {}
+    const volumes = JSON.stringify(Object.values(services).map((service) => record(service)?.volumes ?? null))
+    return names.filter((name) => new RegExp(`\\$\\{?${name}(?![A-Za-z0-9_])`).test(volumes))
+}
+
 const BOOLEAN_KEYS = new Set(['init', 'privileged', 'read_only', 'tty', 'stdin_open', 'oom_kill_disable', 'disable', 'external', 'internal',
     'attachable', 'enable_ipv4', 'enable_ipv6', 'nocopy', 'create_host_path', 'attach', 'no_cache'])
 const DURATION_KEYS = new Set(['interval', 'timeout', 'start_period', 'start_interval', 'stop_grace_period', 'delay', 'monitor', 'window'])
@@ -83,18 +92,23 @@ const DURATION_KEYS = new Set(['interval', 'timeout', 'start_period', 'start_int
 /**
  * A value for each of `names` that Compose accepts where this file uses it, for removing a stack whose env file is gone:
  * Compose reads the whole file again to do that, and refuses text where it wants a number, a duration or a path.
+ * A volume is `source:target:mode`, and cockpit itself wants an absolute target.
  */
 export function standInValues(source: string, names: readonly string[]): Readonly<Record<string, string>> {
     const values: Record<string, string> = Object.fromEntries(names.map((name) => [name, '1']))
     const visit = (value: unknown, key: string): void => {
         if (Array.isArray(value)) value.forEach((item) => visit(item, key))
-        else if (value !== null && typeof value === 'object') Object.entries(value).forEach(([child, item]) => visit(item, child))
+        else if (value !== null && typeof value === 'object') Object.entries(value).forEach(([child, item]) => visit(item, key === 'volumes' && child === 'target' ? 'volumes' : child))
         else if (typeof value === 'string') for (const name of names) {
             const at = value.search(new RegExp(`\\$\\{?${name}(?![A-Za-z0-9_])`))
             if (at < 0) continue
             if (BOOLEAN_KEYS.has(key)) values[name] = 'false'
             else if (DURATION_KEYS.has(key)) values[name] = '1s'
-            else if (at === 0 && (key === 'volumes' || key === 'source')) values[name] = '/unset'
+            else if (key === 'volumes') {
+                const before = value.slice(0, at).replace(/\$\{[^}]*\}/g, '')
+                if (before.split(':').length > 2) values[name] = 'rw'
+                else if (before === '' || before.endsWith(':')) values[name] = '/unset'
+            } else if (at === 0 && key === 'source') values[name] = '/unset'
         }
     }
     const document = parseDocument(source, { merge: true })

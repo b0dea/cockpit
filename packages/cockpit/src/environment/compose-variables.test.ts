@@ -32,10 +32,10 @@ describe('unresolved Compose variables', () => {
 
 describe('stand-in values for removing a stack', () => {
     it('gives each variable a value of the kind Compose wants where the file uses it', () => {
-        const source = ['services:', '  api:', '    cpus: ${CPUS}', '    init: ${INIT}', '    stop_grace_period: ${GRACE}', '    volumes: ["${DATA}:/data", "cache:${INSIDE}"]',
+        const source = ['services:', '  api:', '    cpus: ${CPUS}', '    init: ${INIT}', '    stop_grace_period: ${GRACE}', '    volumes: ["${DATA}:/data", "cache:${INSIDE}", "${FROM}:/x:${MODE}", { type: volume, source: cache, target: "${LONG}" }]',
             '    healthcheck: { interval: "${EVERY}" }', ''].join('\n')
-        expect(standInValues(source, ['CPUS', 'INIT', 'GRACE', 'DATA', 'INSIDE', 'EVERY']))
-            .toEqual({ CPUS: '1', INIT: 'false', GRACE: '1s', DATA: '/unset', INSIDE: '1', EVERY: '1s' })
+        expect(standInValues(source, ['CPUS', 'INIT', 'GRACE', 'DATA', 'INSIDE', 'FROM', 'MODE', 'LONG', 'EVERY']))
+            .toEqual({ CPUS: '1', INIT: 'false', GRACE: '1s', DATA: '/unset', INSIDE: '/unset', FROM: '/unset', MODE: 'rw', LONG: '/unset', EVERY: '1s' })
     })
 })
 

@@ -80,7 +80,7 @@ async function fixture() {
 
 // A one-service stack run from its own compose.yml, with a resettable data volume, against a
 // scripted docker that answers the topology, inspection and lifecycle calls the owners make.
-async function stackFixture(options: Readonly<{ seed?: readonly string[]; memoryMb?: number; profiles?: readonly string[]; testing?: boolean }> = {}) {
+async function stackFixture(options: Readonly<{ seed?: readonly string[]; memoryMb?: number; profiles?: readonly string[]; testing?: boolean; joining?: boolean }> = {}) {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'cockpit-lifecycle-stack-')))
     roots.push(root)
     const checkout = join(root, 'checkout')
@@ -129,6 +129,7 @@ async function stackFixture(options: Readonly<{ seed?: readonly string[]; memory
         ...(options.profiles ? [`    profiles: ${JSON.stringify(options.profiles)}`] : []),
         '    ports: ["127.0.0.1:${APP_HOST_PORT:-4100}:3000"]',
         '    volumes: ["./app:/workspace/source", "product-data:/workspace/data"]',
+        ...(options.joining ? [`  ${JOINING_SERVICE}:`, `    image: ${STACK_IMAGE}`, '    profiles: [mail]'] : []),
         'volumes:',
         '  product-data: {}',
         '',
@@ -146,6 +147,8 @@ async function stackFixture(options: Readonly<{ seed?: readonly string[]; memory
     return { root, checkout, home, configPath, dockerPath }
 }
 
+// A second service, behind profile mail and started before app, for adding a profile to a running stack.
+const JOINING_SERVICE = 'addition'
 const STACK_IMAGE = 'node@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5'
 
 async function configureStackDocker(
@@ -155,6 +158,7 @@ async function configureStackDocker(
     binds: readonly string[] = [],
     healthcheck = true,
     profiles?: readonly string[],
+    joining = false,
 ) {
     await publishComposeOwnership(candidate.checkout, context)
     const containerId = 'a'.repeat(64)
@@ -181,6 +185,11 @@ async function configureStackDocker(
         Mounts: [{ Type: 'bind', Source: join(candidate.checkout, 'app'), Destination: '/workspace/source' },
             ...binds.map((path) => ({ Type: 'bind', Source: join(candidate.checkout, path), Destination: `/workspace/${path}` }))],
         Ports: {}, Labels: { ...labels, 'com.docker.compose.project': projectName, 'com.docker.compose.service': 'app' } })
+    const joiningId = 'c'.repeat(64)
+    const joined = { topology: { ...topology, services: { ...topology.services, [JOINING_SERVICE]: { image: STACK_IMAGE, profiles: ['mail'], labels } } },
+        psRow: JSON.stringify({ ...JSON.parse(psRow), ID: joiningId.slice(0, 12), Service: JOINING_SERVICE, Health: '' }),
+        status: JSON.stringify({ ...JSON.parse(status), ID: joiningId, Health: '', Mounts: [],
+            Labels: { ...labels, 'com.docker.compose.project': projectName, 'com.docker.compose.service': JOINING_SERVICE } }) }
     const stoppedPath = join(candidate.root, 'runtime-stopped')
     const removedPath = join(candidate.root, 'runtime-removed')
     const resource = JSON.stringify({ id: containerId, name: 'synthetic-app', labels: {
@@ -204,6 +213,14 @@ has() {
     return 1
 }
 if [ "$1" = --host ]; then shift 2; fi
+${joining ? `case "$joined" in
+    *' config '*'--no-env-resolution'*|*'--no-env-resolution'*' config '*) case "$joined" in *'--profile mail'*) printf '%s' ${shellQuote(JSON.stringify(joined.topology))}; exit 0 ;; esac ;;
+    *' ps '*' ${JOINING_SERVICE}')
+        case "$joined" in *'--format'*) printf '%s\\n' ${shellQuote(joined.psRow)} ;; *) printf '%s\\n' ${joiningId} ;; esac
+        exit 0 ;;
+    *' stop '*' ${JOINING_SERVICE}'|*' stop ${JOINING_SERVICE}') exit 0 ;;
+    *'inspect '*${joiningId}) printf '%s' ${shellQuote(joined.status)}; exit 0 ;;
+esac` : ''}
 case "$1" in
     context) [ "$2" = inspect ] || exit 64; printf '%s\\n' '{"context":"default","endpoint":"unix:///tmp/synthetic.sock"}'; exit 0 ;;
     volume)
@@ -278,7 +295,7 @@ exit 64
 // `synced` runs the real sync first, for a test that goes on to sync or check that ownership. The
 // other scenarios only need the override up hands Compose, and a sync costs dozens of child processes.
 // `declaredProfiles` puts the service in profiles beyond the active ones.
-async function runStackScenario(options: Readonly<{ seed?: readonly string[]; memoryMb?: number; healthcheck?: boolean; profiles?: readonly string[]; declaredProfiles?: readonly string[]; synced?: boolean; testing?: boolean }> = {}) {
+async function runStackScenario(options: Readonly<{ seed?: readonly string[]; memoryMb?: number; healthcheck?: boolean; profiles?: readonly string[]; declaredProfiles?: readonly string[]; synced?: boolean; testing?: boolean; joining?: boolean }> = {}) {
     const profiles = options.declaredProfiles ?? options.profiles
     const candidate = await stackFixture({ ...options, ...profiles ? { profiles } : {} })
     if (options.synced) {
@@ -305,7 +322,7 @@ async function runStackScenario(options: Readonly<{ seed?: readonly string[]; me
     })
     const loaded = await adapters.load({ configPath: candidate.configPath })
     if (loaded.kind !== 'complete') throw new Error(JSON.stringify(loaded))
-    const docker = await configureStackDocker(candidate, loaded.result, [], options.healthcheck, profiles)
+    const docker = await configureStackDocker(candidate, loaded.result, [], options.healthcheck, profiles, options.joining)
     listenerProbeControl.enabled = true
     const result = await runUp({ configPath: candidate.configPath }, adapters)
     const recorded = await readState(loaded.result.namespace.paths.lifecycle(loaded.result.stackId))

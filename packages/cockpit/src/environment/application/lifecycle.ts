@@ -406,6 +406,14 @@ async function executeUpRound(
             ) }
             kept.set(completed.service, running.evidence)
         }
+        // An earlier addition that failed left these running past its progress. One that has stopped since is started again.
+        const left = !teardownComplete && !forceReset ? stored?.value.carriedServices ?? [] : []
+        for (const completed of left) {
+            if (kept.has(completed.service) || stored?.value.completedServices.some(({ service }) => service === completed.service)) continue
+            const running = await revalidateService(runtime.topology, completed, adapters)
+            if (running.kind === 'complete') kept.set(completed.service, running.evidence)
+        }
+        const carriedServices = [...kept.values()].map(({ service, containerId }) => ({ service, containerId }))
         if (stored && !teardownComplete && !addsProfiles && stored.value.runtimeInputs !== undefined
             && !isDeepStrictEqual(stored.value.runtimeInputs, runtime.inputs)) {
             return { kind: 'complete' as const, result: runtimeChangedRefusal(context,
@@ -626,6 +634,7 @@ async function executeUpRound(
             runtimeInputs: runtime.inputs,
             ...(started ? { startedWith: started } : {}),
             ...(runtime.activeProfiles.length > 0 ? { activeProfiles: runtime.activeProfiles } : {}),
+            ...(carriedServices.length > 0 ? { carriedServices } : {}),
         }
         if (!stored || resetProgress || stored.value.holderId !== context.holderId && !completedCoTenant) {
             const transfer = stored && stored.value.holderId !== context.holderId
@@ -710,8 +719,10 @@ async function executeUpRound(
             completedEvidence.push(admitted.evidence)
             if (!running) startedEvidence.push(admitted.evidence)
             if (!recording) continue
+            const { carriedServices: carried, ...recordedValue } = plannedValue
             const nextValue: LifecycleRecordValue = {
-                ...plannedValue,
+                ...recordedValue,
+                ...(carried && index + 1 < orderedServices.length ? { carriedServices: carried } : {}),
                 completedServices: [
                     ...published!.value.completedServices,
                     { service: admitted.evidence.service, containerId: admitted.evidence.containerId },

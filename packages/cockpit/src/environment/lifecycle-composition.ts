@@ -6,6 +6,7 @@ import { loadCockpitConfig, projectMachineFloorConfig } from '../config/load.js'
 import type { ConsumedLoadedConfig } from '../config/load.js'
 import { cockpitCommand, oneCommandLine } from '../fix-catalogue.js'
 import { bindBounds, redirectedBindSources } from './compose-topology.js'
+import { mountVariables } from './compose-variables.js'
 import { authenticatedExecutionOutcome, failedStepStderr, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { mounted, stackEnvFilePath, type CockpitConfig } from '../schema.js'
 import { COMPOSE_OWNERSHIP_FILE, renderComposeOwnership } from './compose-ownership.js'
@@ -91,11 +92,21 @@ function runtimeUnavailable(reason: string, target: string): readonly Environmen
     return ownerDiagnostics(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, reason, target)
 }
 
+/** How a refusal names a bind source Compose resolved: its path, or the variables when an env file's value may be part of it. */
+type BindSourceName = Readonly<{ target: (source: string) => string; text: (source: string) => string }>
+
+function bindSourceName(variables: readonly string[]): BindSourceName {
+    if (variables.length === 0) return { target: (source) => source, text: (source) => source }
+    const names = variables.map((name) => `\${${name}}`).join(', ')
+    return { target: () => 'environment.env_files', text: () => `a path cockpit does not print, since the volumes read ${names} from environment.env_files,` }
+}
+
 /** Names each mount difference by the row that declared it, so the refusal says what to edit. */
 function mountMismatchDiagnostics(
     mismatch: RuntimeMountMismatch,
     config: CockpitConfig,
     served: ReadonlyMap<string, ServedSibling>,
+    name: BindSourceName,
 ): readonly EnvironmentDiagnostic[] {
     const bySource = new Map(config.sibling.map((sibling) => [servedPath(served, sibling.slug), sibling]))
     // After `use` the running stack still mounts the checkout it started with: the sibling's served
@@ -104,7 +115,7 @@ function mountMismatchDiagnostics(
         : config.sibling.find((sibling) => mismatch.missing.includes(servedPath(served, sibling.slug)))
     if (switched) return [{
         severity: 'error' as const, code: ENVIRONMENT_CODES.MOUNT_POSTURE_UNAVAILABLE, target: `sibling:${switched.slug}`,
-        message: `sibling ${switched.slug} is served from ${servedPath(served, switched.slug)}, but the running stack mounts ${mismatch.unexpected.join(', ')} instead`,
+        message: `sibling ${switched.slug} is served from ${servedPath(served, switched.slug)}, but the running stack mounts ${[...new Set(mismatch.unexpected.map(name.text))].join(', ')} instead`,
         fix: `if the stack started before use changed the checkout, run ${oneCommandLine([cockpitCommand('down'), cockpitCommand('up')])}; `
             + `otherwise bind-mount \${${switched.var}} in a Compose service and run ${cockpitCommand('check')}`,
     }]
@@ -123,8 +134,8 @@ function mountMismatchDiagnostics(
             }
         }),
         ...mismatch.unexpected.map((source) => ({
-            severity: 'error' as const, code: ENVIRONMENT_CODES.MOUNT_POSTURE_UNAVAILABLE, target: source,
-            message: `a Compose service bind-mounts ${source}, which lies inside no mount = "always" sibling and no environment.mounted_paths or environment.generated_host_paths entry, so cockpit will not hand it to a container`,
+            severity: 'error' as const, code: ENVIRONMENT_CODES.MOUNT_POSTURE_UNAVAILABLE, target: name.target(source),
+            message: `a Compose service bind-mounts ${name.text(source)}, which lies inside no mount = "always" sibling and no environment.mounted_paths or environment.generated_host_paths entry, so cockpit will not hand it to a container`,
             fix: 'move the bind inside a mount = "always" sibling, declare it as one, list a path of the cockpit itself under environment.mounted_paths, or under environment.generated_host_paths when reset may delete it, or remove the bind mount; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> and ./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config <your cockpit.toml>',
         })),
     ]
@@ -135,13 +146,14 @@ function redirectedMountDiagnostics(
     redirected: readonly Readonly<{ bind: string; holder: string }>[],
     config: CockpitConfig,
     served: ReadonlyMap<string, ServedSibling>,
+    name: BindSourceName,
 ): readonly EnvironmentDiagnostic[] {
     const bySource = new Map(config.sibling.map((sibling) => [servedPath(served, sibling.slug), sibling]))
     return redirected.map(({ bind, holder }) => {
         const sibling = bySource.get(holder)
         return {
-            severity: 'error' as const, code: ENVIRONMENT_CODES.MOUNT_POSTURE_UNAVAILABLE, target: bind,
-            message: `a Compose service bind-mounts ${bind}, which resolves through a symbolic link to a path outside ${sibling ? `sibling ${sibling.slug}` : holder}, so cockpit will not hand that path to a container`,
+            severity: 'error' as const, code: ENVIRONMENT_CODES.MOUNT_POSTURE_UNAVAILABLE, target: name.target(bind),
+            message: `a Compose service bind-mounts ${name.text(bind)}, which resolves through a symbolic link to a path outside ${sibling ? `sibling ${sibling.slug}` : holder}, so cockpit will not hand that path to a container`,
             fix: `replace the link with a real directory, or bind the path it points at directly and declare it as a mount = "always" sibling or an environment.generated_host_paths entry; then run ${cockpitCommand('check')}`,
         }
     })
@@ -152,6 +164,7 @@ function redirectedMountDiagnostics(
 // in cockpit.toml creates a bind source, so the fix points at whatever prepares it outside cockpit.
 async function missingBindSources(
     services: readonly Readonly<{ id: string; bindMountSources: readonly string[] }>[],
+    name: BindSourceName,
 ): Promise<readonly EnvironmentDiagnostic[]> {
     const observed = await Promise.all(services.flatMap(({ id, bindMountSources }) => bindMountSources.map(async (source) => {
         try {
@@ -164,8 +177,8 @@ async function missingBindSources(
     })))
     return observed.filter((entry) => entry !== undefined).map(({ service, source }) => ({
         severity: 'error' as const, code: ENVIRONMENT_CODES.BIND_SOURCE_MISSING, target: service,
-        message: `service ${service} bind-mounts ${source}, which did not exist when up started it; Docker creates a missing bind source as an empty directory, so a service that expects a file there fails`,
-        fix: `cockpit.toml declares no step that creates a bind source: create ${source} before up, as the project's own preparation script would, remove any empty directory Docker left in its place, then run ${cockpitCommand('up')}`,
+        message: `service ${service} bind-mounts ${name.text(source)}, which did not exist when up started it; Docker creates a missing bind source as an empty directory, so a service that expects a file there fails`,
+        fix: `cockpit.toml declares no step that creates a bind source: create ${name.text(source)} before up, as the project's own preparation script would, remove any empty directory Docker left in its place, then run ${cockpitCommand('up')}`,
     }))
 }
 
@@ -643,6 +656,8 @@ export function createLifecycleCommandAdapters(
         if (!artifacts || artifacts.length === 0) return undefined
         if (resolvedMounts) expectedMountSources = resolvedMounts
         const siblingDirectories = servedSiblingVariables(currentBinding.config, currentBinding.served)
+        const fromEnvFiles = envFiles.flatMap(({ names }) => names).filter((name) => !Object.hasOwn(siblingDirectories, name))
+        const bindSource = bindSourceName([...new Set(declared.flatMap(({ source }) => mountVariables(source, fromEnvFiles)))].sort())
         const own = { root: currentBinding.checkoutRoot,
             paths: (currentBinding.config.environment.mounted_paths ?? []).map((path) => resolve(currentBinding.checkoutRoot, path)) }
         const batchId = randomBytes(32).toString('hex')
@@ -693,12 +708,12 @@ export function createLifecycleCommandAdapters(
                 const resolved = [...expectedMountSources.filter((source) => !mismatch.missing.includes(source)), ...mismatch.unexpected].sort()
                 return runtimeReadiness(context, use, ports, refuse, purpose, resolved, droppedProfiles)
             }
-            return refuse?.(mountMismatchDiagnostics(mismatch, currentBinding.config, currentBinding.served))
+            return refuse?.(mountMismatchDiagnostics(mismatch, currentBinding.config, currentBinding.served, bindSource))
         }
         if (purpose !== 'teardown') {
             const redirected = await redirectedBindSources(
                 topology.topology.services.flatMap(({ bindMountSources }) => bindMountSources), bindBounds(expectedMountSources, own))
-            if (redirected.length > 0) return refuse?.(redirectedMountDiagnostics(redirected, currentBinding.config, currentBinding.served))
+            if (redirected.length > 0) return refuse?.(redirectedMountDiagnostics(redirected, currentBinding.config, currentBinding.served, bindSource))
         }
         const disk = await resolveDiskCapacityExecutable()
         if (disk.state !== 'available') return undefined
@@ -719,7 +734,7 @@ export function createLifecycleCommandAdapters(
             runtimeObservations: [...topology.observations],
             inputs,
             activeProfiles,
-            ...purpose === 'teardown' ? {} : { missingBindSources: await missingBindSources(topology.topology.services) },
+            ...purpose === 'teardown' ? {} : { missingBindSources: await missingBindSources(topology.topology.services, bindSource) },
         }
         return use(readiness)
     }

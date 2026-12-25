@@ -1,5 +1,6 @@
 import { dirname, resolve } from 'node:path'
 import { loadCockpitConfig, consumeLoadedConfigProjection, type ConsumedLoadedConfig } from '../config/load.js'
+import { stackEnvFilePath } from '../schema.js'
 import type { ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { type RuntimeEvidenceObservation } from './application/health.js'
 import { decodeLifecycleRecord } from './application/lifecycle.js'
@@ -67,6 +68,7 @@ interface CapturedInput {
 }
 
 interface StableReadContext {
+    readonly changedEnvFiles: readonly string[]
     readonly run: LifecycleRunContext
     readonly ownComposeAuthority?: Extract<RuntimeAdapterAuthority, { ownComposeFiles: true }>
     readonly configuration: ConsumedLoadedConfig
@@ -250,6 +252,8 @@ export function createReadCommandAdapters(
             topology: readiness.topology,
             lifecycleRecord: lifecycleRead.value,
             lifecycle: lifecycleValue,
+            changedEnvFiles: (configuration.config.environment.env_files ?? []).map(stackEnvFilePath)
+                .filter((path) => lifecycleValue.runtimeInputs !== undefined && lifecycleValue.runtimeInputs[path] !== readiness.inputs[path]),
             executable,
             composeFiles,
             env,
@@ -329,6 +333,7 @@ export function createReadCommandAdapters(
         return {
             topology: context.topology,
             completedServices: context.lifecycle.completedServices,
+            changedEnvFiles: context.changedEnvFiles,
             // The recorded container is what `up` and `preflight` revalidate, so a rebuild that
             // replaced it updates the record rather than leaving the stack looking broken.
             recordContainer: async (service, containerId) => {

@@ -159,7 +159,7 @@ export async function readComposeEnvFile(root: string, reference: string): Promi
     const { keys, unassigned } = parseEnvKeys(artifact.source)
     if (unassigned > 0) return { kind: 'unavailable', reason: 'it holds a line that is not KEY=value' }
     return { kind: 'complete', file: { path: artifact.canonicalPath, sha256: artifact.sha256, names: keys.map(({ name }) => name).sort(),
-        empty: keys.filter(({ valueless }) => valueless).map(({ name }) => name).sort() } }
+        empty: keys.filter(({ valueless, quotedEmpty }) => valueless || quotedEmpty).map(({ name }) => name).sort() } }
 }
 
 // A literal fix, so the diagnostic inventory captures it.
@@ -2113,7 +2113,8 @@ function parseRuntimeServiceInspection(stdout: Buffer, contract: RuntimeServiceH
             || labels['com.docker.compose.service'] !== contract.service.id
             || labels['dev.b0dea.cockpit.config-sha256'] !== contract.topologyContract.configSha256
             || labels['dev.b0dea.cockpit.stack-id'] !== contract.topologyContract.stackId
-            || !contract.service.healthcheck && value.Health !== '' || !mounts || !ports
+            // A job is judged by its exit status, whatever health check its image carries for the service it also runs.
+            || !contract.service.healthcheck && !contract.service.runsOnce && value.Health !== '' || !mounts || !ports
             || contract.service.runsOnce && !Number.isSafeInteger(value.ExitCode)) return undefined
         return {
             containerId: value.ID,
