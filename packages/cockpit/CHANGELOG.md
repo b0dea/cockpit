@@ -13,6 +13,146 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.55
+
+### Patch Changes
+
+- 8c8d357: `cockpit up --profile <name>` adds a Compose profile to a running stack. It starts the profile's services and leaves the
+  running containers alone. Before, it refused and asked for `down` first, which stopped every other service to start one
+  more. It still refuses when another session holds the stack or when anything the stack started from has changed.
+- d6c7f04: Agents may edit every declared sibling. `sync` granted Claude Code, Codex and OpenCode only the siblings the stack mounts by
+  default, so an agent met a prompt or a sandbox refusal in one declared with `mount = "none"` or under a profile, though the
+  guard allows work there. Each declared sibling is now granted, and **AGENTS.md** names those whose guide is not copied into
+  it, to be read before an edit there.
+  
+  Upgrade: `sync` adds the missing grants to the generated tool settings; review them in the diff.
+- dd28cf7: `cockpit pull` can check a fetched commit before a checkout moves to it. Declare a command:
+  
+  ```toml
+  [pull]
+  check = { argv = ["bash", "scripts/scan-revision.sh"], timeout_seconds = 60 }
+  ```
+  
+  It runs after the fetch, for the cockpit and each sibling that would move, with the checkout's path, its current
+  commit and the fetched commit as arguments. Exit 0 fast-forwards to exactly that commit. Anything else, a timeout
+  included, leaves that checkout as it was, reports `PULL_CHECK_REFUSED` and makes `pull` exit nonzero, while the other
+  checkouts still move. Adding, changing or removing the check waits for a person. Without a `[pull]` table, `pull` moves
+  the same checkouts as before, except that it refuses with `GUARD_CONFIG_WIDENED` when it cannot compare `cockpit.toml`
+  with the configuration last synced, since the edit may have removed a check.
+  
+  A failed command's quoted output now leaves out a line that was cut, instead of printing the rest of it: that rest could
+  be a secret whose field name was cut off.
+  
+  `environment.seed` takes a program by a path relative to the cockpit, such as `./scripts/seed.sh`, as the check does.
+- 8c8d357: A stack whose Compose files read variables from a dotenv file can start. `environment.env_files` lists the files that
+  `docker compose --env-file` would take:
+  
+  ```toml
+  [environment]
+  env_files = ["env/.env.shared", "env/.env.local"]
+  ```
+  
+  A leased port or a sibling variable still wins over a file. cockpit records the names and a digest, never a value. `down`
+  works after a file is gone.
+  
+  A `${VAR}` that nothing sets is now named: `check` and `up` report `COMPOSE_VARIABLE_UNRESOLVED` with the variable and the
+  Compose file, where `up` used to say only that the plan held unresolved data. A variable in a comment, or written with
+  `${VAR-default}` or `${VAR:+value}`, no longer counts as unresolved.
+  
+  When a service fails to start while a Compose profile is active, `up` shows its last log lines again instead of `failure
+  logs are unavailable`.
+- d6c7f04: The guard refuses fewer everyday commands, and sees through more disguised ones.
+  
+  - It follows a plain variable for the whole call, so `S=build; npm test > $S/log.txt` and `W=app; cd "$W" && ls` are judged
+    by the path they name. Before, such a call was unread shell, and a word elsewhere in it could refuse it. A secret spelled
+    in two parts, such as `F=app/.e; xxd "${F}nv"`, is now refused.
+  - `export GH_TOKEN=$(gh auth token)` runs where only `gh` uses the variable. Naming it again in the call is refused.
+  - Downloaded text can feed a program the command holds: an `awk` or `python3 -c` program written out, or a script by path.
+  - A refused `git add 'src/[id]/page.tsx'` names the spelling that works, `':(literal)src/[id]/page.tsx'`.
+  
+  Two rules in `[guards.rules]` open what was fixed. `unproven` covers commands refused only because the guard could not tell
+  their effect, such as merging a branch the same call fetched. `agent-settings` covers agent tool settings and hooks in a
+  sibling repository. Both stay `deny` until a person sets them. The cockpit's own settings and the guard stay refused.
+- 8c8d357: `setup` can fill in the throwaway secrets a local stack needs, so a project no longer writes a script for it. In a
+  tracked environment template, a token in a value becomes fresh random bytes when the instance is created:
+  
+  ```dotenv
+  SESSION_KEY={generate:hex:32}
+  WEBHOOK_SECRET=whsec_{generate:base64:32}
+  ```
+  
+  The stack's own env files can have a template too. `setup` creates the instance and any directory it needs, such as an
+  ignored `env/.secrets`, and the guard keeps agents out of it as it does for a sibling's:
+  
+  ```toml
+  [environment]
+  env_files = [{ template = "env/stack.env.example", instance = "env/.env.local" }]
+  ```
+  
+  When a template gains keys, `setup` now appends exactly those keys to an existing instance and lists their names. It
+  changes no line that is there. Before, it left the instance alone and `doctor` reported the missing keys. `setup` now
+  refuses, naming the line, where an existing instance repeats a key or spreads a value over several lines, because it
+  cannot tell which keys are missing. `doctor` already failed on most such files, and now also fails where a line inside a
+  quoted value looks like a key of its own. No generated value is printed or recorded.
+  
+  `setup` now refuses an instance Git already tracks with `SECRET_FILE_TRACKED`, because an ignore rule does not keep that
+  file out of a commit. It also refuses, naming the file, a template it cannot read and a file larger than cockpit reads.
+- 272f1ed: A new guide, *Give agents a browser*, sets up a clean browser per checkout with settings cockpit already has: agents sign in as test users, and the guard refuses commands that open a person's own browser or read a saved sign-in. The setup procedure offers it for a product with a web interface.
+  
+  The environment guide now shows how to give a feature its own checkout and running stack.
+- 8c8d357: `up` accepts a job: a service that runs once and exits, such as a migration or a bucket setup. Before, any container
+  that exited failed the start, even with status 0, so a stack with an init job could not come up at all.
+  
+  A job is a service another one waits for with `depends_on: { <job>: { condition: service_completed_successfully } }`.
+  `up` waits for it to finish and counts exit status 0 as ready; any other status refuses with its last log lines.
+  `preflight`, `doctor` and a later `up` accept the finished job, `restart --service <job>` runs it again, and `check` no
+  longer asks for a healthcheck on one. A service that exits while nothing waits for it to finish is still refused, and the
+  refusal now says how to declare a job.
+- 8c8d357: A Compose service can bind-mount the cockpit's own files, such as a stub's sources, a proxy configuration or an entrypoint
+  script. List them:
+  
+  ```toml
+  [environment]
+  mounted_paths = ["stubs", "proxy/Caddyfile"]
+  ```
+  
+  Before, the choices were `generated_host_paths`, which `reset` deletes, or a sibling row for the cockpit itself, which in a
+  linked worktree names another checkout. A listed path may be bound by any service, whole or in part, and need not be; one
+  that leads out of the cockpit through a symbolic link is refused.
+- 1f78585: `sync` now writes up to 1024 surface files, counting each tool's copy of every skill file, so a team with many
+  skills and reference files is no longer refused. A set past a limit is refused with the count, the limit and what
+  to shorten.
+  
+  Where a destination is a symbolic link or runs through one, has a file where a directory is needed, or cannot be
+  read, `sync`, `check` and `init` now name that path, say why and how to fix it. cockpit still follows no link.
+  
+  A skill's description may be up to 1024 characters, as the Agent Skills specification allows. The limit was 512 bytes,
+  which refused skills installed as their authors published them.
+- d6c7f04: A `[[sibling]]` can now declare its own `protected_branches`, which replaces `[guards] protected_branches` in that
+  repository. A push to `main` can be ordinary work in the cockpit and still be refused in a product repository, where it
+  deploys. An empty list protects nothing there, and a cockpit that declares no sibling list keeps the guard it has.
+  
+  - The guard judges each Git command by the repository it acts on, through `git -C`, `cd`, a link, a linked worktree or
+    the checkout `cockpit use` chose.
+  - Where it cannot tell, as for another remote than `origin`, a push by URL, a `gh api` write or an undeclared clone, a
+    branch protected in any list is protected, and the refusal names the spelling that works.
+  - A list that leaves out a branch protected there before waits for a person at `cockpit approve`.
+  
+  `sync` now refuses a protected branch written as `refs/heads/main`, which protected nothing. `git branch -D main`, where
+  `main` is not protected, no longer counts `main` itself as a branch that holds its work.
+  
+  Upgrade: if `[guards] protected_branches` names a branch as `refs/heads/<branch>`, write it as `<branch>`, then run `cockpit sync`.
+- 2084f87: Codex now refuses a tool call when the guard hook times out. Until now it ran the call, because only the Claude Code hook set `onFailure: "block"`. Measured with Codex 0.180.0; versions before 0.173.0 ignore the setting and still run the call.
+  
+  Upgrade: update Codex, run cockpit sync and commit the result, then each person runs `cockpit doctor` and trusts the guard hook once more in the directory it names; until then Codex skips the changed hook. In a linked worktree, Codex reads the hook of the original checkout, so upgrade that one first.
+- a8df6c4: `doctor` and `check` now warn when the installed OpenCode does not run the guard. cockpit's guard for OpenCode is a version 1 plugin, and OpenCode 2 does not run those, although it keeps the same command name and plugin directory. With `opencode` in `[surfaces] tools`, `OPENCODE_GUARD_UNSUPPORTED` names the version found. Use OpenCode 1 with cockpit until the guard supports version 2.
+- 8c8d357: `check` warns with `COMPOSE_VOLUME_NAME_SHARED` about a Compose volume with a fixed `name`. The first stack to create it owns
+  it, and `up` failed in a second worktree with only Compose's warning to go by.
+- 2d946a1: `test-run` now says which code it tested: `result.tested` lists the commit and the number of uncommitted files of the
+  cockpit's repository and of every sibling. A gate that needs the stack also warns with `STACK_INPUTS_CHANGED` when a
+  served checkout, a lockfile or a declared rebuild input changed since the stack came up, as `doctor` already did. No
+  verdict changes.
+
 ## 0.1.54
 
 ### Patch Changes
