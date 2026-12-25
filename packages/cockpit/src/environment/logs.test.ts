@@ -128,13 +128,14 @@ async function earlyFailureEvidence(
     logsExit = 0,
     composeFiles = input.composeFiles,
     authority?: RuntimeAdapterAuthority,
+    activeProfiles?: readonly string[],
 ): Promise<RuntimeServiceFailureEvidence> {
     const observationWindow: RuntimeObservationWindow = {
         startedAt: new Date(Date.now() - 10_000).toISOString(),
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
     }
     const path = join(runtimeDirectory, `early-failure-runtime-${failureRuntimeIndex++}`)
-    const topology = JSON.stringify({ services: { api: { labels: {
+    const topology = JSON.stringify({ services: { api: { ...activeProfiles ? { profiles: activeProfiles } : {}, labels: {
         'dev.b0dea.cockpit.stack-id': stack,
         'dev.b0dea.cockpit.config-sha256': configSha256,
     } } } })
@@ -174,6 +175,7 @@ fi
         stackId: stack,
         coldStartLimitMillis: 60_000,
         expectedMountSources: [],
+        ...activeProfiles ? { activeProfiles } : {},
     }, authority)
     if (runtime.kind !== 'preview') throw new Error(runtime.diagnostics[0]?.message ?? 'runtime fixture refused')
     const topologyResult = await observeRuntimeTopology({ runtimePlan: runtime.plan, stackId: stack, configSha256, batchId: failureBatchId, observationWindow, execute: executeProbe })
@@ -319,6 +321,20 @@ describe('authenticated failure logs', () => {
         } finally {
             writeFileSync(composeOverridePath, composeOverrideSource)
         }
+    })
+
+    it('reads the logs of a failed start under active profiles and declared env files', async () => {
+        const envPath = join(runtimeDirectory, 'stack.env')
+        const envSource = 'TOKEN=synthetic-value\n'
+        writeFileSync(envPath, envSource)
+        const evidence = await earlyFailureEvidence(`${new Date().toISOString()} it broke\n`, 0, input.composeFiles, {
+            ownComposeFiles: true, cockpitId: cockpitId({ name: 'synthetic', mainCheckoutPath: '/tmp/main' }), stackId: stack,
+            envFiles: [{ path: envPath, sha256: sha(envSource), names: ['TOKEN'] }],
+        }, ['jobs', 'mail'])
+        const plan = planFailureLogs({ evidence, ...bounds })
+        if (plan.kind !== 'planned') throw new Error(plan.reason)
+        expect(plan.step.argv).toEqual(expect.arrayContaining(['--env-file', envPath, '--profile', 'jobs', '--profile', 'mail', 'logs']))
+        expect(admitFailureLogs({ plan, outcome: await executeProbe(plan.step) })).toMatchObject({ kind: 'complete', records: [{ message: 'it broke' }] })
     })
 
     it('keeps early-failure log execution refusal named and service-scoped', async () => {
