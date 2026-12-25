@@ -61,6 +61,7 @@ export interface DoctorCommandAdapters extends ObservationCommandAdapters {
     readonly discoverReleaseFreshness?: () => Promise<ReleaseFreshness>
     /** Warnings when an agent tool on this machine would skip the generated guard hook. */
     readonly inspectHookTrust?: () => Promise<readonly EnvironmentDiagnostic[]>
+    readonly inspectOpenCodeGuard?: () => Promise<readonly EnvironmentDiagnostic[]>
     /** A finding when the configured grading cannot run on this machine, and how each order closed. */
     readonly inspectEvaluator?: (work: WorkGradingInspection) => Promise<readonly EnvironmentDiagnostic[]>
     /** Warnings about what each approved MCP server needs before a tool can start it; never starts one. */
@@ -288,6 +289,7 @@ export async function runDoctor(
         const tools = loaded.result.config.surfaces.tools
         const root = dirname(loaded.result.source.path)
         return [...tools.includes('codexcli') ? await adapters.inspectHookTrust?.() ?? [] : [],
+            ...tools.includes('opencode') ? await adapters.inspectOpenCodeGuard?.() ?? [] : [],
             ...tools.includes('claudecode') ? inspectClaudeLocalGuard(root) : [],
             ...inspectAgentSettingsHazards(root, loaded.result.config.sibling.map(sibling => resolve(root, loaded.result.config.cockpit.siblings_root, sibling.dir)))]
     }
