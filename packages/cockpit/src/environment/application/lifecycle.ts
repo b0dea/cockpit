@@ -45,6 +45,7 @@ import {
     runtimeServiceSettled,
     revalidateRuntimeService,
     startRuntimeService,
+    startRuntimeServicesTogether,
     observeRuntimeServiceColdStart,
     observeRuntimeServiceStates,
     resolveRuntimeServiceOrder,
@@ -681,6 +682,9 @@ async function executeUpRound(
         // The durable progress is a dependency prefix, so it stops at the first service set aside; the
         // next up starts that service again, and finds the ones after it already running.
         let recording = true
+        // Services started side by side, before the walk reaches and confirms them, and when the first of them was.
+        const startedTogether = new Set<string>()
+        let firstStart: string | undefined
         for (let index = issuance.firstIncompleteServiceIndex; index < orderedServices.length; index += 1) {
             const service = orderedServices[index]!
             const blocked = unhealthy.length > 0 ? service.dependsOn.find((dependency) => unhealthy.includes(dependency)) : undefined
@@ -692,6 +696,16 @@ async function executeUpRound(
             if (!running) {
                 ports.retainOnFailure()
                 rememberRuntimeStart()
+                // One health check after another made a stack of ten services wait for all ten in turn.
+                const confirmed = new Set<string>(completedEvidence.map(({ service: name }) => name))
+                const ready = startedTogether.has(service.id) ? [] : orderedServices.slice(index).filter(({ id, dependsOn, runsOnce }) =>
+                    !runsOnce && !kept.has(id) && !startedTogether.has(id) && dependsOn.every((dependency) => confirmed.has(dependency)))
+                if (ready.length > 1) {
+                    const began = await startRuntimeServicesTogether({ topology: issuance.topology, services: ready.map(({ id }) => id),
+                        execute: (step) => adapters.execute(step) })
+                    for (const { id } of ready) startedTogether.add(id)
+                    firstStart ??= began
+                }
             }
             const admitted: ServiceStart = running ? { kind: 'complete', evidence: running } : await startService(issuance.topology, service.id, adapters)
             if (admitted.kind !== 'complete') {
@@ -757,7 +771,7 @@ async function executeUpRound(
             result: { stackId: context.stackId, change: planned.mode === 'start' && !addsProfiles ? 'started' : 'resumed',
                 ...stackAddresses(ports.projection, runtime), ...unhealthyResult },
         } satisfies UpCommandResult }
-        const coldStartObservation = observeRuntimeServiceColdStart({ services: startedEvidence })
+        const coldStartObservation = observeRuntimeServiceColdStart({ services: startedEvidence, ...firstStart === undefined ? {} : { since: firstStart } })
         if (coldStartObservation.observed.state !== 'available'
             || typeof coldStartObservation.observed.value !== 'number'
             || coldStartObservation.expectation.kind !== 'maximum') {

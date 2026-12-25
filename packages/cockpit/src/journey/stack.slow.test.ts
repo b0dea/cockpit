@@ -263,3 +263,24 @@ it('saves what a failing stage printed and shows where and its last lines, witho
     shop.write('test.mjs', "console.log('1 test passed')\n")
     expect(ok(shop, ['test-run', '--gate', 'unit']).json?.result.observations[0]).not.toHaveProperty('output')
 }, JOURNEY_TIMEOUT)
+
+// Ten services whose health checks each take seconds made a sleeping stack a minute's wait, although most depend on nothing.
+it('starts services that wait for nothing together, and the ones that depend on them after', () => {
+    const service = (name: string, dependsOn = '') => `  ${name}:
+    image: node:22-alpine
+    command: ["sh", "-c", "echo ${name}; while :; do sleep 3600; done"]
+    healthcheck: { test: ["CMD", "true"], interval: 1s }
+${dependsOn}`
+    const shop = createProduct('together', { files: { 'compose.yml': PRODUCT_FILES['compose.yml']!
+        .replace('services:\n', `services:\n${service('db')}${service('mail')}${service('web', '    depends_on: { app: { condition: service_healthy } }\n')}${service('worker', '    depends_on: { db: { condition: service_healthy } }\n')}`) } })
+    bringUp(shop)
+    const started = () => shop.docker.calls().filter((argv) => argv.includes('up') && !argv.includes('--wait'))
+        .map((argv) => argv.slice(argv.indexOf('--no-deps') + 1))
+    expect(ok(shop, ['up']).json?.result.change).toBe('started')
+    expect(started()).toEqual([['app', 'db', 'mail'], ['web', 'worker']])
+    ok(shop, ['preflight'])
+    ok(shop, ['sleep'])
+    expect(ok(shop, ['up']).json?.result.change).toBe('started')
+    expect(started()).toHaveLength(4)
+    ok(shop, ['down'])
+}, JOURNEY_TIMEOUT)

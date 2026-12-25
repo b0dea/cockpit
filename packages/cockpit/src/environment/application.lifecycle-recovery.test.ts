@@ -158,14 +158,14 @@ describe('lifecycle application contracts', () => {
             },
         } as never))
         applicationOwners.lifecycle.consumeLifecycleIssuance = () => ({
-            topology: { services: [{ id: 'api' }] }, firstIncompleteServiceIndex: 1,
+            topology: { services: [{ id: 'api', dependsOn: [] }] }, firstIncompleteServiceIndex: 1,
             portOwnership: { holderId: context.holderId },
         } as never)
         applicationOwners.runtime.resolveRuntimeServiceOrder = () => ['api']
 
         const result = await runUp({ configPath }, {
             load: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: context }),
-            withRuntimeReadiness: async (_context, use) => use({ topology: { services: [{ id: 'api' }] }, lifecycle: {}, hostObservations: [], inputs: RUNTIME_INPUTS, activeProfiles: [] } as never),
+            withRuntimeReadiness: async (_context, use) => use({ topology: { services: [{ id: 'api', dependsOn: [] }] }, lifecycle: {}, hostObservations: [], inputs: RUNTIME_INPUTS, activeProfiles: [] } as never),
             withLifecycleStage: async (_context, use) => use({} as never),
             withAcquiredPorts: async (_context, use) => use({
                 retainOnFailure: vi.fn(),
@@ -207,7 +207,7 @@ describe('lifecycle application contracts', () => {
                 completedServices: [{ service: 'api', containerId: 'c'.repeat(64) }],
             },
         }))
-        const topology = Object.freeze({ services: Object.freeze([{ id: 'api' }]) })
+        const topology = Object.freeze({ services: Object.freeze([{ id: 'api', dependsOn: [] }]) })
         const lease = Object.freeze({ stackId: context.stackId, offset: 0, ports: Object.freeze({ APP_PORT: 4100 }) })
         applicationOwners.runtime.revalidateRuntimeService = async ({ execute }) => {
             await execute({ id: 'api:status' } as never)
@@ -278,7 +278,7 @@ describe('lifecycle application contracts', () => {
                 completedServices: [{ service: 'api', containerId: 'c'.repeat(64) }],
             },
         }))
-        const topology = Object.freeze({ services: Object.freeze([{ id: 'api' }]) })
+        const topology = Object.freeze({ services: Object.freeze([{ id: 'api', dependsOn: [] }]) })
         const lease = Object.freeze({ stackId: context.stackId, offset: 0, ports: Object.freeze({ APP_PORT: 4100 }) })
         let reads = 0
         applicationOwners.runtime.revalidateRuntimeService = async () => {
@@ -435,7 +435,7 @@ describe('lifecycle application contracts', () => {
             } as never
         }
         applicationOwners.lifecycle.consumeLifecycleIssuance = () => ({
-            topology: { services: [{ id: 'api' }] }, firstIncompleteServiceIndex: 0,
+            topology: { services: [{ id: 'api', dependsOn: [] }] }, firstIncompleteServiceIndex: 0,
             portOwnership: { holderId: context.holderId },
         } as never)
         applicationOwners.runtime.revalidateRuntimeService = async () => {
@@ -452,7 +452,7 @@ describe('lifecycle application contracts', () => {
 
         await runUp({ configPath }, {
             load: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: context }),
-            withRuntimeReadiness: async (_context, use) => use({ topology: { services: [{ id: 'db' }, { id: 'api' }] }, lifecycle: {}, hostObservations: [], inputs: RUNTIME_INPUTS, activeProfiles: [] } as never),
+            withRuntimeReadiness: async (_context, use) => use({ topology: { services: [{ id: 'db', dependsOn: [] }, { id: 'api', dependsOn: [] }] }, lifecycle: {}, hostObservations: [], inputs: RUNTIME_INPUTS, activeProfiles: [] } as never),
             withLifecycleStage: async (_context, use) => use({} as never),
             withAcquiredPorts: async (_context, use) => use({ leaseResult, projection, retainOnFailure: vi.fn() } as never),
             execute: async (step) => {
@@ -505,7 +505,7 @@ describe('lifecycle application contracts', () => {
 
         const result = await runUp({ configPath }, {
             load: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: context }),
-            withRuntimeReadiness: async (_context, use) => use({ topology: { services: [{ id: 'api' }] }, lifecycle: {}, hostObservations: [],
+            withRuntimeReadiness: async (_context, use) => use({ topology: { services: [{ id: 'api', dependsOn: [] }] }, lifecycle: {}, hostObservations: [],
                 inputs: { 'cockpit.toml': 'd'.repeat(64), 'compose.yml': 'f'.repeat(64) }, activeProfiles: [] } as never),
             withLifecycleStage: async (_context, use) => use({} as never),
             withAcquiredPorts: async (_context, use) => use({ leaseResult, projection, retainOnFailure: vi.fn() } as never),
@@ -543,7 +543,7 @@ describe('lifecycle application contracts', () => {
 
         const result = await runUp({ configPath }, {
             load: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: context }),
-            withRuntimeReadiness: async (_context, use) => use({ topology: { services: [{ id: 'api' }] }, lifecycle: {}, hostObservations: [],
+            withRuntimeReadiness: async (_context, use) => use({ topology: { services: [{ id: 'api', dependsOn: [] }] }, lifecycle: {}, hostObservations: [],
                 inputs, activeProfiles: [] } as never),
             withLifecycleStage: async (_context, use) => use({} as never),
             withAcquiredPorts: async (_context, use) => use({ leaseResult, projection, retainOnFailure: vi.fn() } as never),
@@ -568,7 +568,7 @@ describe('lifecycle application contracts', () => {
                 completedServices: [{ service: 'api', containerId: completedContainerId }],
             },
         }))
-        const topology = Object.freeze({ services: Object.freeze([{ id: 'api' }, { id: 'web' }]) })
+        const topology = Object.freeze({ services: Object.freeze([{ id: 'api', dependsOn: [] }, { id: 'web', dependsOn: [] }]) })
         let revalidated: unknown
         const events: string[] = []
         const lease = Object.freeze({ stackId: context.stackId, offset: 0, ports: Object.freeze({ APP_PORT: 4100 }) })
@@ -668,7 +668,7 @@ describe('lifecycle application contracts', () => {
             plan: { progress: { workBasisSha256: 'd'.repeat(64), operationGeneration: input.operationGeneration, completedServices: [] }, diagnostics: [] },
         } as never))
         applicationOwners.lifecycle.consumeLifecycleIssuance = () => ({
-            topology: { services: [{ id: 'api' }] }, firstIncompleteServiceIndex: 0,
+            topology: { services: [{ id: 'api', dependsOn: [] }] }, firstIncompleteServiceIndex: 0,
             portOwnership: { holderId: context.holderId },
         } as never)
         applicationOwners.runtime.startRuntimeService = async ({ execute }) => {
@@ -724,7 +724,7 @@ describe('lifecycle application contracts', () => {
             plan: { progress: { workBasisSha256: 'd'.repeat(64), operationGeneration: input.operationGeneration, completedServices: [] }, diagnostics: [] },
         } as never))
         applicationOwners.lifecycle.consumeLifecycleIssuance = () => ({
-            topology: { services: [{ id: 'api' }] }, firstIncompleteServiceIndex: 0,
+            topology: { services: [{ id: 'api', dependsOn: [] }] }, firstIncompleteServiceIndex: 0,
             portOwnership: { holderId: context.holderId },
         } as never)
         applicationOwners.runtime.startRuntimeService = async ({ execute }) => {
@@ -945,7 +945,7 @@ describe('lifecycle application contracts', () => {
         if (secondIssued.kind !== 'complete') throw new Error('second lifecycle context was not issued')
         const firstContext = firstIssued.result
         const secondContext = secondIssued.result
-        const topology = Object.freeze({ services: Object.freeze([{ id: 'api' }]) })
+        const topology = Object.freeze({ services: Object.freeze([{ id: 'api', dependsOn: [] }]) })
         const lease = Object.freeze({ stackId: firstContext.stackId, offset: 0, ports: Object.freeze({ APP_PORT: 4100 }) })
         const acquired = Object.freeze({
             kind: 'complete' as const, change: 'acquired' as const, holderId: firstContext.holderId,

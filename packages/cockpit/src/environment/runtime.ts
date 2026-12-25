@@ -2212,6 +2212,34 @@ function failedStageReason(stage: RuntimeServiceFailureLogContext['stage'], outc
 const OUTSIDE_WINDOW = 'Docker answered outside the window in which cockpit observes the start'
 
 /**
+ * Starts several services at once and waits for none, so their health checks run side by side. `--no-deps` looks at no
+ * dependency, so name only services whose dependencies are up. It judges nothing: `startRuntimeService` then confirms each
+ * service, starts one this could not, and reports that one's failure as its own. Returns when the start began.
+ */
+export async function startRuntimeServicesTogether(input: {
+    readonly topology: RuntimeTopologyEvidence
+    readonly services: readonly string[]
+    readonly execute: Execute
+}): Promise<string | undefined> {
+    const contracts = input.services.map(service => runtimeServiceContract(input.topology, service))
+    const contract = contracts[0]?.topologyContract
+    if (!contract || contracts.some(row => row === undefined || row.service.runsOnce)) return undefined
+    const step = derivedComposeStep(
+        { ...contract.step, timeoutMs: COMPOSE_STOP_GRACE_MS + Math.max(contract.step.timeoutMs, contract.runtime.coldStartLimitMillis) },
+        `runtime:docker-compose:start-together:${contract.runtime.projectName}`,
+        'up',
+        ['--progress', 'quiet', 'up', '--detach', '--no-deps', ...input.services],
+        OUTPUT_LIMIT_BYTES,
+        randomBytes(32).toString('hex'),
+        MAX_OBSERVATION_WINDOW_MS,
+        undefined,
+        contract.runtime.interpolatedNames,
+    )
+    const outcome = step && await input.execute(step)
+    return outcome?.kind === 'complete' ? outcome.receipt.startedAt : undefined
+}
+
+/**
  * Starts one service with `up --wait`, finds its container through Compose and inspects it. A job is
  * waited for until its container exits. Each step must finish inside the topology's observation
  * window and after the one before it.
@@ -2730,10 +2758,14 @@ export async function observeRuntimePortFamily(input: {
 
 export function observeRuntimeServiceColdStart(input: {
     readonly services: readonly RuntimeServiceEvidence[]
+    /** When these services were first started, where that was before the first of them was confirmed. */
+    readonly since?: string
 }): EnvironmentObservation {
     try {
-        const captured = captureOwnValues(input, ['services'])
+        const captured = captureOwnValues(input, 'since' in input ? ['services', 'since'] : ['services'])
         const services = captured?.services
+        const since = captured?.since
+        if (since !== undefined && (typeof since !== 'string' || !isCanonicalTimestamp(since))) throw new RefusalError('runtime cold-start evidence is not authentic')
         if (!Array.isArray(services) || services.length < 1 || services.length > MAX_TOPOLOGY_SERVICES) {
             throw new RefusalError('runtime cold-start evidence is not authentic')
         }
@@ -2765,6 +2797,7 @@ export function observeRuntimeServiceColdStart(input: {
             finishedAt = Math.max(finishedAt, serviceFinish)
         }
         if (!topology) throw new RefusalError('runtime cold-start evidence is not authentic')
+        if (since !== undefined) startedAt = Math.min(startedAt, Date.parse(since))
         const duration = finishedAt - startedAt
         const observedAt = new Date(finishedAt).toISOString()
         return {

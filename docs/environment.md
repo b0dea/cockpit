@@ -235,8 +235,11 @@ the job's last log lines. `cold_start_seconds` covers the wait. A later `up` of 
 up does not run the job again; one that starts a stopped stack does, as Compose would, so write the
 job to be rerun. `restart --service <job>` runs it again and `preflight` accepts it as finished.
 
-`up` starts services one after another in dependency order and waits for each, so a healthcheck must not
-wait for what a later job does. A database whose healthcheck passes only once its replica set exists,
+`up` starts services in dependency order, those whose dependencies are up side by side, and waits for each to be
+healthy. Docker runs the first check only after one `interval`, so give each healthcheck `start_interval: 1s` and a
+`start_period` that covers its start: the stack is then ready about when its services are.
+
+A healthcheck must not wait for what a later job does. A database whose healthcheck passes only once its replica set exists,
 initiated by a job that depends on it, never becomes healthy: let the healthcheck say the server
 answers, and let the services that need the replica set wait for the job.
 
