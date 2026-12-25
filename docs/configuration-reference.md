@@ -100,7 +100,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `dir` | Checkout directory under the siblings root, or . for the siblings root itself. | string |  | required; either (exactly `"."`) or (pattern [P1](#patterns)) |
 | `remote` | Git remote to clone from; required when acquire is auto or manual and not allowed when none. | string |  | at least 1 character |
 | `branch` | Branch to check out when cloning. | string |  | at least 1 character |
-| `mount` | How the stack uses the checkout: always mounted, mounted under a profile, or not mounted. | string |  | required; either (one of `"always"`, `"none"`) or (pattern `^profile:[a-z0-9-]+$`) |
+| `mount` | How the stack uses the checkout: always mounted, mounted exactly while a profile is active, mounted by whichever services bind it (optional), or not mounted. | string |  | required; either (one of `"always"`, `"optional"`, `"none"`) or (pattern `^profile:[a-z0-9-]+$`) |
 | `acquire` | How the checkout reaches disk: cloned by setup, cloned by a person, or not a repository. | string |  | required; one of `"auto"`, `"manual"`, `"none"` |
 | `var` | Name of the exported *_DIR environment variable that points at the checkout. | string |  | required; pattern `^(?!(?:DOCKER_\|COMPOSE_\|LD_\|DYLD_\|LIBPATH$\|SHLIB_PATH$\|NODE_OPTIONS$\|NODE_PATH$\|BASH_ENV$\|ENV$\|PATH$\|IFS$))[A-Z][A-Z0-9_]*$` |
 | `toolchain` | Toolchain whose install_policies rows name more lockfiles to watch in the sibling, beside the common lockfile names. | string | `"none"` | one of `"node"`, `"python"`, `"ruby"`, `"go"`, `"rust"`, `"dotnet"`, `"none"` |

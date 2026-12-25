@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { assessComposeTopology, type ComposeServiceTopology } from './compose-topology.js'
+import { assessComposeTopology, composeJobs, type ComposeServiceTopology } from './compose-topology.js'
 
 const scratch: string[] = []
 afterEach(() => { for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true }) })
@@ -134,11 +134,43 @@ describe('compose topology profiles', () => {
         expect(await findings([worker([], ['jobs'])], root)).toEqual([['COMPOSE_SIBLING_NOT_MOUNTED', 'sibling:jobs']])
     })
 
+    it('admits an optional sibling under every profile, bound or not, and holds its binds to its directory', async () => {
+        const root = product()
+        const optional = async (services: readonly ComposeServiceTopology[]) => (await assessComposeTopology(services, { projectDirectory: root, portVariables: [], hostPaths: [],
+            siblings: [{ slug: 'api', var: 'API_DIR', mount: 'optional', path: join(root, 'api') }] })).map(row => [row.code, row.target])
+        expect(await optional([worker([])])).toEqual([])
+        expect(await optional([worker([join(root, 'api')], ['jobs']), { ...worker([join(root, 'api')], ['web']), id: 'web' }])).toEqual([])
+        expect(await optional([worker([join(root, 'elsewhere')])])).toEqual([['COMPOSE_BIND_UNDECLARED', `compose:worker:${join(root, 'elsewhere')}`]])
+    })
+
     // Compose accepts an unknown profile silently, so the stack would start without what was asked for.
     it('refuses a default or mount profile no service declares', async () => {
         const root = product()
         expect(await findings([worker([join(root, 'api')], ['jobs'])], root, ['mail'])).toEqual([['COMPOSE_PROFILE_UNDEFINED', 'profile:mail']])
         expect(await findings([worker([])], root)).toEqual([['COMPOSE_PROFILE_UNDEFINED', 'profile:jobs']])
+    })
+})
+
+describe('compose topology image pins', () => {
+    const digest = `sha256:${'a'.repeat(64)}`
+    const pins = async (image: string) => (await assessComposeTopology([{ id: 'api', ports: [], healthcheck: true, image, build: false, containerName: null, mountSources: [] }],
+        { projectDirectory: '/unused', portVariables: [], hostPaths: [], siblings: [] })).map(row => [row.code, row.fix])
+
+    it('judges a variable by the image it falls back to, and names that image in the fix', async () => {
+        for (const pinned of [`postgres:17@${digest}`, `\${POSTGRES_IMAGE:-postgres:17@${digest}}`, `\${POSTGRES_IMAGE-postgres@${digest}}`]) expect(await pins(pinned), pinned).toEqual([])
+        for (const tagged of ['registry.test:5000/postgres:17', '${POSTGRES_IMAGE:-registry.test:5000/postgres:17}']) {
+            expect(await pins(tagged), tagged).toEqual([['COMPOSE_IMAGE_UNPINNED', 'pin it by digest, for example registry.test:5000/postgres@sha256:<digest> from docker image inspect']])
+        }
+    })
+})
+
+describe('compose jobs', () => {
+    it('are the services another waits for to finish, and those labelled as one', () => {
+        expect([...composeJobs({
+            api: { depends_on: { migrate: { condition: 'service_completed_successfully' }, db: { condition: 'service_healthy' } } },
+            migrate: {}, db: { labels: { 'dev.b0dea.cockpit.job': 'false' } },
+            buckets: { labels: { 'dev.b0dea.cockpit.job': 'true' } }, topics: { labels: ['team=core', 'dev.b0dea.cockpit.job=true'] },
+        })].sort()).toEqual(['buckets', 'migrate', 'topics'])
     })
 })
 

@@ -94,6 +94,8 @@ Mounts must match the declaration in both directions:
 - Each `mount = "always"` sibling must be bind-mounted, whole or a directory inside it, through its
   variable (`"${WORKER_DIR}:/srv/worker"`) or a path relative to the first Compose file. Otherwise
   `check` fails with `COMPOSE_SIBLING_NOT_MOUNTED` and `up` refuses; or set `mount = "none"`.
+- A `mount = "optional"` sibling may be bind-mounted by any service and need not be. Use it for a checkout
+  that services of several profiles share, such as an app and its worker, beside a base stack without it.
 - Each `environment.generated_host_paths` entry must reach a container: bound itself, through a
   directory inside it, or inside a bound directory. Otherwise `check` fails with
   `GENERATED_HOST_PATH_UNMOUNTED`.
@@ -208,7 +210,15 @@ initiated by a job that depends on it, never becomes healthy: let the healthchec
 answers, and let the services that need the replica set wait for the job.
 
 A service that exits while nothing waits for it to finish is refused, whatever its status, because
-cockpit cannot tell a finished job from a server that quit.
+cockpit cannot tell a finished job from a server that quit. Where no service needs the job, as when it
+only creates a bucket, say so with a label:
+
+```yaml
+services:
+  create-bucket:
+    labels:
+      dev.b0dea.cockpit.job: "true"
+```
 
 ### Scaffold a Compose file
 

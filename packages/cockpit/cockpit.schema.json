@@ -72,6 +72,7 @@
                 "type": "string",
                 "enum": [
                   "always",
+                  "optional",
                   "none"
                 ]
               },
@@ -80,7 +81,7 @@
                 "pattern": "^profile:[a-z0-9-]+$"
               }
             ],
-            "description": "How the stack uses the checkout: always mounted, mounted under a profile, or not mounted."
+            "description": "How the stack uses the checkout: always mounted, mounted exactly while a profile is active, mounted by whichever services bind it (optional), or not mounted."
           },
           "acquire": {
             "type": "string",

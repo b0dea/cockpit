@@ -135,7 +135,7 @@ async function validInput(options: { override?: string } = {}): Promise<Projecti
             },
             { slug: 'mobile', mount: 'profile:mobile', directoryAuthority: 'mobile' },
             { slug: 'docs', mount: 'none', directoryAuthority: 'docs' },
-            { slug: 'data', mount: 'none', directoryAuthority: 'data' },
+            { slug: 'data', mount: 'optional', directoryAuthority: 'data' },
         ],
         mountedPaths: [{ slug: 'api', path: resolvedApi }],
         // Every declared sibling, whatever its mount.
