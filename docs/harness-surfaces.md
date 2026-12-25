@@ -228,11 +228,25 @@ guard never prompts: each call is [allowed or denied](safety-and-autonomy.md#nat
 
 ## MCP servers and restrictions
 
+Declare servers in a JSON file with an `mcpServers` object, as agent tools read from `.mcp.json`. Name a file the cockpit
+repository keeps under `[mcp]`, and one a sibling keeps on that sibling:
+
+```toml
+[mcp]
+sources = [{ path = "cockpit/mcp.json" }]
+
+[sibling.derives]
+mcp_sources = [{ path = ".mcp.json" }]
+```
+
+A server that must reach this checkout's stack reads its port as it starts: declare a script of yours that evaluates
+[`env stack`](environment.md#give-your-own-scripts-the-stacks-addresses), since a committed address names one stack only.
+
 A harness starts an MCP server outside the guard, so a server stays disabled until a person approves
 it. `[mcp.approved]` maps each approved server name to the sha256 of the declaration the person
 reviewed:
 its command, arguments, working directory relative to the cockpit, and environment names. The
-declaration lives in a sibling's file, which an agent can edit, so a server whose declaration
+declaration lives in a file an agent can edit, so a server whose declaration
 changed is no longer approved. A declared server absent from the list, or whose digest differs, is
 rendered disabled for every harness (for Claude Code through `disabledMcpjsonServers`, because it
 ignores `disabled` in `.mcp.json`), and `sync` and `check` report `MCP_NOT_APPROVED`. A person approves with the one yes at `npx --no cockpit approve`, which shows each server's
@@ -240,7 +254,7 @@ name, what it runs, the environment variable names it is given or the headers it
 references, never values), and where it is declared, and writes the entry; nobody types or copies a hash.
 An approval whose name no source declares refuses every sync (`MCP_APPROVAL_UNKNOWN`) until the entry is deleted, so a yes never covers a server it did not show. Cockpit rejects conflicting
 commands for one server, credential-like arguments, environment values that are not same-name
-references, and working directories outside the declared sibling.
+references, and working directories outside the repository that declares it.
 
 Each harness starts the generated wrapper as `.cockpit/mcp/<id>.sh` relative to the directory the
 agent was launched in, so it runs only when the agent was started in the cockpit root. The wrapper

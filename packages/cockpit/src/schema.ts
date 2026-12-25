@@ -373,6 +373,11 @@ export const McpAllowedTools = z.record(
 // every harness, so the three cannot disagree about what may start.
 const Mcp = z
     .object({
+        sources: z.array(z.object({
+            path: SafeRelativePath.max(4096).refine((path) => path !== '.mcp.json', 'cockpit writes .mcp.json; keep the declarations in a file of their own, such as cockpit/mcp.json')
+                .describe('JSON file in the cockpit repository with a top-level mcpServers object, as agent tools read from .mcp.json.'),
+        }).strict()).min(1).max(256).refine((sources) => !hasDuplicate(sources.map((source) => source.path)), 'list each MCP source once').optional()
+            .describe('MCP server declaration files the cockpit repository itself keeps; a sibling names its own under derives.mcp_sources.'),
         allowed_tools: McpAllowedTools.default({}).describe('Exact tool names permitted per declared MCP server. An empty list denies every tool; an absent server has no tool restriction. Review the tool implementation: names and read-only annotations do not establish read-only behavior. Unsupported harnesses receive no restricted server.'),
         approved: z.record(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/).max(128), z.string().regex(/^[a-f0-9]{64}$/, 'an approval is the sha256 cockpit approve records for the server'))
             .refine((approved) => Object.keys(approved).length <= 256, 'at most 256 MCP servers can be approved').default({}).describe('Approved MCP servers, each mapped to the sha256 of the declaration a person approved; cockpit approve writes them when a person answers yes. Others stay disabled.'),

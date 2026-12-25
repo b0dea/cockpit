@@ -35,6 +35,9 @@ Files from `.claude/rules` move as they are: one with `paths` stays out of **AGE
 [the work needs it](extending.md#rules-read-when-needed). Agents that maintain these files can publish them
 without a person once [`agent-instructions`](safety-and-autonomy.md#rule-overrides) is `allow`.
 
+MCP servers the old setup kept in `.mcp.json` go to a file of their own, named under
+[`[mcp] sources`](harness-surfaces.md#mcp-servers-and-restrictions); a person approves them once.
+
 ## Move a local Compose stack
 
 | Before | After |

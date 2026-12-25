@@ -1146,16 +1146,8 @@ describe('public surface publication transaction', () => {
             const fixture = await surfaceConsumer('testing', { parentDirectory: currentCheckoutPath })
             await writeFile(join(fixture.root, 'tools.mcp.json'), JSON.stringify({ mcpServers: { unapproved: { command: '/usr/bin/true' } } }))
             await writeFile(fixture.configPath, `${await readFile(fixture.configPath, 'utf8')}
-[[sibling]]
-slug = "tools"
-dir = "."
-mount = "none"
-acquire = "none"
-var = "TOOLS_DIR"
-purpose = "Synthetic MCP declaration"
-
-[sibling.derives]
-mcp_sources = [{ path = "tools.mcp.json" }]
+[mcp]
+sources = [{ path = "tools.mcp.json" }]
 
 [testing]
 stages = [{ id = "unit", command = ["npm", "test"], requires_stack = false }]

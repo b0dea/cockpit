@@ -795,7 +795,7 @@ function captureNativeBytes(input: unknown): Uint8Array | undefined {
 // Where cockpit takes what a team kept under each key it writes in opencode.jsonc.
 const OPENCODE_KEY_HOME: Readonly<Record<string, string>> = Object.freeze({
     instructions: 'to keep a file `instructions` lists, make it a rules overlay, or a guide of the sibling it belongs to',
-    mcp: 'to keep a server `mcp` declares, put it in a JSON `mcpServers` file that a sibling names in derives.mcp_sources',
+    mcp: 'to keep a server `mcp` declares, put it in a JSON `mcpServers` file of its own that [mcp] sources names, or that a sibling names in derives.mcp_sources',
     permission: 'to keep a command `permission` denies, declare it under [guards] deny',
 })
 

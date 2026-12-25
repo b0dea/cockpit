@@ -180,9 +180,16 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
+| `sources` | MCP server declaration files the cockpit repository itself keeps; a sibling names its own under derives.mcp_sources. | array of table: [`[[mcp.sources]]`](#mcpsources) |  | 1–256 items |
 | `allowed_tools` | Exact tool names permitted per declared MCP server. An empty list denies every tool; an absent server has no tool restriction. Review the tool implementation: names and read-only annotations do not establish read-only behavior. Unsupported harnesses receive no restricted server. | table of array of string | `{}` | at most 256 entrys; each key: pattern `^(?=[\s\S]{0,128}$)(?:^[a-zA-Z0-9][a-zA-Z0-9_-]*$)`; each value: at most 256 items, unique items, each item: pattern `^[a-zA-Z0-9_.-]+$`, at most 128 characters |
 | `approved` | Approved MCP servers, each mapped to the sha256 of the declaration a person approved; cockpit approve writes them when a person answers yes. Others stay disabled. | table of string | `{}` | each key: pattern `^(?=[\s\S]{0,128}$)(?:^[a-zA-Z0-9][a-zA-Z0-9_-]*$)`; each value: pattern `^[a-f0-9]{64}$` |
 | `starts_stack` | Declared local MCP servers whose command brings up the stack through cockpit session, directly or inside a script it runs, each mapped to true, so Codex is given the cold start to wait for it. Needs [environment.machine]. | table of boolean | `{}` | each key: pattern `^(?=[\s\S]{0,128}$)(?:^[a-zA-Z0-9][a-zA-Z0-9_-]*$)`; each value:  |
+
+### `[[mcp.sources]]`
+
+| Key | Meaning | Type | Default | Constraints |
+| --- | --- | --- | --- | --- |
+| `path` | JSON file in the cockpit repository with a top-level mcpServers object, as agent tools read from .mcp.json. | string |  | required; pattern [P1](#patterns); at most 4096 characters |
 
 ### `[work]`
 
