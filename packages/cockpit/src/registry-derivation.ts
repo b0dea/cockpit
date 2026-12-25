@@ -70,11 +70,11 @@ export function deriveRegistry(input: unknown): RegistryDerivationResult {
     // The derives facts leave the configuration as the MCP sources below.
     const config = { ...parsed.data, sibling: parsed.data.sibling.map(({ derives: _derives, ...sibling }) => sibling) }
 
-    const mcpSources = parsed.data.sibling.flatMap((sibling) => (sibling.derives?.mcp_sources ?? []).map((source) => ({
-        slug: sibling.slug,
-        siblingDir: sibling.dir,
-        path: source.path,
-    })))
+    const mcpSources = [
+        ...parsed.data.sibling.flatMap((sibling) => (sibling.derives?.mcp_sources ?? []).map((source) => ({
+            slug: sibling.slug, siblingDir: sibling.dir, path: source.path }))),
+        ...(parsed.data.mcp.sources ?? []).map((source) => ({ slug: COCKPIT_SLUG, siblingDir: '.', path: source.path })),
+    ]
     const secretPaths = [
         ...parsed.data.sibling.map((sibling) => ({ slug: sibling.slug, siblingDir: sibling.dir, files: sibling.environment_files ?? [] })),
         { slug: COCKPIT_SLUG, siblingDir: '.', files: stackEnvironmentFiles(parsed.data) },

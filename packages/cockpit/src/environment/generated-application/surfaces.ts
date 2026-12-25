@@ -117,7 +117,7 @@ export async function prepareSurfaces(
     // depend on nothing rendered here, so one request list reads them all before rendering starts. A
     // row left unread by a failure is read where it is used; a failed row is refused there, not retried.
     const mcpSources = prepared.registry.mcpSources.flatMap(source => {
-        const root = prepared.siblingRoots.siblings.get(source.slug)?.root
+        const root = source.slug === COCKPIT_SLUG ? prepared.root : prepared.siblingRoots.siblings.get(source.slug)?.root
         return root ? [{ source, read: { root, path: source.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const } }] : []
     })
     const overlays = resolveOverlays(config)
@@ -219,7 +219,8 @@ export async function prepareSurfaces(
             // undecodable bytes are malformed input the caller refuses.
             return refuse('MCP_DECLARATION_INVALID', 'an MCP declaration source is not UTF-8', source.path)
         }
-        const parsed = parseMcpDeclarationFile({ bytes, source: { kind: 'sibling', slug: source.slug, path: source.path, sha256: read.sha256 }, workingDirectory: spelledRoots.get(source.slug)! })
+        const file = { path: source.path, sha256: read.sha256 }
+        const parsed = parseMcpDeclarationFile({ bytes, source: source.slug === COCKPIT_SLUG ? { kind: 'overlay', ...file } : { kind: 'sibling', slug: source.slug, ...file }, workingDirectory: spelledRoots.get(source.slug)! })
         if (parsed.kind !== 'complete') return refuse(parsed.diagnostic.code, parsed.diagnostic.message, source.path)
         declarations.push(...parsed.declarations)
         evidence.push({ kind: 'mcp' as const, root, path: source.path, sha256: read.sha256, identity: sourceIdentity(read.identity) })

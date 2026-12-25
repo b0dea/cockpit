@@ -27,6 +27,7 @@ function derivedConfig(): Record<string, unknown> {
     } as never)
     config.environment.compose_files = ['compose.yml']
     config.environment.env_files = ['env/.env.shared', { template: 'env/stack.env.example', instance: 'env/.env.local' }]
+    config.mcp.sources = [{ path: 'cockpit/mcp.json' }]
     return config as unknown as Record<string, unknown>
 }
 
@@ -37,7 +38,7 @@ describe('registry derivation', () => {
         if (result.kind !== 'complete') return
         expect(result.result.mcpSources).toEqual([{
             slug: 'worker', siblingDir: 'worker', path: '.mcp.json',
-        }])
+        }, { slug: '.', siblingDir: '.', path: 'cockpit/mcp.json' }])
         expect(result.result.config.sibling[1].environment_files).toEqual([
             { template: '.env.worker.example', instance: '.env.worker' },
         ])
@@ -53,6 +54,8 @@ describe('registry derivation', () => {
         ['empty derives', (config: any) => { config.sibling[1].derives.mcp_sources = [] }],
         ['duplicate MCP reference', (config: any) => { config.sibling[1].derives.mcp_sources.push(config.sibling[1].derives.mcp_sources[0]) }],
         ['unsafe MCP reference', (config: any) => { config.sibling[1].derives.mcp_sources[0].path = '../mcp.json' }],
+        ['a source cockpit generates', (config: any) => { config.mcp.sources[0].path = '.mcp.json' }],
+        ['a duplicate cockpit source', (config: any) => { config.mcp.sources.push(config.mcp.sources[0]) }],
         ['a generated row', (config: any) => { config.sibling[1].derives.generated = {} }],
     ])('refuses %s without returning a partial candidate', (_label, mutate) => {
         const config = derivedConfig()

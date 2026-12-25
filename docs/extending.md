@@ -15,7 +15,7 @@ manages only the generated files in its ownership manifest.
 | Demo data | `environment.seed` with `resettable_volumes` | Point it at the product's own seed or restore command, written to be rerun. |
 | A look at fetched commits before a checkout holds them | `[pull].check` | Name a script that reads the commit as Git objects and exits nonzero to refuse it ([Check fetched commits](environment.md#check-fetched-commits-before-they-land)). |
 | Vendor stubs, TLS | services in your Compose file, and `environment.mounted_paths` for files they bind-mount | Follow [Compose patterns](compose-patterns.md). |
-| External tool server | `[mcp]` and `sibling[].derives.mcp_sources` | Point a sibling at its MCP declaration file (a JSON `mcpServers` object) and a person approves the server at `npx --no cockpit approve`; keep credentials outside tracked files. |
+| External tool server | `[mcp] sources` and `sibling[].derives.mcp_sources` | Point the cockpit or a sibling at its MCP declaration file (a JSON `mcpServers` object) and a person approves the server at `npx --no cockpit approve`; keep credentials outside tracked files. |
 | Extra guard policy | `[[guards.deny]]` | Match a command by its program and words, state the reason and name a safe fix when a known alternative exists. |
 | Your own automation | files beside `cockpit.toml` | Put scripts and task-runner files outside generated paths, then refer to them from declarations and overlays. |
 
