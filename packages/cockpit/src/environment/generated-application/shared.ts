@@ -521,7 +521,7 @@ export function guideBytesExceeded(bytes: number): RefusalOutcome {
             code: 'GUIDE_CAP_EXCEEDED' as const satisfies typeof ENVIRONMENT_CODES.GUIDE_CAP_EXCEEDED,
             target: 'AGENTS.md',
             message: `cockpit's part of the root AGENTS.md, with the sibling guides it copies, is ${bytes} bytes; Codex drops whatever follows the first 32768 bytes of a project AGENTS.md without saying so`,
-            fix: 'shorten the root or sibling guides, or name fewer guides in sibling.guides, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>',
+            fix: 'give a rules overlay that only some work needs a `paths` or `when` in its frontmatter, so agents read it then; or shorten the root or sibling guides, or name fewer guides in sibling.guides; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>',
         }] }
 }
 

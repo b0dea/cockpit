@@ -68,12 +68,17 @@ export function expectedSurfaceOutputs(
     return Object.fromEntries(tools.map(target => [target, [...new Set(rows[target])].sort(compareCodeUnits)])) as Readonly<Partial<Record<SurfaceTarget, readonly string[]>>>
 }
 
-// A rules overlay is written into the instruction file every harness loads at start, so Rulesync
-// must see it as a root rule. A rule that already says `root: false` (Rulesync's default spelling)
-// is still always loaded; one that narrows itself with `globs` cannot be, so it is refused by name
-// rather than published as a rule that silently applies everywhere.
-export function alwaysLoadedRule(bytes: string): Readonly<{ kind: 'complete'; bytes: string }> | Readonly<{ kind: 'refusal'; reason: string }> {
-    if (!bytes.startsWith('---\n')) return { kind: 'complete', bytes: `---\nroot: true\ntargets: ["*"]\n---\n${bytes}` }
+const EVERY_FILE = new Set(['**/*', '**'])
+
+/**
+ * How a rules overlay reaches agents. One without a scope is written into the instruction file every harness loads at
+ * start, so Rulesync must see it as a root rule, `root: false` (its default spelling) included. One whose frontmatter
+ * says when it applies, by files (`paths`, or `globs`) or in words (`when`), costs a session one line there: the work it
+ * is for and the file to read first. No harness but Claude Code loads a rule by path, and a line serves them all.
+ */
+export function readRuleOverlay(bytes: string): Readonly<{ kind: 'always'; bytes: string }> | Readonly<{ kind: 'when-needed'; before: string }>
+    | Readonly<{ kind: 'refusal'; reason: string }> {
+    if (!bytes.startsWith('---\n')) return { kind: 'always', bytes: `---\nroot: true\ntargets: ["*"]\n---\n${bytes}` }
     const end = bytes.indexOf('\n---\n', 4)
     if (end < 0) return { kind: 'refusal', reason: 'opens a frontmatter block that never closes with a `---` line' }
     const document = parseDocument(bytes.slice(4, end + 1), { uniqueKeys: true })
@@ -81,13 +86,25 @@ export function alwaysLoadedRule(bytes: string): Readonly<{ kind: 'complete'; by
     if (!frontmatter || typeof frontmatter !== 'object' || Array.isArray(frontmatter)) {
         return { kind: 'refusal', reason: 'has frontmatter that is not a YAML mapping' }
     }
-    const { globs } = frontmatter as Record<string, unknown>
-    if (globs !== undefined && !(Array.isArray(globs) && globs.every(glob => glob === '**/*' || glob === '**'))) {
-        return { kind: 'refusal', reason: 'limits itself to files with `globs`, but cockpit writes rules overlays into the instruction file every harness loads for every file' }
+    const { paths, globs, when } = frontmatter as Record<string, unknown>
+    const scopes: string[] = []
+    for (const [key, value] of [['paths', paths], ['globs', globs]] as const) {
+        if (value === undefined) continue
+        const list: readonly unknown[] = Array.isArray(value) ? value : [value]
+        if (list.length === 0 || !list.every((glob): glob is string => typeof glob === 'string' && /^[^\s`]{1,200}$/.test(glob))) {
+            return { kind: 'refusal', reason: `has \`${key}\` that is not a path pattern or a list of them` }
+        }
+        if (!list.some(glob => EVERY_FILE.has(glob))) scopes.push(`editing ${list.map(glob => `\`${glob}\``).join(' or ')}`)
     }
+    if (when !== undefined) {
+        if (typeof when !== 'string' || when.trim() === '' || when.length > 200 || /[\n\r]/.test(when.trim())) return { kind: 'refusal', reason: 'has a `when` that is not one line of at most 200 characters' }
+        scopes.push(when.trim())
+    }
+    if (scopes.length > 0) return { kind: 'when-needed', before: scopes.join('; ') }
+    document.delete('paths')
     document.set('root', true)
     if (!document.has('targets')) document.set('targets', ['*'])
-    return { kind: 'complete', bytes: `---\n${document.toString()}---\n${bytes.slice(end + 5)}` }
+    return { kind: 'always', bytes: `---\n${document.toString()}---\n${bytes.slice(end + 5)}` }
 }
 
 

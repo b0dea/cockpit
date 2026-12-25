@@ -9,7 +9,7 @@ import { adoptedCopyPath, mergeAdoptedSurface } from '../../surfaces/adoption.js
 import { generateSurfaceEstate, type SurfaceEstateGenerationOutcome } from '../../surfaces/generator-adapter.js'
 import { keptRenders } from '../../surfaces/kept-renders.js'
 import { mergeSurfaceDeclarations } from '../../surfaces/merge.js'
-import { overlaySourceFile, overlaySourcePaths, overlaySourcesSha256 } from '../../surfaces/overlay-sources.js'
+import { overlaySourceFile, overlaySourcePaths, overlaySourcesSha256, overlayTextOpen } from '../../surfaces/overlay-sources.js'
 import {
     CORE_EVALUATOR_ASSET as EVALUATOR_ASSET,
     CORE_PROCEDURE_ASSETS as PROCEDURE_ASSETS,
@@ -79,7 +79,7 @@ import {
 } from './shared.js'
 import {
     GUIDE_LOAD_CHARACTERIZATIONS,
-    alwaysLoadedRule,
+    readRuleOverlay,
     bindNativeGrantsToMcp,
     emptyGeneration,
     expectedSurfaceOutputs,
@@ -296,12 +296,14 @@ export async function prepareSurfaces(
         ...overlay, source: overlaySourceFile(overlay.sources[0]!.path), sources: overlay.sources.map(({ path }) => ({ path, bytes: overlayText.get(path)?.bytes })) })))
     if (merge.kind !== 'complete') return refuse(merge.code, merge.message, 'surfaces')
     const mergedSources: SurfaceSourceFile[] = []
+    const rulesWhenNeeded: { before: string; file: string }[] = []
     for (const source of merge.surfaces.flatMap(surface => surface.sources)) {
         if (!source.path.startsWith('rules/')) { mergedSources.push({ path: source.path, bytes: source.bytes }); continue }
-        const rule = alwaysLoadedRule(source.bytes)
+        const rule = readRuleOverlay(source.bytes)
         if (rule.kind === 'refusal') return refuse('SURFACE_RULE_SCOPE_UNSUPPORTED', `rules overlay ${overlaySourceFile(source.path)} ${rule.reason}`, overlaySourceFile(source.path),
-            'remove `globs` from the rule frontmatter, or narrow the rule text itself to the files it is about, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>')
-        mergedSources.push({ path: source.path, bytes: rule.bytes })
+            'correct the rule frontmatter: `paths` takes path patterns and `when` one line saying before what work to read it; or remove both to load the rule in every session; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>')
+        if (rule.kind === 'when-needed') rulesWhenNeeded.push({ before: rule.before, file: overlaySourceFile(source.path) })
+        else mergedSources.push({ path: source.path, bytes: rule.bytes })
     }
     // Every sibling directory relative to the cockpit root, whether or not a grant names it.
     const siblingDirectories = [{ slug: COCKPIT_SLUG, path: '' },
@@ -327,6 +329,9 @@ export async function prepareSurfaces(
         const said = failure?.stderr?.split('\n').map(line => line.trim().replace(/^Error: /, ''))
             .filter(line => line.length > 0 && !/^at /.test(line)) ?? []
         const cause = said.at(-1)
+        // The generator meets the size limit first where the rules alone pass it, and its advice names settings cockpit has not.
+        const tooLong = /(?:AGENTS|CLAUDE)\.md\)? (?:is|holds) (\d+) bytes/.exec(`${cause ?? ''} ${failure?.message ?? ''}`)
+        if (tooLong) return guideBytesExceeded(Number(tooLong[1]))
         return refuse('SURFACE_GENERATION_FAILED', [cause, failure?.message ?? 'built-in surface generation was refused',
             ...said.length > 1 ? [`generator output: ${said.slice(0, -1).join(' ')}`] : []]
             .filter((part): part is string => part !== undefined).join('; '), failure?.target)
@@ -429,7 +434,7 @@ export async function prepareSurfaces(
         rootInode: String(rootStat.ino),
         configPath: prepared.configPath, configSha256: prepared.sourceSha256,
         configInode: String(configStat.ino),
-        overlaysSha256: overlaySourcesSha256(overlayPaths.map(path => ({ path, sha256: overlayText.get(path)!.sha256 }))),
+        overlaysSha256: overlaySourcesSha256(overlayPaths.map(path => ({ path, bytes: overlayText.get(path)!.bytes })), overlayTextOpen(config)),
         node, nodeSha256: prepared.node.sha256, nodeFingerprint, nodeStat, module: modulePath, moduleSha256: moduleRead.sha256 }
     for (const { field, names } of [{ field: '[guards] protected_branches', names: config.guards.protected_branches },
         ...config.sibling.map(row => ({ field: `sibling ${row.slug} protected_branches`, names: row.protected_branches ?? [] }))]) {
@@ -474,6 +479,7 @@ export async function prepareSurfaces(
         configFile: relative(prepared.root, prepared.configPath),
         siblings: config.sibling.map(row => ({ dir: row.dir, purpose: row.purpose, acquire: row.acquire,
             unreadGuides: selected.includes(row) ? [] : projectionGuides(row) })),
+        rulesWhenNeeded,
         hasStack: config.environment.compose_files.length > 0,
         guards: { declaredDatabaseHosts: config.guards.hosted_db_hosts, declaredVendorHosts: config.guards.vendor_endpoint_hosts,
             pushRefusedBranches: config.guards.protected_branches,

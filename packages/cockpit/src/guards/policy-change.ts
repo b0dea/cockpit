@@ -193,7 +193,7 @@ type GuardConfigChange = Readonly<{ kind: 'unchanged' | 'unrecorded' }> | Policy
 type JudgedConfig = Readonly<{ sha256: string; config: CockpitConfig; overlaysSha256: string | undefined }>
 type RecordedConfig = Readonly<{ configSha256: string; overlaysSha256: string | undefined; config: Uint8Array | undefined }>
 
-// Overlay text instructs agents and can register hooks, so new text widens whatever it says.
+// Overlay text instructs agents and can register hooks, so new text widens whatever it says, unless plain instructions are open to agents.
 const OVERLAY_TEXT = 'surfaces.overlays source files'
 
 /**
@@ -206,7 +206,7 @@ function guardConfigChange(recorded: RecordedConfig, current: JudgedConfig): Gua
     // An identity without the digest is from a release whose cockpit.toml held the text itself. That file still loads, so its
     // overlays are compared even where cockpit.toml did not change.
     const text = recorded.overlaysSha256
-        ?? overlaySourcesSha256((config ? recordedOverlayText(config) : []).map(({ path, bytes }) => ({ path, sha256: sha256Hex(bytes) })))
+        ?? overlaySourcesSha256(config ? recordedOverlayText(config) : [])
     const overlays = current.overlaysSha256 !== undefined && current.overlaysSha256 !== text ? [OVERLAY_TEXT] : []
     if (current.sha256 === recorded.configSha256) return overlays.length > 0 ? { kind: 'widening', fields: overlays } : { kind: 'unchanged' }
     const before = config && parseRecordedCockpitConfigBytes(config)
