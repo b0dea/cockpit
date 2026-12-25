@@ -8,7 +8,7 @@
 // schema later is a person's decision until someone writes down why it is not. A rule exists only
 // for a field that cannot widen the guard's trust inputs (the commands agents run unprompted, the
 // roots they write, the secrets they are kept from, what grades their work) in the direction it
-// admits. Command fields remain person-held, a first pull check apart, and so do the work and testing fields that
+// admits. Command fields remain person-held, and so do the work and testing fields that
 // decide what runs or what grades the work. Guard and MCP changes are admitted only in the restrictive
 // directions named below.
 // The rules read the configuration rather than compare the guard policy each side would build: most
@@ -122,11 +122,6 @@ const STAGE_RULES: Rules = { timeout_seconds: safe }
 // The text that says which kind of change calls for the gate.
 const GATE_RULES: Rules = { changes: safe }
 
-// The check stands between a fetched commit and a checkout, and an agent runs pull unprompted, so dropping or replacing
-// it is a person's. Declaring the first one only adds a refusal: its command is no more than a script an agent may
-// already write and run.
-const firstPullCheck: Rule = (before: unknown, after: unknown, at: string) => before === undefined || isDeepStrictEqual(before, after) ? [] : [`${at}.check`]
-
 // Keyed by schema path from the configuration's root.
 const CHANGE_RULES: Rules = {
     'cockpit.guide_cap': safe,
@@ -159,7 +154,6 @@ const CHANGE_RULES: Rules = {
     // Only docs check reads living documents. The decision paths stay a person's: work orders
     // never count changes under them as out of scope.
     'docs.living': safe,
-    pull: firstPullCheck,
 }
 
 /**

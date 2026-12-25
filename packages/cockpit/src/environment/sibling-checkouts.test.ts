@@ -317,7 +317,7 @@ describe('pull with a declared check', () => {
         expect(await states()).toEqual([['cockpit', 'refused'], ['web', 'advanced']])
     })
 
-    it('pulls nothing while an edit that drops or changes the check waits for a person', async () => {
+    it('pulls nothing while an edit that adds, drops or changes the check waits for a person', async () => {
         const { root, cockpit, configPath } = await estate([['api', []]], pullCheck(['sh', 'scan.sh']))
         const before = git(join(root, 'api'), 'rev-parse', 'HEAD')
         await publish(root, 'api', 'a.txt', 'a\n')
@@ -326,16 +326,21 @@ describe('pull with a declared check', () => {
         const identity = Object.fromEntries(['rootInode', 'configInode', 'overlaysSha256', 'node', 'nodeSha256', 'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'].map(key => [key, 'synthetic']))
         await mkdir(join(cockpit, GUARD_LOCAL_PATHS.directory), { recursive: true })
         await mkdir(join(cockpit, GUARD_SCRIPT_PATH, '..'), { recursive: true })
-        await writeFile(join(cockpit, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root: cockpit, configPath, configSha256: sha256Hex(Buffer.from(synced)) } as never))
-        await writeFile(join(cockpit, GUARD_LOCAL_PATHS.generatedConfig), synced)
-        await writeFile(join(cockpit, GUARD_SCRIPT_PATH), '#!/bin/sh\n')
-        expect(await writeGuardRecord(cockpit)).toEqual({ kind: 'complete' })
+        const generatedFrom = async (config: string) => {
+            await writeFile(join(cockpit, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root: cockpit, configPath, configSha256: sha256Hex(Buffer.from(config)) } as never))
+            await writeFile(join(cockpit, GUARD_LOCAL_PATHS.generatedConfig), config)
+            await writeFile(join(cockpit, GUARD_SCRIPT_PATH), '#!/bin/sh\n')
+            expect(await writeGuardRecord(cockpit)).toEqual({ kind: 'complete' })
+        }
         await writeFile(join(cockpit, 'scan.sh'), 'touch check-ran\n')
 
-        for (const edit of [synced.replace(/\[pull\][^]*$/, ''), synced.replace('"scan.sh"', '"-c", "touch check-ran"')]) {
+        const unchecked = synced.replace(/\[pull\][^]*$/, '')
+        for (const [from, edit, field] of [[unchecked, synced, 'pull'], [synced, unchecked, 'pull'],
+            [synced, synced.replace('"scan.sh"', '"-c", "touch check-ran"'), 'pull.check.argv']] as const) {
+            await generatedFrom(from)
             await writeFile(configPath, edit)
             expect(await runPull({ configPath, env }, deps)).toMatchObject({ status: 2, result: null,
-                diagnostics: [{ code: 'GUARD_CONFIG_WIDENED', message: expect.stringMatching(/pull\.check.*nothing was pulled/) }] })
+                diagnostics: [{ code: 'GUARD_CONFIG_WIDENED', message: expect.stringMatching(new RegExp(`\\(${field}\\).*nothing was pulled`)) }] })
         }
         expect(await exists(join(cockpit, 'check-ran'))).toBe(false)
         expect(git(join(root, 'api'), 'rev-parse', 'HEAD')).toBe(before)

@@ -257,10 +257,9 @@ judges is the one in the work tree when `pull` started; an update to it counts f
 Checks of several checkouts run at once. The command gets `PATH`, `HOME`, `USER` and the locale, not the
 caller's other variables, so tokens in an agent's session do not reach it.
 
-An agent may run `pull` without asking, so an edit of `cockpit.toml` that changes or removes the check waits
-for a person, and until then `pull` refuses with `GUARD_CONFIG_WIDENED` and fetches nothing. Declaring the
-first check does not wait. The script is an ordinary file of the cockpit: review changes to it as you
-would the check itself.
+An agent may run `pull` without asking, so an edit of `cockpit.toml` that adds, changes or removes the check
+waits for a person, and until then `pull` refuses with `GUARD_CONFIG_WIDENED` and fetches nothing. The script
+is an ordinary file of the cockpit: review changes to it as you would the check itself.
 
 The check covers `pull` only: `setup` clones a missing sibling without running it, and a `git pull` or
 `git merge` run by hand does not run it either.
