@@ -60,6 +60,7 @@ import { createLifecycleCommandAdapters } from './environment/lifecycle-composit
 import { isProcessStart, listenerHost, observeProcessAncestry, observeProcessStart, processHost, type HolderProcess } from './environment/claims.js'
 import { createReadCommandAdapters } from './environment/read-composition.js'
 import { initializeLocalGitRepository, runSiblingAdd, runSiblingRemove, type SiblingAddInput, type SiblingRemoveInput } from './environment/sibling-registration.js'
+import { runEnvStack, siblingVariables } from './environment/stack-variables.js'
 import { runPull, runUse, type PullCommandInput, type UseCommandInput } from './environment/application/siblings.js'
 import { issueSetupRunContext, setupEnvironment, siblingsRootOf, type SetupCommandAdapters, type SetupRunContext } from './environment/application/setup.js'
 import {
@@ -141,6 +142,7 @@ interface HandlerInputById extends Record<WorkHandlerIdentifier, WorkCommandInpu
     check: GeneratedEnvironmentCommandInput
     'docs-check': Readonly<{ configPath: string }>
     'env-keys': Readonly<{ configPath: string }>
+    'env-stack': Readonly<{ configPath: string }>
     'env-schema': Readonly<{ configPath: string; reference: string; replaceFrom?: string }>
     init: InitApplicationInput
     doctor: DoctorCommandInput
@@ -676,7 +678,9 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
             const started = await observeProcessStart(process.pid, processHost(executeProbe))
             const sessionEnvironment = { ...env, COCKPIT_SESSION_ID: sessionId,
                 COCKPIT_SESSION_PROCESS: started.state === 'present' ? `${process.pid}@${started.start}` : undefined }
-            const childEnv = concreteEnvironment(sessionEnvironment)
+            // A configuration or record that cannot be read is up's to refuse, just below.
+            const siblings = await siblingVariables(configPath)
+            const childEnv = concreteEnvironment({ ...sessionEnvironment, ...siblings.kind === 'complete' ? siblings.variables : {} })
             const adapters = createLifecycleCommandAdapters({
                 configPath,
                 env: sessionEnvironment,
@@ -711,6 +715,7 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
         stacks: (input) => runStacksInventory({ configPath: resolve(input.configPath), env }, { execute: executeProbe }),
         'docs-check': (input) => runDocsCheck({ configPath: resolve(input.configPath), env }, { execute: executeProbe }),
         'env-keys': (input) => runEnvKeys({ configPath: resolve(input.configPath), env }, { execute: executeProbe }),
+        'env-stack': (input) => runEnvStack({ configPath: resolve(input.configPath), env }),
         'env-schema': (input) => runEnvSchema({ configPath: resolve(input.configPath), reference: input.reference, ...input.replaceFrom === undefined ? {} : { replaceFrom: input.replaceFrom }, env }, { execute: executeProbe }),
         sibling: (request) => request.operation === 'add'
             ? runSiblingAdd({ ...request.input, env }, { execute: executeProbe })
@@ -1108,7 +1113,7 @@ async function decodeRequest(
     }
 
     if (handler === 'check' || handler === 'sleep' || handler === 'down' || handler === 'reset'
-        || handler === 'preflight' || handler === 'doctor' || handler === 'docs-check' || handler === 'env-keys') {
+        || handler === 'preflight' || handler === 'doctor' || handler === 'docs-check' || handler === 'env-keys' || handler === 'env-stack') {
         const values = parsed.values as { config?: string; json?: boolean }
         return namedOnly(handler, parsed.positionals) ?? (values.config ? { handler, input: { configPath: values.config } } as HandlerRequest : missingConfig())
     }
@@ -1298,6 +1303,7 @@ async function dispatchHandler(
     if (request.handler === 'check') return handlers.check?.(request.input) ?? unavailable()
     if (request.handler === 'docs-check') return handlers['docs-check']?.(request.input) ?? unavailable()
     if (request.handler === 'env-keys') return handlers['env-keys']?.(request.input) ?? unavailable()
+    if (request.handler === 'env-stack') return handlers['env-stack']?.(request.input) ?? unavailable()
     if (request.handler === 'env-schema') return handlers['env-schema']?.(request.input) ?? unavailable()
     // A person at approve answers the install; every other run, a person's or an agent's, leaves it for them.
     if (request.handler === 'upgrade') {

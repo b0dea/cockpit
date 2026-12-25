@@ -287,7 +287,9 @@ describe('printed cockpit commands', () => {
                 // A command ends where the shell would start the next one.
                 for (const match of snippet.matchAll(prefix)) {
                     // A redirect is the shell's, not an argument: `> resolved.sh` would swallow the argv capture.
-                    const command = snippet.slice(match.index).split(/\s(?:&&|\|\||\||;|#|>>?)\s|;\s/)[0]!.trim()
+                    const rest = snippet.slice(match.index)
+                    const substituted = snippet.slice(0, match.index).endsWith('$(') ? rest.slice(0, rest.indexOf(')')) : rest
+                    const command = substituted.split(/\s(?:&&|\|\||\||;|#|>>?)\s|;\s/)[0]!.trim()
                     printed.push({ at: `${path} (${kind})`, command })
                     const prefixed = unrunnablePrefix(snippet.slice(0, match.index))
                     if (prefixed) unrunnable.push(`${path}: ${command} behind ${prefixed}`)

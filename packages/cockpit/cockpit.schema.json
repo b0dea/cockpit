@@ -94,7 +94,7 @@
           },
           "var": {
             "type": "string",
-            "pattern": "^(?!(?:DOCKER_|COMPOSE_|LD_|DYLD_|LIBPATH$|SHLIB_PATH$|NODE_OPTIONS$|NODE_PATH$|BASH_ENV$|ENV$|PATH$|IFS$))[A-Z][A-Z0-9_]*$",
+            "pattern": "^(?!(?:DOCKER_|COMPOSE_|LD_|DYLD_|LIBPATH$|SHLIB_PATH$|NODE_OPTIONS$|NODE_PATH$|BASH_ENV$|ENV$|PATH$|IFS$|HOME$|TMPDIR$|GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|EXEC_PATH|TEMPLATE_DIR)$|COCKPIT_(?:SESSION|ENTRYPOINT|STACK|OWNER|PROFILE)_))[A-Z][A-Z0-9_]*$",
             "description": "Name of the exported *_DIR environment variable that points at the checkout."
           },
           "toolchain": {

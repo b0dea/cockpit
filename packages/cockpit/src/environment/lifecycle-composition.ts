@@ -46,6 +46,7 @@ import {
     compensateAcquiredPortHolder,
     type PortLeaseProjection,
     type PortListenerEvidenceInput,
+    leaseVariables,
 } from './ports.js'
 import {
     measureMachineFloor,
@@ -534,8 +535,8 @@ export function createLifecycleCommandAdapters(
         if (!seedDue(seededAt, created)) return { kind: 'current' as const }
         const env = {
             ...Object.fromEntries(Object.entries(input.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
-            ...Object.fromEntries(Object.entries(up.ports).map(([name, port]) => [name, String(port)])),
-            ...Object.fromEntries(up.entrypoints.map(({ name, value }) => [`COCKPIT_ENTRYPOINT_${name.toUpperCase().replaceAll('-', '_')}`, value])),
+            ...leaseVariables(up.ports, up.entrypoints),
+            ...servedSiblingVariables(binding.config, binding.served),
         }
         const command = commandPathWithin(binding.checkoutRoot, declared.argv[0]!)
         if (command === undefined) return seedFailed(context, `environment.seed names ${declared.argv[0]}, which lies outside the cockpit directory`)

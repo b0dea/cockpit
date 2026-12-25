@@ -60,5 +60,8 @@ on them, and two copies of a service writing the same bind-mounted files spoil e
 Run the old `make down`, then `cockpit up`, and keep the Makefile targets only as wrappers that call
 cockpit.
 
+Scripts that read ports and checkout paths from the old setup keep working once they read them from
+[`cockpit env stack`](environment.md#give-your-own-scripts-the-stacks-addresses) instead.
+
 When everything the old path did passes under cockpit, retire it as
 [Complete the cutover](getting-started.md#complete-the-cutover) describes.

@@ -455,11 +455,11 @@ gate. A stage command is an argv array run without a shell, from the directory h
 `LC_ALL`, `LC_CTYPE` and `TZ` when set; every other variable, including credentials, is withheld.
 A variable set in the shell that runs `test-run` does not reach a stage, so a gate's result does not
 depend on who ran it; set a value a stage needs, such as a step timeout, in its command:
-`command = ["env", "STEP_TIMEOUT=3600", "pnpm", "selftest"]`. When this checkout holds a leased stack, every stage also gets the variables `session` exports (each
+`command = ["env", "STEP_TIMEOUT=3600", "pnpm", "selftest"]`. When this checkout holds a leased stack, every stage also gets the ports and addresses `session` exports (each
 `[ports.bases]` name with its leased port, and the `COCKPIT_ENTRYPOINT_*` addresses), whatever its
 `requires_stack`, so a stage that does not need the stack still reaches this checkout's ports and
 never another checkout's. With no lease, a stage with `requires_stack = false` runs without them and
-leases nothing. A stage that outlives its `timeout_seconds` is stopped and the gate reports DEGRADED.
+leases nothing. Every stage gets each `[[sibling]] var` with the checkout that serves it. A stage that outlives its `timeout_seconds` is stopped and the gate reports DEGRADED.
 Output past the capture limit is dropped from the front and the stage is still judged by its exit
 status.
 

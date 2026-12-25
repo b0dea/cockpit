@@ -263,7 +263,7 @@ cold_start_seconds = 30
             cockpitRoot: resolve(loaded.result.source.path, '..'),
             siblingsRoot: 'siblings',
             source: loaded.result.source,
-            siblings: [{ slug: 'api', dir: 'api-service', environmentFiles: [{ template: '.env.example', instance: '.env' }] }],
+            siblings: [{ slug: 'api', dir: 'api-service', var: 'API_DIR', environmentFiles: [{ template: '.env.example', instance: '.env' }] }],
             grading: 'checks',
             testing: { declarations: { stages: [{ id: 'unit', command: ['npm', 'test'], requiresStack: false }] } },
         })

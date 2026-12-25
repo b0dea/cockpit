@@ -177,10 +177,11 @@ const SiblingDerives = z.object({
 const Gate = z.enum(['operator'])
 
 // Runtime supplies sibling variables to Compose, so declarations must never overlap variables
-// that can change Docker, Compose or the host process before cockpit's authenticated plan runs.
+// that can change Docker, Compose or the host process before cockpit's authenticated plan runs. Sessions, the seed and
+// test stages export them too, so neither may one move Git's repository, the home directory or a cockpit variable.
 const SiblingVariable = z.string().regex(
-    /^(?!(?:DOCKER_|COMPOSE_|LD_|DYLD_|LIBPATH$|SHLIB_PATH$|NODE_OPTIONS$|NODE_PATH$|BASH_ENV$|ENV$|PATH$|IFS$))[A-Z][A-Z0-9_]*$/,
-    'expected an uppercase environment variable that is not a Docker, Compose or host process control',
+    /^(?!(?:DOCKER_|COMPOSE_|LD_|DYLD_|LIBPATH$|SHLIB_PATH$|NODE_OPTIONS$|NODE_PATH$|BASH_ENV$|ENV$|PATH$|IFS$|HOME$|TMPDIR$|GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|EXEC_PATH|TEMPLATE_DIR)$|COCKPIT_(?:SESSION|ENTRYPOINT|STACK|OWNER|PROFILE)_))[A-Z][A-Z0-9_]*$/,
+    'expected an uppercase environment variable that is not a Docker, Compose, Git, cockpit or host process control',
 )
 
 export function deriveSiblingVariable(slug: string): string {

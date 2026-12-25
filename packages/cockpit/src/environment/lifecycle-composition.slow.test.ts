@@ -176,11 +176,12 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
     // The seed fills the resettable volumes, so it reruns exactly when one of them is newer than its
     // last success: after reset, a removed volume, or a seed that failed.
     it('seeds on the first up, leaves current data alone, and seeds again once a resettable volume is new', async () => {
-        const scenario = await runStackScenario({ seed: ['/bin/sh', '-c', 'printf "%s\\n" "$APP_HOST_PORT" >> seeded.log'] })
+        const scenario = await runStackScenario({ seed: ['/bin/sh', '-c', 'printf "%s %s\\n" "$APP_HOST_PORT" "$APP_DIR" >> seeded.log'] })
         expect(scenario.result, JSON.stringify(scenario.result)).toMatchObject({ kind: 'complete', status: 0, result: { seed: 'ran' } })
         const log = join(scenario.candidate.checkout, 'seeded.log')
         const port = scenario.result.kind === 'complete' ? scenario.result.result.ports.APP_HOST_PORT : undefined
-        expect(await readFile(log, 'utf8')).toBe(`${port}\n`)
+        const line = `${port} ${join(scenario.candidate.checkout, 'app')}\n`
+        expect(await readFile(log, 'utf8')).toBe(line)
         // The started stack records what its siblings looked like; a resume restarts nothing, so the record stays.
         const inputs = join(scenario.candidate.checkout, '.cockpit/local/stack-inputs')
         const recorded = await readFile(inputs, 'utf8')
@@ -188,7 +189,7 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
 
         const current = await runUp({ configPath: scenario.candidate.configPath }, scenario.adapters)
         expect(current, JSON.stringify(current)).toMatchObject({ kind: 'complete', result: { seed: 'current' } })
-        expect(await readFile(log, 'utf8')).toBe(`${port}\n`)
+        expect(await readFile(log, 'utf8')).toBe(line)
         expect(await readFile(inputs, 'utf8')).toBe(recorded)
 
         // Docker would create a vanished bind source as an empty directory, so up refuses to mount it.
@@ -203,7 +204,7 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
         await writeFile(join(scenario.candidate.root, 'volume-created-at'), new Date(Date.now() + 5_000).toISOString())
         const recreated = await runUp({ configPath: scenario.candidate.configPath }, scenario.adapters)
         expect(recreated, JSON.stringify(recreated)).toMatchObject({ kind: 'complete', result: { seed: 'ran' } })
-        expect(await readFile(log, 'utf8')).toBe(`${port}\n${port}\n`)
+        expect(await readFile(log, 'utf8')).toBe(line + line)
     }, 120_000)
 
     // A seed that failed once on a fresh stack reported only that it failed; its own error was lost.

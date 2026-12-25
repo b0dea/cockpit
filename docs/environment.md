@@ -515,7 +515,9 @@ The command gets the stack's addresses in its environment:
 
 - each `[ports.bases]` name holds the leased port, as in `API_HOST_PORT=4210`;
 - each entrypoint `up --json` returns is under `COCKPIT_ENTRYPOINT_` plus its upper-case name with
-  hyphens as underscores, as in `COCKPIT_ENTRYPOINT_API_HOST_PORT=http://127.0.0.1:4210/`.
+  hyphens as underscores, as in `COCKPIT_ENTRYPOINT_API_HOST_PORT=http://127.0.0.1:4210/`;
+- each `[[sibling]] var` holds the checkout that serves the sibling, the one `use` recorded included, as in
+  `API_DIR=/work/api`.
 
 These replace a value of the same name in the calling shell, are read once at start, and do not
 follow a later `down` and `up`. When the command ends, the session releases only its own hold, and
@@ -552,6 +554,22 @@ is not `up` itself or one of its ancestors.
 Docker sends SIGTERM and waits ten seconds before killing. A service whose PID 1 ignores SIGTERM, as
 `node` does unless the program handles it, pays the whole grace at every stop: add `init: true` to
 it in your Compose file, or handle SIGTERM.
+
+### Give your own scripts the stack's addresses
+
+A script that seeds, tests or opens the running product needs the same variables. `env stack` prints them
+as lines a shell evaluates, without starting or holding anything:
+
+```sh
+stack="$(npx --no cockpit env stack --config cockpit.toml)" || exit
+eval "$stack"
+curl --fail "http://127.0.0.1:$API_HOST_PORT/health"
+```
+
+Keep these lines in the script. Where this checkout holds no stack, `env stack` prints nothing and exits 2, so
+the script stops instead of reaching another checkout's stack on the base ports. The guard refuses `eval` of a
+command it cannot read, so an agent runs such a script, or `session -- <command>`. The seed and each
+`test-run` stage already have the variables.
 
 ### Host processes on leased ports
 
@@ -999,8 +1017,8 @@ seed = { argv = ["npm", "run", "db:seed"], timeout_seconds = 300 }
 
 `up` runs the seed once every service is healthy, whenever no successful seed is recorded for the
 stack or one of the `resettable_volumes` was created after the last one. It runs on the host from
-the cockpit directory, with the leased `[ports.bases]` variables and each `COCKPIT_ENTRYPOINT_*`
-address added to the caller's environment. `up --json` reports `seed` as `ran` or `current`.
+the cockpit directory, with the leased `[ports.bases]` variables, each `COCKPIT_ENTRYPOINT_*`
+address and each sibling's variable added to the caller's environment. `up --json` reports `seed` as `ran` or `current`.
 
 A seed that exits nonzero, or outlives `timeout_seconds`, refuses with `DATA_SEED_FAILED`: the stack
 stays up, its data may be partly applied, and the next `up` runs it again, so write it to be rerun.
