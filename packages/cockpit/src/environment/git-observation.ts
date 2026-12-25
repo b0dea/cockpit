@@ -18,7 +18,7 @@ import {
     type StackId,
 } from './contract.js'
 import { GIT_CHILD_CONFIG, resolvedGitExecutable, type ResolvedExecutable } from './executable.js'
-import { repositoryIdentity, type RepositoryIdentity } from './repository-identity.js'
+import { checkoutRepositoryIdentity, repositoryIdentity, type RepositoryIdentity } from './repository-identity.js'
 import { stackId as deriveStackId } from './identity.js'
 import { isRuntimeTopologyEvidence, type RuntimeTopologyEvidence } from './runtime.js'
 import { consumeSetupCheckoutProjection, type SetupCheckoutProjection } from './setup-observation.js'
@@ -479,7 +479,7 @@ export function observeComparisonRemoteUrl(stage: ComparisonRemoteUrlStage, outc
         return comparisonUnavailable(`comparison remote identity is unavailable for sibling ${binding.sibling}`, binding.remoteName)
     }
     const lines = raw.replace(/\n$/, '').split(/\r?\n/)
-    const observed = lines.length === 1 ? repositoryIdentity(lines[0]) : undefined
+    const observed = lines.length === 1 ? checkoutRepositoryIdentity(lines[0]) : undefined
     if (!observed || observed.kind !== 'known') {
         return comparisonUnavailable(`comparison remote identity is unavailable for sibling ${binding.sibling}`, binding.remoteName)
     }

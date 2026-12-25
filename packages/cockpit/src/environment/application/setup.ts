@@ -16,7 +16,7 @@ import {
     type StackId,
     snapshotJson,
 } from '../contract.js'
-import { gitEnvironment, resolveLocalRemote, type SetupObservation, type SetupResult } from '../setup.js'
+import { gitEnvironment, resolveLocalRemote, sameRepository, type SetupObservation, type SetupResult } from '../setup.js'
 import type { SiblingInstructionFilesResult } from '../sibling-instructions.js'
 import { resolvedGitExecutable, type ResolvedExecutable } from '../executable.js'
 import { stackEnvironmentFiles, type EnvironmentFile, type Sibling } from '../../schema.js'
@@ -280,7 +280,7 @@ function exactSetupResult(
     const originResolution = typeof origin === 'string' ? resolveLocalRemote(origin, siblingsRoot) : undefined
     const declaredResolution = sibling.remote === undefined ? undefined : resolveLocalRemote(sibling.remote, siblingsRoot)
     const remoteMatches = originResolution?.kind === 'resolved' && declaredResolution?.kind === 'resolved'
-        && originResolution.remote === declaredResolution.remote
+        && sameRepository(declaredResolution.remote, originResolution.remote)
     const allowed = outcomeKind === 'complete' && action === 'report' && (
         sibling.acquire === 'none' && ['absent', 'directory', 'repository'].includes(observedKind as string)
         || sibling.acquire === 'manual' && observedKind === 'absent'

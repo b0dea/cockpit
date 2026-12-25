@@ -618,10 +618,11 @@ export function complete(
                 .map(({ severity, code, target, path, message }) => ({
                     severity, code, target: `${target}:${path}`, message,
                 })),
-            ...prepared.unapprovedMcpServers.map(server => ({
-                severity: 'warning' as const, code: 'MCP_NOT_APPROVED' as const satisfies McpDiagnostic['code'], target: server.name,
-                message: `MCP server ${server.name}, declared in ${server.sources.join(', ')}, has no approval in [mcp.approved] for its current declaration (command, arguments, working directory and environment names for a local server; URL, header references and headers helper for a remote one), so every harness keeps it disabled`,
-                fix: 'to enable it, a person runs `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, reviews the declaration it shows and answers yes, which records the approval. A sync an agent runs keeps it off; to keep it off at that yes too, which approves every server it lists, remove it from the MCP source the sibling declares',
+            // One row for them all: one yes approves them, and a row each buried what else sync said.
+            ...(prepared.unapprovedMcpServers.length === 0 ? [] : [prepared.unapprovedMcpServers]).map(servers => ({
+                severity: 'warning' as const, code: 'MCP_NOT_APPROVED' as const satisfies McpDiagnostic['code'], target: servers.map(({ name }) => name).join(', '),
+                message: `${servers.length === 1 ? 'an MCP server' : `${servers.length} MCP servers`} declared in ${[...new Set(servers.flatMap(({ sources }) => sources))].join(', ')} ${servers.length === 1 ? 'has' : 'have'} no approval in [mcp.approved] for the current declaration (command, arguments, working directory and environment names for a local server; URL, header references and headers helper for a remote one), so every harness keeps ${servers.length === 1 ? 'it' : 'them'} disabled`,
+                fix: 'to enable one, a person runs `cd <the cockpit root> && npx --no cockpit approve` in a terminal outside the agent, reviews the declaration it shows and answers yes, which records the approval. A sync an agent runs keeps it off; to keep it off at that yes too, which approves every server it lists, remove it from the file that declares it',
             })),
             ...prepared.mcpTransportGaps.map(gap => ({
                 severity: 'warning' as const, code: 'MCP_TRANSPORT_UNAVAILABLE' as const satisfies McpDiagnostic['code'], target: gap.name,

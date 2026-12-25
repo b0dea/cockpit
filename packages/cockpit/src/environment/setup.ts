@@ -1,5 +1,6 @@
 import { realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
     ENVIRONMENT_CODES,
     type EnvironmentCommandOutcome, type ExecutionPlan, type ExecutionStep, type FilesystemCheck,
@@ -8,6 +9,7 @@ import {
 } from './contract.js'
 import type { Sibling } from '../schema.js'
 import { resolvedGitExecutable, type ResolvedExecutable } from './executable.js'
+import { checkoutRepositoryIdentity, repositoryIdentity } from './repository-identity.js'
 
 type ObservedPathKind = 'absent' | 'directory' | 'repository' | 'symlink'
 
@@ -97,6 +99,13 @@ export function resolveLocalRemote(remote: string, siblingsRoot: string): LocalR
         if (errno === 'ENOENT') return resolved(path)
         return { kind: 'unresolvable', declared: remote, errno: errno ?? 'unknown error' }
     }
+}
+
+/** Whether a checkout's origin is the declared repository, over SSH or HTTPS and whoever signs in. */
+export function sameRepository(declaredRemote: string, origin: string): boolean {
+    if (declaredRemote === origin) return true
+    const [declared, observed] = [repositoryIdentity(declaredRemote), checkoutRepositoryIdentity(origin)]
+    return declared.kind === 'known' && observed.kind === 'known' && isDeepStrictEqual(declared.identity, observed.identity)
 }
 
 function unresolvableRemoteRefusal(
@@ -252,7 +261,7 @@ export async function planSetup(input: PlanSetupInput): Promise<EnvironmentComma
     const observedResolution = observedOrigin === undefined ? undefined : resolveLocalRemote(observedOrigin, siblingsRoot)
     if (observedResolution?.kind === 'unresolvable') return unresolvableRemoteRefusal(observedResolution, 'existing origin', target)
     const current = observedResolution?.remote
-    if (current === remote) return { kind: 'complete', status: 0, diagnostics: [], result: result('report', false) }
+    if (current !== undefined && sameRepository(remote, current)) return { kind: 'complete', status: 0, diagnostics: [], result: result('report', false) }
     if (input.sibling.acquire === 'auto') {
         return refusal(
             ENVIRONMENT_CODES.SETUP_REMOTE_MISMATCH,

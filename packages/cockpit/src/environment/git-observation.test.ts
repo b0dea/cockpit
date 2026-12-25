@@ -471,7 +471,7 @@ describe('comparison remote identity evidence', () => {
         } finally { await rm(root, { recursive: true, force: true }) }
     })
 
-    it('does not disclose a credentialed selected remote', async () => {
+    it('compares a remote whose URL names an account without disclosing it', async () => {
         const { root, executable } = await fixture()
         try {
             execFileSync('git', ['remote', 'add', 'origin', 'https://token@code.invalid/team/service.git'], { cwd: root })
@@ -479,10 +479,7 @@ describe('comparison remote identity evidence', () => {
             execFileSync('git', ['branch', '--set-upstream-to=origin/main', 'main'], { cwd: root })
 
             const result = await compare({ root, executable, declaredRemote: 'https://code.invalid/team/service.git' })
-            expect(result).toEqual({
-                kind: 'unavailable', code: 'GIT_COMPARISON_REMOTE_MISMATCH', remoteName: 'origin',
-                reason: 'comparison remote identity is unavailable for sibling service',
-            })
+            expect(result).toMatchObject({ kind: 'complete' })
             expect(JSON.stringify(result)).not.toMatch(/token|https/)
         } finally { await rm(root, { recursive: true, force: true }) }
     })
