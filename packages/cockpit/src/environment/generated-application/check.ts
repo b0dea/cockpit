@@ -46,8 +46,9 @@ import {
     surfaceObservationReads,
     surfacePlanRefusal,
     surfaceStateFrom,
-    type SurfaceState,
+    type SurfaceState, surfaceStateRefusal
 } from './publication.js'
+import { obstructedRefusal } from './path-obstacle.js'
 import { prepareSurfaces } from './surfaces.js'
 
 interface RepairRecord {
@@ -152,7 +153,7 @@ export async function checkCanonicalGeneratedEnvironment(
     if (ownership.kind === 'unsupported') return refuse(
         'GENERATED_OWNERSHIP_FORMAT_UNSUPPORTED', `generated ownership format ${ownership.format} is not supported`, OWNERSHIP_PATH,
     )
-    if (ownership.kind !== 'complete') return refuse(
+    if (ownership.kind !== 'complete') return obstructedRefusal(base.root, [OWNERSHIP_PATH],
         ownership.kind === 'missing' ? 'GENERATED_OWNERSHIP_MISSING' : 'GENERATED_OWNERSHIP_INVALID',
         'durable generated ownership metadata is missing or invalid', OWNERSHIP_PATH,
         'restore trusted ownership metadata or run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>',
@@ -162,7 +163,7 @@ export async function checkCanonicalGeneratedEnvironment(
     if ('status' in prepared) return prepared
     if (prepared.changedOverrideOriginals[0]) return overrideChangedRefusal(prepared.changedOverrideOriginals[0])
     const ownedInput = await ownedInputOverlap(prepared, ownership.manifest.entries)
-    if (ownedInput.kind === 'invalid') return refuse(
+    if (ownedInput.kind === 'invalid') return obstructedRefusal(prepared.root, ownership.manifest.entries.map(row => row.path),
         'GENERATED_OWNERSHIP_INVALID', 'authenticated input identity could not be compared with generated ownership metadata', OWNERSHIP_PATH,
         'restore trusted ownership metadata or run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>',
     )
@@ -171,7 +172,7 @@ export async function checkCanonicalGeneratedEnvironment(
         'restore trusted ownership metadata or run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>',
     )
     const surfaceState = observation?.surfaceState ?? await observeSurfaceState(prepared, priorSurfaces, adapters)
-    if (!surfaceState) return refuse('SURFACE_STATE_CONFLICT', 'surface state could not be observed safely', 'surfaces')
+    if (!surfaceState) return surfaceStateRefusal(prepared, priorSurfaces)
     const classified = await classifyOwnedState(prepared, ownership.manifest, surfaceState.raw)
     if (classified.kind !== 'complete') return refuse(classified.diagnostic.code, classified.diagnostic.message, classified.diagnostic.target)
     const unknown = classified.paths.find(row => row.state === 'unknown')

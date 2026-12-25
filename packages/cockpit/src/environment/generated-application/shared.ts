@@ -11,7 +11,7 @@ import { observeConfigSource, type ConsumedWorkEnvironmentConfig } from '../../c
 import type { Diagnostic } from '../../diagnostics.js'
 import { executeProbe, type ExecuteProbeOutcome } from '../../environment-exec/execute.js'
 import type { DerivedRegistry } from '../../registry-derivation.js'
-import type { SurfaceTarget } from '../../surfaces/contract.js'
+import { OWNED_FILES_MAX, type SurfaceTarget } from '../../surfaces/contract.js'
 import type { SurfaceGenerationWarning } from '../../surfaces/generator-adapter.js'
 import type { ActiveSurfaceOverride, SurfaceUpgradeFinding } from '../../surfaces/merge.js'
 import { CORE_EVALUATOR_ASSET as EVALUATOR_ASSET, CORE_SKILL_ASSETS as SKILL_ASSETS } from '../../surfaces/core-declarations.js'
@@ -411,7 +411,7 @@ export const OWNERSHIP_PATH = '.cockpit/generated-environment-ownership.json'
 export const SHA256 = /^[a-f0-9]{64}$/
 export const MAX_OWNERSHIP_BYTES = 1_048_576
 export const COMPOSE_SOURCE_BYTES = 1_048_576
-export const MAX_OWNED_FILES = 256
+export const MAX_OWNED_FILES = OWNED_FILES_MAX
 export const MAX_EXECUTABLE_BYTES = 536_870_912
 export const MAX_GENERATED_BYTES = 16_777_216
 export const MAX_SURFACE_FILE_BYTES = 65_536

@@ -272,7 +272,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | --- | --- | --- | --- | --- |
 | `name` | Name of the declaration; an overlay that reuses a core name replaces it. | string |  | required; pattern `^[a-z0-9][a-z0-9-]*$`; at most 128 characters |
 | `feature` | Kind of surface the overlay provides. | string |  | required; one of `"rules"`, `"subagents"`, `"skills"`, `"hooks"` |
-| `sources` | Files that make up the declaration. | array of table: [`[[surfaces.overlays.sources]]`](#surfacesoverlayssources) |  | required; 1–256 items |
+| `sources` | Files that make up the declaration. | array of table: [`[[surfaces.overlays.sources]]`](#surfacesoverlayssources) |  | required; 1–1024 items |
 | `replaces` | Core declaration this overlay replaces; required when the name matches a core one. | table: [`[surfaces.overlays.replaces]`](#surfacesoverlaysreplaces) |  |  |
 
 ### `[[surfaces.overlays.sources]]`
@@ -362,6 +362,6 @@ Agent tools load every skill's frontmatter into each session, so cockpit caps it
 | codexcli | frontmatter_bytes | 8192 | each skill's procedure |
 | opencode | frontmatter_bytes | 8192 | each skill's procedure |
 
-Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `56111184eec16849f395f54be5e911d481c3bd160dd6b30ab65ec1a5c8151f7e`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `87e0401d4e11fd7549b0214b5b738e226c962ef2a8128bff94e10166f0bcea4e`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `e31e417a55b0a48b3b7710b0f18295cd6b391f9ee962fb9ab04a01bfcce9fb5c`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `a1ad290daa47dbcd508fcae10bd62d3a7c868e09d7a6031557ac1df6672fd091`).
+Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `5ea0a220de9617cdfec08e06c6939806608a3d1aaac0210057493f1b9b39e7cf`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `87e0401d4e11fd7549b0214b5b738e226c962ef2a8128bff94e10166f0bcea4e`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `e31e417a55b0a48b3b7710b0f18295cd6b391f9ee962fb9ab04a01bfcce9fb5c`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `a1ad290daa47dbcd508fcae10bd62d3a7c868e09d7a6031557ac1df6672fd091`).
 
 <!-- cockpit:ref schema=cockpit.guide_cap --> `cockpit.guide_cap` limits always-loaded guidance to 200 lines by default. The measured cost depends on each configuration's sibling guides, so it is not listed here.

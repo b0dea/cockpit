@@ -58,6 +58,7 @@ import {
 import { type OwnershipState, expectedOutputExists, ownershipFrom, prepare, readOwnership, renamedStackRefusal, safePath, syncCommandInput } from './prepare.js'
 import { type UnfinishedInit, authenticatedBootstrapPriorSurfaces, unfinishedInitSurfaces } from './bootstrap-skill.js'
 import { prepareSurfaces, type SurfacePreflight } from './surfaces.js'
+import { obstructedRefusal } from './path-obstacle.js'
 
 // The declared MCP and overlay source files; a guide is observed again by its own reader.
 const fileEvidence = (prepared: PreparedEnvironment): readonly SurfaceInputEvidence[] => prepared.sourceEvidence.filter(row => row.kind !== 'guide')
@@ -67,8 +68,10 @@ export function inputSourceReads(prepared: PreparedEnvironment): readonly Anchor
     const handler = prepared.guardHandler
     return [
         ...handler ? [{ root: dirname(handler.module), path: basename(handler.module), maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const }] : [],
-        ...fileEvidence(prepared)
-            .map(row => ({ root: row.root, path: row.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const })),
+        // A batch is bounded by the bytes its rows may hold, so an overlay source asks for no more than
+        // it was admitted at; at the generated bound, a few share a helper process and hundreds take seconds.
+        ...fileEvidence(prepared).map(row => ({ root: row.root, path: row.path,
+            maxBytes: row.kind === 'overlay' ? MAX_SURFACE_FILE_BYTES : MAX_GENERATED_BYTES, action: 'read-file' as const })),
         { root: prepared.root, path: prepared.configSource.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const },
         ...prepared.adoptedSources.map(source => ({ root: prepared.root, path: source.path, maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const })),
         ...prepared.composeSources.map(source => ({ root: prepared.root, path: source.path, maxBytes: COMPOSE_SOURCE_BYTES, action: 'read-file' as const })),
@@ -344,6 +347,12 @@ export async function observeSurfaceState(
     return surfaceStateFrom(reads.paths, entries.results)
 }
 
+/** Names the surface destination that kept the surfaces from being read, when the disk shows one. */
+export function surfaceStateRefusal(prepared: PreparedEnvironment, prior: readonly Readonly<{ path: string }>[]): Promise<RefusalOutcome> {
+    const paths = [...new Set([...prepared.surfaces.map(row => row.path), ...prior.map(row => row.path)])].sort(compareCodeUnits)
+    return obstructedRefusal(prepared.root, paths, 'SURFACE_STATE_CONFLICT', 'surface state could not be observed safely', 'surfaces')
+}
+
 export async function classifyOwnedState(
     prepared: PreparedEnvironment,
     manifest: OwnershipManifest | undefined,
@@ -421,7 +430,13 @@ function surfaceMutations(
         const current = raw.get(action.path) ?? { kind: 'missing' as const }
         const expected = expectedState(current)
         if (!expected) return undefined
-        if (action.kind === 'write') {
+        // Removals pack under the same anchors as writes: taking a tool off the list removes as
+        // many directories as adding it wrote.
+        if (action.kind === 'remove' && action.postimage === undefined) {
+            const compactAnchor = compactAnchorFor(action.path)
+            result.push({ path: action.path, phase: 'stale', operation: 'remove-file', expected,
+                ...(compactAnchor ? { compactAnchor } : {}) })
+        } else if (action.kind === 'write') {
             const compactAnchor = compactSurfacePaths.has(action.path) ? compactAnchorFor(action.path) : undefined
             const bytes = action.desired.kind === 'file' ? action.desired.bytes : action.postimage
             if (bytes === undefined) return undefined
@@ -429,7 +444,6 @@ function surfaceMutations(
                 ...(compactAnchor ? { compactAnchor } : {}) })
         } else if (action.postimage !== undefined) result.push({ path: action.path, phase: 'stale', operation: 'write-file', bytes: action.postimage,
             sha256: sha256(action.postimage), expected })
-        else result.push({ path: action.path, phase: 'stale', operation: 'remove-file', expected })
     }
     return result
 }
@@ -497,7 +511,7 @@ export async function preparePublication(
     if (ownership.kind === 'unsupported') return refuse(
         'GENERATED_OWNERSHIP_FORMAT_UNSUPPORTED', `generated ownership format ${ownership.format} is not supported`, OWNERSHIP_PATH,
     )
-    if (ownership.kind === 'invalid') return refuse(
+    if (ownership.kind === 'invalid') return obstructedRefusal(base.root, [OWNERSHIP_PATH],
         'GENERATED_OWNERSHIP_INVALID', 'generated ownership metadata is malformed or unsafe', OWNERSHIP_PATH,
         'restore the last trusted ownership metadata before syncing',
     )
@@ -536,7 +550,7 @@ export async function preparePublication(
     const prepared = await prepareSurfaces(base, priorSurfaces, adapters, request.approveDeclaredMcp === true, request.bindWorktree === true, ledgerUnchanged)
     if ('status' in prepared) return prepared
     const ownedInput = await ownedInputOverlap(prepared, priorEntries)
-    if (ownedInput.kind === 'invalid') return refuse(
+    if (ownedInput.kind === 'invalid') return obstructedRefusal(prepared.root, priorEntries.map(row => row.path),
         'GENERATED_OWNERSHIP_INVALID', 'authenticated input identity could not be compared with generated ownership metadata', OWNERSHIP_PATH,
         'restore the last trusted ownership metadata before syncing',
     )
@@ -547,8 +561,9 @@ export async function preparePublication(
     // One read observes the ledger, every surface and every environment output, for this
     // classification and for admission, which adopts these rows instead of reading them again.
     const manifest = ownership.kind === 'complete' ? ownership.manifest : undefined
+    const surfaceRefusal = () => surfaceStateRefusal(prepared, priorSurfaces)
     const surfaceReads = await surfaceObservationReads(prepared, priorSurfaces)
-    if (!surfaceReads) return refuse('SURFACE_STATE_CONFLICT', 'surface state could not be observed safely', 'surfaces')
+    if (!surfaceReads) return surfaceRefusal()
     const environmentPaths = environmentTargets(prepared, manifest)
     const observed = await observePublicationTargets(prepared.root, [
         { path: OWNERSHIP_PATH, maxBytes: MAX_OWNERSHIP_BYTES },
@@ -562,13 +577,13 @@ export async function preparePublication(
     // A failure that names no row blames none of the ledger, surfaces and outputs it covered.
     if (!observed.reads) return unplacedReadRefusal()
     // A surface whose read failed, for growing past its hint or anything else, is refused, never read again.
-    if (failed !== undefined && failed < surfaceEnd) return refuse('SURFACE_STATE_CONFLICT', 'surface state could not be observed safely', 'surfaces')
+    if (failed !== undefined && failed < surfaceEnd) return surfaceRefusal()
     // An environment output that failed dropped the surface rows read before it, so those alone are
     // read again: the surfaces are judged first, and the failed output is refused without a retry.
     const surfaceState = failed === undefined && observed.reads.kind === 'complete'
         ? surfaceStateFrom(surfaceReads.paths, observed.reads.results.slice(1, surfaceEnd))
         : await observeSurfaceState(prepared, priorSurfaces, adapters)
-    if (!surfaceState) return refuse('SURFACE_STATE_CONFLICT', 'surface state could not be observed safely', 'surfaces')
+    if (!surfaceState) return surfaceRefusal()
     const classified = await classifyOwnedState(prepared, manifest, surfaceState.raw)
     if (classified.kind !== 'complete') return refuse(classified.diagnostic.code, classified.diagnostic.message, classified.diagnostic.target)
     const unknown = classified.paths.find(row => row.state === 'unknown')
@@ -580,8 +595,8 @@ export async function preparePublication(
     const effectivePriorSurfaces = priorSurfaces
     const environment = await environmentMutations(prepared, manifest, environmentPaths, observed.reads.kind === 'complete'
         ? { kind: 'complete', results: observed.reads.results.slice(surfaceEnd) } : { kind: 'invalid', index: observed.reads.index - surfaceEnd })
-    if (environment.kind === 'invalid') return { prepared, ownership, ...(seen ? { observed: seen } : {}), refusal: refuse(
-        'GENERATED_STALE_ARTIFACT_DRIFT', 'a generated whole-file path is unmanaged, changed, or unsafe', environment.path,
+    if (environment.kind === 'invalid') return { prepared, ownership, ...(seen ? { observed: seen } : {}), refusal: await obstructedRefusal(
+        prepared.root, [environment.path], 'GENERATED_STALE_ARTIFACT_DRIFT', 'a generated whole-file path is unmanaged, changed, or unsafe', environment.path,
     ) }
     const plan = planObservedSurfaces(prepared, effectivePriorSurfaces, surfaceState)
     if (plan.kind !== 'complete') return surfacePlanRefusal(prepared, plan.diagnostic, unfinishedInit)

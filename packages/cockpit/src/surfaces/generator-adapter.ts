@@ -8,9 +8,10 @@ import { fileURLToPath } from 'node:url'
 
 import { authenticatedExecutionOutcome, executeProbe, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { libexecProgram, type LibexecProgram } from '../environment-exec/libexec-program.js'
-import { ENVIRONMENT_CODES, snapshotExecutionStep, snapshotGeneratedJson, type ExecutionStep, type JsonSnapshotObject, RefusalError, errorCause, tryParseJson, hasErrorCode } from '../environment/contract.js'
+import { ENVIRONMENT_CODES, snapshotExecutionStep, snapshotGeneratedJson, type ExecutionStep, type JsonSnapshotObject, RefusalError, errorCause, tryParseJson, hasErrorCode, JSON_MAX_BYTES } from '../environment/contract.js'
 import {
-    bundleSurfaceFiles,
+    surfaceBundleProblem,
+    surfaceFileCountProblem,
     captureSurfaceBatch,
     SURFACE_FILE_MAX_BYTES,
     SURFACE_OUTPUT_MAX_BYTES,
@@ -705,7 +706,8 @@ async function runEstatePass(
     const readRequest = JSON.stringify({ version: 1, passRoot: root, identity, limits: WORKER_OUTPUT_LIMITS,
         jobs: readerJobs.map(job => ({ id: job.id, target: job.generatorTarget,
             outputRoot: job.outputRoot, identity: job.outputIdentity,
-            expected: job.expected, receiptOutput: job.readerReceipt })),
+            // A digest, not the paths: one argument of an execution step holds far fewer than the file cap.
+            expectedSha256: sha256Hex(JSON.stringify([...job.expected].sort())), receiptOutput: job.readerReceipt })),
     })
     const readFailures = (item: SurfaceGenerationDiagnostic): EstatePassResult => ({
         ...(item.code === ENVIRONMENT_CODES.EXECUTION_TERMINATION_UNCONFIRMED ? { preserveScratch: true as const } : {}),
@@ -794,7 +796,17 @@ export async function generateSurfaceEstate(input: unknown): Promise<SurfaceEsta
         ? captured as JsonSnapshotObject : undefined
     const keys = request ? Object.keys(request) : []
     const batch = request && keys.length === 1 && keys[0] === 'batch' ? captureSurfaceBatch(request.batch) : undefined
-    if (!batch) return refuse(diagnostic('SURFACE_INPUT_INVALID', 'surface estate generation input is invalid', 'input', 'surface-estate'))
+    if (!batch) {
+        const bytes = request ? Buffer.byteLength(JSON.stringify(request.batch) ?? '') : 0
+        return refuse(diagnostic('SURFACE_INPUT_INVALID', bytes > JSON_MAX_BYTES
+            ? `surface generation input holds ${bytes} bytes, more than the ${JSON_MAX_BYTES} cockpit reads; shorten the overlay files or declare fewer`
+            : 'surface estate generation input is invalid', 'input', 'surface-estate'))
+    }
+    // Refused before generating: a worker that stops at the bound cannot say how many there would be.
+    const planned = batch.targets.reduce((count, target) => count + (batch.expectedOutputs[target]?.length ?? 0), 0)
+    if (planned > SURFACE_OUTPUT_MAX_FILES) {
+        return refuse(diagnostic('SURFACE_ARTIFACT_INVALID', surfaceFileCountProblem(planned), 'artifact', 'surface-batch'))
+    }
     const jobs: EstateJob[] = batch.targets.map(target => ({
         id: `batch-${target}`,
         target,
@@ -885,9 +897,10 @@ export async function generateSurfaceEstate(input: unknown): Promise<SurfaceEsta
         else {
             const coreFiles = jobs.flatMap(job => admitted.get(job.id)!.files)
             const warnings = jobs.flatMap(job => admitted.get(job.id)!.warnings)
-            outcome = bundleSurfaceFiles(coreFiles)
+            const problem = surfaceBundleProblem(coreFiles)
+            outcome = problem === undefined
                 ? { kind: 'complete' as const, batch: complete(coreFiles, warnings) }
-                : refuse(diagnostic('SURFACE_ARTIFACT_INVALID', 'surface output failed final bundle admission', 'artifact', 'surface-batch'))
+                : refuse(diagnostic('SURFACE_ARTIFACT_INVALID', problem, 'artifact', 'surface-batch'))
         }
     } catch (error) {
         outcome = refuse(diagnostic(

@@ -103,6 +103,7 @@ import { inspectOpenCodeGuardSupport } from './environment/opencode-guard-suppor
 import { loadOperatorPolicy, runResetOperatorApplication, runStacksPruneOperatorApplication, type StacksPruneOperatorSession } from './environment/operator-application.js'
 import { beginStacksPrune, type StacksPruneScope } from './environment/stack-inventory-prune.js'
 import { runStacksInventory } from './environment/stack-inventory-report.js'
+import { pathObstacle } from './environment/generated-application/path-obstacle.js'
 
 import type { WorkApplicationOutcome, WorkApplicationRequest } from './work-orders/application.js'
 
@@ -491,12 +492,12 @@ function sameToolGradeWarnings(value: unknown, env: Readonly<Record<string, stri
 }
 
 function workCommandOutcome(outcome: WorkApplicationOutcome, env: Readonly<Record<string, string | undefined>>): CommandOutcome {
-    if (outcome.kind === 'complete') return { status: 0, result: outcome.value, diagnostics: sameToolGradeWarnings(outcome.value, env) }
+    if (outcome.kind === 'complete') return { status: 0, result: outcome.value, diagnostics: [...outcome.warnings ?? [], ...sameToolGradeWarnings(outcome.value, env)] }
     if (outcome.kind === 'unsatisfied') {
         const weakened = outcome.weakening ? [weakenedTestsDiagnostic(outcome.operation, outcome.weakening)] : []
         // A failure that is only test weakening is already stated by its own diagnostic.
         const unsatisfied = weakened.length === 0 || outcome.reason !== '' ? [unsatisfiedWorkDiagnostic(outcome.operation, outcome.reason)] : []
-        return { status: 2, result: outcome.value, diagnostics: [...weakened, ...unsatisfied, ...sameToolGradeWarnings(outcome.value, env)] }
+        return { status: 2, result: outcome.value, diagnostics: [...weakened, ...unsatisfied, ...outcome.warnings ?? [], ...sameToolGradeWarnings(outcome.value, env)] }
     }
     if (outcome.kind === 'interrupted') return { status: 2, result: null, diagnostics: [{ severity: 'error', message: outcome.reason,
         code: 'WORK_GRADE_INTERRUPTED' satisfies typeof ENVIRONMENT_CODES.WORK_GRADE_INTERRUPTED,
@@ -624,8 +625,10 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
                 const entry = read?.kind === 'complete' ? read.results[0] : undefined
                 if (entry?.kind === 'missing') return { kind: 'absent' }
                 if (entry?.kind === 'file') return { kind: 'available', sha256: entry.sha256 }
+                const obstacle = await pathObstacle(dirname(path), basename(path))
                 return { kind: 'refusal', diagnostics: [{ severity: 'error', code: 'INIT_DESTINATION_UNAVAILABLE',
-                    message: 'cockpit.toml could not be authenticated as an absent or bounded regular file', target: path }] }
+                    message: `cockpit.toml could not be authenticated as an absent or bounded regular file${obstacle ? `: ${obstacle.problem}` : ''}`,
+                    target: path, ...(obstacle ? { fix: `${obstacle.fix}, then run the command again` } : {}) }] }
             },
             validateConfig: loadCockpitConfig,
             synchronize: syncTeamGeneratedEnvironment,

@@ -17,7 +17,23 @@ export const ADOPTED_SURFACE_ROOT = 'cockpit/adopted'
 /** Where the team keeps overlay source files, beside cockpit.toml: apart from the generated files and the product's own folders. */
 export const OVERLAY_SOURCE_ROOT = 'cockpit/overlays'
 export const SURFACE_OUTPUT_MAX_BYTES = 4_194_304
-export const SURFACE_OUTPUT_MAX_FILES = 256
+/**
+ * How many files one set of surfaces may hold: every tool's copy of every skill file counts, and
+ * sync writes, records and removes each. Generation bounds by this number, and planning, the
+ * ownership ledger and publication by OWNED_FILES_MAX derived from it, so none refuses a set an
+ * earlier step admitted.
+ */
+export const SURFACE_OUTPUT_MAX_FILES = 1_024
+/**
+ * The entries one publication and its ledger hold: the surface files, and the files cockpit writes
+ * beside them, such as the guard, the MCP declarations and the Compose file.
+ */
+export const OWNED_FILES_MAX = SURFACE_OUTPUT_MAX_FILES + 64
+export const SURFACE_OUTPUT_FIX = 'declare fewer overlay files or list fewer tools in [surfaces] tools'
+
+export function surfaceFileCountProblem(count: number): string {
+    return `surfaces would hold ${count} files, one for each tool's copy, more than the ${SURFACE_OUTPUT_MAX_FILES} cockpit writes; ${SURFACE_OUTPUT_FIX}`
+}
 export type SurfaceFeature = typeof SURFACE_FEATURES[number]
 
 /**
@@ -167,23 +183,45 @@ function renderedFile(value: JsonSnapshot): RenderedSurfaceFile | undefined {
     return value as unknown as RenderedSurfaceFile
 }
 
-export function bundleSurfaceFiles(input: readonly RenderedSurfaceFile[]): readonly SurfaceSourceFile[] | undefined {
+type SurfaceBundle = Readonly<{ files: readonly SurfaceSourceFile[] }> | Readonly<{ problem: string }>
+
+function bundle(input: readonly RenderedSurfaceFile[]): SurfaceBundle {
+    // Counted before the snapshot, whose own entry limit is higher and names nothing.
+    if (Array.isArray(input) && input.length > SURFACE_OUTPUT_MAX_FILES) return { problem: surfaceFileCountProblem(input.length) }
     const snapshot = snapshotGeneratedJson(input)
-    if (!Array.isArray(snapshot) || snapshot.length === 0 || snapshot.length > SURFACE_OUTPUT_MAX_FILES) return undefined
+    if (!Array.isArray(snapshot)) return { problem: 'surface output is not bounded plain data' }
+    if (snapshot.length === 0) return { problem: 'surface output holds no files' }
     const paths = new Set<string>()
     const bundled: SurfaceSourceFile[] = []
     let totalBytes = 0
-    for (const item of snapshot) {
+    for (const [index, item] of snapshot.entries()) {
         const admitted = renderedFile(item)
-        if (!admitted) return undefined
+        if (!admitted) {
+            const named = isObject(item) && typeof item.path === 'string' ? `${String(item.target)}/${item.path}` : `number ${index + 1}`
+            return { problem: `surface output file ${named} is not one tool's file of at most ${SURFACE_FILE_MAX_BYTES} bytes with its own digest` }
+        }
         const path = `${admitted.target}/${admitted.path}`
-        if (paths.has(path)) return undefined
+        if (paths.has(path)) return { problem: `surface output names ${path} twice` }
         totalBytes += Buffer.byteLength(admitted.bytes)
-        if (totalBytes > SURFACE_OUTPUT_MAX_BYTES) return undefined
         paths.add(path)
         bundled.push({ path, bytes: admitted.bytes })
     }
+    if (totalBytes > SURFACE_OUTPUT_MAX_BYTES) {
+        return { problem: `surface output holds ${totalBytes} bytes in ${bundled.length} files, more than the ${SURFACE_OUTPUT_MAX_BYTES} cockpit writes; ${SURFACE_OUTPUT_FIX}` }
+    }
     bundled.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0)
     const bounded = snapshotGeneratedJson(bundled)
-    return Array.isArray(bounded) ? bounded as unknown as readonly SurfaceSourceFile[] : undefined
+    return Array.isArray(bounded) ? { files: bounded as unknown as readonly SurfaceSourceFile[] }
+        : { problem: 'surface output is not bounded plain data' }
+}
+
+export function bundleSurfaceFiles(input: readonly RenderedSurfaceFile[]): readonly SurfaceSourceFile[] | undefined {
+    const result = bundle(input)
+    return 'files' in result ? result.files : undefined
+}
+
+/** Why a set of rendered files is not admitted, or nothing when it is. */
+export function surfaceBundleProblem(input: readonly RenderedSurfaceFile[]): string | undefined {
+    const result = bundle(input)
+    return 'problem' in result ? result.problem : undefined
 }

@@ -214,6 +214,16 @@ core declaration and update
 new original. For a path conflict, change the declarations so only one produces the path; do not
 delete the existing path as a workaround.
 
+One set of surfaces holds a bounded number of files and bytes, counting each tool's copy of every
+overlay file. A refusal that passes a bound names the count, the limit and what to shorten: declare
+fewer or shorter overlay files, or list fewer tools in
+<!-- cockpit:ref schema=surfaces.tools --> `[surfaces] tools`.
+
+Cockpit writes through no symbolic link. When a directory on the way to a destination is a link, a
+file stands where a directory is needed, or an entry cannot be read, `sync`, `check` and `init` name
+that path. Replace a linked directory with a real one: skills that several tools share belong in
+[overlays](extending.md#write-an-overlay), and `sync` writes each tool's copy.
+
 `SURFACE_STATE_CONFLICT` means a shared region, stale entry, symlink, or prior ownership record no
 longer matches the bytes cockpit wrote. Keep the current bytes: a hand edit belongs in
 `cockpit.toml` or a surface overlay, and discarding it, or deleting a file cockpit has no record of
@@ -409,6 +419,7 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `GENERATED_CHECKOUT_STANDALONE` | in a terminal, outside the agent, run git init if this directory has no repository, remove a stale .git entry or repair it with git worktree repair, and install Git on an absolute PATH entry if it is missing; held calls then continue without a sync |
 | `GENERATED_OWNERSHIP_DRIFT` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
 | `GENERATED_OWNERSHIP_INVALID` | [see above](#common-refusal-guidance) |
+| `GENERATED_OWNERSHIP_MISSING` | restore the last trusted ownership metadata before syncing |
 | `GENERATED_STALE_APPROVAL_INVALID` | [see above](#merge-ownership-and-generation) |
 | `GENERATED_STALE_APPROVAL_REQUIRED` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>, which removes the stale entries it lists; [see above](#merge-ownership-and-generation) |
 | `GENERATED_STALE_ARTIFACT` | run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>, which removes it |

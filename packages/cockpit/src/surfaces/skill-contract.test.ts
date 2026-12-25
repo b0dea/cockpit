@@ -373,8 +373,12 @@ describe('shipped skill contract', () => {
         ]
         const captured = { ...input([...await shippedSources(), ...extension]), declaredExtensions: ['inspect'] }
         expect(await inspectSkillSet(captured)).toMatchObject({ kind: 'complete', skills: expect.arrayContaining(['inspect']) })
+        // The Agent Skills specification counts characters, so a published skill's longest description is admitted.
+        expect(await inspectSkillSet({ ...captured, sources: captured.sources.map(source => source.path === 'skills/inspect/SKILL.md'
+            ? { ...source, bytes: `---\nname: inspect\ndescription: ${'\u00e9'.repeat(1_024)}\n---\nInspect.\n` } : source) })).toMatchObject({ kind: 'complete' })
         for (const [label, bytes] of [['missing name', '---\ndescription: Inspect.\n---\nInspect.\n'],
             ['missing description', '---\nname: inspect\n---\nInspect.\n'],
+            ['description past the specification', `---\nname: inspect\ndescription: ${'x'.repeat(1_025)}\n---\nInspect.\n`],
             ['duplicate key', '---\nname: inspect\nname: other\ndescription: Inspect.\n---\nInspect.\n']] as const) {
             expect(await inspectSkillSet({ ...captured, sources: captured.sources.map(source =>
                 source.path === 'skills/inspect/SKILL.md' ? { ...source, bytes } : source) }), label).toMatchObject({ kind: 'refusal', status: 2 })

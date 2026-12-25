@@ -411,7 +411,7 @@ gives one to the person.
    ignored environment files (`SIBLING_ENVIRONMENT_FILE_MISSING`), and cockpit never copies them: copy
    each yourself to the same place in the worktree, as in `cp <declared checkout>/.env <worktree>/.env`,
    alone in its call. Done when `doctor` names the checkout under `SIBLING_CHECKOUT_OVERRIDDEN`.
-3. **A stale stack.** `STACK_INPUTS_CHANGED` from `doctor`, `preflight` or `pull` means a mounted
+3. **A stale stack.** `STACK_INPUTS_CHANGED` from `doctor`, `preflight`, `pull` or `test-run` means a mounted
    sibling's lockfile or declared `rebuild_inputs` changed under the running stack. While the stack
    still runs, rebuild each service whose image installs those dependencies with
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs rebuild --config cockpit.toml --service service-id`, then run

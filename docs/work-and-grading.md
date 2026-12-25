@@ -516,3 +516,9 @@ selection to the product's own tool and never substitutes a made-up pass. Every 
 same result, with each stage's observation; any verdict but PASS also exits non-zero with
 `TEST_GATE_UNSATISFIED`.
 
+`result.tested` names the code the verdict is about: the commit of the cockpit's repository and of each
+sibling as served, with the number of uncommitted files in each. When a gate needs the stack and a
+served checkout, lockfile or declared rebuild input has changed since the stack came up, `test-run`
+also warns with `STACK_INPUTS_CHANGED`
+([when a sibling changes](environment.md#when-a-sibling-changes-under-a-running-stack)).
+

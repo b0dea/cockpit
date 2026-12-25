@@ -1,4 +1,4 @@
-import { readFile, rename, rm, symlink, writeFile, mkdir, lstat } from 'node:fs/promises'
+import { readFile, readdir, rename, rm, symlink, writeFile, mkdir, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse, stringify } from 'smol-toml'
@@ -152,6 +152,32 @@ describe('generated environment command', () => {
         expect(await readFile(ledgerPath, 'utf8')).toBe(ledger)
         expect(await readFile(markdownPath, 'utf8')).toBe(markdown.replaceAll(id, foreign))
         expect(await readFile(openCodePath, 'utf8')).toBe(openCode.replaceAll(id, foreign))
+    })
+
+    it('names the linked directory that keeps sync and check from a destination, and writes nothing through it', async () => {
+        const fixture = await surfaceConsumer('linked-destination', { rules: true })
+        const directory = join(fixture.root, '.cockpit/guards')
+        const kept = join(fixture.root, 'kept-guards')
+        await mkdir(kept)
+        await mkdir(join(fixture.root, '.cockpit'))
+        await symlink('../kept-guards', directory)
+        const linked = (code: string) => ({ kind: 'refusal', diagnostics: [expect.objectContaining({ code, target: '.cockpit/guards',
+            message: expect.stringContaining('.cockpit/guards is a symbolic link'),
+            fix: expect.stringContaining('replace the link .cockpit/guards with a directory') })] })
+
+        expect(await syncGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject(linked('SURFACE_STATE_CONFLICT'))
+        expect(await readdir(kept)).toEqual([])
+
+        // The same link made after a sync, when the ledger already owns what lies behind it.
+        await rm(directory)
+        expect((await syncGeneratedEnvironment({ configPath: fixture.configPath })).kind).toBe('complete')
+        await rm(kept, { recursive: true })
+        await rename(directory, kept)
+        await symlink('../kept-guards', directory)
+
+        expect(await syncGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject(linked('GENERATED_OWNERSHIP_INVALID'))
+        expect(await checkGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject(linked('GENERATED_OWNERSHIP_INVALID'))
+        expect((await lstat(directory)).isSymbolicLink()).toBe(true)
     })
 
     it('migrates authenticated static shared regions and reports a missing published output', async () => {
