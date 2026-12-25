@@ -175,6 +175,18 @@ describe('setup planner', () => {
         expect(auto.diagnostics).toEqual([expect.objectContaining({ code: 'SETUP_REMOTE_MISMATCH' })])
     })
 
+    // A teammate who clones over SSH, or whose URL names a user, has the declared repository; rewiring it broke their push.
+    it.each([
+        ['auto', 'git@code.example.com:team/api.git'],
+        ['auto', 'https://someone@code.example.com/team/api'],
+        ['manual', 'ssh://git@code.example.com/team/api.git'],
+    ] as const)('leaves an %s checkout cloned from another spelling of its remote alone: %s', async (acquire, origin) => {
+        const outcome = await planSetup({ siblingsRoot: root(), env,
+            sibling: sibling({ acquire, remote: 'https://code.example.com/team/api.git' }),
+            observation: observed({ kind: 'repository', remotes: { origin } }) })
+        expect(outcome).toMatchObject({ kind: 'complete', diagnostics: [], result: { action: 'report', changed: false } })
+    })
+
     it.each([
         { label: 'add', current: undefined, verb: 'add' },
         { label: 'set-url', current: 'ssh://example.invalid/old.git', verb: 'set-url' },
