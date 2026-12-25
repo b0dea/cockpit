@@ -57,6 +57,9 @@ import {
     dockerClientEnvironment,
     readComposeArtifact,
     readComposeArtifacts,
+    readComposeEnvFile,
+    envFileUnavailable,
+    type ComposeEnvFile,
     type ComposeArtifact,
     type MachineFloorAuthority,
     type RuntimeLifecycleProjection,
@@ -616,6 +619,14 @@ export function createLifecycleCommandAdapters(
         if (!override) return refuse?.(ownerDiagnostics(ENVIRONMENT_CODES.GENERATED_ENVIRONMENT_UNAVAILABLE,
             `${COMPOSE_OWNERSHIP_FILE} is missing or does not match the current Compose files and cockpit.toml; run ${cockpitCommand('sync')}`,
             COMPOSE_OWNERSHIP_FILE))
+        const envFiles: ComposeEnvFile[] = []
+        for (const reference of currentBinding.config.environment.env_files ?? []) {
+            const file = await readComposeEnvFile(currentBinding.checkoutRoot, reference)
+            if (file.kind === 'complete') {
+                envFiles.push(file.file)
+                inputs = { ...inputs, [reference]: file.file.sha256 }
+            } else if (purpose !== 'teardown') return refuse?.([envFileUnavailable(reference, file.reason)])
+        }
         artifacts = [...declared, override]
         inputs = { ...inputs, ...Object.fromEntries(declared.map(({ reference, sha256 }) => [reference, sha256])),
             ...(activeProfiles.length === 0 ? {} : {
@@ -650,7 +661,8 @@ export function createLifecycleCommandAdapters(
         // from the [[sibling]] var variables, so both reach Compose as those variables instead of the
         // `${VAR:-default}` fallback.
         }, { ownComposeFiles: true as const, cockpitId: context.cockpitId, stackId: context.stackId,
-            ...(ports ? { portLeaseProjection: ports } : {}), siblingDirectories })
+            ...(ports ? { portLeaseProjection: ports } : {}), siblingDirectories,
+            ...(envFiles.length > 0 ? { envFiles } : {}), ...(purpose === 'teardown' ? { teardown: true as const } : {}) })
         if (runtime.kind !== 'preview') return runtime.kind === 'refusal' ? refuse?.(runtime.diagnostics) : undefined
         const startedAt = new Date().toISOString()
         const topology = await observeRuntimeTopology({

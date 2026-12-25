@@ -18,6 +18,7 @@ import {
     snapshotJson,
     OBSERVATION_REASON_BYTE_LIMIT,
     type EnvironmentCommandOutcome,
+    type EnvironmentDiagnostic,
     type EnvironmentObservation,
     type ExecutionPlan,
     type ExecutionStep,
@@ -44,6 +45,8 @@ import {
 import type { StateNamespace } from './state.js'
 import { consumeSetupCheckoutProjection, type ConsumedSetupCheckoutObservation, type SetupCheckoutProjection } from './setup-observation.js'
 import { composeProcessEnvironment } from './compose-environment.js'
+import { unresolvedComposeVariables } from './compose-variables.js'
+import { parseEnvKeys } from './env-keys.js'
 import { exactOwnKeys } from '../exact-keys.js'
 
 const OWNER = 'runtime-planning'
@@ -137,6 +140,28 @@ export async function readComposeArtifact(root: string, reference: string, expec
     }
 }
 
+/** An `environment.env_files` entry inside `root`: the names it sets and its digest. Its values stay in the file. */
+export async function readComposeEnvFile(root: string, reference: string): Promise<
+    Readonly<{ kind: 'complete'; file: ComposeEnvFile }> | Readonly<{ kind: 'unavailable'; reason: string }>> {
+    const artifact = await readComposeArtifact(root, reference)
+    if (!artifact) return { kind: 'unavailable', reason: 'it is missing, larger than 1 MiB, not UTF-8 text, or reached through a symbolic link' }
+    const names = [...new Set(parseEnvKeys(artifact.source).keys.map(({ name }) => name))].sort()
+    const control = names.find((name) => HOST_PROCESS_CONTROL_ENV.test(name))
+    if (control !== undefined) return { kind: 'unavailable', reason: `it sets ${control}, which would change how Docker Compose itself runs` }
+    return { kind: 'complete', file: { path: artifact.canonicalPath, sha256: artifact.sha256, names } }
+}
+
+// A literal fix, so the diagnostic inventory captures it.
+export function envFileUnavailable(reference: string, reason: string): EnvironmentDiagnostic {
+    return {
+        severity: 'error',
+        code: 'COMPOSE_ENV_FILE_UNAVAILABLE' satisfies typeof ENVIRONMENT_CODES.COMPOSE_ENV_FILE_UNAVAILABLE,
+        target: reference,
+        message: `environment.env_files lists ${reference}, which cockpit cannot hand to Compose: ${reason}`,
+        fix: 'create the file with the project\'s own preparation, or in a linked worktree copy it from the checkout that has it, or remove it from environment.env_files in cockpit.toml',
+    }
+}
+
 export async function readComposeArtifacts(root: string, references: readonly string[]): Promise<readonly ComposeArtifact[] | undefined> {
     const artifacts: ComposeArtifact[] = []
     for (const reference of references) {
@@ -152,21 +177,27 @@ type SiblingDirectoryVariables = Readonly<Record<string, string>>
 
 export type RuntimeAdapterAuthority =
     /** A stack's own Compose files, which interpolate the lease, the sibling directories and their own defaults. */
-    Readonly<{ ownComposeFiles: true; cockpitId: CockpitId; stackId: StackId; portLeaseProjection?: PortLeaseProjection; siblingDirectories?: SiblingDirectoryVariables }>
+    Readonly<{ ownComposeFiles: true; cockpitId: CockpitId; stackId: StackId; portLeaseProjection?: PortLeaseProjection; siblingDirectories?: SiblingDirectoryVariables
+        envFiles?: readonly ComposeEnvFile[]
+        /** Removing a stack needs none of its values, so a variable nothing sets does not hold it up. */
+        teardown?: true }>
+
+/** An `environment.env_files` entry as Compose is handed it: the names it sets, never their values. */
+export interface ComposeEnvFile { readonly path: string; readonly sha256: string; readonly names: readonly string[] }
+
+const RUNTIME_AUTHORITY_OPTIONS = ['portLeaseProjection', 'siblingDirectories', 'envFiles', 'teardown'] as const
+
+function composeEnvFiles(value: unknown): readonly ComposeEnvFile[] | undefined {
+    if (value === undefined) return []
+    if (!Array.isArray(value) || value.length > 16 || value.some((file) => file === null || typeof file !== 'object'
+        || !exactOwnKeys(file, ['path', 'sha256', 'names']) || typeof file.path !== 'string' || !isAbsolute(file.path)
+        || normalize(file.path) !== file.path || !SHA256.test(file.sha256)
+        || !Array.isArray(file.names) || file.names.some((name: unknown) => typeof name !== 'string' || HOST_PROCESS_CONTROL_ENV.test(name)))) return undefined
+    return value as readonly ComposeEnvFile[]
+}
 
 const UNRESOLVED_TOKEN = /(?<!\$)\$(?:\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)|\{\{[^}]*\}\}/
 
-// A cockpit's own Compose file interpolates from the environment cockpit hands Compose: the leased
-// [ports.bases] variables and the sibling directory variables, nothing else. A reference with an
-// explicit default is the file's own choice; any other reference would resolve to empty, so it
-// stays refused.
-function composeTokensResolved(source: string, portNames: readonly string[]): boolean {
-    const tokens = source.match(new RegExp(UNRESOLVED_TOKEN.source, 'g')) ?? []
-    return tokens.every((token) => {
-        const match = token.match(/^\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?])[^}]*)?\}$/)
-        return match !== null && (match[2]?.endsWith('-') === true || portNames.includes(match[1]!))
-    })
-}
 const PROJECT_NAME = /^[a-z0-9][a-z0-9_-]*$/
 const REMOTE_REFERENCE = /^[A-Za-z][A-Za-z0-9+.-]*:/
 const MAX_TIMEOUT_MS = 300_000
@@ -685,8 +716,10 @@ function composeArgv(
     projectName: string,
     operation: RuntimeOperation,
     activeProfiles: readonly string[],
+    envFiles: readonly ComposeEnvFile[],
 ): readonly [string, ...string[]] {
-    const fileArgs = files.flatMap((file) => ['--file', file])
+    // Compose gives its process environment precedence over these files, so none can move a leased port.
+    const fileArgs = [...files.flatMap((file) => ['--file', file]), ...envFiles.flatMap(({ path }) => ['--env-file', path])]
     const profileArgs = activeProfiles.flatMap((profile) => ['--profile', profile])
     const operationArgs = operation === 'validate'
         ? ['config', '--quiet']
@@ -702,23 +735,25 @@ function composeStep(
     projectDirectory: string,
     operation: RuntimeOperation,
     compensation: readonly ExecutionStep[],
+    envFiles: readonly ComposeEnvFile[],
 ): ExecutionStep {
     const step: ExecutionStep = {
         id: `runtime:docker-compose:${operation}:${input.projectName}`,
-        argv: [...composeArgv([input.executable.canonicalPath, 'compose'], files, projectDirectory, input.projectName, operation, input.activeProfiles ?? [])] as unknown as [string, ...string[]],
+        argv: [...composeArgv([input.executable.canonicalPath, 'compose'], files, projectDirectory, input.projectName, operation, input.activeProfiles ?? [], envFiles)] as unknown as [string, ...string[]],
         argv0: input.executable.invocationPath,
         cwd: input.cwd,
         env: { ...input.env },
         timeoutMs: input.timeoutMs,
         stdoutLimitBytes: OUTPUT_LIMIT_BYTES,
         stderrLimitBytes: OUTPUT_LIMIT_BYTES,
-        paths: [...files],
+        paths: [...files, ...envFiles.map(({ path }) => path)],
         ports: [...input.ports],
         labels: { ...input.labels, operation, runtime: input.runtime.name, composeVersion: input.composeVersion },
         expected: [],
         consumedFiles: [
         { path: input.executable.canonicalPath, sha256: input.executable.sha256, maxBytes: 536_870_912, argvIndexes: [0], executable: true, executionMode: input.executable.executionMode },
             ...input.composeFiles.map(({ canonicalPath: path, sha256 }, index) => ({ path, sha256, maxBytes: 1_048_576, argvIndexes: [5 + index * 2], executable: false as const })),
+            ...envFiles.map(({ path, sha256 }, index) => ({ path, sha256, maxBytes: 1_048_576, argvIndexes: [5 + (files.length + index) * 2], executable: false as const })),
         ],
         filesystemChecks: [],
         compensation: [...compensation],
@@ -738,6 +773,18 @@ function exactInputValues(input: RuntimeAdapterInput): readonly string[] {
         ...Object.values(input.labels),
         ...(input.activeProfiles ?? []),
     ]
+}
+
+// A literal fix, so the diagnostic inventory captures it.
+export function unresolvedVariables(reference: string, names: readonly string[]): EnvironmentDiagnostic {
+    return {
+        severity: 'error',
+        code: 'COMPOSE_VARIABLE_UNRESOLVED' satisfies typeof ENVIRONMENT_CODES.COMPOSE_VARIABLE_UNRESOLVED,
+        target: reference,
+        message: `${reference} reads ${names.map((name) => `\${${name}}`).join(', ')}, which nothing sets, so Compose would fill ${names.length === 1 ? 'it' : 'them'} with an empty string; `
+            + 'cockpit gives Compose the [ports.bases] variables, each [[sibling]] var and what environment.env_files sets',
+        fix: 'write a default in the Compose file, as in ${NAME:-value}, or set the variable in a file listed under environment.env_files in cockpit.toml, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>',
+    }
 }
 
 function hasUnresolvedInput(input: RuntimeAdapterInput): boolean {
@@ -796,14 +843,13 @@ export function createRuntimeAdapter(
     let input = runtimeAdapterInput(snapshotJson(rawInput))
     if (input === undefined) return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'runtime input must be bounded readable JSON data', 'runtime-input')
     const capturedAuthority = authority === undefined ? undefined
-        : captureOwnValues(authority, ['ownComposeFiles', 'cockpitId', 'stackId'])
-            ?? captureOwnValues(authority, ['ownComposeFiles', 'cockpitId', 'stackId', 'portLeaseProjection'])
-            ?? captureOwnValues(authority, ['ownComposeFiles', 'cockpitId', 'stackId', 'siblingDirectories'])
-            ?? captureOwnValues(authority, ['ownComposeFiles', 'cockpitId', 'stackId', 'portLeaseProjection', 'siblingDirectories'])
+        : captureOwnValues(authority, ['ownComposeFiles', 'cockpitId', 'stackId',
+            ...RUNTIME_AUTHORITY_OPTIONS.filter((option) => Object.hasOwn(authority, option))])
+    const envFiles = composeEnvFiles(snapshotJson(capturedAuthority?.envFiles))
     const ownComposeFiles = capturedAuthority?.ownComposeFiles === true
     const suppliedPortProjection = capturedAuthority?.portLeaseProjection as PortLeaseProjection | undefined
     const portProjection = suppliedPortProjection === undefined ? undefined : inspectPortLeaseProjection(suppliedPortProjection)
-    if ((authority !== undefined && (!capturedAuthority || !ownComposeFiles))
+    if ((authority !== undefined && (!capturedAuthority || !ownComposeFiles)) || envFiles === undefined
         || (suppliedPortProjection !== undefined && portProjection === undefined)) {
         return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'runtime artifact authority is malformed', 'runtime-input')
     }
@@ -850,6 +896,16 @@ export function createRuntimeAdapter(
         interpolatedNames = [...interpolatedNames, 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID']
         input = { ...input, env: { ...input.env,
             COCKPIT_OWNER_ID: runtimeCockpitId, COCKPIT_STACK_ID: runtimeStackId } }
+    }
+    const supplied = new Set([...interpolatedNames, ...envFiles.flatMap(({ names }) => names)])
+    if (capturedAuthority?.teardown === true) {
+        // Removing a stack uses none of these values, but Compose warns about an unset variable and
+        // refuses a required one, so an env file deleted before `down` would leave the stack behind.
+        const unset = [...new Set(input.composeFiles.flatMap(({ source }) => unresolvedComposeVariables(source, supplied)))]
+            .filter((name) => !HOST_PROCESS_CONTROL_ENV.test(name))
+        interpolatedNames = [...interpolatedNames, ...unset]
+        unset.forEach((name) => supplied.add(name))
+        input = { ...input, env: { ...input.env, ...Object.fromEntries(unset.map((name) => [name, 'unset'])) } }
     }
     if (hasUnresolvedInput(input)) {
         return refusal(
@@ -905,8 +961,10 @@ export function createRuntimeAdapter(
     const files: string[] = []
     for (const source of input.composeFiles) {
         // Only the cockpit's own Compose files, declared as such by readiness, interpolate.
-        if ((UNRESOLVED_TOKEN.test(source.source) && !(ownComposeFiles && composeTokensResolved(source.source, interpolatedNames)))
-            || source.source.includes('\0')) {
+        const unset = ownComposeFiles ? unresolvedComposeVariables(source.source, supplied) : []
+        if (unset.length > 0) return { kind: 'refusal' as const, status: 2 as const, result: null,
+            diagnostics: [unresolvedVariables(source.reference, unset)] }
+        if ((UNRESOLVED_TOKEN.test(source.source) && !ownComposeFiles) || source.source.includes('\0')) {
             return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'compose artifact contains unresolved or unsafe data', source.reference)
         }
         if (createHash('sha256').update(source.source).digest('hex') !== source.sha256) {
@@ -930,9 +988,9 @@ export function createRuntimeAdapter(
     // given; without that authority the plan runs from the given directory.
     const projectDirectory = ownComposeFiles ? composeProjectDirectory(input.cwd, files) : input.cwd
     const compensation = input.operation === 'up'
-        ? [composeStep(input, files, projectDirectory, 'down', [])]
+        ? [composeStep(input, files, projectDirectory, 'down', [], envFiles)]
         : []
-    const step = composeStep(input, files, projectDirectory, input.operation, compensation)
+    const step = composeStep(input, files, projectDirectory, input.operation, compensation, envFiles)
     const plan = snapshotExecutionPlan({ steps: [step] })
     if (plan === undefined) return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'runtime input did not produce a valid execution plan', input.projectName)
     if (input.stackId && input.coldStartLimitMillis && input.expectedMountSources) {

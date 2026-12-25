@@ -300,6 +300,7 @@ describe('the published cockpit schema', () => {
         ['resettable_volumes', ['session-data', 'session-data']],
         ['generated_host_paths', ['generated/session', 'generated/session']],
         ['compose_files', ['compose.yml', 'compose.yml']],
+        ['env_files', ['env/.env.local', 'env/.env.local']],
     ])('rejects duplicate %s identities through runtime and editor schemas', (field, values) => {
         const config = { ...structuredClone(validConfig), environment: { [field]: values } }
 
@@ -506,6 +507,7 @@ describe('the published cockpit schema', () => {
                 { path: 'environment.resettable_volumes[]', rule: 'declared_compose_volume_key' },
                 { path: 'environment.generated_host_paths[]', rule: 'unique' },
                 { path: 'environment.compose_files[]', rule: 'unique' },
+                { path: 'environment.env_files[]', rule: 'unique' },
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
                 { path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' },
                 { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },

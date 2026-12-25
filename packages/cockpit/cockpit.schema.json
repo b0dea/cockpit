@@ -786,6 +786,26 @@
           },
           "uniqueItems": true
         },
+        "env_files": {
+          "description": "Dotenv files, relative to the cockpit, that set the ${VAR} references of the Compose files, as docker compose --env-file reads them; a later file wins, and a leased port or sibling variable wins over all.",
+          "minItems": 1,
+          "maxItems": 16,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "allOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$"
+              },
+              {
+                "type": "string",
+                "pattern": "^[^:]+$"
+              }
+            ]
+          },
+          "uniqueItems": true
+        },
         "profiles": {
           "default": [],
           "description": "Compose profiles every up and session activates; up --profile adds more for one run.",
@@ -1032,6 +1052,10 @@
     },
     {
       "path": "environment.compose_files[]",
+      "rule": "unique"
+    },
+    {
+      "path": "environment.env_files[]",
       "rule": "unique"
     },
     {

@@ -21,6 +21,7 @@ import {
     observeRuntimeTopology,
     stopRuntime,
     startRuntimeService,
+    readComposeEnvFile,
     revalidateRuntimeService,
     type RuntimeServiceOutcome,
     type RuntimeTopologyEvidence,
@@ -1246,10 +1247,44 @@ fi
                 env: { PATH: process.env.PATH ?? '/usr/bin' }, ports: [expectedPort],
                 labels: { stackId: stack, configSha256, batchId }, stackId: stack,
                 coldStartLimitMillis: 60_000, expectedMountSources: [],
-            }, { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack,
+            }, { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack, siblingDirectories: { APP_DIR: '/synthetic/siblings/app' },
                 portLeaseProjection: projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })! })).toMatchObject({
-                kind: 'refusal', diagnostics: [{ message: 'compose artifact contains unresolved or unsafe data' }],
+                kind: 'refusal', diagnostics: [{ code: 'COMPOSE_VARIABLE_UNRESOLVED', target: 'compose.own.yml', message: expect.stringContaining('${UNDECLARED}') }],
             })
+            // A declared env file that sets it reaches Compose by path; its value never enters the plan.
+            const envPath = join(directory, 'stack.env')
+            writeFileSync(envPath, 'UNDECLARED=synthetic-value\n')
+            const envFile = await readComposeEnvFile(realpathSync(directory), 'stack.env')
+            if (envFile.kind !== 'complete') throw new Error(envFile.reason)
+            const filled = createRuntimeAdapter({
+                ...runtimeInput, operation: 'validate', cwd: directory, projectName: 'synthetic',
+                composeFiles: [{ ...ownFile, source: unset, sha256: sha(unset) }],
+                env: { PATH: process.env.PATH ?? '/usr/bin' }, ports: [expectedPort],
+                labels: { stackId: stack, configSha256, batchId }, stackId: stack,
+                coldStartLimitMillis: 60_000, expectedMountSources: [],
+            }, { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack, envFiles: [envFile.file], siblingDirectories: { APP_DIR: '/synthetic/siblings/app' },
+                portLeaseProjection: projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })! })
+            if (filled.kind !== 'preview') throw new Error(JSON.stringify(filled))
+            const step = filled.plan.steps[0]!
+            expect(step.argv).toEqual(expect.arrayContaining(['--env-file', envFile.file.path]))
+            expect(JSON.stringify(filled.plan)).not.toContain('synthetic-value')
+            // Its digest is held to what was read, so an edit between the read and the start is refused.
+            expect(step.consumedFiles.find(({ path }) => path === envFile.file.path)).toMatchObject({ sha256: sha('UNDECLARED=synthetic-value\n'),
+                argvIndexes: [step.argv.indexOf(envFile.file.path)] })
+            // Removing the stack needs no value, so a file deleted since the start does not leave the stack behind.
+            const removed = createRuntimeAdapter({
+                ...runtimeInput, operation: 'validate', cwd: directory, projectName: 'synthetic',
+                composeFiles: [{ ...ownFile, source: unset, sha256: sha(unset) }],
+                env: { PATH: process.env.PATH ?? '/usr/bin' }, ports: [expectedPort],
+                labels: { stackId: stack, configSha256, batchId }, stackId: stack,
+                coldStartLimitMillis: 60_000, expectedMountSources: [],
+            }, { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack, teardown: true, siblingDirectories: { APP_DIR: '/synthetic/siblings/app' },
+                portLeaseProjection: projectPortLeaseResult({ leaseResult: lease, entrypointResult: entrypoints })! })
+            if (removed.kind !== 'preview') throw new Error(JSON.stringify(removed))
+            expect(removed.plan.steps[0]!.env).toMatchObject({ UNDECLARED: 'unset', APP_DIR: '/synthetic/siblings/app' })
+            writeFileSync(envPath, 'COMPOSE_PROFILES=all\n')
+            expect(await readComposeEnvFile(realpathSync(directory), 'stack.env')).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining('COMPOSE_PROFILES') })
+            rmSync(envPath)
             rmSync(ownPath, { force: true })
         } finally {
             rmSync(home, { recursive: true, force: true })

@@ -11,6 +11,8 @@ import { nodeAuthority, readAnchoredFile, readAnchoredBatches, readAnchoredRoots
 import { errorCause, RefusalError } from '../contract.js'
 import { observationEnvironment, resolveDockerExecutable } from '../executable.js'
 import { assessComposeTopology, composeProjectDirectory, observeComposeTopology } from '../compose-topology.js'
+import { unresolvedComposeVariables } from '../compose-variables.js'
+import { readComposeArtifacts, readComposeEnvFile, unresolvedVariables } from '../runtime.js'
 import { declaredRuntime } from '../declaration.js'
 import { refusalOutcome as refuse } from '../../refusal.js'
 import {
@@ -265,14 +267,23 @@ async function composeTopologyDiagnostics(
         fix: 'install Docker with the Compose plugin on PATH and make `docker compose config` succeed for environment.compose_files' }]
     const root = dirname(loaded.result.source.path)
     const siblingsRoot = resolve(root, config.cockpit.siblings_root)
-    return assessComposeTopology(observed.services, {
+    const [files, envFiles] = await Promise.all([readComposeArtifacts(root, config.environment.compose_files),
+        Promise.all((config.environment.env_files ?? []).map(reference => readComposeEnvFile(root, reference)))])
+    // An env file is often untracked, so a fresh clone or a CI job lacks it; what it would set is unknown there, and `up` judges it.
+    const names = envFiles.flatMap(file => file.kind === 'complete' ? file.file.names : [])
+    const supplied = new Set([...Object.keys(config.ports.bases), ...config.sibling.map(sibling => sibling.var), 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID', ...names])
+    const unset = envFiles.some(file => file.kind !== 'complete') ? [] : (files ?? []).flatMap(({ reference, source }) => {
+        const variables = unresolvedComposeVariables(source, supplied)
+        return variables.length > 0 ? [unresolvedVariables(reference, variables)] : []
+    })
+    return [...unset, ...await assessComposeTopology(observed.services, {
         projectDirectory: composeProjectDirectory(root, config.environment.compose_files),
         portVariables: Object.keys(config.ports.bases),
         siblings: config.sibling.map(sibling => ({
             slug: sibling.slug, var: sibling.var, mount: sibling.mount, path: resolve(siblingsRoot, sibling.dir) })),
         hostPaths: config.environment.generated_host_paths.map(declared => ({ declared, path: resolve(root, declared) })),
         profiles: config.environment.profiles,
-    })
+    })]
 }
 
 export async function checkGeneratedEnvironment(

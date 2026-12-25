@@ -102,6 +102,7 @@ export const Environment = z
         resettable_volumes: z.array(ResettableVolumeId).default([]).describe('Compose volumes that reset may delete and recreate, named by their Compose key.'),
         generated_host_paths: z.array(GeneratedHostPath).default([]).describe('Host paths cockpit generates and owns, relative to the cockpit.'),
         compose_files: z.array(LocalComposePath).default([]).describe('Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written.'),
+        env_files: z.array(LocalComposePath).min(1).max(16).optional().describe('Dotenv files, relative to the cockpit, that set the ${VAR} references of the Compose files, as docker compose --env-file reads them; a later file wins, and a leased port or sibling variable wins over all.'),
         profiles: z.array(ComposeProfileName).max(64).default([]).describe('Compose profiles every up and session activates; up --profile adds more for one run.'),
         install_policies: z.array(InstallPolicy).default([]).describe('Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale.'),
         // Product data lives in the resettable volumes, so the seed reruns exactly when one of them is
@@ -117,6 +118,7 @@ export const Environment = z
             resettable_volumes: environment.resettable_volumes,
             generated_host_paths: environment.generated_host_paths,
             compose_files: environment.compose_files,
+            env_files: environment.env_files ?? [],
             profiles: environment.profiles,
         }
 

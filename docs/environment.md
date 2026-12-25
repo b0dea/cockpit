@@ -69,6 +69,7 @@ ones name no relative paths.
 | `COMPOSE_PROFILE_UNDEFINED` | fails | A profile in `environment.profiles` or a `profile:<name>` mount that no service declares: Compose would accept it and start nothing. |
 | `COMPOSE_HEALTHCHECK_MISSING` | warns | Without a healthcheck, running is treated as ready. A [job](#jobs-that-run-once) needs none. |
 | `COMPOSE_IMAGE_UNPINNED` | warns | An image referenced by tag rather than digest. |
+| `COMPOSE_VARIABLE_UNRESOLVED` | fails | A `${VAR}` that nothing sets, which Compose would replace with an empty string. [Set it](#set-the-variables-your-compose-files-read) or write a default. |
 
 `doctor` reports a refusal from this check as itself, with its fix. `init` shows the port, container
 name, shared image tag and healthcheck findings beside the drafted `cockpit.toml` as warnings; it
@@ -82,9 +83,8 @@ reads an included file from disk, outside the verified snapshot, and cockpit cou
 services; list the file in `environment.compose_files` instead.
 
 Runtime commands give Compose only the leased `[ports.bases]` variables, each `[[sibling]] var` set
-to that sibling's absolute directory, and cockpit's own stack and holder identities. Any other
-`${VAR}` reference needs a `:-default`. Compose's automatic loading of the project `.env` file is
-turned off, because a file cockpit has not checked must not change the topology it has checked. The
+to that sibling's absolute directory, cockpit's own stack and holder identities, and the
+[env files you declare](#set-the-variables-your-compose-files-read). The caller's shell is not read. The
 topology check does not read service `env_file` contents either, so service secrets never enter
 cockpit's records; Compose still passes those files to the containers.
 
@@ -103,6 +103,32 @@ Mounts must match the declaration in both directions:
   there fails. When a service fails to start, `up` adds `BIND_SOURCE_MISSING` for each of its bind
   sources that did not exist beforehand. `cockpit.toml` has no step that creates one: create it with
   the project's own preparation before `up`.
+
+### Set the variables your Compose files read
+
+Keep the values your Compose files interpolate in dotenv files and declare them, in the order
+`docker compose --env-file` would take them:
+
+```toml
+[environment]
+compose_files = ["compose.yml"]
+env_files = ["env/.env.shared", "env/.env.local"]
+```
+
+- A later file wins over an earlier one. A leased port or a sibling variable wins over every file, so
+  a file that also serves plain `docker compose` cannot move a stack onto another checkout's port.
+- cockpit reads the names and a digest. It records no value, prints none, and hands Compose the path.
+- `up` refuses with `COMPOSE_ENV_FILE_UNAVAILABLE` when a file is missing, is a symbolic link, or sets a
+  variable that steers Docker itself (`COMPOSE_*`, `DOCKER_*`). `check` accepts a missing one, because a fresh clone and a CI job
+  have none. `down` and `reset` need no file.
+- A changed file changes the stack's inputs: run `down`, then `up`.
+
+A `${VAR}` that neither cockpit nor a declared file sets, and that has no default, is refused with
+`COMPOSE_VARIABLE_UNRESOLVED`. Write `${VAR:-}` where empty is what you mean. Compose does not load a
+project's `.env` by itself here: declare that file if the stack needs it.
+
+An untracked file that holds secrets belongs where the guard keeps agents out: a name starting
+`.env`, a `.secrets` directory, or a path listed in [`[guards] secret_paths`](configuration-reference.md#guards).
 
 ### Jobs that run once
 
