@@ -96,9 +96,13 @@ Mounts must match the declaration in both directions:
 - Each `environment.generated_host_paths` entry must reach a container: bound itself, through a
   directory inside it, or inside a bound directory. Otherwise `check` fails with
   `GENERATED_HOST_PATH_UNMOUNTED`.
+- List a path of the cockpit itself that a service bind-mounts, such as a stub's sources or a proxy's
+  configuration, in `environment.mounted_paths`: `mounted_paths = ["stubs", "proxy/Caddyfile"]`. A
+  service may bind one or anything inside it, no service has to, and `reset` never deletes one. Use
+  `generated_host_paths` for output the stack writes and `reset` may delete.
 - A container gets only what `cockpit.toml` declares. A bind outside those, or one that leaves its
-  sibling through a symbolic link, fails `check` with `COMPOSE_BIND_UNDECLARED`, and `up` refuses
-  it.
+  sibling or the cockpit through a symbolic link, fails `check` with `COMPOSE_BIND_UNDECLARED`, and
+  `up` refuses it.
 - Docker creates a missing bind source as an empty directory, so a service that expects a file
   there fails. When a service fails to start, `up` adds `BIND_SOURCE_MISSING` for each of its bind
   sources that did not exist beforehand. `cockpit.toml` has no step that creates one: create it with

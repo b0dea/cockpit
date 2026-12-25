@@ -767,6 +767,17 @@
           },
           "uniqueItems": true
         },
+        "mounted_paths": {
+          "description": "Files and directories of the cockpit itself, relative to it, that a Compose service may bind-mount; cockpit never deletes them.",
+          "minItems": 1,
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$"
+          },
+          "uniqueItems": true
+        },
         "compose_files": {
           "default": [],
           "description": "Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written.",
@@ -1048,6 +1059,10 @@
     },
     {
       "path": "environment.generated_host_paths[]",
+      "rule": "unique"
+    },
+    {
+      "path": "environment.mounted_paths[]",
       "rule": "unique"
     },
     {

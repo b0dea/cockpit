@@ -5,7 +5,7 @@ import { basename, dirname, resolve } from 'node:path'
 import { loadCockpitConfig, projectMachineFloorConfig } from '../config/load.js'
 import type { ConsumedLoadedConfig } from '../config/load.js'
 import { cockpitCommand, oneCommandLine } from '../fix-catalogue.js'
-import { redirectedBindSources } from './compose-topology.js'
+import { bindBounds, redirectedBindSources } from './compose-topology.js'
 import { authenticatedExecutionOutcome, failedStepStderr, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { mounted, type CockpitConfig } from '../schema.js'
 import { COMPOSE_OWNERSHIP_FILE, renderComposeOwnership } from './compose-ownership.js'
@@ -124,8 +124,8 @@ function mountMismatchDiagnostics(
         }),
         ...mismatch.unexpected.map((source) => ({
             severity: 'error' as const, code: ENVIRONMENT_CODES.MOUNT_POSTURE_UNAVAILABLE, target: source,
-            message: `a Compose service bind-mounts ${source}, which lies inside no mount = "always" sibling and is no environment.generated_host_paths entry, so cockpit will not hand it to a container`,
-            fix: 'move the bind inside a mount = "always" sibling, declare it as one or as an environment.generated_host_paths entry, or remove the bind mount; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> and ./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config <your cockpit.toml>',
+            message: `a Compose service bind-mounts ${source}, which lies inside no mount = "always" sibling and no environment.mounted_paths or environment.generated_host_paths entry, so cockpit will not hand it to a container`,
+            fix: 'move the bind inside a mount = "always" sibling, declare it as one, list a path of the cockpit itself under environment.mounted_paths, or under environment.generated_host_paths when reset may delete it, or remove the bind mount; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> and ./node_modules/@b00dea/cockpit/bin/cockpit.mjs check --config <your cockpit.toml>',
         })),
     ]
 }
@@ -640,6 +640,8 @@ export function createLifecycleCommandAdapters(
         if (!artifacts || artifacts.length === 0) return undefined
         if (resolvedMounts) expectedMountSources = resolvedMounts
         const siblingDirectories = servedSiblingVariables(currentBinding.config, currentBinding.served)
+        const own = { root: currentBinding.checkoutRoot,
+            paths: (currentBinding.config.environment.mounted_paths ?? []).map((path) => resolve(currentBinding.checkoutRoot, path)) }
         const batchId = randomBytes(32).toString('hex')
         const runtime = createRuntimeAdapter({
             runtime: observed.runtime,
@@ -662,7 +664,7 @@ export function createLifecycleCommandAdapters(
         // `${VAR:-default}` fallback.
         }, { ownComposeFiles: true as const, cockpitId: context.cockpitId, stackId: context.stackId,
             ...(ports ? { portLeaseProjection: ports } : {}), siblingDirectories,
-            ...(envFiles.length > 0 ? { envFiles } : {}), ...(purpose === 'teardown' ? { teardown: true as const } : {}) })
+            ...(envFiles.length > 0 ? { envFiles } : {}), ...(own.paths.length > 0 ? { permittedMountSources: own.paths } : {}), ...(purpose === 'teardown' ? { teardown: true as const } : {}) })
         if (runtime.kind !== 'preview') return runtime.kind === 'refusal' ? refuse?.(runtime.diagnostics) : undefined
         const startedAt = new Date().toISOString()
         const topology = await observeRuntimeTopology({
@@ -692,7 +694,7 @@ export function createLifecycleCommandAdapters(
         }
         if (purpose !== 'teardown') {
             const redirected = await redirectedBindSources(
-                topology.topology.services.flatMap(({ bindMountSources }) => bindMountSources), expectedMountSources)
+                topology.topology.services.flatMap(({ bindMountSources }) => bindMountSources), bindBounds(expectedMountSources, own))
             if (redirected.length > 0) return refuse?.(redirectedMountDiagnostics(redirected, currentBinding.config, currentBinding.served))
         }
         const disk = await resolveDiskCapacityExecutable()

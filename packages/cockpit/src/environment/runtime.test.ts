@@ -1710,6 +1710,13 @@ fi
             { type: 'bind', source: '/workspace/应用', target: '/app' },
         ] } } }, [], { expectedMountSources: ['/workspace/应用', '/workspace/应用/.cache'] })
         expect(held.admitted.kind).toBe('complete')
+        // The cockpit's own mounted paths admit a bind and ask for none.
+        const permitted = async (source: string) => (await topologyEvidence({ services: { api: { volumes: [
+            { type: 'bind', source: '/workspace/应用', target: '/app' }, { type: 'bind', source, target: '/stub' },
+        ] } } }, [], { expectedMountSources: ['/workspace/应用'], authority: { ownComposeFiles: true, cockpitId: runtimeCockpit, stackId: stack,
+            permittedMountSources: ['/cockpit/proxy', '/cockpit/stubs'] } })).admitted
+        expect((await permitted('/cockpit/stubs/payments')).kind).toBe('complete')
+        expect(await permitted('/cockpit/env')).toMatchObject({ kind: 'unavailable', mounts: { missing: [], unexpected: ['/cockpit/env'] } })
     })
 
     it('rejects service evidence after the clock moves before its observation window', async () => {

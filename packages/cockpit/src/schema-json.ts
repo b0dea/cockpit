@@ -34,7 +34,7 @@ export function renderCockpitSchema(): string {
     toolLists.maxProperties = 256
     for (const list of Object.values(toolLists.patternProperties as Record<string, JsonSchema>)) list.uniqueItems = true
 
-    for (const field of ['resettable_volumes', 'generated_host_paths', 'compose_files', 'env_files']) {
+    for (const field of ['resettable_volumes', 'generated_host_paths', 'mounted_paths', 'compose_files', 'env_files']) {
         environmentProperties[field].uniqueItems = true
     }
     sibling.allOf = [
@@ -59,6 +59,7 @@ export function renderCockpitSchema(): string {
         { path: 'environment.resettable_volumes[]', rule: 'unique' },
         { path: 'environment.resettable_volumes[]', rule: 'declared_compose_volume_key' },
         { path: 'environment.generated_host_paths[]', rule: 'unique' },
+        { path: 'environment.mounted_paths[]', rule: 'unique' },
         { path: 'environment.compose_files[]', rule: 'unique' },
         { path: 'environment.env_files[]', rule: 'unique' },
         { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },

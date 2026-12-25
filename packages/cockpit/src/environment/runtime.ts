@@ -66,6 +66,7 @@ interface RuntimeObservationContract {
     readonly stackId: StackId
     readonly coldStartLimitMillis: number
     readonly expectedMountSources: readonly string[]
+    readonly permittedMountSources: readonly string[]
     readonly runtimeExecutable: ResolvedExecutable
     readonly cwd: string
     readonly env: Readonly<Record<string, string>>
@@ -179,13 +180,15 @@ export type RuntimeAdapterAuthority =
     /** A stack's own Compose files, which interpolate the lease, the sibling directories and their own defaults. */
     Readonly<{ ownComposeFiles: true; cockpitId: CockpitId; stackId: StackId; portLeaseProjection?: PortLeaseProjection; siblingDirectories?: SiblingDirectoryVariables
         envFiles?: readonly ComposeEnvFile[]
+        /** The cockpit's own `environment.mounted_paths`, which a service may bind but need not. */
+        permittedMountSources?: readonly string[]
         /** Removing a stack needs none of its values, so a variable nothing sets does not hold it up. */
         teardown?: true }>
 
 /** An `environment.env_files` entry as Compose is handed it: the names it sets, never their values. */
 export interface ComposeEnvFile { readonly path: string; readonly sha256: string; readonly names: readonly string[] }
 
-const RUNTIME_AUTHORITY_OPTIONS = ['portLeaseProjection', 'siblingDirectories', 'envFiles', 'teardown'] as const
+const RUNTIME_AUTHORITY_OPTIONS = ['portLeaseProjection', 'siblingDirectories', 'envFiles', 'permittedMountSources', 'teardown'] as const
 
 function composeEnvFiles(value: unknown): readonly ComposeEnvFile[] | undefined {
     if (value === undefined) return []
@@ -233,6 +236,11 @@ function captureOwnValues(value: unknown, keys: readonly string[]): Readonly<Rec
     }
 }
 
+function isMountSources(value: unknown): value is readonly string[] {
+    return Array.isArray(value) && value.length <= 4_096 && new Set(value).size === value.length
+        && value.every((path) => typeof path === 'string' && isAbsolute(path) && normalize(path) === path && !path.includes('\0'))
+}
+
 function runtimeAdapterInput(value: unknown): RuntimeAdapterInput | undefined {
     const baseKeys = ['runtime', 'composeVersion', 'executable', 'operation', 'cwd', 'composeFiles', 'projectName', 'env', 'ports', 'labels', 'timeoutMs']
     const ownedKeys = [...baseKeys, 'stackId', 'coldStartLimitMillis', 'expectedMountSources']
@@ -253,10 +261,7 @@ function runtimeAdapterInput(value: unknown): RuntimeAdapterInput | undefined {
         || typeof input.projectName !== 'string' || typeof input.timeoutMs !== 'number'
         || input.stackId !== undefined && (typeof input.stackId !== 'string' || !/^stack:[a-f0-9]{64}$/.test(input.stackId))
         || input.coldStartLimitMillis !== undefined && (!Number.isSafeInteger(input.coldStartLimitMillis) || input.coldStartLimitMillis < 1)
-        || input.expectedMountSources !== undefined && (!Array.isArray(input.expectedMountSources)
-            || input.expectedMountSources.length > 4_096
-            || new Set(input.expectedMountSources).size !== input.expectedMountSources.length
-            || input.expectedMountSources.some((path) => typeof path !== 'string' || !isAbsolute(path) || normalize(path) !== path || path.includes('\0')))
+        || input.expectedMountSources !== undefined && !isMountSources(input.expectedMountSources)
         || input.activeProfiles !== undefined && (!Array.isArray(input.activeProfiles)
             || input.activeProfiles.length > 64 || new Set(input.activeProfiles).size !== input.activeProfiles.length
             || input.activeProfiles.some((profile) => typeof profile !== 'string' || !SERVICE_ID.test(profile)))
@@ -846,10 +851,12 @@ export function createRuntimeAdapter(
         : captureOwnValues(authority, ['ownComposeFiles', 'cockpitId', 'stackId',
             ...RUNTIME_AUTHORITY_OPTIONS.filter((option) => Object.hasOwn(authority, option))])
     const envFiles = composeEnvFiles(snapshotJson(capturedAuthority?.envFiles))
+    const permittedMountSources = capturedAuthority?.permittedMountSources === undefined ? [] : snapshotJson(capturedAuthority.permittedMountSources)
     const ownComposeFiles = capturedAuthority?.ownComposeFiles === true
     const suppliedPortProjection = capturedAuthority?.portLeaseProjection as PortLeaseProjection | undefined
     const portProjection = suppliedPortProjection === undefined ? undefined : inspectPortLeaseProjection(suppliedPortProjection)
     if ((authority !== undefined && (!capturedAuthority || !ownComposeFiles)) || envFiles === undefined
+        || !isMountSources(permittedMountSources)
         || (suppliedPortProjection !== undefined && portProjection === undefined)) {
         return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'runtime artifact authority is malformed', 'runtime-input')
     }
@@ -999,6 +1006,7 @@ export function createRuntimeAdapter(
             stackId: input.stackId,
             coldStartLimitMillis: input.coldStartLimitMillis,
             expectedMountSources: Object.freeze([...input.expectedMountSources]),
+            permittedMountSources: Object.freeze([...permittedMountSources]),
             runtimeExecutable: Object.freeze({ ...input.executable }),
             cwd: input.cwd,
             env: Object.freeze({ ...input.env }),
@@ -1486,7 +1494,7 @@ function admitRuntimeTopology(contract: TopologyPlanContract, step: ExecutionSte
         undefinedProfiles: projected.undefinedProfiles,
     }
     const mounts = compareBindSources(projected.services.flatMap(({ bindMountSources }) => bindMountSources),
-        contract.runtime.expectedMountSources)
+        contract.runtime.expectedMountSources, contract.runtime.permittedMountSources)
     // The caller can name the sibling or host path behind each difference; a bare refusal here
     // left `up` reporting only that readiness authority was unavailable.
     if (mounts.missing.length > 0 || mounts.unexpected.length > 0) return {

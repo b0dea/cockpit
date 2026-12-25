@@ -299,6 +299,7 @@ describe('the published cockpit schema', () => {
     it.each([
         ['resettable_volumes', ['session-data', 'session-data']],
         ['generated_host_paths', ['generated/session', 'generated/session']],
+        ['mounted_paths', ['stubs', 'stubs']],
         ['compose_files', ['compose.yml', 'compose.yml']],
         ['env_files', ['env/.env.local', 'env/.env.local']],
     ])('rejects duplicate %s identities through runtime and editor schemas', (field, values) => {
@@ -506,6 +507,7 @@ describe('the published cockpit schema', () => {
                 { path: 'environment.resettable_volumes[]', rule: 'unique' },
                 { path: 'environment.resettable_volumes[]', rule: 'declared_compose_volume_key' },
                 { path: 'environment.generated_host_paths[]', rule: 'unique' },
+                { path: 'environment.mounted_paths[]', rule: 'unique' },
                 { path: 'environment.compose_files[]', rule: 'unique' },
                 { path: 'environment.env_files[]', rule: 'unique' },
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },

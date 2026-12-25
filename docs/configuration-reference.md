@@ -228,6 +228,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `machine` | Least the container runtime must offer before the stack starts. | table: [`[environment.machine]`](#environmentmachine) |  |  |
 | `resettable_volumes` | Compose volumes that reset may delete and recreate, named by their Compose key. | array of string | `[]` | unique items; each item: pattern `^[a-z0-9][a-z0-9_.-]*$` |
 | `generated_host_paths` | Host paths cockpit generates and owns, relative to the cockpit. | array of string | `[]` | unique items; each item: pattern [P1](#patterns) |
+| `mounted_paths` | Files and directories of the cockpit itself, relative to it, that a Compose service may bind-mount; cockpit never deletes them. | array of string |  | 1–64 items; unique items; each item: pattern [P1](#patterns) |
 | `compose_files` | Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written. | array of string | `[]` | unique items; each item: pattern [P1](#patterns), pattern `^[^:]+$` |
 | `env_files` | Dotenv files, relative to the cockpit, that set the ${VAR} references of the Compose files, as docker compose --env-file reads them; a later file wins, and a leased port or sibling variable wins over all. | array of string |  | 1–16 items; unique items; each item: pattern [P1](#patterns), pattern `^[^:]+$` |
 | `profiles` | Compose profiles every up and session activates; up --profile adds more for one run. | array of string | `[]` | at most 64 items; each item: pattern `^[a-z0-9][a-z0-9_.-]*$`, at most 64 characters |
@@ -322,6 +323,7 @@ cockpit checks these rules when it loads the configuration (`x-cockpit-runtime-c
 | `environment.resettable_volumes[]` | `unique` |  |
 | `environment.resettable_volumes[]` | `declared_compose_volume_key` |  |
 | `environment.generated_host_paths[]` | `unique` |  |
+| `environment.mounted_paths[]` | `unique` |  |
 | `environment.compose_files[]` | `unique` |  |
 | `environment.env_files[]` | `unique` |  |
 | `environment.install_policies[].toolchain+lockfile` | `unique` | yes |
