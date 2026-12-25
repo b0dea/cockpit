@@ -45,6 +45,7 @@ import type { GeneratedCheckoutIdentity } from '../setup-observation.js'
 import { siblingLocation } from '../sibling-checkouts.js'
 import { refusalOutcome as refuse } from '../../refusal.js'
 import { GUARD_HELD_CALLS } from '../../surfaces/harness-registry.js'
+import type { OverlayDigests } from '../../surfaces/overlay-sources.js'
 
 export const OWNER = 'generated-environment-application'
 
@@ -198,6 +199,8 @@ export interface PreparedEnvironment {
     // grants `sync` writes: the directory the OpenCode grant reads (see openCodeExternalDirectories), and Claude Code's
     // where the committed path does not reach the checkout.
     readonly agentGrantRoots: readonly Readonly<{ slug: string; root: string; spelled: string }>[]
+    /** The digests of the overlay text this render read; `guardHandler` records the approved one. */
+    readonly overlays?: OverlayDigests
     readonly now: string
     readonly producedAt: string
 }
@@ -531,7 +534,7 @@ export function guideBytesExceeded(bytes: number): RefusalOutcome {
             code: 'GUIDE_CAP_EXCEEDED' as const satisfies typeof ENVIRONMENT_CODES.GUIDE_CAP_EXCEEDED,
             target: 'AGENTS.md',
             message: `cockpit's part of the root AGENTS.md, with the sibling guides it copies, is ${bytes} bytes; Codex drops whatever follows the first 32768 bytes of a project AGENTS.md without saying so`,
-            fix: 'shorten the root or sibling guides, or name fewer guides in sibling.guides, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>',
+            fix: 'give a rules overlay that only some work needs a `paths` or `when` in its frontmatter, so agents read it then; or shorten the root or sibling guides, or name fewer guides in sibling.guides; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>',
         }] }
 }
 

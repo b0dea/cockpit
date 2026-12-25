@@ -178,7 +178,7 @@ export async function checkCanonicalGeneratedEnvironment(
     const classified = await classifyOwnedState(prepared, ownership.manifest, surfaceState.raw)
     if (classified.kind !== 'complete') return refuse(classified.diagnostic.code, classified.diagnostic.message, classified.diagnostic.target)
     const unknown = classified.paths.find(row => row.state === 'unknown')
-    if (unknown) return refuse('SURFACE_STATE_CONFLICT', 'owned surface identity or confinement is unknown', unknown.fact.path)
+    if (unknown) return refuse('SURFACE_STATE_CONFLICT', unknown.diagnostics[0]!.message, unknown.fact.path, unknown.diagnostics[0]!.fix)
     const effectivePriorSurfaces = priorSurfaces
     const surfacePaths = new Set(prepared.surfaces.map(row => row.path))
     const staleEnvironment = ownership.manifest.entries.filter(row => !('harnesses' in row) && !surfacePaths.has(row.path)

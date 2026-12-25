@@ -116,6 +116,9 @@ describe('the published cockpit schema', () => {
                 deny: [{ contains: ['--environment', 'shared'], reason: 'Shared environments require an operator.', fix: 'Use local.' }] }, true],
             [{ deny: [{ prefix: [], reason: 'Empty.' }] }, false],
             [{ deny: [{ prefix: ['make'], contains: ['release'], reason: 'Ambiguous.' }] }, false],
+            [{ deny: [{ prefix: ['clusterctl'], contains_any: ['delete', 'apply'], reason: 'Changes need a person.' }] }, true],
+            [{ deny: [{ prefix: ['clusterctl'], contains_any: [], reason: 'Refuses nothing.' }] }, false],
+            [{ deny: [{ contains: ['delete'], contains_any: ['apply'], reason: 'Names no program.' }] }, false],
             [{ write_paths: [{ path: '../outside', reason: 'Escapes.' }] }, false],
         ] as Array<[Record<string, unknown>, boolean]>) {
             const config = { ...validConfig, guards }
@@ -192,7 +195,7 @@ describe('the published cockpit schema', () => {
     })
 
     it('keeps mount and acquisition independent', () => {
-        for (const mount of ['always', 'none'] as const) {
+        for (const mount of ['always', 'optional', 'none'] as const) {
             for (const acquire of ['auto', 'manual'] as const) {
                 const config = structuredClone(validConfig)
                 Object.assign(config.sibling[0], { mount, acquire })
@@ -368,7 +371,7 @@ describe('the published cockpit schema', () => {
         const mount = object(object(sibling.properties).mount)
 
         expect(mount.anyOf).toEqual([
-            { type: 'string', enum: ['always', 'none'] },
+            { type: 'string', enum: ['always', 'optional', 'none'] },
             { type: 'string', pattern: '^profile:[a-z0-9-]+$' },
         ])
         expect(Mount.safeParse('prof1le:web').success).toBe(false)

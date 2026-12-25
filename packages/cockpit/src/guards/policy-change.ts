@@ -26,7 +26,7 @@ import { cockpitCommand, formatShellCommand, oneCommandLine } from '../fix-catal
 import { McpAllowedTools, type CockpitConfig } from '../schema.js'
 import { sha256Hex } from '../sha256.js'
 import { GUARD_HELD_CALLS, GUARD_UNHELD_CALLS } from '../surfaces/harness-registry.js'
-import { currentOverlaySourcesSha256, overlaySourcesSha256 } from '../surfaces/overlay-sources.js'
+import { currentOverlayDigests, overlaySourcesSha256, overlayTextOpen, type OverlayDigests } from '../surfaces/overlay-sources.js'
 import { guardIdentityRecorded } from './guard-record.js'
 import { boundApproveArgv, checkoutOf, ownSyncCommand, unboundLinkedWorktree, unboundWorktreeBindArgv } from './linked-worktree.js'
 import { GUARD_LOCAL_PATHS, parseGuardIdentityConfig, type GuardIdentityConfig } from './local-identity.js'
@@ -97,6 +97,8 @@ const SIBLING_RULES: Rules = {
     // Only the stale-stack warning reads these.
     rebuild_inputs: safe,
     toolchain: safe,
+    // Agents may already edit every declared sibling; `mount` only says which containers see it. The gate below reads it.
+    mount: safe,
     protected_branches: onlyAdds,
     // An operator gate keeps a sibling out of default runs; adding one narrows, removing one widens.
     gate: (before, after, at) => before !== undefined && after === undefined ? [at] : [],
@@ -108,7 +110,10 @@ const siblings: Rule = (before: CockpitConfig['sibling'], after: CockpitConfig['
     ...before.flatMap(row => {
         const now = after.find(candidate => candidate.slug === row.slug)
         // A removed sibling takes its instance protection with it, and its directory leaves the guard's view.
-        return now ? walk(row, now, SIBLING_RULES, `${at}.${row.slug}`) : [`${at}.${row.slug}`]
+        if (!now) return [`${at}.${row.slug}`]
+        // An operator gate holds the profile the sibling is mounted under, so moving it to another opens the gate.
+        const ungated = row.gate !== undefined && row.mount !== now.mount ? [`${at}.${row.slug}.mount`] : []
+        return [...walk(row, now, SIBLING_RULES, `${at}.${row.slug}`), ...ungated]
     }),
     ...after.filter(row => !before.some(candidate => candidate.slug === row.slug)).map(row => `${at}.${row.slug}`),
 ]
@@ -187,14 +192,18 @@ export function policyChange(before: CockpitConfig, after: CockpitConfig): Polic
 type GuardConfigChange = Readonly<{ kind: 'unchanged' | 'unrecorded' }> | PolicyChange
 
 /**
- * A configuration and the digest of the overlay source files it names, which cockpit.toml itself does not hold;
+ * A configuration and the digests of the overlay source files it names, which cockpit.toml itself does not hold;
  * undefined where the caller does not judge them, or one cannot be read, which rendering refuses by name.
  */
-type JudgedConfig = Readonly<{ sha256: string; config: CockpitConfig; overlaysSha256: string | undefined }>
+type JudgedConfig = Readonly<{ sha256: string; config: CockpitConfig; overlays: OverlayDigests | undefined }>
 type RecordedConfig = Readonly<{ configSha256: string; overlaysSha256: string | undefined; config: Uint8Array | undefined }>
 
-// Overlay text instructs agents and can register hooks, so new text widens whatever it says.
+// Overlay text instructs agents and can register hooks, so new text widens whatever it says, unless plain instructions are open to agents.
 const OVERLAY_TEXT = 'surfaces.overlays source files'
+
+/** `config` without the overlays that only add rules, skills or agents: hooks run something, and a replacement changes cockpit's own text. */
+const withoutPlainOverlays = (config: CockpitConfig): CockpitConfig => ({ ...config, surfaces: { ...config.surfaces,
+    overlays: config.surfaces.overlays.filter(overlay => overlay.feature === 'hooks' || overlay.replaces !== undefined) } })
 
 /**
  * How the current configuration differs from the one the guards were generated from. `recorded.config` is
@@ -206,12 +215,16 @@ function guardConfigChange(recorded: RecordedConfig, current: JudgedConfig): Gua
     // An identity without the digest is from a release whose cockpit.toml held the text itself. That file still loads, so its
     // overlays are compared even where cockpit.toml did not change.
     const text = recorded.overlaysSha256
-        ?? overlaySourcesSha256((config ? recordedOverlayText(config) : []).map(({ path, bytes }) => ({ path, sha256: sha256Hex(bytes) })))
-    const overlays = current.overlaysSha256 !== undefined && current.overlaysSha256 !== text ? [OVERLAY_TEXT] : []
-    if (current.sha256 === recorded.configSha256) return overlays.length > 0 ? { kind: 'widening', fields: overlays } : { kind: 'unchanged' }
+        ?? overlaySourcesSha256(config ? recordedOverlayText(config) : [])
     const before = config && parseRecordedCockpitConfigBytes(config)
+    // The recorded digest leaves plain instructions out where the rule was open then, so closing it is no edit of them.
+    const judged = before && overlayTextOpen(before) ? current.overlays?.running : current.overlays?.approved
+    const overlays = judged !== undefined && judged !== text ? [OVERLAY_TEXT] : []
+    if (current.sha256 === recorded.configSha256) return overlays.length > 0 ? { kind: 'widening', fields: overlays } : { kind: 'unchanged' }
     if (!before) return { kind: 'unrecorded' }
-    const change = policyChange(before, current.config)
+    // Where plain instructions are open to agents under both, so is declaring the file that holds them; its text is judged above.
+    const open = overlayTextOpen(before) && overlayTextOpen(current.config)
+    const change = policyChange(...open ? [withoutPlainOverlays(before), withoutPlainOverlays(current.config)] as const : [before, current.config] as const)
     return overlays.length > 0 ? { kind: 'widening', fields: [...change.kind === 'widening' ? change.fields : [], ...overlays] } : change
 }
 
@@ -327,7 +340,7 @@ export function guardWideningUnconfirmedDiagnostic(fields: readonly string[] | '
 /** What `check` reports about an edit the guards were not regenerated for, or nothing. */
 export async function inspectGuardConfigChange(configPath: string,
     current: Readonly<{ sha256: string; config: CockpitConfig }>): Promise<readonly EnvironmentDiagnostic[]> {
-    const change = await observeGuardConfigChange(configPath, { ...current, overlaysSha256: currentOverlaySourcesSha256(dirname(configPath), current.config) })
+    const change = await observeGuardConfigChange(configPath, { ...current, overlays: currentOverlayDigests(dirname(configPath), current.config) })
     if (!change || change.kind === 'unchanged') return []
     if (change.kind === 'non-widening') return [{ severity: 'warning' as const, target: 'guard',
         code: 'GUARD_CONFIG_UNSYNCED' as const satisfies typeof ENVIRONMENT_CODES.GUARD_CONFIG_UNSYNCED,

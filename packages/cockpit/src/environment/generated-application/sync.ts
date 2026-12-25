@@ -292,11 +292,11 @@ async function unapprovedGuardWidening(prepared: PreparedEnvironment, approval: 
     const read = await readBoundedInput(prepared.configPath)
     const config = read.kind === 'complete' && sha256(read.bytes) === prepared.sourceSha256 ? parseCockpitConfigBytes(read.bytes) : undefined
     // The digest of the overlay text this sync renders, which publication re-reads as it does the configuration.
-    const overlaysSha256 = prepared.guardHandler?.overlaysSha256
-    if (!config || overlaysSha256 === undefined) return refuse('GENERATED_SOURCE_CHANGED', 'the configuration changed before generated files could be published', prepared.configSource.path)
-    const change = await observeGuardConfigChange(prepared.configPath, { sha256: prepared.sourceSha256, config, overlaysSha256 })
+    const { overlays } = prepared
+    if (!config || overlays === undefined) return refuse('GENERATED_SOURCE_CHANGED', 'the configuration changed before generated files could be published', prepared.configSource.path)
+    const change = await observeGuardConfigChange(prepared.configPath, { sha256: prepared.sourceSha256, config, overlays })
     if (change?.kind !== 'widening' && change?.kind !== 'unrecorded') return undefined
-    if (approval?.configSha256 === prepared.sourceSha256 && approval.overlaysSha256 === overlaysSha256) return undefined
+    if (approval?.configSha256 === prepared.sourceSha256 && approval.overlaysSha256 === overlays.approved) return undefined
     const refusal = guardWideningUnconfirmedDiagnostic(change.kind === 'widening' ? change.fields : 'unrecorded', prepared.configPath)
     return refuse(refusal.code, refusal.message, refusal.target, refusal.fix)
 }

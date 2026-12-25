@@ -1388,8 +1388,11 @@ describe('guard policy construction', () => {
         }
         expect((await runGuardEvaluationApplication(forced, adapters)).decision.reason ?? '').not.toContain('Forced writes require review.')
         const restricted = parse(readFileSync(configPath, 'utf8')) as { guards: { deny: unknown[] } }
-        restricted.guards.deny.push({ contains: ['--force'], reason: 'Forced writes require review.' })
+        restricted.guards.deny.push({ contains: ['--force'], reason: 'Forced writes require review.' },
+            { prefix: ['clusterctl'], contains_any: ['delete'], reason: 'Cluster changes are a person\'s.' })
         writeFileSync(configPath, stringify(restricted))
+        expect(await runGuardEvaluationApplication({ ...request, payload: shellPayload('clusterctl -n shared delete pod x', root) }, adapters))
+            .toMatchObject({ decision: { decision: 'deny', reason: expect.stringContaining('Cluster changes are a person\'s.') } })
         expect(await runGuardEvaluationApplication(sync, adapters)).toMatchObject({ decision: { decision: 'allow' } })
         expect(await runGuardEvaluationApplication(request, adapters)).toMatchObject({ decision: { decision: 'allow' }, diagnostics: [] })
         expect(await runGuardEvaluationApplication(forced, adapters)).toMatchObject({ decision: { decision: 'deny', reason: expect.stringContaining('Forced writes require review.') } })

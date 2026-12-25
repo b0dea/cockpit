@@ -44,7 +44,7 @@ export async function pathObstacle(root: string, path: string): Promise<PathObst
 }
 
 /**
- * A refusal that names the first destination at fault and why. When none of `paths` shows a cause,
+ * A refusal that names every destination at fault and why. When none of `paths` shows a cause,
  * the message stands as it is, against `target`.
  */
 export async function obstructedRefusal(
@@ -55,13 +55,14 @@ export async function obstructedRefusal(
     target: string,
     fix?: string,
 ): Promise<ReturnType<typeof refusalOutcome>> {
-    let finalLink: PathObstacle | undefined
+    const found = new Map<string, PathObstacle>()
     for (const path of paths) {
         const obstacle = await pathObstacle(root, path)
-        if (!obstacle) continue
-        if (!obstacle.finalLink) return refusalOutcome(code, `${message}: ${obstacle.problem}`, obstacle.path, `${obstacle.fix}, then run the command again`)
-        finalLink ??= obstacle
+        if (obstacle && !found.has(obstacle.path)) found.set(obstacle.path, obstacle)
     }
-    return finalLink ? refusalOutcome(code, `${message}: ${finalLink.problem}`, finalLink.path, `${finalLink.fix}, then run the command again`)
-        : refusalOutcome(code, message, target, fix)
+    const certain = [...found.values()].filter(obstacle => !obstacle.finalLink)
+    const named = certain.length ? certain : [...found.values()].slice(0, 1)
+    if (!named[0]) return refusalOutcome(code, message, target, fix)
+    return refusalOutcome(code, `${message}: ${named.map(obstacle => obstacle.problem).join('; ')}`, named[0].path,
+        `${[...new Set(named.map(obstacle => obstacle.fix))].join('; ')}, then run the command again`)
 }

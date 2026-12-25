@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { parseDocument } from 'yaml'
+import { markdownFrontmatter } from './markdown-frontmatter.js'
 import { GUARD_HOST_LIMITS, GUARD_HOST_PATTERN, normalizeGuardHost } from './guards/host.js'
 import { GUARD_RULE_ACTIONS, GUARD_RULE_NAMES, guardRuleActions, isGuardRuleName, type GuardRuleOverrides } from './guards/rules.js'
 import { OVERLAY_SOURCE_ROOT, SURFACE_FEATURES, SURFACE_OUTPUT_MAX_FILES, SURFACE_TARGETS, surfaceSourcesMatchFeature, type SurfaceFeature } from './surfaces/contract.js'
@@ -20,10 +20,10 @@ export const STRUCTURED_INPUT_ENTRY_LIMIT = 4_096
 // booking companion can be profile-gated yet cloned by hand. Collapsing them onto one field
 // produces the failure this schema exists to prevent: a preflight that reports healthy
 // while the stack mounts the wrong thing, or nothing.
-export type Mount = 'always' | 'none' | `profile:${string}`
+export type Mount = 'always' | 'optional' | 'none' | `profile:${string}`
 // Zod cannot reflect a regex in a string type; successful parses satisfy this narrower output.
-export const Mount = z.enum(['always', 'none'])
-    .or(z.string().regex(/^profile:[a-z0-9-]+$/, 'expected "always", "none" or "profile:<name>"')) as z.ZodType<Mount>
+export const Mount = z.enum(['always', 'optional', 'none'])
+    .or(z.string().regex(/^profile:[a-z0-9-]+$/, 'expected "always", "optional", "none" or "profile:<name>"')) as z.ZodType<Mount>
 
 // `auto` clones on setup, `manual` expects a human (setup wires the extra remotes), `none`
 // is not a repository at all — a path to local data, referenced and never cloned. A row with
@@ -208,7 +208,7 @@ export const Sibling = z
         // named for local convenience, a remote for whatever the org called it.
         remote: z.string().min(1).optional().describe('Git remote to clone from; required when acquire is auto or manual and not allowed when none.'),
         branch: z.string().min(1).optional().describe('Branch to check out when cloning.'),
-        mount: Mount.describe('How the stack uses the checkout: always mounted, mounted under a profile, or not mounted.'),
+        mount: Mount.describe('How the stack uses the checkout: always mounted, mounted exactly while a profile is active, mounted by whichever services bind it (optional), or not mounted.'),
         acquire: Acquire.describe('How the checkout reaches disk: cloned by setup, cloned by a person, or not a repository.'),
         // The exported `*_DIR`. Recorded because it does not follow from the slug — a
         // `renderer` sibling may export ENGINE_DIR, and deriving RENDERER_DIR instead would
@@ -322,7 +322,8 @@ const GuardWritePath = z.object({
 const GuardSecretPath = z.string().max(1_024).regex(REPOSITORY_FILE,
     'one relative path without wildcards, optionally <sibling slug>:path, without . or .. segments or a leading or trailing /')
 const GuardDeny = z.union([
-    z.object({ prefix: GuardCommandArgv.describe('Command prefix, as an argument list, that is refused.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
+    z.object({ prefix: GuardCommandArgv.describe('Command prefix, as an argument list, that is refused.'),
+        contains_any: GuardCommandArgv.optional().describe('Refuse the prefix only when one of these words follows it, wherever options put the word.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
     z.object({ contains: GuardCommandArgv.describe('Argument sequence that is refused wherever it appears in a command.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
 ])
 
@@ -496,16 +497,7 @@ const SurfaceBytes = z.string().max(65_536).refine((bytes) => Buffer.byteLength(
 
 function hasYamlOnlyMarkdownFrontmatter(path: string, bytes: string): boolean {
     if (!path.endsWith('.md')) return true
-    const normalized = bytes.charCodeAt(0) === 0xFEFF ? bytes.slice(1) : bytes
-    if (!normalized.startsWith('---')) return true
-    const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(normalized)
-    if (!match) return false
-    try {
-        const document = parseDocument(match[1]!, { uniqueKeys: true })
-        if (document.errors.length > 0 || document.warnings.length > 0) return false
-        document.toJS({ maxAliasCount: 0 })
-        return true
-    } catch { return false } // The caller reports front matter that is not plain YAML; parser text would quote the file.
+    return markdownFrontmatter(bytes).kind !== 'invalid'
 }
 
 /** One source with its text: a built-in asset, or an overlay's file as sync read it. */
@@ -533,12 +525,12 @@ const DECLARATION_FIELDS = {
 }
 
 function checkSurfaceDeclaration(declaration: Readonly<{
-    name: string; feature: SurfaceFeature; sources: readonly Readonly<{ path: string; bytes?: string }>[]; replaces?: Readonly<{ name: string }> | undefined
+    name: string; feature: SurfaceFeature; sources?: readonly Readonly<{ path: string; bytes?: string }>[] | undefined; replaces?: Readonly<{ name: string }> | undefined
 }>, ctx: z.RefinementCtx): void {
-    if (!surfaceSourcesMatchFeature(declaration.sources.map(({ path, bytes = '' }) => ({ path, bytes })), declaration.feature)) {
+    if (declaration.sources && !surfaceSourcesMatchFeature(declaration.sources.map(({ path, bytes = '' }) => ({ path, bytes })), declaration.feature)) {
         ctx.addIssue({ code: 'custom', path: ['sources'], message: 'surface sources must match their feature and include every skill definition' })
     }
-    if (hasDuplicate(declaration.sources.map((source) => source.path))) {
+    if (declaration.sources && hasDuplicate(declaration.sources.map((source) => source.path))) {
         ctx.addIssue({ code: 'custom', path: ['sources'], message: 'surface source paths must be unique' })
     }
     if (declaration.replaces && declaration.replaces.name !== declaration.name) {
@@ -564,7 +556,8 @@ export const SurfaceOverlay = z.object({
     feature: OverlayFeature,
     sources: z.array(z.object({
         path: SurfacePath.describe(`Path of the source file below ${OVERLAY_SOURCE_ROOT}/ beside cockpit.toml. Sync reads its text there: UTF-8, at most 65536 bytes.`),
-    }).strict()).min(1).max(SURFACE_OUTPUT_MAX_FILES).describe('Files that make up the declaration.'),
+    }).strict()).min(1).max(SURFACE_OUTPUT_MAX_FILES).optional()
+        .describe('Files that make up the declaration. Left out, it is the one its feature and name place: rules/<name>.md, subagents/<name>.md, skills/<name>/SKILL.md or hooks.jsonc. List them all when a skill has more files.'),
     replaces: DECLARATION_FIELDS.replaces,
 }).strict().superRefine(checkSurfaceDeclaration)
 
@@ -736,7 +729,7 @@ export type SurfaceDeclaration = z.infer<typeof SurfaceDeclaration>
 export type SurfaceOverlay = z.infer<typeof SurfaceOverlay>
 export type Surfaces = z.infer<typeof Surfaces>
 
-/** Rows the stack bind-mounts under the given profile set — the projection's import list. */
+/** Rows the stack must bind-mount under the given profile set — the projection's import list. */
 export function mounted<Row extends Readonly<Pick<Sibling, 'mount'>>>(cfg: Readonly<{ sibling: readonly Row[] }>, profiles: readonly string[]): Row[] {
     return cfg.sibling.filter(
         (s) => s.mount === 'always' || (s.mount.startsWith('profile:') && profiles.includes(s.mount.slice(8))),

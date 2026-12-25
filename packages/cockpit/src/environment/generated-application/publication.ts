@@ -586,8 +586,15 @@ export async function preparePublication(
     if (!surfaceState) return surfaceRefusal()
     const classified = await classifyOwnedState(prepared, manifest, surfaceState.raw)
     if (classified.kind !== 'complete') return refuse(classified.diagnostic.code, classified.diagnostic.message, classified.diagnostic.target)
-    const unknown = classified.paths.find(row => row.state === 'unknown')
-    if (unknown) return refuse('SURFACE_STATE_CONFLICT', 'owned surface identity or confinement is unknown', unknown.fact.path)
+    const unknown = classified.paths.filter(row => row.state === 'unknown').flatMap(row => row.diagnostics)
+    if (unknown.length) {
+        // The plan finds the team's whole files, so both are reported together: a first sync meets them all at once.
+        const plan = planObservedSurfaces(prepared, priorSurfaces, surfaceState)
+        const planned = plan.kind === 'refusal' && !unknown.some(row => row.target === plan.diagnostic.target)
+            ? surfacePlanRefusal(prepared, plan.diagnostic, unfinishedInit).diagnostics : []
+        return { ...refuse('SURFACE_STATE_CONFLICT', unknown[0]!.message),
+            diagnostics: [...unknown.map(row => ({ severity: 'error' as const, ...row })), ...planned] }
+    }
     // The ledger this read saw, beside the surfaces it saw. The ownership above was read before
     // rendering, so a ledger changed since then shows here, and admission refuses it.
     const seen = failed === undefined && observed.reads.kind === 'complete'

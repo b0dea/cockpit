@@ -92,7 +92,7 @@ async function watchedInputs(config: Pick<CockpitConfig, 'environment'>,
 }
 
 function stackSiblings(config: Pick<CockpitConfig, 'sibling'>): readonly Sibling[] {
-    return config.sibling.filter(sibling => sibling.mount === 'always' || sibling.mount.startsWith('profile:'))
+    return config.sibling.filter(sibling => sibling.mount !== 'none')
 }
 
 /**

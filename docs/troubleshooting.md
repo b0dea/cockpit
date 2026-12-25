@@ -508,7 +508,7 @@ Every diagnostic message names what failed and how to fix it. These codes always
 | `SURFACE_OWNERSHIP_INVALID` | [see above](#common-refusal-guidance) |
 | `SURFACE_PACKAGE_UNAVAILABLE` | [see above](#merge-ownership-and-generation) |
 | `SURFACE_PATH_CONFLICT` | [see above](#merge-ownership-and-generation) |
-| `SURFACE_RULE_SCOPE_UNSUPPORTED` | remove `globs` from the rule frontmatter, or narrow the rule text itself to the files it is about, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
+| `SURFACE_RULE_SCOPE_UNSUPPORTED` | correct the rule frontmatter: `paths` takes path patterns and `when` one line saying before what work to read it; or remove both to load the rule in every session; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml> |
 | `SURFACE_SCRATCH_UNAVAILABLE` | [see above](#merge-ownership-and-generation) |
 | `SURFACE_SOURCE_UNAVAILABLE` | [see above](#common-refusal-guidance) |
 | `SURFACE_STAGE_VARIANCE` | [see above](#merge-ownership-and-generation) |

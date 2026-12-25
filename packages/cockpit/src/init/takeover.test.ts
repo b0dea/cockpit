@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -16,6 +17,23 @@ describe('adoption takeover', () => {
             'reset: down', '\tdocker-compose down -v && ./seed.sh',
             '.PHONY: up down', 'lint:', '\tnpm run lint',
         ].join('\n'))).toEqual(['up', 'down', 'stop', 'reset'])
+    })
+
+    it('lists the skills and subagents a team already has, and the OpenCode file sync will not write beside', async () => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-takeover-agents-')))
+        scratch.push(root)
+        mkdirSync(join(root, '.agents/skills/deploy'), { recursive: true })
+        mkdirSync(join(root, '.agents/skills/release'))
+        mkdirSync(join(root, '.agents/skills/cockpit-setup'))
+        mkdirSync(join(root, '.claude'))
+        symlinkSync('../.agents/skills', join(root, '.claude/skills'))
+        writeFileSync(join(root, 'opencode.json'), '{}')
+        const takeover = await observeTakeover({ root, repositories: [] })
+        expect(takeover.takesOver).toEqual([{ path: 'opencode.json', note: expect.stringContaining('renames') },
+            { path: '.claude/skills', note: expect.stringContaining('is a redirected directory') }])
+        expect(takeover.staysYours).toEqual([{ path: '.agents/skills', note: expect.stringMatching(/it holds deploy, release, .*surface overlay/) }])
+        writeFileSync(join(root, 'opencode.jsonc'), '{}')
+        expect((await observeTakeover({ root, repositories: [] })).takesOver[0]!.note).toContain('which already exists')
     })
 
     it('lists the agent settings and Compose verbs cockpit takes over, and the files that stay the repository\'s', async () => {

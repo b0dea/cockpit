@@ -14,7 +14,7 @@ import { parse as parseToml } from 'smol-toml'
 import { LineCounter, parse as parseYaml, parseDocument } from 'yaml'
 import { readBoundedInput } from '../config/load.js'
 import { errorCause, hasErrorCode, type Diagnostic } from '../environment/contract.js'
-import { assessComposeTopology, bindHolder, composeBindPath, composeProjectDirectory, composePublishedPorts, splitComposeShort, awaitedCompletions, type ComposeServiceTopology } from '../environment/compose-topology.js'
+import { assessComposeTopology, bindHolder, composeBindPath, composeProjectDirectory, composePublishedPorts, splitComposeShort, composeJobs, type ComposeServiceTopology } from '../environment/compose-topology.js'
 import { repositoryIdentity } from '../environment/repository-identity.js'
 import { redactSensitiveText } from '../environment/sensitive.js'
 import { formatShellCommand, initCommand } from '../fix-catalogue.js'
@@ -119,6 +119,14 @@ export async function readBounded(root: string, directory: string, name: string)
         }
         return { kind: 'skipped', reason: `could not be read (${code ?? 'unknown I/O error'})` }
     }
+}
+
+/** The visible names in a directory under the inference root; a linked or unreadable one says why it was skipped. */
+export async function readNames(root: string, directory: string): Promise<{ kind: 'absent' } | { kind: 'skipped'; reason: string } | { kind: 'names'; names: readonly string[] }> {
+    const observed = await inspectDirectory(root, directory)
+    if (observed.kind !== 'complete') return observed
+    try { return { kind: 'names', names: (await readdir(observed.path)).filter(name => !name.startsWith('.')).sort() } }
+    catch (error) { return { kind: 'skipped', reason: `could not be read (${errorCause(error)})` } } // The reason reaches the person.
 }
 
 /** Presence only: a lockfile or build marker can exceed the read limit and is never parsed here. */
@@ -834,8 +842,8 @@ export async function composeFindings(input: Readonly<{ root: string; draft: str
         let document: { services?: Record<string, Record<string, unknown>> } | null
         try { document = parseYaml(read.text) as typeof document }
         catch (error) { unread.push(unreadable(reference, `it is not valid YAML (${error instanceof Error ? error.name : 'parse error'})`)); continue }
+        for (const job of composeJobs(document?.services ?? {})) jobs.add(job)
         for (const [id, service] of Object.entries(document?.services ?? {})) {
-            for (const job of awaitedCompletions(service?.depends_on)) jobs.add(job)
             const ports = composePublishedPorts(service?.ports)
             if (ports === undefined || services.has(id)) continue
             const health = service.healthcheck as { disable?: unknown; test?: unknown } | undefined

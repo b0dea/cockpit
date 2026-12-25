@@ -379,7 +379,7 @@ gates = [{ id = "quick", tier = "targeted", stages = ["unit"], changes = "any ch
         // A key kept with a value a release removed waits for a person to pick another.
         for (const [from, to, message] of [
             ['[work]\n', '[work]\ngrading = "self"\n', 'work.grading: "self" was removed; use one of "independent", "checks", "off"'],
-            ['mount = "always"', 'mount = "host"', 'sibling.0.mount: expected "always", "none" or "profile:<name>"'],
+            ['mount = "always"', 'mount = "host"', 'sibling.0.mount: expected "always", "optional", "none" or "profile:<name>"'],
         ] as const) expect(await loadCockpitConfig(fixture(source.replace(from, to))), message).toMatchObject({ kind: 'refusal',
             diagnostics: [{ code: 'CONFIG_SCHEMA_INVALID', message: expect.stringContaining(message) }] })
     })

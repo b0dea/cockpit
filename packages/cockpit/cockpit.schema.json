@@ -72,6 +72,7 @@
                 "type": "string",
                 "enum": [
                   "always",
+                  "optional",
                   "none"
                 ]
               },
@@ -80,7 +81,7 @@
                 "pattern": "^profile:[a-z0-9-]+$"
               }
             ],
-            "description": "How the stack uses the checkout: always mounted, mounted under a profile, or not mounted."
+            "description": "How the stack uses the checkout: always mounted, mounted exactly while a profile is active, mounted by whichever services bind it (optional), or not mounted."
           },
           "acquire": {
             "type": "string",
@@ -337,6 +338,16 @@
                     },
                     "description": "Command prefix, as an argument list, that is refused."
                   },
+                  "contains_any": {
+                    "description": "Refuse the prefix only when one of these words follows it, wherever options put the word.",
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\uD800-\\uDFFF]{1,128}(?![\\s\\S])"
+                    }
+                  },
                   "reason": {
                     "type": "string",
                     "minLength": 1,
@@ -432,11 +443,11 @@
           }
         },
         "rules": {
-          "description": "The action of each built-in guard rule: \"allow\", \"approve\" (left to the agent tool, which asks the person) or \"deny\". Unset rules keep their default. The rules are secrets, credential-stores, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, unproven, agent-settings, mcp-tools, cockpit-person-commands, guard-integrity; secrets and guard-integrity are fixed at \"deny\". Moving a rule toward allow waits for a person at approve.",
+          "description": "The action of each built-in guard rule: \"allow\", \"approve\" (left to the agent tool, which asks the person) or \"deny\". Unset rules keep their default. The rules are secrets, credential-stores, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, unproven, agent-settings, agent-instructions, mcp-tools, cockpit-person-commands, guard-integrity; secrets and guard-integrity are fixed at \"deny\". Moving a rule toward allow waits for a person at approve.",
           "type": "object",
           "additionalProperties": false,
           "patternProperties": {
-            "^(?:secrets|credential-stores|env-dump|prod-hosts|vendor-hosts|protected-push|force-push|remote-branch-delete|protected-rewrite|git-clean|work-loss|history-expiry|hook-bypass|privilege-escalation|fetched-code|gh-publish|gh-merge-admin|outside-write|outside-reach|git-environment|unread-shell|unproven|agent-settings|mcp-tools|cockpit-person-commands|guard-integrity)$": {
+            "^(?:secrets|credential-stores|env-dump|prod-hosts|vendor-hosts|protected-push|force-push|remote-branch-delete|protected-rewrite|git-clean|work-loss|history-expiry|hook-bypass|privilege-escalation|fetched-code|gh-publish|gh-merge-admin|outside-write|outside-reach|git-environment|unread-shell|unproven|agent-settings|agent-instructions|mcp-tools|cockpit-person-commands|guard-integrity)$": {
               "type": "string",
               "enum": [
                 "allow",
@@ -979,6 +990,7 @@
                 "description": "Kind of surface the overlay provides."
               },
               "sources": {
+                "description": "Files that make up the declaration. Left out, it is the one its feature and name place: rules/<name>.md, subagents/<name>.md, skills/<name>/SKILL.md or hooks.jsonc. List them all when a skill has more files.",
                 "minItems": 1,
                 "maxItems": 1024,
                 "type": "array",
@@ -1004,8 +1016,7 @@
                     "path"
                   ],
                   "additionalProperties": false
-                },
-                "description": "Files that make up the declaration."
+                }
               },
               "replaces": {
                 "description": "Core declaration this overlay replaces; required when the name matches a core one.",
@@ -1032,8 +1043,7 @@
             },
             "required": [
               "name",
-              "feature",
-              "sources"
+              "feature"
             ],
             "additionalProperties": false
           }

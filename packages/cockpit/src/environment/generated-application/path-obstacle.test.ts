@@ -40,6 +40,15 @@ describe('destination obstacle', () => {
             .toMatchObject({ path: 'shop/link.md', fix: expect.stringContaining('with a regular file, or remove it') })
     })
 
+    it('names every link in the way at once, each one time', async () => {
+        await symlink('../shared/topics', join(root, 'shop/topics'))
+        await symlink('shared', join(root, 'linked'))
+
+        const [diagnostic] = (await obstructedRefusal(root, ['linked/a.md', 'linked/b.md', 'shop/topics/a.md'], 'SYNTHETIC', 'could not be observed', 'surfaces')).diagnostics
+        expect(diagnostic!.message.match(/is a symbolic link/g)).toHaveLength(2)
+        expect(diagnostic).toMatchObject({ target: 'linked', fix: expect.stringMatching(/replace the link linked .*replace the link shop\/topics /) })
+    })
+
     it('names an entry it cannot read, with the reason', async () => {
         await writeFile(join(root, 'shop/note.md'), 'kept\n', { mode: 0o000 })
         await chmod(join(root, 'shared'), 0o000)

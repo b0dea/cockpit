@@ -64,6 +64,7 @@ describe('policyChange', () => {
         ['an emptied sibling list', config => { config.sibling[0].protected_branches = [] }, ['sibling.web.protected_branches']],
         ['a removed sibling list that named more than the cockpit protects', config => { delete config.sibling[0].protected_branches }, ['sibling.web.protected_branches']],
         ['a removed deny rule', config => { config.guards.deny = [] }, ['guards.deny']],
+        ['a deny rule narrowed to some words', config => { config.guards.deny = config.guards.deny.map((rule: object) => ({ ...rule, contains_any: ['--force'] })) }, ['guards.deny']],
         // Unsetting a rule returns it to its default, which widens where the setting was stricter.
         ['guard rules moved toward allow', config => { config.guards.rules = { 'force-push': 'approve' } }, ['guards.rules.force-push', 'guards.rules.outside-reach']],
         ['a removed secret path', config => { config.guards.secret_paths = [] }, ['guards.secret_paths']],
@@ -79,6 +80,8 @@ describe('policyChange', () => {
         ['a removed declared instance', config => { delete config.sibling[0].environment_files }, ['sibling.web.environment_files']],
         ['a removed sibling', config => { config.sibling.pop() }, ['sibling.api']],
         ['a moved sibling directory', config => { config.sibling[1].dir = 'service' }, ['sibling.api.dir']],
+        // The gate holds the profile the sibling is mounted under.
+        ['a gated sibling mounted another way', config => { config.sibling[1].mount = 'optional' }, ['sibling.api.mount']],
         ['a removed operator gate', config => { delete config.sibling[1].gate }, ['sibling.api.gate']],
         // Every new sibling is a new root the agent may write, inside the siblings root or not.
         ['a new sibling inside the siblings root', config => config.sibling.push(newSibling), ['sibling.docs']],
@@ -125,6 +128,7 @@ describe('policyChange', () => {
             config.sibling[0].protected_branches.push('release')
         }],
         ['a removed MCP approval', config => { config.mcp.approved = {} }],
+        ['another mount, since agents may edit the sibling either way', config => { config.sibling[0].mount = 'optional' }],
         ['a reworded purpose', config => { config.sibling[0].purpose = 'the storefront' }],
         ['another gate text and longer or shorter timeouts', config => {
             config.testing.gates[0].changes = 'a change to one module'

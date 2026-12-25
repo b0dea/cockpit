@@ -21,7 +21,7 @@ import { CockpitConfig, stackEnvironmentFiles, type EnvironmentFile } from '../.
 import { instructionFrontmatterDenial } from '../../guards/instruction-frontmatter.js'
 import { readAnchoredBoundedFile, readBoundedFile } from '../../bounded-read.js'
 import { guardConfigHeldReason, observeGuardConfigChange, policyChange } from '../../guards/policy-change.js'
-import { currentOverlaySourcesSha256 } from '../../surfaces/overlay-sources.js'
+import { currentOverlayDigests } from '../../surfaces/overlay-sources.js'
 import { guardRuleAction } from '../../guards/rules.js'
 import { guardTemporaryDirectories } from '../../guards/agent-writable.js'
 import {
@@ -398,7 +398,7 @@ async function unconfirmedEdit(entry: Readonly<{ cwd: string; args: readonly str
     else if (loaded.result.source.path !== judged) held = 'it is a link'
     else {
         const { config, source } = loaded.result
-        const change = await observeGuardConfigChange(judged, { sha256: source.sha256, config, overlaysSha256: currentOverlaySourcesSha256(dirname(judged), config) })
+        const change = await observeGuardConfigChange(judged, { sha256: source.sha256, config, overlays: currentOverlayDigests(dirname(judged), config) })
         if (change === undefined || change.kind === 'unchanged' || change.kind === 'non-widening') return undefined
         held = guardConfigHeldReason(change)
     }
@@ -1470,6 +1470,7 @@ export async function prepareGuardEvaluationPolicy(
                 declaredDenies: config.guards.deny.map(rule => ({
                     match: 'prefix' in rule ? 'prefix' as const : 'contains' as const,
                     argv: [...('prefix' in rule ? rule.prefix : rule.contains)], reason: rule.reason,
+                    ...('prefix' in rule && rule.contains_any ? { containsAny: [...rule.contains_any] } : {}),
                     ...(rule.fix === undefined ? {} : { fix: rule.fix }),
                 })),
                 rules: { ...config.guards.rules },

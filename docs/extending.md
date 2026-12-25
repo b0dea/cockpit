@@ -8,7 +8,7 @@ manages only the generated files in its ownership manifest.
 
 | Need | Declare | How |
 | --- | --- | --- |
-| Product instructions, skills, agents or hooks | `[[surfaces.overlays]]` | Give the overlay a stable name and feature, and list the files that hold its text (below). Use `replaces` only for an intentional core replacement. |
+| Product instructions, skills, agents or hooks | `[[surfaces.overlays]]` | Give the overlay a stable name and feature, and put its text in the file they name (below). Use `replaces` only for an intentional core replacement. |
 | Existing Compose stack | `[environment].compose_files` | Declare its paths and port variables; cockpit writes only its label override. |
 | Starting Compose file | `cockpit init --scaffold-compose` | Run it once; the written `compose.yml` is yours. |
 | Service health | a Compose `healthcheck` | Give every service one except a [job](environment.md#jobs-that-run-once); `check` warns on one without. |
@@ -16,27 +16,52 @@ manages only the generated files in its ownership manifest.
 | A look at fetched commits before a checkout holds them | `[pull].check` | Name a script that reads the commit as Git objects and exits nonzero to refuse it ([Check fetched commits](environment.md#check-fetched-commits-before-they-land)). |
 | Vendor stubs, TLS | services in your Compose file, and `environment.mounted_paths` for files they bind-mount | Follow [Compose patterns](compose-patterns.md). |
 | External tool server | `[mcp]` and `sibling[].derives.mcp_sources` | Point a sibling at its MCP declaration file (a JSON `mcpServers` object) and a person approves the server at `npx --no cockpit approve`; keep credentials outside tracked files. |
-| Extra guard policy | `[[guards.deny]]` | Match an exact command, starting with its executable, state the reason and name a safe fix when a known alternative exists. |
+| Extra guard policy | `[[guards.deny]]` | Match a command by its program and words, state the reason and name a safe fix when a known alternative exists. |
 | Your own automation | files beside `cockpit.toml` | Put scripts and task-runner files outside generated paths, then refer to them from declarations and overlays. |
 
 ## Write an overlay
 
-Keep each text in its own file under `cockpit/overlays/` beside `cockpit.toml`, and name it by its path
-there. This one is `cockpit/overlays/skills/verify-workflow/SKILL.md`:
+Keep each text in its own file under `cockpit/overlays/` beside `cockpit.toml`, and declare its name and
+feature. This one is `cockpit/overlays/skills/verify-workflow/SKILL.md`:
 
 ```toml
 [[surfaces.overlays]]
 name = "verify-workflow"
 feature = "skills"
-sources = [{ path = "skills/verify-workflow/SKILL.md" }]
 ```
 
-The feature sets the path: `rules/<name>.md`, `subagents/<name>.md`, `skills/<name>/SKILL.md` with any
-other files of that skill beside it, or `hooks.jsonc`. Each is a regular UTF-8 file of at most 64 KiB,
-not a link.
+The feature and name set the path: `rules/<name>.md`, `subagents/<name>.md`, `skills/<name>/SKILL.md` or
+`hooks.jsonc`. Each is a regular UTF-8 file of at most 64 KiB, not a link. When a skill has more files
+beside its `SKILL.md`, list every one, `SKILL.md` included:
+
+```toml
+sources = [
+  { path = "skills/verify-workflow/SKILL.md" },
+  { path = "skills/verify-workflow/references/steps.md" },
+]
+```
 
 `sync` reads the files and `check` fails once one changes, until `sync` publishes the new text. That
-sync waits for a person's yes, as a widening edit of `cockpit.toml` does.
+sync waits for a person's yes, as a widening edit of `cockpit.toml` does. To let agents publish changed
+rules, skills and agents themselves, set [`agent-instructions`](safety-and-autonomy.md#rule-overrides) to `allow`.
+
+### Rules read when needed
+
+Text in **AGENTS.md** costs every session, and Codex drops what passes 32 KiB. Give a rule that only
+some work needs a scope in its frontmatter, as files, in words or both:
+
+```markdown
+---
+paths: ["db/**"]
+when: running a migration
+---
+
+Keep migrations additive.
+```
+
+**AGENTS.md** then holds one line, telling agents to read the file before editing `db/**` or running a
+migration, and `sync` publishes the text under `.cockpit/rules/`. `paths` is the key Claude Code uses in
+`.claude/rules`, so those files move over as they are.
 
 ## Build beside cockpit
 
