@@ -8,7 +8,7 @@ it('runs every declared stage of a gate, in order, and passes when each does', a
     })
     const calls: string[] = []
     const deps = {
-        subject: async () => 'a'.repeat(64),
+        subject: async () => ({ digest: 'a'.repeat(64), repositories: [] }),
         runProductTool: async (invocation: { stage: string }) => {
             calls.push(invocation.stage)
             return { kind: 'executed' as const, exitCode: 0, signal: null, outputBytes: 1, assertion: 'passed' as const }

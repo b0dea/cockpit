@@ -556,9 +556,9 @@ toolchain, or, without one, from the common lockfile names present; each finding
 the sibling, changed since, and `pull` warns after moving one.
 
 Run `down` and then `up`, rebuilding first an image that installs the dependencies. A resumed `up`
-keeps the record; `down`, or a `sleep` that stops the stack, drops it. It is a warning, not a
-refusal: whether a changed lockfile matters is the product's call, and `test-run` does not block on
-it.
+keeps the record; `down`, or a `sleep` that stops the stack, drops it. `test-run` gives the same
+warning for a gate that needs the stack. It is a warning, not a refusal: whether a changed lockfile
+matters is the product's call, and it changes no verdict.
 
 ## Choose the Docker daemon
 

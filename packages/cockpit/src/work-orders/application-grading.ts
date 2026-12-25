@@ -145,7 +145,8 @@ export async function testRun(captured: Extract<WorkApplicationRequest, { operat
         : { comparedWith: [], note: 'no open work order records a base commit to compare tests with; accept an order before changing tests' }
     const weakening = binding ? guards.flatMap(row => row.verdict?.verdict === 'unmet' ? [`${row.id}: ${row.verdict.note}`] : []).join(' | ') : ''
     const failure = run.satisfiesGate ? '' : `${run.verdict}: ${run.reasons.join('; ') || 'declared gate was not satisfied'}`
-    return !failure && !weakening ? complete(operation, { ...run, testProtection }) : unsatisfied(operation, { ...run, testProtection }, failure, weakening || undefined)
+    const reported = { operation, value: { ...run, testProtection }, warnings: prepared.warnings }
+    return !failure && !weakening ? { kind: 'complete', ...reported } : { kind: 'unsatisfied', ...reported, reason: failure, ...weakening ? { weakening } : {} }
 }
 
 type Interruption = Readonly<{ code: string; message: string; fix: string }>

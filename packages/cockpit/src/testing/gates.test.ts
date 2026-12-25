@@ -24,7 +24,7 @@ const registry = () => createGateRegistry({
     ],
 })
 const dependencies = () => ({
-    subject: async () => 'a'.repeat(64),
+    subject: async () => ({ digest: 'a'.repeat(64), repositories: [] }),
     runProductTool: async (_invocation: ProductGateInvocation) => ({ kind: 'executed' as const, exitCode: 0, signal: null, outputBytes: 1, assertion: 'passed' as const }),
 })
 const guideInput = (): ProjectionPlannerInput => ({
@@ -94,7 +94,7 @@ describe('product-owned gates', () => {
         expect(result.verdict).toBe('DEGRADED')
         expect(result.reasons.join(' ')).toContain('spawn product-tool ENOENT')
         const drift = ['a'.repeat(64), 'b'.repeat(64)]
-        expect((await runGate(registry(), { gate: 'focused' }, { ...dependencies(), subject: async () => drift.shift()! })).verdict).toBe('VOID')
+        expect((await runGate(registry(), { gate: 'focused' }, { ...dependencies(), subject: async () => ({ digest: drift.shift()!, repositories: [] }) })).verdict).toBe('VOID')
     })
 
     it('rejects an unknown gate before dispatch and an empty registry', async () => {
