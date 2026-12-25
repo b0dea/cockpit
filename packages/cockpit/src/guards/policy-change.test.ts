@@ -64,6 +64,7 @@ describe('policyChange', () => {
         ['an emptied sibling list', config => { config.sibling[0].protected_branches = [] }, ['sibling.web.protected_branches']],
         ['a removed sibling list that named more than the cockpit protects', config => { delete config.sibling[0].protected_branches }, ['sibling.web.protected_branches']],
         ['a removed deny rule', config => { config.guards.deny = [] }, ['guards.deny']],
+        ['a deny rule narrowed to some words', config => { config.guards.deny = config.guards.deny.map((rule: object) => ({ ...rule, contains_any: ['--force'] })) }, ['guards.deny']],
         // Unsetting a rule returns it to its default, which widens where the setting was stricter.
         ['guard rules moved toward allow', config => { config.guards.rules = { 'force-push': 'approve' } }, ['guards.rules.force-push', 'guards.rules.outside-reach']],
         ['a removed secret path', config => { config.guards.secret_paths = [] }, ['guards.secret_paths']],

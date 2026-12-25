@@ -1466,6 +1466,7 @@ export async function prepareGuardEvaluationPolicy(
                 declaredDenies: config.guards.deny.map(rule => ({
                     match: 'prefix' in rule ? 'prefix' as const : 'contains' as const,
                     argv: [...('prefix' in rule ? rule.prefix : rule.contains)], reason: rule.reason,
+                    ...('prefix' in rule && rule.contains_any ? { containsAny: [...rule.contains_any] } : {}),
                     ...(rule.fix === undefined ? {} : { fix: rule.fix }),
                 })),
                 rules: { ...config.guards.rules },
