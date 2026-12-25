@@ -221,8 +221,9 @@ function hooksBytes(target: keyof typeof HOOK_ROOT, matcher: string, configFile:
     // Codex 0.167.0's hook configuration, read from its binary). Left unset, Codex reported a guard call
     // on a loaded machine as timed out after 5 s. Claude Code 2.1.325 ran the call when its hook timed out,
     // and blocked it once the hook said `onFailure: "block"` (measured 2026-11-15); the same key on the
-    // matcher did nothing. What Codex does when its timeout fires is unmeasured.
-    const guardHook = { type: 'command', command: guard, timeout: GUARD_HOOK_TIMEOUT_SECONDS, ...target === 'claudecode' ? { onFailure: 'block' } : {} }
+    // matcher did nothing. Codex 0.180.0 did the same with the same key (measured 2026-12-25); its versions
+    // before 0.173.0 ignore it and run the call.
+    const guardHook = { type: 'command', command: guard, timeout: GUARD_HOOK_TIMEOUT_SECONDS, onFailure: 'block' }
     const hooks = { PreToolUse: [{ matcher, hooks: [guardHook] }],
         SessionStart: [{ hooks: [{ type: 'command', command: sessionStart }] }] }
     const value = target === 'codexcli' ? { description: 'Generated authenticated restriction transport and session-start drift check.', hooks } : { hooks }
