@@ -121,7 +121,7 @@ function topologyStep(input: ComposeTopologyInput, composeFiles: ComposeFiles): 
     })
 }
 
-function record(value: unknown): Record<string, unknown> | undefined {
+export function record(value: unknown): Record<string, unknown> | undefined {
     return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
@@ -395,10 +395,10 @@ function profileOf(sibling: ComposeSiblingMount): string | undefined {
     return sibling.mount.startsWith('profile:') ? sibling.mount.slice('profile:'.length) : undefined
 }
 
-// Image references that differ per stack: Compose's own project name, which cockpit derives per
+// Image references and volume names that differ per stack: Compose's own project name, which cockpit derives per
 // checkout, and the leased ports.bases variables.
-function imageVariesPerStack(image: string, leased: ReadonlySet<string>): boolean {
-    return [...image.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].some(([, name]) => name === 'COMPOSE_PROJECT_NAME' || leased.has(name!))
+export function variesPerStack(name: string, leased: ReadonlySet<string>): boolean {
+    return [...name.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].some(([, variable]) => variable === 'COMPOSE_PROJECT_NAME' || leased.has(variable!))
 }
 
 // The bind findings of the services one profile set runs, judged as `up` judges them under that set.
@@ -539,7 +539,7 @@ export async function assessComposeTopology(
             message: `service ${service.id} runs image ${JSON.stringify(service.image)} by tag, so a later pull can change what runs`,
             fix: `pin it by digest, for example ${service.image.replace(/:[^/:]*$/, '')}@sha256:<digest> from docker image inspect`,
         })
-        if (service.build && service.image !== null && !imageVariesPerStack(service.image, leased)) diagnostics.push({
+        if (service.build && service.image !== null && !variesPerStack(service.image, leased)) diagnostics.push({
             severity: 'error' as const, code: 'COMPOSE_IMAGE_TAG_SHARED', target: `compose:${service.id}`,
             message: `service ${service.id} builds its image and tags it ${JSON.stringify(service.image)}, which is the same in every worktree and parallel stack, so one checkout's build replaces the image another checkout's stack runs`,
             fix: `remove image from service ${service.id}, so Compose names the build after this stack's project`,
