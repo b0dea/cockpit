@@ -272,7 +272,7 @@ cold_start_seconds = 30
         expect(consumeWorkEnvironmentConfigProjection(projection!)).toBeUndefined()
         expect(consumeLoadedConfigProjection(loaded.result)).toBeDefined()
 
-        const own = await loadCockpitConfig(fixture(`${workEnvironmentConfig}\n[environment]\nenv_files = ["shared.env", { template = "stack.example", instance = "stack.env" }]\n`))
+        const own = await loadCockpitConfig(fixture(`${workEnvironmentConfig}\n[environment]\ncompose_files = ["compose.yml"]\nenv_files = ["shared.env", { template = "stack.example", instance = "stack.env" }]\n`))
         if (own.kind === 'refusal') throw new Error(`fixture configuration did not load: ${JSON.stringify(own.diagnostics)}`)
         expect(consumeWorkEnvironmentConfigProjection(projectWorkEnvironmentConfig(own.result)!)).toMatchObject({
             environmentFiles: [{ template: 'stack.example', instance: 'stack.env' }],

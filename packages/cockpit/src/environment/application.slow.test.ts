@@ -1591,6 +1591,7 @@ describe('guard policy construction', () => {
     it('keeps the stack\'s own env instance from agents in every checkout, as it keeps a sibling\'s', async () => {
         const { root, configPath } = await observedPolicy()
         const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
+        config.environment.compose_files = ['compose.yml']
         config.environment.env_files = ['shared.values', { template: '.env.stack', instance: 'stack.values' }]
         // A sibling row for the cockpit itself may name the same instance.
         config.sibling.push({ ...config.sibling[0]!, slug: 'self', dir: '.', var: 'SELF_DIR', environment_files: [{ template: '.env.stack', instance: 'stack.values' }] })

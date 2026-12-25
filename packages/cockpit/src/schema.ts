@@ -669,8 +669,13 @@ export const CockpitConfig = z
                     message: `profile ${JSON.stringify(name)} activates nothing: the environment declares no compose_files`,
                 })
             })
-            for (const field of ['env_files', 'mounted_paths'] as const) if (cfg.environment[field]) ctx.addIssue({
-                code: 'custom', path: ['environment', field], message: `${field} serves no Compose file: the environment declares no compose_files`,
+            if (cfg.environment.mounted_paths) ctx.addIssue({
+                code: 'custom', path: ['environment', 'mounted_paths'], message: 'mounted_paths serves no Compose file: the environment declares no compose_files',
+            })
+            // An entry with a template is one setup creates and the guard keeps from agents, whatever reads it.
+            cfg.environment.env_files?.forEach((entry, index) => {
+                if (typeof entry === 'string') ctx.addIssue({ code: 'custom', path: ['environment', 'env_files', index],
+                    message: `env file ${JSON.stringify(entry)} serves no Compose file: the environment declares no compose_files` })
             })
         }
         if (cfg.docs) {
