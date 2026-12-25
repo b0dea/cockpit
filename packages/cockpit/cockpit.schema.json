@@ -337,6 +337,16 @@
                     },
                     "description": "Command prefix, as an argument list, that is refused."
                   },
+                  "contains_any": {
+                    "description": "Refuse the prefix only when one of these words follows it, wherever options put the word.",
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\uD800-\\uDFFF]{1,128}(?![\\s\\S])"
+                    }
+                  },
                   "reason": {
                     "type": "string",
                     "minLength": 1,
