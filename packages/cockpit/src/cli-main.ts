@@ -492,12 +492,12 @@ function sameToolGradeWarnings(value: unknown, env: Readonly<Record<string, stri
 }
 
 function workCommandOutcome(outcome: WorkApplicationOutcome, env: Readonly<Record<string, string | undefined>>): CommandOutcome {
-    if (outcome.kind === 'complete') return { status: 0, result: outcome.value, diagnostics: sameToolGradeWarnings(outcome.value, env) }
+    if (outcome.kind === 'complete') return { status: 0, result: outcome.value, diagnostics: [...outcome.warnings ?? [], ...sameToolGradeWarnings(outcome.value, env)] }
     if (outcome.kind === 'unsatisfied') {
         const weakened = outcome.weakening ? [weakenedTestsDiagnostic(outcome.operation, outcome.weakening)] : []
         // A failure that is only test weakening is already stated by its own diagnostic.
         const unsatisfied = weakened.length === 0 || outcome.reason !== '' ? [unsatisfiedWorkDiagnostic(outcome.operation, outcome.reason)] : []
-        return { status: 2, result: outcome.value, diagnostics: [...weakened, ...unsatisfied, ...sameToolGradeWarnings(outcome.value, env)] }
+        return { status: 2, result: outcome.value, diagnostics: [...weakened, ...unsatisfied, ...outcome.warnings ?? [], ...sameToolGradeWarnings(outcome.value, env)] }
     }
     if (outcome.kind === 'interrupted') return { status: 2, result: null, diagnostics: [{ severity: 'error', message: outcome.reason,
         code: 'WORK_GRADE_INTERRUPTED' satisfies typeof ENVIRONMENT_CODES.WORK_GRADE_INTERRUPTED,

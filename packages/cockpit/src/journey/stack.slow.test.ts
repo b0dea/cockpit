@@ -4,7 +4,7 @@ import { createServer } from 'node:net'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, expect, it } from 'vitest'
-import { cloneProduct, createMachine, createProduct, explain, JOURNEY_TIMEOUT, ok, type Product, removeScratch } from '../test-support/journey/harness.js'
+import { cloneProduct, createMachine, createProduct, explain, JOURNEY_TIMEOUT, ok, type Product, PRODUCT_FILES, removeScratch } from '../test-support/journey/harness.js'
 
 afterAll(removeScratch)
 
@@ -135,6 +135,43 @@ it('gives every stage the leased ports of a stack this checkout holds, and lease
     expect(ok(shop, ['test-run', '--gate', 'unit']).json?.result).toMatchObject({ verdict: 'PASS' })
     expect(recorded()).toBe(String(leased))
     ok(shop, ['sleep'])
+}, JOURNEY_TIMEOUT)
+
+it('names the commit of each repository it tested, and says when the running stack predates what it tests', () => {
+    // The app is a repository of its own, as a product of several has them.
+    const shop = createProduct('tested', { files: { '.gitignore': 'node_modules/\napp/\n', 'app/AGENTS.md': null, 'app/CLAUDE.md': null } })
+    const app = join(shop.root, 'app')
+    for (const path of ['app/AGENTS.md', 'app/CLAUDE.md'] as const) shop.write(path, PRODUCT_FILES[path]!)
+    shop.write('app/package-lock.json', '{}\n')
+    shop.git('init', '--quiet', '--initial-branch=main', app)
+    bringUp(shop)
+    for (const root of [shop.root, app]) {
+        shop.git('-C', root, 'add', '--all')
+        shop.git('-C', root, 'commit', '--quiet', '--message', 'Adopt cockpit')
+    }
+    const head = (root: string) => shop.git('-C', root, 'rev-parse', 'HEAD').trim()
+    const gate = (id: string) => ok(shop, ['test-run', '--gate', id]).json
+    ok(shop, ['up'])
+    expect(gate('all')).toMatchObject({ diagnostics: [], result: { verdict: 'PASS', tested: [
+        { repository: 'shop', commit: head(shop.root), uncommittedFiles: 0 }, { repository: 'siblings/app', commit: head(app), uncommittedFiles: 0 }] } })
+
+    // Editing the code a bind mount serves is the normal loop: it is reported and costs nothing.
+    shop.write('app/index.js', "console.log('edited')\n")
+    expect(gate('all')).toMatchObject({ diagnostics: [], result: { verdict: 'PASS', tested: [{ uncommittedFiles: 0 }, { uncommittedFiles: 1 }] } })
+
+    shop.write('app/package-lock.json', '{"lockfileVersion":3}\n')
+    const stale = expect.objectContaining({ severity: 'warning', code: 'STACK_INPUTS_CHANGED', message: expect.stringContaining('package-lock.json') })
+    expect(gate('all')).toMatchObject({ diagnostics: [stale], result: { verdict: 'PASS' } })
+    // A gate that uses no stack says nothing about one.
+    expect(gate('unit')?.diagnostics).toEqual([])
+
+    // Another checkout than the one mounted cannot be tested through this stack, and the warning says why.
+    const feature = join(app, '.worktrees', 'feature')
+    shop.git('-C', app, 'worktree', 'add', '--quiet', '-b', 'feature', feature)
+    ok(shop, ['use', 'app', feature])
+    const moved = shop.cockpit(['test-run', '--gate', 'all'])
+    expect(moved.json?.result.verdict).toBe('DEGRADED')
+    expect(moved.json?.diagnostics).toContainEqual(expect.objectContaining({ code: 'STACK_INPUTS_CHANGED', message: expect.stringContaining('it is now served from') }))
 }, JOURNEY_TIMEOUT)
 
 it('saves what a failing stage printed and shows where and its last lines, without dumping a passing one', () => {
