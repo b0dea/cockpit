@@ -857,6 +857,9 @@ function composeBuildContextsSafe(source: string, unread: ReadonlySet<string>): 
     }
 }
 
+/** The variable that names an active Compose profile to the Compose files, as in `COCKPIT_PROFILE_WORKER`. */
+const profileVariable = (profile: string): string => `COCKPIT_PROFILE_${profile.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
+
 export function createRuntimeAdapter(
     rawInput: RuntimeAdapterInput,
     authority?: RuntimeAdapterAuthority,
@@ -916,8 +919,11 @@ export function createRuntimeAdapter(
             || typeof runtimeCockpitId !== 'string' || !/^cockpit:[a-z0-9][a-z0-9-]*:[a-f0-9]{64}$/.test(runtimeCockpitId)) {
             return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'runtime identity labels are unavailable', input.projectName)
         }
-        interpolatedNames = [...interpolatedNames, 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID']
-        input = { ...input, env: { ...input.env,
+        // Compose leaves a profile's name out of what it interpolates, so a service that reaches an optional product, only
+        // while its profile runs, could not say so. A profile that is off leaves its variable unset, for `${NAME:+value}`.
+        const profiles = Object.fromEntries((input.activeProfiles ?? []).map((profile) => [profileVariable(profile), profile]))
+        interpolatedNames = [...interpolatedNames, 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID', ...Object.keys(profiles)]
+        input = { ...input, env: { ...input.env, ...profiles,
             COCKPIT_OWNER_ID: runtimeCockpitId, COCKPIT_STACK_ID: runtimeStackId } }
     }
     // Compose sets its project name itself, from the --project-name cockpit passes.

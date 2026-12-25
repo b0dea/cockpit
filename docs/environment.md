@@ -183,6 +183,34 @@ DATABASE_URL=postgres://shop:{generate:hex:16}@db/shop
   [`environment/templates.ts`](../packages/cockpit/src/environment/templates.ts).
 - No generated value is printed, logged or recorded outside the instance.
 
+### Write what a template cannot hold
+
+Some files only the product can make: a key pair whose halves must match, a test key a sibling already has, or
+values Varlock resolves from a password manager. Declare the command that writes them, and `setup` runs it
+last, in every checkout and worktree:
+
+```toml
+[environment]
+env_files = ["env/.secrets/derived.env"]
+prepare = { argv = ["sh", "scripts/prepare-env.sh"], timeout_seconds = 60 }
+```
+
+```sh
+# scripts/prepare-env.sh
+set -eu
+umask 077
+mkdir -p env/.secrets
+test -s env/.secrets/derived.env || varlock load --path env/ --format env > env/.secrets/derived.env
+```
+
+- It runs from the cockpit directory with the caller's environment and each sibling's variable, so
+  `"$API_DIR"` is the checkout `use` recorded.
+- It runs on every `setup`: keep what is already there, as `test -s` does.
+- Write secrets where the guard keeps agents out, such as `env/.secrets/`, and leave them out of Git.
+- When it fails or outlives `timeout_seconds`, `setup` refuses with `SETUP_PREPARE_FAILED` and the end of its
+  stderr. Its stdout is never repeated, because a resolver may print values there.
+- A person confirms the declaration, and any edit of it, at `sync`.
+
 ### Jobs that run once
 
 A migration, a bucket setup or a replica-set initiation runs, finishes and exits. Declare it the way
@@ -254,6 +282,19 @@ checkout chosen with `use` included; otherwise `up` refuses with `LIFECYCLE_PROG
 `down`, then `up --profile <name>`. When one of the added services fails, fix it and run `up` again: it
 continues without rerunning a finished job. Only `down` drops a profile. `check` judges each service's bind mounts under the default set and under the
 default set plus each other profile.
+
+A Compose file can tell which profiles are active: each sets `COCKPIT_PROFILE_` plus its upper-case name, with
+any other character as an underscore. Use it where a service depends on a product only some stacks run:
+
+```yaml
+services:
+  api:
+    environment:
+      BILLING_URL: ${COCKPIT_PROFILE_BILLING:+http://billing:3000}
+```
+
+A service already running keeps what it started with when `up --profile` adds a profile: run `down`, then
+`up --profile <name>`, to change it.
 
 ## Local URLs and port families
 

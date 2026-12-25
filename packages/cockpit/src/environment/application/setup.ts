@@ -200,6 +200,8 @@ export interface SetupCommandAdapters {
 
 export interface SetupApplicationResult extends SetupCommandResult {
     execution?: SetupExecutionEvidence
+    /** Set when `[environment] prepare` ran. */
+    prepared?: true
 }
 
 export type SetupApplicationOutcome =

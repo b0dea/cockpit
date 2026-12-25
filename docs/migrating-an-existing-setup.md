@@ -61,7 +61,11 @@ Run the old `make down`, then `cockpit up`, and keep the Makefile targets only a
 cockpit.
 
 Scripts that read ports and checkout paths from the old setup keep working once they read them from
-[`cockpit env stack`](environment.md#give-your-own-scripts-the-stacks-addresses) instead.
+[`cockpit env stack`](environment.md#give-your-own-scripts-the-stacks-addresses) instead. What the old launcher
+worked out for itself has three homes: random secrets become
+[template tokens](environment.md#create-environment-files-from-templates), values only a script can make go to
+[`prepare`](environment.md#write-what-a-template-cannot-hold), and values that depend on a profile read
+[`COCKPIT_PROFILE_<NAME>`](environment.md#compose-profiles).
 
 When everything the old path did passes under cockpit, retire it as
 [Complete the cutover](getting-started.md#complete-the-cutover) describes.

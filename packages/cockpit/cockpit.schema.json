@@ -911,6 +911,33 @@
             "additionalProperties": false
           }
         },
+        "prepare": {
+          "description": "Command every setup runs last, after it created the environment files; write it to be rerun.",
+          "type": "object",
+          "properties": {
+            "argv": {
+              "minItems": 1,
+              "maxItems": 256,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Command, as an argument list, that writes what only the product can make, such as a key pair or values Varlock resolves; it runs on the host in the cockpit directory with each sibling variable in its environment."
+            },
+            "timeout_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600,
+              "description": "Seconds the command may run before it is stopped."
+            }
+          },
+          "required": [
+            "argv",
+            "timeout_seconds"
+          ],
+          "additionalProperties": false
+        },
         "seed": {
           "description": "Command up runs once the stack is healthy, whenever a resettable volume was created since the last successful seed.",
           "type": "object",

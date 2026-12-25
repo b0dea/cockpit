@@ -23,7 +23,7 @@ const DOCUMENTED_SHELL_BLOCKS = new Map<string, readonly (typeof developer | typ
     ['docs/contributing/style.md', [developer]],
     ['docs/browser.md', [packageInstall, operator, operator]],
     ['docs/compose-patterns.md', [operator]],
-    ['docs/environment.md', [operator, runtime, operator, operator, operator, runtime, runtime, runtime, runtime]],
+    ['docs/environment.md', [operator, operator, runtime, operator, operator, operator, runtime, runtime, runtime, runtime]],
     ['docs/getting-started.md', [packageInstall, operator, operator, operator, runtime, operator, operator, operator, operator,
         runtime, runtime, runtime, developer]],
     ['docs/harness-surfaces.md', [operator, operator]],
@@ -104,7 +104,7 @@ describe('the public example cockpits', () => {
         const planted = new Map(documents)
         planted.set('docs/environment.md', `${planted.get('docs/environment.md')}\n\`\`\`sh\ncockpit unknown-command\n\`\`\`\n`)
         expect(publicShellInventory(planted).filter(row => row.kind === 'unclassified')).toContainEqual({
-            path: 'docs/environment.md', block: 10, kind: 'unclassified', reason: 'shell block and classification table differ',
+            path: 'docs/environment.md', block: 11, kind: 'unclassified', reason: 'shell block and classification table differ',
         })
     })
 })

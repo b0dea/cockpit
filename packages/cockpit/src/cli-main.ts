@@ -60,6 +60,7 @@ import { createLifecycleCommandAdapters } from './environment/lifecycle-composit
 import { isProcessStart, listenerHost, observeProcessAncestry, observeProcessStart, processHost, type HolderProcess } from './environment/claims.js'
 import { createReadCommandAdapters } from './environment/read-composition.js'
 import { initializeLocalGitRepository, runSiblingAdd, runSiblingRemove, type SiblingAddInput, type SiblingRemoveInput } from './environment/sibling-registration.js'
+import { runPrepare } from './environment/prepare-command.js'
 import { runEnvStack, siblingVariables } from './environment/stack-variables.js'
 import { runPull, runUse, type PullCommandInput, type UseCommandInput } from './environment/application/siblings.js'
 import { issueSetupRunContext, setupEnvironment, siblingsRootOf, type SetupCommandAdapters, type SetupRunContext } from './environment/application/setup.js'
@@ -635,7 +636,10 @@ function defaultHandlers(runtime: CliRuntime): Partial<CommandHandlers> {
             },
             preflight: ({ configPath }) => runPreflightApplication({ configPath }, healthAdapters(configPath)),
         }),
-        setup: (input) => setupCommand({ ...input, env }, defaultSetupAdapters),
+        setup: async (input) => {
+            const outcome = await setupCommand({ ...input, env }, defaultSetupAdapters)
+            return outcome.kind === 'complete' ? runPrepare(outcome, { configPath: resolve(input.configPath), env, execute: executeProbe }) : outcome
+        },
         sync: async ({ authorizeStaleRemoval, ...input }) => {
             return syncTeamGeneratedEnvironment(input, authorizeStaleRemoval ? { authorizeStaleRemoval } : {})
         },

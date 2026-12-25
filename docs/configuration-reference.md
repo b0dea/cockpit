@@ -236,6 +236,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `env_files` | Dotenv files, relative to the cockpit, that set the ${VAR} references of the Compose files, as docker compose --env-file reads them; a later file wins, and a leased port or sibling variable wins over all. Give a template and an instance instead of a path to have setup create the file. | array of string or table: [`[[environment.env_files]]`](#environmentenv_files) |  | 1–16 items; unique items; each item: either (string, pattern [P1](#patterns), pattern `^[^:]+$`) or (table: [`[[environment.env_files]]`](#environmentenv_files)) |
 | `profiles` | Compose profiles every up and session activates; up --profile adds more for one run. | array of string | `[]` | at most 64 items; each item: pattern `^[a-z0-9][a-z0-9_.-]*$`, at most 64 characters |
 | `install_policies` | Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale. | array of table: [`[[environment.install_policies]]`](#environmentinstall_policies) | `[]` |  |
+| `prepare` | Command every setup runs last, after it created the environment files; write it to be rerun. | table: [`[environment.prepare]`](#environmentprepare) |  |  |
 | `seed` | Command up runs once the stack is healthy, whenever a resettable volume was created since the last successful seed. | table: [`[environment.seed]`](#environmentseed) |  |  |
 
 ### `[environment.machine]`
@@ -260,6 +261,13 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | --- | --- | --- | --- | --- |
 | `toolchain` | Toolchain of the siblings whose lockfile this row names. | string |  | required; one of `"node"`, `"python"`, `"ruby"`, `"go"`, `"rust"`, `"dotnet"` |
 | `lockfile` | Lockfile, relative to the sibling, whose change leaves a running stack stale. | string |  | required; pattern [P1](#patterns) |
+
+### `[environment.prepare]`
+
+| Key | Meaning | Type | Default | Constraints |
+| --- | --- | --- | --- | --- |
+| `argv` | Command, as an argument list, that writes what only the product can make, such as a key pair or values Varlock resolves; it runs on the host in the cockpit directory with each sibling variable in its environment. | array of string |  | required; 1–256 items; each item: at least 1 character |
+| `timeout_seconds` | Seconds the command may run before it is stopped. | integer |  | required; 1–3600 |
 
 ### `[environment.seed]`
 
@@ -373,6 +381,6 @@ Agent tools load every skill's frontmatter into each session, so cockpit caps it
 | codexcli | frontmatter_bytes | 8192 | each skill's procedure |
 | opencode | frontmatter_bytes | 8192 | each skill's procedure |
 
-Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `6250001c4bb03abcfce970d96ecf4a2614d4cd868e88f8735938573a7a3cf4fd`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `b779c31b6a3a435bf44c0acc26e35eecd6d6e3916555a676ebf0b2e8b7baa5e7`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `e31e417a55b0a48b3b7710b0f18295cd6b391f9ee962fb9ab04a01bfcce9fb5c`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `a1ad290daa47dbcd508fcae10bd62d3a7c868e09d7a6031557ac1df6672fd091`).
+Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `5a8cb8486b2248daae2336763442f9c520a90f16ca8eccc21ec13ac8699f4582`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `b779c31b6a3a435bf44c0acc26e35eecd6d6e3916555a676ebf0b2e8b7baa5e7`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `e31e417a55b0a48b3b7710b0f18295cd6b391f9ee962fb9ab04a01bfcce9fb5c`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `a1ad290daa47dbcd508fcae10bd62d3a7c868e09d7a6031557ac1df6672fd091`).
 
 <!-- cockpit:ref schema=cockpit.guide_cap --> `cockpit.guide_cap` limits always-loaded guidance to 200 lines by default. The measured cost depends on each configuration's sibling guides, so it is not listed here.
