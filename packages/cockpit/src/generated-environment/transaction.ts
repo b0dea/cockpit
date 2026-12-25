@@ -16,7 +16,7 @@ import type { ResolvedExecutable } from '../environment/executable.js'
 import { readState, type BootstrapStateAddress } from '../environment/state.js'
 import { parseOwnershipManifest, projectGeneratedPathFacts, classifyGeneratedPaths, removeSharedOwnership, renderSharedPostimage,
     type OwnershipAuthority, type OwnershipManifest, type GeneratedPathFact, type SurfaceDesiredEntry } from '../surfaces/ownership.js'
-import { reservedPathSegment, type SurfaceTarget } from '../surfaces/contract.js'
+import { OWNED_FILES_MAX, reservedPathSegment, type SurfaceTarget } from '../surfaces/contract.js'
 import { isInspectedBootstrapOutputs, type InspectedBootstrapOutputs } from '../surfaces/skill-contract.js'
 import type { SurfaceChange } from '../surfaces/sync.js'
 import { exactKeys } from '../exact-keys.js'
@@ -79,7 +79,6 @@ const SHA256 = /^[a-f0-9]{64}$/
 const OWNERSHIP_PATH = '.cockpit/generated-environment-ownership.json'
 const BOOTSTRAP_CONFIGURATION_PATH = 'cockpit.toml'
 const MAX_OWNERSHIP_BYTES = 1_048_576
-const MAX_OWNED_FILES = 256
 const MAX_EXECUTABLE_BYTES = 536_870_912
 const MAX_GENERATED_BYTES = 16_777_216
 const MAX_HELPER_FRAME_BYTES = 65_536
@@ -88,6 +87,9 @@ const MAX_AUTHENTICATED_READ_BATCH = 64
 const MAX_AUTHENTICATED_READ_BATCH_BYTES = 67_108_864
 const MAX_AUTHENTICATED_READ_BATCH_RECEIPT_BYTES = MAX_HELPER_FRAME_BYTES * (MAX_AUTHENTICATED_READ_BATCH + 1)
 const MAX_PUBLICATION_BATCH_GROUPS = 8
+// The files one helper call writes and syncs, so its work stays inside HELPER_TIMEOUT_MS however
+// many files the publication holds. One group alone always fits its frame and so its call.
+const MAX_PUBLICATION_BATCH_ENTRIES = 256
 const TRANSACTION_TIMEOUT_MS = 180_000
 // Reserve the final deadline slots so forward work cannot consume rollback's budget.
 const PUBLICATION_HELPER_SLOT_MS = 500
@@ -1072,7 +1074,8 @@ async function publicationBatchRequest(
             entries: group.entries,
         }
         const candidate = { version: 1 as const, nonce, action, identity: rootIdentity, groups: [...rows, row] }
-        if (helperFrameBytes(candidate) > MAX_HELPER_FRAME_BYTES) break
+        if (helperFrameBytes(candidate) > MAX_HELPER_FRAME_BYTES
+            || rows.length > 0 && entriesPast(candidate.groups)) break
         rows.push(row)
     }
     return rows.length > 0
@@ -1266,6 +1269,39 @@ function groupFrameBounded(parent: string, entries: readonly PublicationMutation
             && Buffer.byteLength(JSON.stringify(receipt)) + 1 <= MAX_HELPER_FRAME_BYTES
 }
 
+/**
+ * The directories below one publication anchor, packed into as few helper groups as their frames
+ * allow. The schedule reserves time per group, so one group per directory would admit only a few
+ * dozen directories, fewer than a set of skills with their own reference files occupies.
+ */
+function packUnderAnchor<Phase>(
+    anchor: string,
+    phase: Phase,
+    rows: readonly Readonly<{ parent: string; phase: Phase; mutations: readonly PublicationMutation[] }>[],
+): readonly Readonly<PublicationGroup & { phase: Phase }>[] {
+    const packed: Array<Readonly<PublicationGroup & { phase: Phase }>> = []
+    let held: typeof rows[number][] = []
+    let entries: readonly PublicationMutation[] = []
+    const close = (): void => {
+        // A directory packed alone keeps its own parent.
+        if (held.length === 1) packed.push({ ...held[0]!, logicalWeight: 1 })
+        else if (held.length > 1) packed.push({ parent: anchor, phase, mutations: entries, logicalWeight: 1 })
+    }
+    for (const row of rows) {
+        const candidate = [...entries, ...row.mutations].sort((left, right) => compareCodeUnits(left.path, right.path))
+        if (held.length > 0 && groupFrameBounded(anchor, candidate)) {
+            held.push(row)
+            entries = candidate
+        } else {
+            close()
+            held = [row]
+            entries = row.mutations
+        }
+    }
+    close()
+    return packed
+}
+
 function groupMutations(mutations: readonly PublicationMutation[]): readonly PublicationGroup[] | undefined {
     type Order = 'write' | 'remove' | 'ledger'
     const grouped = new Map<string, { parent: string; phase: Order; rows: PublicationMutation[] }>()
@@ -1309,16 +1345,13 @@ function groupMutations(mutations: readonly PublicationMutation[]): readonly Pub
             ? group.mutations[0]?.compactAnchor : undefined
         const key = anchor ? `${group.phase}\0${anchor}` : undefined
         const cluster = key ? clusters.get(key) : undefined
-        if (!key || !cluster || compacted.has(key)) {
-            if (!key || !cluster) result.push({ ...group, logicalWeight: 1 })
+        if (!key || !cluster) {
+            result.push({ ...group, logicalWeight: 1 })
             continue
         }
+        if (compacted.has(key)) continue
         compacted.add(key)
-        const parents = new Set(cluster.map(row => row.parent))
-        const entries = cluster.flatMap(row => row.mutations).sort((left, right) => compareCodeUnits(left.path, right.path))
-        if (parents.size > 1 && groupFrameBounded(anchor!, entries)) {
-            result.push({ parent: anchor!, phase: group.phase, mutations: entries, logicalWeight: 1 })
-        } else for (const row of cluster) result.push({ ...row, logicalWeight: 1 })
+        result.push(...packUnderAnchor(anchor!, group.phase, cluster))
     }
     result.sort((left, right) => phaseOrder[left.phase] - phaseOrder[right.phase] || compareCodeUnits(left.parent, right.parent))
     const merged: typeof result = []
@@ -1331,6 +1364,10 @@ function groupMutations(mutations: readonly PublicationMutation[]): readonly Pub
         } else merged.push(group)
     }
     return merged.map(({ phase: _phase, ...group }) => group)
+}
+
+function entriesPast(groups: readonly Readonly<{ entries: readonly unknown[] }>[]): boolean {
+    return groups.reduce((count, group) => count + group.entries.length, 0) > MAX_PUBLICATION_BATCH_ENTRIES
 }
 
 async function prepareBatch(
@@ -1366,7 +1403,8 @@ async function prepareBatch(
             identity: anchor.identity, segments: anchor.segments, entries }
         const candidate = { version: 1 as const, nonce, action: 'prepare-batch' as const, identity: rootIdentity,
             groups: [...rows.map(row => row.request), request] }
-        if (helperFrameBytes(candidate) > MAX_HELPER_FRAME_BYTES) break
+        if (helperFrameBytes(candidate) > MAX_HELPER_FRAME_BYTES
+            || rows.length > 0 && entriesPast(candidate.groups)) break
         rows.push({ group, anchor, path, request })
         inputs = groupInputs
     }
@@ -1580,7 +1618,7 @@ async function admitBootstrapPlan(
     if (!serializable || serializable.mode !== 'bootstrap' || !isAbsolute(serializable.root) || resolve(serializable.root) !== serializable.root
         || !directoryIdentity(serializable.rootIdentity)
         || !serializable.node || !isAbsolute(serializable.node.canonicalPath) || !SHA256.test(serializable.node.sha256)
-        || !Array.isArray(serializable.mutations) || serializable.mutations.length > MAX_OWNED_FILES) {
+        || !Array.isArray(serializable.mutations) || serializable.mutations.length > OWNED_FILES_MAX) {
         return refuse('GENERATED_PUBLICATION_FAILED', 'bootstrap publication input is not an exact bounded plan', 'generated-environment')
     }
     const { node } = serializable
@@ -1772,7 +1810,7 @@ async function admitPlan(input: AdmittedPublicationPlanInput, adapters: Publicat
         || !captured.authority || !isAbsolute(captured.authority.root)
         || dirname(captured.authority.configPath) !== captured.authority.root
         || !SHA256.test(captured.generation) || !SHA256.test(captured.sourceSha256)
-        || !directoryIdentity(captured.rootIdentity) || !Array.isArray(captured.mutations) || captured.mutations.length > MAX_OWNED_FILES
+        || !directoryIdentity(captured.rootIdentity) || !Array.isArray(captured.mutations) || captured.mutations.length > OWNED_FILES_MAX
         || !captured.node || !isAbsolute(captured.node.canonicalPath) || !SHA256.test(captured.node.sha256)) {
         return refuse('GENERATED_PUBLICATION_FAILED', 'publication input is not a bounded exact plan', 'generated-environment')
     }
@@ -1896,7 +1934,7 @@ async function admitPlan(input: AdmittedPublicationPlanInput, adapters: Publicat
         bytes: captured.nextLedgerBytes, sha256: sha256Hex(captured.nextLedgerBytes), expected: ledgerState })
     const groups = groupMutations(mutations)
     const count = groups?.reduce((total, group) => total + group.logicalWeight, 0) ?? 0
-    if (!groups || count > MAX_OWNED_FILES + 1 || count * PUBLICATION_HELPER_CALLS_PER_GROUP * PUBLICATION_HELPER_SLOT_MS > TRANSACTION_TIMEOUT_MS) {
+    if (!groups || count > OWNED_FILES_MAX + 1 || count * PUBLICATION_HELPER_CALLS_PER_GROUP * PUBLICATION_HELPER_SLOT_MS > TRANSACTION_TIMEOUT_MS) {
         return refuse('GENERATED_PUBLICATION_FAILED', 'generated publication exceeds the bounded helper schedule', 'generated-environment')
     }
     const ordered = groups.flatMap(group => group.mutations)

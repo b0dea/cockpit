@@ -6,7 +6,7 @@ import { sha256Hex } from '../sha256.js'
 
 import { snapshotGeneratedJson, type JsonSnapshot, type JsonSnapshotObject, RefusalError, tryParseJson } from '../environment/contract.js'
 import { publicationCockpitId } from '../environment/identity.js'
-import { safeSurfacePath as safePath } from './contract.js'
+import { OWNED_FILES_MAX, SURFACE_OUTPUT_FIX, safeSurfacePath as safePath } from './contract.js'
 import { SURFACE_TARGETS } from './harness-registry.js'
 import { exactKeys } from '../exact-keys.js'
 
@@ -68,7 +68,6 @@ export interface SurfaceOwnershipInput {
 
 const SHA256 = /^[a-f0-9]{64}$/
 const HARNESS = /^[a-z0-9][a-z0-9-]{0,127}$/
-const MAX_ENTRIES = 256
 const MAX_FILE_BYTES = 65_536
 const MAX_TOTAL_BYTES = 4_194_304
 const SHARED_FILE_MAX_BYTES = 16_777_216
@@ -179,8 +178,11 @@ const SHIPPED_TARGETS: ReadonlySet<string> = new Set(SURFACE_TARGETS)
 export function classifySurfaceOwnership(input: unknown): SurfaceOwnershipResult {
     const captured = snapshotGeneratedJson(input)
     if (!object(captured) || !exactKeys(captured, ['configuredHarnesses', 'entries']) || !sortedUniqueStrings(captured.configuredHarnesses, SHIPPED_TARGETS)
-        || !Array.isArray(captured.entries) || captured.entries.length > MAX_ENTRIES) {
+        || !Array.isArray(captured.entries)) {
         return refusal('SURFACE_INPUT_INVALID', 'surface ownership input must be bounded canonical data')
+    }
+    if (captured.entries.length > OWNED_FILES_MAX) {
+        return refusal('SURFACE_BOUNDS', `surface output holds ${captured.entries.length} files, more than the ${OWNED_FILES_MAX} cockpit records; ${SURFACE_OUTPUT_FIX}`)
     }
     const configured = new Set(captured.configuredHarnesses as readonly string[])
     const entries: SurfaceDesiredEntry[] = []
@@ -192,7 +194,8 @@ export function classifySurfaceOwnership(input: unknown): SurfaceOwnershipResult
         if (entry.path <= priorPath) return refusal('SURFACE_PATH_CONFLICT', 'surface paths must be unique and canonically sorted', entry.path)
         priorPath = entry.path
         total += entryBytes(entry)
-        if (total > MAX_TOTAL_BYTES) return refusal('SURFACE_BOUNDS', 'surface output exceeds the total byte bound')
+        if (total > MAX_TOTAL_BYTES) return refusal('SURFACE_BOUNDS',
+            `surface output holds more than ${MAX_TOTAL_BYTES} bytes, passed at this file; ${SURFACE_OUTPUT_FIX}`, entry.path)
         entries.push(entry)
     }
     const immutable = snapshotGeneratedJson({ kind: 'complete', entries })
@@ -516,7 +519,6 @@ export interface OwnershipManifestInput extends OwnershipAuthority {
 const issuedManifests = new WeakMap<object, OwnershipAuthority>()
 const OWNERSHIP_PATH = ".cockpit/generated-environment-ownership.json"
 const MAX_OWNERSHIP_BYTES = 1_048_576
-const MAX_OWNED_FILES = 256
 const sha256 = sha256Hex
 const compareCodeUnits = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
 function confinedOwnershipPath(root: string, path: string): boolean {
@@ -601,7 +603,7 @@ function parseOwnership(bytes: string, prepared: OwnershipAuthority): OwnershipM
             || record.cockpitId !== prepared.cockpitId && !renamedPublicationId(record.cockpitId)
             || typeof record.generation !== 'string' || !SHA256.test(record.generation)
             || typeof record.integrity !== 'string' || !SHA256.test(record.integrity)
-            || !Array.isArray(record.entries) || record.entries.length > MAX_OWNED_FILES) return undefined
+            || !Array.isArray(record.entries) || record.entries.length > OWNED_FILES_MAX) return undefined
         const source = ownRecord(record.source)
         if (!source || !exactKeys(source, ['path', 'sha256'])
             || source.path !== basename(prepared.configPath) || typeof source.sha256 !== 'string' || !SHA256.test(source.sha256)) return undefined
@@ -708,7 +710,7 @@ export function projectGeneratedPathFacts(
     if (!issued || !object(expected) || issued.root !== expected.root || issued.cockpitId !== expected.cockpitId
         || issued.configPath !== expected.configPath) return refusal('SURFACE_OWNERSHIP_INVALID', 'ownership authority was not issued for this cockpit and config')
     const captured = snapshotGeneratedJson(declarations)
-    if (!Array.isArray(captured) || captured.length > MAX_ENTRIES) return refusal('SURFACE_OWNERSHIP_INVALID', 'producer declarations must be bounded canonical data')
+    if (!Array.isArray(captured) || captured.length > OWNED_FILES_MAX) return refusal('SURFACE_OWNERSHIP_INVALID', 'producer declarations must be bounded canonical data')
     const byPath = new Map<string, GeneratedPathDeclaration>()
     for (const row of captured) {
         if (!object(row) || !['generated-environment', 'environment-data-plane', 'surface-render'].includes(String(row.producer))) {
@@ -772,9 +774,9 @@ function captureNativeBytes(input: unknown): Uint8Array | undefined {
 }
 
 export function classifyGeneratedPaths(facts: readonly GeneratedPathFact[], observations: unknown): GeneratedPathClassificationResult {
-    if (!Array.isArray(facts) || facts.length > MAX_ENTRIES || facts.some(fact => !issuedFacts.has(fact))
+    if (!Array.isArray(facts) || facts.length > OWNED_FILES_MAX || facts.some(fact => !issuedFacts.has(fact))
         || new Set(facts.map(fact => fact.path)).size !== facts.length) return refusal('SURFACE_OWNERSHIP_INVALID', 'classification requires unique issued ownership facts')
-    if (!Array.isArray(observations) || isProxy(observations) || observations.length > MAX_ENTRIES + 1) return refusal('SURFACE_INPUT_INVALID', 'observations must be a bounded array')
+    if (!Array.isArray(observations) || isProxy(observations) || observations.length > OWNED_FILES_MAX + 1) return refusal('SURFACE_INPUT_INVALID', 'observations must be a bounded array')
     const rows = new Map<string, Record<string, unknown>>()
     for (let index = 0; index < observations.length; index += 1) {
         const descriptor = Object.getOwnPropertyDescriptor(observations, String(index))

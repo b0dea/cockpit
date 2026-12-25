@@ -7,6 +7,8 @@ import {
     captureSurfaceBatch,
     SURFACE_FILE_MAX_BYTES,
     SURFACE_OUTPUT_MAX_BYTES,
+    SURFACE_OUTPUT_MAX_FILES,
+    surfaceBundleProblem,
     type RenderedSurfaceFile,
     type SurfaceBatch,
     type SurfaceFeature,
@@ -151,6 +153,22 @@ it('admits the declared aggregate byte limit and refuses one file beyond it', ()
 
     expect(bundleSurfaceFiles(rendered.slice(0, fileCount))).toHaveLength(fileCount)
     expect(bundleSurfaceFiles(rendered)).toBeUndefined()
+})
+
+it('says which limit or which file kept a rendered set out', () => {
+    const file = (path: string, bytes = 'codex') => ({ target: 'codexcli' as const, path, bytes, sha256: sha256(bytes) })
+    const over = SURFACE_OUTPUT_MAX_FILES + 1
+    const heavy = Array.from({ length: SURFACE_OUTPUT_MAX_BYTES / SURFACE_FILE_MAX_BYTES + 1 },
+        (_, index) => file(`rules/${index}.md`, 'x'.repeat(SURFACE_FILE_MAX_BYTES)))
+
+    expect(surfaceBundleProblem([file('AGENTS.md')])).toBeUndefined()
+    expect(surfaceBundleProblem(Array.from({ length: over }, (_, index) => file(`rules/${index}.md`))))
+        .toMatch(new RegExp(`${over} files.*more than the ${SURFACE_OUTPUT_MAX_FILES}.*fewer overlay files.*\\[surfaces\\] tools`))
+    expect(surfaceBundleProblem(heavy))
+        .toContain(`${heavy.length * SURFACE_FILE_MAX_BYTES} bytes in ${heavy.length} files, more than the ${SURFACE_OUTPUT_MAX_BYTES}`)
+    expect(surfaceBundleProblem([])).toContain('no files')
+    expect(surfaceBundleProblem([file('rules/a.md'), file('rules/a.md')])).toContain('codexcli/rules/a.md twice')
+    expect(surfaceBundleProblem([{ ...file('rules/b.md'), sha256: '0'.repeat(64) }])).toContain('codexcli/rules/b.md')
 })
 
 it('refuses empty, malformed, colliding, escaped, or hash-incoherent rendered sets', () => {

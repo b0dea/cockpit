@@ -29,6 +29,7 @@ import {
     type StandingCost,
 } from '../../surfaces/projection.js'
 import { renderSurfaceSet, type SurfaceInputEvidence } from '../../surfaces/render.js'
+import { obstructedRefusal } from './path-obstacle.js'
 import { stripDevelopmentMarkers } from '../../surfaces/development-markers.js'
 import { renderConsumerInstructions } from '../../surfaces/consumer-instructions.js'
 import { expandRestrictions } from '../../surfaces/restrictions.js'
@@ -496,7 +497,8 @@ export async function prepareSurfaces(
     if (adopted.entries.some(entry => entry.path === 'CLAUDE.md')) {
         const existingClaude = claudeRow && claudeRow.kind !== 'complete' ? claudeRow
             : await readAnchoredEntry(prepared.root, 'CLAUDE.md', MAX_SURFACE_FILE_BYTES, prepared.node, adapters)
-        if (existingClaude.kind === 'invalid') return refuse('SURFACE_STATE_CONFLICT', 'the existing Claude guide could not be observed safely', 'CLAUDE.md')
+        if (existingClaude.kind === 'invalid') return obstructedRefusal(prepared.root, ['CLAUDE.md'],
+            'SURFACE_STATE_CONFLICT', 'the existing Claude guide could not be observed safely', 'CLAUDE.md')
         if (existingClaude.kind === 'file') {
             let bytes: string
             try { bytes = new TextDecoder('utf-8', { fatal: true }).decode(existingClaude.bytes) } catch {

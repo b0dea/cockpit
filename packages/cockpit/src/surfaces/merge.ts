@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import { snapshotJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
+import { snapshotJson, type JsonSnapshot, type JsonSnapshotObject, JSON_MAX_BYTES, snapshotGeneratedJson } from '../environment/contract.js'
 import { LoadedSurfaceOverlay, SurfaceDeclaration, type SurfaceDeclaration as SurfaceDeclarationValue } from '../schema.js'
 import type { SurfaceFeature } from './contract.js'
 
@@ -78,7 +78,11 @@ function compareName(left: { readonly name: string }, right: { readonly name: st
 export function mergeSurfaceDeclarations(coreInput: unknown, overlayInput: unknown): SurfaceMergeResult {
     const captured = snapshotJson({ core: coreInput, overlays: overlayInput })
     if (!isObject(captured)) {
-        return refusal('SURFACE_INPUT_INVALID', 'core and overlay declarations must be bounded immutable data')
+        // Measured on a wider snapshot, which runs no caller code, as JSON.stringify of the input would.
+        const bytes = Buffer.byteLength(JSON.stringify(snapshotGeneratedJson({ core: coreInput, overlays: overlayInput })) ?? '')
+        return refusal('SURFACE_INPUT_INVALID', bytes > JSON_MAX_BYTES
+            ? `the shipped and overlay declarations hold ${bytes} bytes, more than the ${JSON_MAX_BYTES} cockpit reads; shorten the overlay files or declare fewer`
+            : 'core and overlay declarations must be bounded immutable data')
     }
     const coreResult = SurfaceDeclaration.array().safeParse(captured.core)
     const overlayResult = LoadedSurfaceOverlay.array().safeParse(captured.overlays)

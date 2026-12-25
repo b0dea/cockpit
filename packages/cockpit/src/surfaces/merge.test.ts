@@ -107,4 +107,10 @@ describe('surface merge authority', () => {
         expect(surfaceDeclarationSha256(value)).toBe(createHash('sha256').update(JSON.stringify(value)).digest('hex'))
         expect(surfaceDeclarationSha256({ ...value, name: 'other' })).not.toBe(surfaceDeclarationSha256(value))
     })
+    it('names the bytes and the limit when the declarations hold too much to read', () => {
+        const overlays = Array.from({ length: 20 }, (_, index) => declaration(`large-${index}`, 'rules', 'x'.repeat(60_000)))
+
+        expect(mergeSurfaceDeclarations([], overlays)).toMatchObject({ kind: 'refusal', code: 'SURFACE_INPUT_INVALID',
+            message: expect.stringMatching(/hold 1\d{6} bytes, more than the 1048576 .*declare fewer/) })
+    })
 })
