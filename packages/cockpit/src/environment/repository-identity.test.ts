@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { repositoryIdentity } from './repository-identity.js'
+import { checkoutRepositoryIdentity, repositoryIdentity } from './repository-identity.js'
 
 describe('repository identity', () => {
     it('normalizes supported HTTPS, SSH URL, and SCP transports to one identity', () => {
@@ -75,6 +75,13 @@ describe('repository identity', () => {
         expect(result).toEqual({ kind: 'unknown', reason: 'credentialed' })
         expect(JSON.stringify(result)).not.toContain(remote)
         expect(JSON.stringify(result)).not.toMatch(/token|password/)
+    })
+
+    it('reads the repository of a checkout whose HTTPS origin names an account, and no other credentialed address', () => {
+        expect(checkoutRepositoryIdentity('https://someone@code.invalid/owner/service.git')).toEqual({
+            kind: 'known', identity: { host: 'code.invalid', owner: 'owner', repository: 'service' },
+        })
+        expect(checkoutRepositoryIdentity('someone@code.invalid:owner/service.git')).toEqual({ kind: 'unknown', reason: 'credentialed' })
     })
 
     it.each([

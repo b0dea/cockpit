@@ -99,3 +99,8 @@ export function repositoryIdentity(value: unknown): RepositoryIdentityResult {
     if (path.startsWith('/')) return unknown('malformed')
     return known(host, path)
 }
+
+/** The repository a checkout's own origin names. An HTTPS origin may name the account that signs in, which says nothing about which repository it is. */
+export function checkoutRepositoryIdentity(origin: unknown): RepositoryIdentityResult {
+    return repositoryIdentity(typeof origin === 'string' ? origin.replace(/^(https:\/\/)[^/@]+@/i, '$1') : origin)
+}

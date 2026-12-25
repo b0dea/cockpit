@@ -21,7 +21,7 @@ import { GUARD_LOCAL_PATHS, writeCockpitLocalFiles } from '../guards/local-ident
 import type { CockpitConfig, Sibling } from '../schema.js'
 import { ENVIRONMENT_CODES, errorCause, hasErrorCode, RefusalError, tryParseJson, type EnvironmentDiagnostic, type ExecutionStep } from './contract.js'
 import { GIT_CHILD_CONFIG, resolveGitExecutable, type ResolvedExecutable } from './executable.js'
-import { repositoryIdentity, type RepositoryIdentity } from './repository-identity.js'
+import { checkoutRepositoryIdentity, repositoryIdentity, type RepositoryIdentity } from './repository-identity.js'
 import { redactSensitiveMessage } from './sensitive.js'
 import { gitEnvironment } from './setup.js'
 
@@ -257,7 +257,7 @@ async function checkoutIdentity(git: GitRunner, directory: string): Promise<Chec
     const [toplevel, commonDirectory] = located.stdout.split('\n')
     if (!toplevel || !commonDirectory) return { reason: 'Git did not name its working tree and object store' }
     const origin = await git.run(directory, 'checkout:origin', ['config', '--get', 'remote.origin.url'])
-    const identity = origin.kind === 'complete' ? repositoryIdentity(origin.stdout) : undefined
+    const identity = origin.kind === 'complete' ? checkoutRepositoryIdentity(origin.stdout) : undefined
     try {
         return {
             toplevel: await realpath(toplevel), commonDirectory: await realpath(commonDirectory),
