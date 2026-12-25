@@ -135,7 +135,8 @@ env_files = [
   `down` and `reset` need no file. Where the entry has a template, the refusal says to run `setup`.
 - A build context cannot come from an env file: cockpit never reads the value, and it could name a
   remote repository.
-- A changed file changes the stack's inputs: run `down`, then `up`.
+- A changed file changes the stack's inputs: run `down`, then `up`. `restart` and `rebuild` refuse until
+  then, since one service would get values the others do not have.
 
 A `${VAR}` that neither cockpit nor a declared file sets, and that has no default, is refused with
 `COMPOSE_VARIABLE_UNRESOLVED`. Write `${VAR:-}` where empty is what you mean. Compose does not load a
@@ -240,7 +241,8 @@ set, so `down` removes the profile services too. `up --profile <name>` adds a pr
 stack: it starts that profile's services and leaves the containers already there alone. It needs this
 checkout to be the stack's only holder and nothing else the stack started from to have changed, a
 checkout chosen with `use` included; otherwise `up` refuses with `LIFECYCLE_PROGRESS_INVALID`: run
-`down`, then `up --profile <name>`. Only `down` drops a profile. `check` judges each service's bind mounts under the default set and under the
+`down`, then `up --profile <name>`. When one of the added services fails, fix it and run `up` again: it
+continues without rerunning a finished job. Only `down` drops a profile. `check` judges each service's bind mounts under the default set and under the
 default set plus each other profile.
 
 ## Local URLs and port families
