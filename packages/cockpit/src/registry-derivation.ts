@@ -1,7 +1,9 @@
 import {
     CockpitConfig,
+    stackEnvironmentFiles,
     type CockpitConfig as CockpitConfigValue,
 } from './schema.js'
+import { sha256Hex } from './sha256.js'
 
 export interface RegistryMcpSource {
     readonly slug: string
@@ -9,7 +11,11 @@ export interface RegistryMcpSource {
     readonly path: string
 }
 
+/** The owner of the cockpit's own instances, from `environment.env_files`; no sibling slug can spell it. */
+export const COCKPIT_SLUG = '.'
+
 export interface RegistrySecretPath {
+    /** The sibling the instance lives in, or `COCKPIT_SLUG`. */
     readonly slug: string
     readonly siblingDir: string
     readonly path: string
@@ -23,6 +29,13 @@ type DeepReadonly<T> = T extends (...args: never[]) => unknown
         : T extends object
             ? { readonly [Key in keyof T]: DeepReadonly<T[Key]> }
             : T
+
+/** The name a guard lists an instance under. The cockpit's own carries no slug, so no sibling's can equal it. */
+export function instanceName(slug: string, path: string): string {
+    // A restriction name holds 64 characters and a slug may be as long, so the digest covers the slug too.
+    const digest = sha256Hex(`${slug}\0${path}`).slice(0, 12)
+    return slug === COCKPIT_SLUG ? digest : `${slug.slice(0, 51)}-${digest}`
+}
 
 export interface DerivedRegistry {
     readonly config: DeepReadonly<CockpitConfigValue>
@@ -62,11 +75,9 @@ export function deriveRegistry(input: unknown): RegistryDerivationResult {
         siblingDir: sibling.dir,
         path: source.path,
     })))
-    const secretPaths = parsed.data.sibling.flatMap((sibling) => (sibling.environment_files ?? []).map((file) => ({
-        slug: sibling.slug,
-        siblingDir: sibling.dir,
-        path: file.instance,
-        kind: 'instance' as const,
-    })))
+    const secretPaths = [
+        ...parsed.data.sibling.map((sibling) => ({ slug: sibling.slug, siblingDir: sibling.dir, files: sibling.environment_files ?? [] })),
+        { slug: COCKPIT_SLUG, siblingDir: '.', files: stackEnvironmentFiles(parsed.data) },
+    ].flatMap(({ slug, siblingDir, files }) => files.map((file) => ({ slug, siblingDir, path: file.instance, kind: 'instance' as const })))
     return { kind: 'complete', result: { config, mcpSources, secretPaths } }
 }

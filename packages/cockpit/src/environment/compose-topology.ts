@@ -50,6 +50,8 @@ export interface ComposeServiceTopology {
     readonly id: string
     readonly ports: readonly ComposePublishedPort[]
     readonly healthcheck: boolean
+    /** A job another service waits for with `service_completed_successfully`; it exits rather than serving. */
+    readonly runsOnce?: true
     readonly image: string | null
     readonly build: boolean
     /** The service's fixed `container_name`, `null` when Compose names the container itself. */
@@ -119,7 +121,7 @@ function topologyStep(input: ComposeTopologyInput, composeFiles: ComposeFiles): 
     })
 }
 
-function record(value: unknown): Record<string, unknown> | undefined {
+export function record(value: unknown): Record<string, unknown> | undefined {
     return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
@@ -180,6 +182,12 @@ export function composePublishedPorts(rawPorts: unknown = []): readonly ComposeP
     return ports.every(port => port !== undefined) ? ports : undefined
 }
 
+/** The dependencies a service waits for to finish, which is how Compose files declare a job. */
+export function awaitedCompletions(dependsOn: unknown): readonly string[] {
+    return Object.entries(record(dependsOn) ?? {}).flatMap(([name, dependency]) =>
+        record(dependency)?.condition === 'service_completed_successfully' ? [name] : [])
+}
+
 function projectServices(stdout: Buffer): readonly ComposeServiceTopology[] | undefined {
     let parsed: unknown
     try { parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(stdout)) } catch { return undefined } // The caller refuses output that is not UTF-8 JSON; parser text would quote it.
@@ -187,6 +195,7 @@ function projectServices(stdout: Buffer): readonly ComposeServiceTopology[] | un
     if (!services) return undefined
     const names = Object.keys(services).sort()
     if (names.length > SERVICE_LIMIT || names.some(name => !SERVICE_ID.test(name))) return undefined
+    const jobs = new Set(names.flatMap(name => awaitedCompletions(record(services[name])?.depends_on)))
     const projected: ComposeServiceTopology[] = []
     for (const id of names) {
         const service = record(services[id])
@@ -214,7 +223,7 @@ function projectServices(stdout: Buffer): readonly ComposeServiceTopology[] | un
             mountSources.push(source)
         }
         projected.push({
-            id, ports, healthcheck,
+            id, ports, healthcheck, ...jobs.has(id) ? { runsOnce: true as const } : {},
             image: image ?? null, build: service.build !== undefined, containerName: containerName ?? null, mountSources,
             ...profiles.length > 0 ? { profiles: profiles as string[] } : {},
         })
@@ -307,16 +316,17 @@ export function bindHolder(bind: string, declared: readonly string[]): string | 
  * lands in it or when an admitted bind holds it: a generated host path inside a checkout bound
  * whole reaches the container through that bind, and nothing it is declared for (reset deleting
  * it, the ignore block, the product writing there) needs a mount of its own. Any other declared
- * source is missing. Both `check` and `up` judge their binds with this one rule.
+ * source is missing. A permitted source admits a bind and is never missing, because which services
+ * use it depends on the active profiles. Both `check` and `up` judge their binds with this one rule.
  */
-export function compareBindSources(binds: readonly string[], declared: readonly string[]): Readonly<{
+export function compareBindSources(binds: readonly string[], declared: readonly string[], permitted: readonly string[] = []): Readonly<{
     missing: readonly string[]; unexpected: readonly string[]
 }> {
     const used = new Set<string>()
     const admitted: string[] = []
     const unexpected: string[] = []
     for (const bind of new Set(binds)) {
-        const owner = bindHolder(bind, declared)
+        const owner = bindHolder(bind, [...declared, ...permitted])
         if (owner === undefined) unexpected.push(bind)
         else { used.add(owner); admitted.push(bind) }
     }
@@ -357,6 +367,17 @@ export async function redirectedBindSources(binds: readonly string[], declared: 
     return redirected.sort((left, right) => left.bind.localeCompare(right.bind))
 }
 
+/** The cockpit's directory and the absolute paths in it a container may be handed. */
+export type OwnMounts = Readonly<{ root: string; paths: readonly string[] }>
+
+/**
+ * What a bind must stay inside once links are followed. A bind of a mounted path is held to the cockpit rather than to
+ * the path itself, so a declared directory replaced by a link does not hand a container what it points at.
+ */
+export function bindBounds(declared: readonly string[], own: OwnMounts | undefined): readonly string[] {
+    return own && own.paths.length > 0 ? [...declared, own.root] : declared
+}
+
 interface ComposeTopologyDeclarations {
     /** From composeProjectDirectory; a relative bind source, or a variable's relative default, resolves against it. */
     readonly projectDirectory: string
@@ -364,6 +385,8 @@ interface ComposeTopologyDeclarations {
     readonly siblings: readonly ComposeSiblingMount[]
     /** The `environment.generated_host_paths`, as declared and absolute, which `up` hands to containers beside the checkouts. */
     readonly hostPaths: readonly Readonly<{ declared: string; path: string }>[]
+    /** The cockpit and its `environment.mounted_paths`, absolute. */
+    readonly own?: OwnMounts
     /** The `environment.profiles` every `up` activates. */
     readonly profiles?: readonly string[]
 }
@@ -372,10 +395,10 @@ function profileOf(sibling: ComposeSiblingMount): string | undefined {
     return sibling.mount.startsWith('profile:') ? sibling.mount.slice('profile:'.length) : undefined
 }
 
-// Image references that differ per stack: Compose's own project name, which cockpit derives per
+// Image references and volume names that differ per stack: Compose's own project name, which cockpit derives per
 // checkout, and the leased ports.bases variables.
-function imageVariesPerStack(image: string, leased: ReadonlySet<string>): boolean {
-    return [...image.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].some(([, name]) => name === 'COMPOSE_PROJECT_NAME' || leased.has(name!))
+export function variesPerStack(name: string, leased: ReadonlySet<string>): boolean {
+    return [...name.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].some(([, variable]) => variable === 'COMPOSE_PROJECT_NAME' || leased.has(variable!))
 }
 
 // The bind findings of the services one profile set runs, judged as `up` judges them under that set.
@@ -395,8 +418,8 @@ async function assessBinds(
         service: service.id, source, path: composeBindPath(source, declarations.projectDirectory, variables) })))
         .filter(bind => bind.path !== 'volume')
     const resolved = binds.flatMap(bind => bind.path === undefined ? [] : [bind.path])
-    const { missing, unexpected } = compareBindSources(resolved, declared)
-    const redirected = (await redirectedBindSources(resolved, declared, resolve)).map(({ bind }) => bind)
+    const { missing, unexpected } = compareBindSources(resolved, declared, declarations.own?.paths)
+    const redirected = (await redirectedBindSources(resolved, bindBounds(declared, declarations.own), resolve)).map(({ bind }) => bind)
     const under = active.length === 0 ? '' : ` with profile ${active.join(', ')} active`
     for (const sibling of mounted) {
         if (!missing.includes(sibling.path)) continue
@@ -418,13 +441,13 @@ async function assessBinds(
     for (const bind of binds) {
         const why = bind.path === undefined
             ? 'whose host side names a variable cockpit does not supply and gives it no default'
-            : unexpected.includes(bind.path) ? `which lies inside no mounted sibling${under} and is no environment.generated_host_paths entry`
-                : redirected.includes(bind.path) ? 'which resolves through a symbolic link to a path outside the sibling that holds it' : undefined
+            : unexpected.includes(bind.path) ? `which lies inside no mounted sibling${under} and no environment.mounted_paths or environment.generated_host_paths entry`
+                : redirected.includes(bind.path) ? 'which resolves through a symbolic link to a path outside the sibling or cockpit that holds it' : undefined
         if (why === undefined) continue
         diagnostics.push({
             severity: 'error' as const, code: 'COMPOSE_BIND_UNDECLARED', target: `compose:${bind.service}:${bind.source}`,
             message: `service ${bind.service} bind-mounts ${bind.path ?? bind.source}, ${why}; up hands a container only the checkouts and host paths cockpit.toml declares, so it would refuse to start`,
-            fix: `bind a directory inside a mounted sibling (its variable, as in "\${VAR}/path", or a path relative to the first Compose file's directory), list the path under environment.generated_host_paths, or remove the bind mount from service ${bind.service}; then run ${cockpitCommand('check')}`,
+            fix: `bind a directory inside a mounted sibling (its variable, as in "\${VAR}/path", or a path relative to the first Compose file's directory), list a path of the cockpit itself under environment.mounted_paths, or under environment.generated_host_paths when reset may delete it, or remove the bind mount from service ${bind.service}; then run ${cockpitCommand('check')}`,
         })
     }
     return diagnostics
@@ -505,7 +528,8 @@ export async function assessComposeTopology(
             message: `service ${service.id} sets container_name ${JSON.stringify(service.containerName)}, and Docker allows one container of a name, so a second checkout's stack fails to start`,
             fix: `remove container_name from service ${service.id} and address it by its Compose service name, or with docker compose exec ${service.id}`,
         })
-        if (!service.healthcheck) diagnostics.push({
+        // A job is ready once it has finished, so a healthcheck would add nothing.
+        if (!service.healthcheck && !service.runsOnce) diagnostics.push({
             severity: 'warning' as const, code: 'COMPOSE_HEALTHCHECK_MISSING', target: `compose:${service.id}`,
             message: `service ${service.id} declares no Compose healthcheck, so running is treated as ready`,
             fix: `add a healthcheck to service ${service.id} that succeeds only once it serves requests`,
@@ -515,7 +539,7 @@ export async function assessComposeTopology(
             message: `service ${service.id} runs image ${JSON.stringify(service.image)} by tag, so a later pull can change what runs`,
             fix: `pin it by digest, for example ${service.image.replace(/:[^/:]*$/, '')}@sha256:<digest> from docker image inspect`,
         })
-        if (service.build && service.image !== null && !imageVariesPerStack(service.image, leased)) diagnostics.push({
+        if (service.build && service.image !== null && !variesPerStack(service.image, leased)) diagnostics.push({
             severity: 'error' as const, code: 'COMPOSE_IMAGE_TAG_SHARED', target: `compose:${service.id}`,
             message: `service ${service.id} builds its image and tags it ${JSON.stringify(service.image)}, which is the same in every worktree and parallel stack, so one checkout's build replaces the image another checkout's stack runs`,
             fix: `remove image from service ${service.id}, so Compose names the build after this stack's project`,

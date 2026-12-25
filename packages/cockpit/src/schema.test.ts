@@ -273,6 +273,15 @@ describe('environment declarations', () => {
         expect(schema['x-cockpit-runtime-checks']).toContainEqual({ path, rule })
     })
 
+    it.each([
+        ['mounted path that reset deletes', { generated_host_paths: ['.cockpit/generated/data'], mounted_paths: ['.cockpit/generated/data/stubs'] }, ['environment', 'mounted_paths', 0]],
+        ['mounted path without Compose files', { compose_files: [], resettable_volumes: [], profiles: [], seed: undefined, mounted_paths: ['stubs'] }, ['environment', 'mounted_paths']],
+        ['env file without Compose files', { compose_files: [], resettable_volumes: [], profiles: [], seed: undefined, env_files: [{ template: 'env/a.env.example', instance: 'env/a.env' }, 'env/stack.env'] }, ['environment', 'env_files', 1]],
+    ])('refuses a %s', (_name, environment, path) => {
+        const parsed = CockpitConfig.safeParse({ ...stackConfig, environment: { ...stackConfig.environment, ...environment } })
+        expect(parsed.success ? [] : parsed.error.issues.map(issue => issue.path)).toEqual([path])
+    })
+
     it('accepts the minimal example through runtime and editor schemas', async () => {
         const minimal = parseToml(await readFile(fileURLToPath(new URL('../../../examples/minimal/cockpit.toml', import.meta.url)), 'utf8'))
         const validate = publishedCockpitValidator

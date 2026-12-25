@@ -47,16 +47,21 @@ const SurfacePath = SafeRelativePath.and(z.string().max(4096).regex(
 ))
 
 const LocalComposePath = SafeRelativePath.regex(/^[^:]+$/, 'expected a local compose file path')
-export const EnvironmentFile = z
+const environmentFile = (instance: typeof SafeRelativePath) => z
     .object({
-        template: SafeRelativePath.describe('Tracked template file the instance is created from.'),
-        instance: SafeRelativePath.describe('Machine-local file created from the template and left out of version control.'),
+        template: SafeRelativePath.describe('Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes.'),
+        instance: instance.describe('Machine-local file created from the template and left out of version control.'),
     })
     .strict()
     .refine((file) => file.template !== file.instance, {
         message: 'template and instance must name different files',
         path: ['instance'],
     })
+export const EnvironmentFile = environmentFile(SafeRelativePath)
+/** An `environment.env_files` entry: a file the project prepares itself, or one `setup` creates from a template. */
+const StackEnvFile = z.union([LocalComposePath, environmentFile(LocalComposePath)])
+/** The file an `environment.env_files` entry hands to Compose. */
+export const stackEnvFilePath = (entry: z.infer<typeof StackEnvFile>): string => typeof entry === 'string' ? entry : entry.instance
 
 // `up` holds one authority window open while every service starts, and each start step runs for
 // the declared budget. A budget beyond what that window can hold was silently cut to five minutes,
@@ -101,7 +106,9 @@ export const Environment = z
         machine: MachineFloor.optional().describe('Least the container runtime must offer before the stack starts.'),
         resettable_volumes: z.array(ResettableVolumeId).default([]).describe('Compose volumes that reset may delete and recreate, named by their Compose key.'),
         generated_host_paths: z.array(GeneratedHostPath).default([]).describe('Host paths cockpit generates and owns, relative to the cockpit.'),
+        mounted_paths: z.array(SafeRelativePath).min(1).max(64).optional().describe('Files and directories of the cockpit itself, relative to it, that a Compose service may bind-mount; cockpit never deletes them.'),
         compose_files: z.array(LocalComposePath).default([]).describe('Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written.'),
+        env_files: z.array(StackEnvFile).min(1).max(16).optional().describe('Dotenv files, relative to the cockpit, that set the ${VAR} references of the Compose files, as docker compose --env-file reads them; a later file wins, and a leased port or sibling variable wins over all. Give a template and an instance instead of a path to have setup create the file.'),
         profiles: z.array(ComposeProfileName).max(64).default([]).describe('Compose profiles every up and session activates; up --profile adds more for one run.'),
         install_policies: z.array(InstallPolicy).default([]).describe('Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale.'),
         // Product data lives in the resettable volumes, so the seed reruns exactly when one of them is
@@ -116,7 +123,9 @@ export const Environment = z
         const identities = {
             resettable_volumes: environment.resettable_volumes,
             generated_host_paths: environment.generated_host_paths,
+            mounted_paths: environment.mounted_paths ?? [],
             compose_files: environment.compose_files,
+            env_files: (environment.env_files ?? []).map(stackEnvFilePath),
             profiles: environment.profiles,
         }
 
@@ -125,6 +134,13 @@ export const Environment = z
                 ctx.addIssue({ code: 'custom', path: [field], message: `${field} contains a duplicate identity` })
             }
         }
+
+        // `reset` deletes a generated host path whole, and with it whatever is kept inside.
+        environment.mounted_paths?.forEach((path, index) => {
+            const generated = environment.generated_host_paths.find((entry) => path === entry || path.startsWith(`${entry}/`))
+            if (generated !== undefined) ctx.addIssue({ code: 'custom', path: ['mounted_paths', index],
+                message: `${JSON.stringify(path)} lies in generated_host_paths entry ${JSON.stringify(generated)}, which reset deletes` })
+        })
 
         // A seed reruns only when a resettable volume is new, so without one it would run once and
         // never again while reading as a control.
@@ -658,6 +674,14 @@ export const CockpitConfig = z
                     message: `profile ${JSON.stringify(name)} activates nothing: the environment declares no compose_files`,
                 })
             })
+            if (cfg.environment.mounted_paths) ctx.addIssue({
+                code: 'custom', path: ['environment', 'mounted_paths'], message: 'mounted_paths serves no Compose file: the environment declares no compose_files',
+            })
+            // An entry with a template is one setup creates and the guard keeps from agents, whatever reads it.
+            cfg.environment.env_files?.forEach((entry, index) => {
+                if (typeof entry === 'string') ctx.addIssue({ code: 'custom', path: ['environment', 'env_files', index],
+                    message: `env file ${JSON.stringify(entry)} serves no Compose file: the environment declares no compose_files` })
+            })
         }
         if (cfg.docs) {
             const paths = [...cfg.docs.living.map((path, index) => ({ path, at: ['docs', 'living', index] })),
@@ -694,6 +718,11 @@ export type Sibling = z.infer<typeof Sibling>
 export type Acquire = z.infer<typeof Acquire>
 type Toolchain = z.infer<typeof Toolchain>
 export type EnvironmentFile = z.infer<typeof EnvironmentFile>
+
+/** The template and instance pairs `environment.env_files` declares, which `setup` creates in the cockpit itself. */
+export function stackEnvironmentFiles(config: Readonly<{ environment: Readonly<{ env_files?: readonly z.infer<typeof StackEnvFile>[] | undefined }> }>): readonly EnvironmentFile[] {
+    return (config.environment.env_files ?? []).filter(entry => typeof entry !== 'string')
+}
 export type MachineFloor = z.infer<typeof MachineFloor>
 export type ResettableVolumeId = z.infer<typeof ResettableVolumeId>
 export type GeneratedHostPath = z.infer<typeof GeneratedHostPath>

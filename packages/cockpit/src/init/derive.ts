@@ -14,7 +14,7 @@ import { parse as parseToml } from 'smol-toml'
 import { LineCounter, parse as parseYaml, parseDocument } from 'yaml'
 import { readBoundedInput } from '../config/load.js'
 import { errorCause, hasErrorCode, type Diagnostic } from '../environment/contract.js'
-import { assessComposeTopology, bindHolder, composeBindPath, composeProjectDirectory, composePublishedPorts, splitComposeShort, type ComposeServiceTopology } from '../environment/compose-topology.js'
+import { assessComposeTopology, bindHolder, composeBindPath, composeProjectDirectory, composePublishedPorts, splitComposeShort, awaitedCompletions, type ComposeServiceTopology } from '../environment/compose-topology.js'
 import { repositoryIdentity } from '../environment/repository-identity.js'
 import { redactSensitiveText } from '../environment/sensitive.js'
 import { formatShellCommand, initCommand } from '../fix-catalogue.js'
@@ -826,6 +826,7 @@ export async function composeFindings(input: Readonly<{ root: string; draft: str
     const references = draft.environment?.compose_files
     if (!Array.isArray(references) || references.length === 0 || references.some(reference => typeof reference !== 'string')) return []
     const services = new Map<string, ComposeServiceTopology>()
+    const jobs = new Set<string>()
     const unread: Diagnostic[] = []
     for (const reference of references as string[]) {
         const read = await readBounded(input.root, '.', reference)
@@ -834,6 +835,7 @@ export async function composeFindings(input: Readonly<{ root: string; draft: str
         try { document = parseYaml(read.text) as typeof document }
         catch (error) { unread.push(unreadable(reference, `it is not valid YAML (${error instanceof Error ? error.name : 'parse error'})`)); continue }
         for (const [id, service] of Object.entries(document?.services ?? {})) {
+            for (const job of awaitedCompletions(service?.depends_on)) jobs.add(job)
             const ports = composePublishedPorts(service?.ports)
             if (ports === undefined || services.has(id)) continue
             const health = service.healthcheck as { disable?: unknown; test?: unknown } | undefined
@@ -844,7 +846,7 @@ export async function composeFindings(input: Readonly<{ root: string; draft: str
         }
     }
     const bases = draft.ports?.bases
-    const found = await assessComposeTopology([...services.values()], { projectDirectory: composeProjectDirectory(input.root, references as string[]),
+    const found = await assessComposeTopology([...services.values()].map(service => jobs.has(service.id) ? { ...service, runsOnce: true as const } : service), { projectDirectory: composeProjectDirectory(input.root, references as string[]),
         portVariables: bases !== null && typeof bases === 'object' ? Object.keys(bases) : [], siblings: [], hostPaths: [] })
     return [...unread, ...found.filter(row => row.code === 'COMPOSE_PORT_NOT_LEASED' || row.code === 'COMPOSE_CONTAINER_NAME_FIXED' || row.code === 'COMPOSE_IMAGE_TAG_SHARED'
         || row.code === 'COMPOSE_HEALTHCHECK_MISSING')

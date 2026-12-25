@@ -20,9 +20,11 @@ import { tmpdir } from 'node:os'
 import { inspect } from 'node:util'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { inspectEnvironmentKeys, planEnvironmentSeed, seedEnvironmentInstanceSync } from './templates.js'
+import { inspectEnvironmentKeys, observeTemplateHealth, planEnvironmentSeed, seedEnvironmentInstanceSync } from './templates.js'
 
 const scratch: string[] = []
+/** The most bytes the key reader accepts in one environment file. */
+const LIMIT = 1024 * 1024
 
 function workspace(): string {
     const path = mkdtempSync(join(tmpdir(), 'cockpit-environment-template-'))
@@ -290,6 +292,21 @@ describe('environment template keys', () => {
     })
 })
 
+describe('environment template health', () => {
+    it('judges the cockpit\'s own instances beside the siblings\'', async () => {
+        const root = workspace()
+        const environmentFiles = [{ template: 'stack.env.example', instance: '.env.stack' }]
+        const verdicts = async () => Object.fromEntries((await observeTemplateHealth({
+            stackId: `stack:${'0'.repeat(64)}` as never, observedAt: new Date().toISOString(), siblingRoot: root, siblings: [], cockpit: { root, environmentFiles },
+        })).map(row => [row.code, row.observed]))
+        writeFileSync(join(root, 'stack.env.example'), 'TOKEN={generate:hex:32}\n')
+
+        expect(await verdicts()).toMatchObject({ ENVIRONMENT_FILE_NOT_FOUND: { value: false } })
+        writeFileSync(join(root, '.env.stack'), 'TOKEN=private\n')
+        expect(await verdicts()).toMatchObject({ ENVIRONMENT_FILE_NOT_FOUND: { value: true }, ENVIRONMENT_KEYS_STALE: { value: true } })
+    })
+})
+
 describe('environment instance seeding', () => {
     it('publishes exact template bytes once with a private mode and confined report', async () => {
         const root = workspace()
@@ -329,30 +346,215 @@ describe('environment instance seeding', () => {
         expect(statSync(root).mtimeMs).toBe(before)
     })
 
-    it('never overwrites or back-fills an existing stale instance', async () => {
+    it('fills each generation token with fresh bytes and leaves the rest of the template as it is', async () => {
         const root = workspace()
-        const template = '.env.example'
-        const instance = '.env'
-        writeFileSync(join(root, template), 'PRESENT=public\nMISSING=public\n')
-        const original = Buffer.from('PRESENT=private-secret\n')
-        writeFileSync(join(root, instance), original)
+        const literal = [
+            '# SESSION_KEY={generate:hex:32}',
+            'PLAIN=value',
+            'NOTED=value # was {generate:hex:32}',
+            'REFERENCE=${generate:-fallback}',
+        ]
+        writeFileSync(join(root, '.env.example'), [
+            ...literal,
+            'SESSION_KEY={generate:hex:32}',
+            'WEBHOOK_SECRET=whsec_{generate:base64:24}',
+            'DATABASE_URL="postgres://shop:{generate:hex:16}@db/shop#{generate:hex:16}" # local',
+            '',
+        ].join('\n'))
+        const plan = await planEnvironmentSeed({ siblingRoot: root, environmentFile: { template: '.env.example', instance: '.env' } })
 
-        const plan = await planEnvironmentSeed({
-            siblingRoot: root,
-            environmentFile: { template, instance },
+        const result = seedEnvironmentInstanceSync(plan)
+
+        const lines = readFileSync(join(root, '.env'), 'utf8').split('\n')
+        expect(lines.slice(0, 4)).toEqual(literal)
+        const session = /^SESSION_KEY=([0-9a-f]{64})$/.exec(lines[4]!)?.[1]
+        const webhook = /^WEBHOOK_SECRET=whsec_([A-Za-z0-9+/]{32})$/.exec(lines[5]!)?.[1]
+        const database = /^DATABASE_URL="postgres:\/\/shop:([0-9a-f]{32})@db\/shop#([0-9a-f]{32})" # local$/.exec(lines[6]!)
+        expect([session, webhook, database?.[1], database?.[2]]).not.toContain(undefined)
+        expect(database![1]).not.toBe(database![2])
+        expect(statSync(join(root, '.env')).mode & 0o777).toBe(0o600)
+        expect(result).toEqual({ kind: 'created', siblingRoot: root, destination: join(realpathSync(root), '.env') })
+    })
+
+    it.each([
+        ['an unknown encoding', 'TOKEN={generate:base58:32}', 'TOKEN'],
+        ['too few bytes', 'TOKEN={generate:hex:15}', 'TOKEN'],
+        ['too many bytes', 'TOKEN=prefix-{generate:base64:65}', 'TOKEN'],
+        ['no byte count', 'TOKEN={generate:hex}', 'TOKEN'],
+        ['a token outside a value', '{generate:hex:32}', undefined],
+    ])('refuses a generation token with %s by line and key, and writes nothing', async (_label, line, key) => {
+        const root = workspace()
+        writeFileSync(join(root, '.env.example'), `GOOD={generate:hex:32}\n${line}\n`)
+        const plan = await planEnvironmentSeed({ siblingRoot: root, environmentFile: { template: '.env.example', instance: '.env' } })
+
+        expect(seedEnvironmentInstanceSync(plan)).toEqual({
+            kind: 'refusal', code: 'ENVIRONMENT_FILE_MALFORMED', path: join(realpathSync(root), '.env.example'), line: 2, ...(key ? { key } : {}),
         })
-        expect(plan).toEqual({
-            kind: 'unchanged',
-            siblingRoot: root,
-            destination: join(realpathSync(root), instance),
-        })
-        expect(seedEnvironmentInstanceSync(plan)).toEqual(plan)
-        expect(readFileSync(join(root, instance))).toEqual(original)
-        await expect(inspectEnvironmentKeys({
-            siblingRoot: root,
-            templatePath: join(root, template),
-            instancePath: join(root, instance),
-        })).resolves.toMatchObject({ kind: 'stale', missingKeys: ['MISSING'] })
+        expect(readdirSync(root)).toEqual(['.env.example'])
+    })
+
+    it('creates the instance\'s missing directories for the owner alone, and none when the template is refused', async () => {
+        const root = workspace()
+        const environmentFile = { template: '.env.example', instance: 'env/.secrets/stack/.env' }
+        mkdirSync(join(root, 'env'))
+        writeFileSync(join(root, '.env.example'), 'TOKEN={generate:hex:8}\n')
+        expect(seedEnvironmentInstanceSync(await planEnvironmentSeed({ siblingRoot: root, environmentFile }))).toMatchObject({ code: 'ENVIRONMENT_FILE_MALFORMED' })
+        expect(readdirSync(join(root, 'env'))).toEqual([])
+
+        writeFileSync(join(root, '.env.example'), 'TOKEN={generate:hex:32}\n')
+        const result = seedEnvironmentInstanceSync(await planEnvironmentSeed({ siblingRoot: root, environmentFile }))
+
+        expect(result).toEqual({ kind: 'created', siblingRoot: root, destination: join(realpathSync(root), environmentFile.instance) })
+        expect(readFileSync(join(root, environmentFile.instance), 'utf8')).toMatch(/^TOKEN=[0-9a-f]{64}\n$/)
+        for (const path of ['env/.secrets', 'env/.secrets/stack']) expect(statSync(join(root, path)).mode & 0o777).toBe(0o700)
+        expect((await planEnvironmentSeed({ siblingRoot: root, environmentFile })).kind).toBe('unchanged')
+    })
+
+    it.each([
+        ['a link', 'SETUP_PATH_SYMLINK', (path: string, outside: string) => symlinkSync(outside, path)],
+        ['a file', 'SETUP_PATH_TYPE_INVALID', (path: string) => writeFileSync(path, '')],
+    ])('names %s in place of a directory the instance needs, before the plan and after it', async (_label, code, block) => {
+        const root = workspace()
+        const outside = workspace()
+        const plan = () => planEnvironmentSeed({ siblingRoot: root, environmentFile: { template: '.env.example', instance: 'env/.secrets/.env' } })
+        writeFileSync(join(root, '.env.example'), 'TOKEN=\n')
+        mkdirSync(join(root, 'env'))
+        const early = await plan()
+        block(join(root, 'env/.secrets'), outside)
+
+        expect(await plan()).toEqual({ kind: 'refusal', code, path: join(realpathSync(root), 'env/.secrets') })
+        expect(seedEnvironmentInstanceSync(early)).toMatchObject({ kind: 'refusal', code: 'TEMPLATE_PATH_OUTSIDE_ROOT' })
+        expect(readdirSync(outside)).toEqual([])
+    })
+
+    it('appends exactly the keys a template gained and leaves every existing byte in place', async () => {
+        const root = workspace()
+        const environmentFile = { template: '.env.example', instance: '.env' }
+        const instancePath = join(root, '.env')
+        writeFileSync(join(root, '.env.example'), 'PRESENT=public\nADDED=plain # kept\nMISSING={generate:hex:32}\n')
+        const original = 'OWN=private-canary\nPRESENT=private-secret'
+        writeFileSync(instancePath, original, { mode: 0o640 })
+        const before = statSync(instancePath)
+
+        const plan = await planEnvironmentSeed({ siblingRoot: root, environmentFile })
+        const result = seedEnvironmentInstanceSync(plan)
+
+        expect(result).toEqual({ kind: 'appended', siblingRoot: root, destination: join(realpathSync(root), '.env'), addedKeys: ['ADDED', 'MISSING'] })
+        const written = readFileSync(instancePath, 'utf8')
+        expect(written.startsWith(`${original}\nADDED=plain # kept\nMISSING=`)).toBe(true)
+        expect(written.slice(`${original}\nADDED=plain # kept\n`.length)).toMatch(/^MISSING=[0-9a-f]{64}\n$/)
+        expect(statSync(instancePath)).toMatchObject({ ino: before.ino, mode: before.mode })
+        // The next run finds nothing missing, so a generated value is never replaced.
+        const again = await planEnvironmentSeed({ siblingRoot: root, environmentFile })
+        expect(again.kind).toBe('unchanged')
+        seedEnvironmentInstanceSync(again)
+        expect(readFileSync(instancePath, 'utf8')).toBe(written)
+    })
+
+    it('leaves an instance alone where its template is not one assignment per line', async () => {
+        const root = workspace()
+        const environmentFile = { template: '.env.example', instance: '.env' }
+        writeFileSync(join(root, '.env.example'), 'CERTIFICATE="first\nsecond"\n')
+
+        expect(seedEnvironmentInstanceSync(await planEnvironmentSeed({ siblingRoot: root, environmentFile })).kind).toBe('created')
+
+        expect((await planEnvironmentSeed({ siblingRoot: root, environmentFile })).kind).toBe('unchanged')
+    })
+
+    it.each([
+        ['a double-quoted value', 'CERT="first\nPART=last"\n'],
+        ['a single-quoted value', "CERT= 'first\nPART=last'\n"],
+        ['a backquoted value', 'CERT=`first\nPART=last`\n'],
+        ['a triple-quoted value', 'CERT="""first\nPART=last"""\n'],
+        ['an escaped quote', 'CERT="first\\"\nPART=last"\n'],
+    ])('reads no key inside %s that spans lines, in the template or the instance', async (_label, spanning) => {
+        const root = workspace()
+        const instancePath = join(root, '.env')
+        const plan = () => planEnvironmentSeed({ siblingRoot: root, environmentFile: { template: '.env.example', instance: '.env' } })
+        writeFileSync(join(root, '.env.example'), spanning)
+        writeFileSync(instancePath, 'PART=own\n')
+        expect(seedEnvironmentInstanceSync(await plan())).toMatchObject({ kind: 'unchanged' })
+        expect(readFileSync(instancePath, 'utf8')).toBe('PART=own\n')
+
+        writeFileSync(join(root, '.env.example'), 'CERT=\nPART=\nADDED=\n')
+        writeFileSync(instancePath, `OWN=\n${spanning}`)
+        expect(await plan()).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_FILE_MALFORMED', path: join(realpathSync(root), '.env'), line: 2 })
+    })
+
+    it('appends beside values whose quotes close on their own line', async () => {
+        const root = workspace()
+        const original = 'A="it\'s" # don\'t\nB=\'say "hi"\'\nC="a\\"b"\nD="""x"""\nE=it\'s\nF=""\n'
+        writeFileSync(join(root, '.env.example'), 'A=\nB=\nC=\nD=\nE=\nF=\nADDED="one"\n')
+        writeFileSync(join(root, '.env'), original)
+
+        const result = seedEnvironmentInstanceSync(await planEnvironmentSeed({ siblingRoot: root, environmentFile: { template: '.env.example', instance: '.env' } }))
+
+        expect(result).toMatchObject({ kind: 'appended', addedKeys: ['ADDED'] })
+        expect(readFileSync(join(root, '.env'), 'utf8')).toBe(`${original}ADDED="one"\n`)
+    })
+
+    it.each([['no instance', undefined], ['an instance', 'KEY=own\n']])('names a template it cannot read, or that is too large, with %s', async (_label, existing) => {
+        const root = workspace()
+        const templatePath = join(root, '.env.example')
+        const files = existing === undefined ? ['.env.example'] : ['.env', '.env.example']
+        const plan = () => planEnvironmentSeed({ siblingRoot: root, environmentFile: { template: '.env.example', instance: '.env' } })
+        if (existing !== undefined) writeFileSync(join(root, '.env'), existing)
+        writeFileSync(templatePath, `KEY=${'x'.repeat(LIMIT)}\n`)
+        expect(await plan()).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_FILE_TOO_LARGE', path: join(realpathSync(root), '.env.example') })
+
+        writeFileSync(templatePath, 'KEY=\nADDED=\n')
+        chmodSync(templatePath, 0)
+        // Root reads a file whatever its mode.
+        if (process.getuid?.() !== 0) expect(await plan()).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_FILE_UNREADABLE', path: join(realpathSync(root), '.env.example') })
+        expect(readdirSync(root).sort()).toEqual(files)
+    })
+
+    it('writes nothing when the filled-in instance would pass the limit its readers keep', async () => {
+        const root = workspace()
+        const templatePath = join(root, '.env.example')
+        const instancePath = join(root, '.env')
+        const environmentFile = { template: '.env.example', instance: '.env' }
+        const token = 'TOKEN={generate:hex:64}\n'
+        const seed = async () => seedEnvironmentInstanceSync(await planEnvironmentSeed({ siblingRoot: root, environmentFile }))
+        const generatedLine = 'TOKEN=\n'.length + 128
+        const padded = (length: number) => `PAD=${'x'.repeat(length - 'PAD=\n'.length)}\n`
+
+        writeFileSync(templatePath, padded(LIMIT - generatedLine + 1) + token)
+        expect(await seed()).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_FILE_TOO_LARGE', path: join(realpathSync(root), '.env.example') })
+        expect(readdirSync(root)).toEqual(['.env.example'])
+
+        // One byte less is exactly the limit, which the next run still reads.
+        writeFileSync(templatePath, padded(LIMIT - generatedLine) + token)
+        expect(await seed()).toMatchObject({ kind: 'created' })
+        expect(statSync(instancePath).size).toBe(LIMIT)
+        expect(await seed()).toMatchObject({ kind: 'unchanged' })
+
+        writeFileSync(templatePath, `PAD=\n${token}`)
+        const own = padded(LIMIT - generatedLine + 1)
+        writeFileSync(instancePath, own)
+        expect(await seed()).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_FILE_TOO_LARGE', path: join(realpathSync(root), '.env') })
+        expect(readFileSync(instancePath, 'utf8') === own).toBe(true)
+    })
+
+    it('refuses to append to an instance it cannot read key by key, that changed since the plan, or that has another name', async () => {
+        const root = workspace()
+        const instancePath = join(root, '.env')
+        const destination = join(realpathSync(root), '.env')
+        const plan = () => planEnvironmentSeed({ siblingRoot: root, environmentFile: { template: '.env.example', instance: '.env' } })
+        writeFileSync(join(root, '.env.example'), 'PRESENT=\nMISSING=\n')
+        writeFileSync(instancePath, 'PRESENT=one\nPRESENT=private-canary\n')
+        expect(await plan()).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_FILE_MALFORMED', path: destination, line: 2 })
+
+        writeFileSync(instancePath, 'PRESENT=one\n')
+        const stale = await plan()
+        writeFileSync(instancePath, 'PRESENT=one\nMISSING=two\n')
+        expect(seedEnvironmentInstanceSync(stale)).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_SEED_PRECONDITION_CHANGED', path: destination })
+        expect(readFileSync(instancePath, 'utf8')).toBe('PRESENT=one\nMISSING=two\n')
+
+        writeFileSync(instancePath, 'PRESENT=one\n')
+        linkSync(instancePath, join(root, 'other-name'))
+        expect(seedEnvironmentInstanceSync(await plan())).toEqual({ kind: 'refusal', code: 'TEMPLATE_PATH_OUTSIDE_ROOT', path: destination })
+        expect(readFileSync(instancePath, 'utf8')).toBe('PRESENT=one\n')
     })
 
     it('lets exactly one racing creator publish and never exposes a partial file', async () => {

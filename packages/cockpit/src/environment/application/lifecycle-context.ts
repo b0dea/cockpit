@@ -97,7 +97,8 @@ export type ReadinessRefusal<T> = (diagnostics: readonly EnvironmentDiagnostic[]
 
 // A teardown (sleep, down) only stops and removes what the stack labelled, so the runtime it reads
 // need not match the mounts cockpit.toml declares; bring-up and health still require that match.
-export type RuntimeReadinessPurpose = 'teardown'
+/** `recorded` reads the stack as it was started, without the profiles this run adds. */
+export type RuntimeReadinessPurpose = 'teardown' | 'recorded'
 
 interface LifecycleCommandAdapters {
     load(input: UpCommandInput | SleepCommandInput): Promise<EnvironmentCommandOutcome<LifecycleRunContext>>

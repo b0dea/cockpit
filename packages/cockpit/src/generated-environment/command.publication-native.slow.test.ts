@@ -1100,6 +1100,8 @@ describe('public surface publication transaction', () => {
                 var: 'LONG_DIR', purpose: 'Synthetic library', guides: ['CONTRIBUTING.md'], environment_files: [{ template: '.env.example', instance: '.env' }] }))
             declaration.sibling.push(CockpitConfig.shape.sibling.element.parse({ slug: 'self', dir: relative(estate, fixture.root), mount: 'none', acquire: 'none',
                 var: 'SELF_DIR', purpose: 'The cockpit checkout itself', environment_files: [{ template: 'local[1].env.example', instance: 'local[1].env' }, { template: 'caf\u00e9.example', instance: 'caf\u00e9.conf' }] }))
+            // The stack's own instance lies in the cockpit root too, with or without a sibling row for it.
+            declaration.environment.env_files = [{ template: 'stack.example', instance: 'stack.values' }]
             await writeFile(fixture.configPath, stringifyToml(CockpitConfig.parse(declaration)))
 
             const synchronized = await syncGeneratedEnvironment({ configPath: fixture.configPath })
@@ -1108,7 +1110,7 @@ describe('public surface publication transaction', () => {
             // `/` anchors a rule at the project root; measured on Claude Code 2.1.314, 2026-10-30, with an unruled control beside it.
             // A non-ASCII name is denied under both Unicode normal forms, which Claude Code compares literally.
             expect(settings.permissions.deny!.filter(rule => rule.startsWith('Read('))).toEqual(['Read(//**/.env)', 'Read(//**/.env.*)', 'Read(//**/.secrets/**)', 'Read(//**/app/.env)', 'Read(//**/hosted/.env)', 'Read(//**/long/.env)',
-                'Read(/cafe\u0301.conf)', 'Read(/caf\u00e9.conf)', 'Read(/local?1?.env)'])
+                'Read(/cafe\u0301.conf)', 'Read(/caf\u00e9.conf)', 'Read(/local?1?.env)', 'Read(/stack.values)'])
             expect(settings.permissions.deny).toContain('Edit(/.cockpit/guards/bash-guard.sh)')
             const openCode = JSON.parse((await readFile(join(fixture.root, 'opencode.jsonc'), 'utf8')).replace(/\/\* cockpit:owner:[^*]+ \*\//g, '')) as {
                 permission: { external_directory: Record<string, 'allow'>; read: Record<string, 'deny'>; edit: Record<string, 'deny'> }
@@ -1118,7 +1120,7 @@ describe('public surface publication transaction', () => {
             const guide = await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')
             expect(guide).toContain('`DEV.md` in `hosted`; `CONTRIBUTING.md` in `long`')
             expect(guide).not.toContain(`in \`${relative(estate, fixture.root)}\``)
-            expect(openCode.permission.read).toMatchObject({ '.secrets/*': 'deny', 'app/.env': 'deny', 'hosted/.env': 'deny' })
+            expect(openCode.permission.read).toMatchObject({ '.secrets/*': 'deny', 'app/.env': 'deny', 'hosted/.env': 'deny', 'stack.values': 'deny' })
             expect(openCode.permission.edit).toMatchObject({ '.cockpit/guards/bash-guard.sh': 'deny', '*/.git/hooks/*': 'deny' })
         })
 

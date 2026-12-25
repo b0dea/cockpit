@@ -3,6 +3,7 @@ import { proposeGeneratedEnvironmentRepair } from '../../repair.js'
 import { dirname, join, resolve } from 'node:path'
 import { loadCockpitConfig, observeConfigSource } from '../../config/load.js'
 import type { Diagnostic } from '../../diagnostics.js'
+import { stackEnvFilePath } from '../../schema.js'
 import { classifyGeneratedPaths, encodeOwnershipManifest, type SurfacePriorOwnedEntry } from '../../surfaces/ownership.js'
 import { SIBLING_GUIDE_MARKER } from '../../surfaces/projection.js'
 import type { SurfaceObservedEntry } from '../../surfaces/sync.js'
@@ -11,6 +12,8 @@ import { nodeAuthority, readAnchoredFile, readAnchoredBatches, readAnchoredRoots
 import { errorCause, RefusalError } from '../contract.js'
 import { observationEnvironment, resolveDockerExecutable } from '../executable.js'
 import { assessComposeTopology, composeProjectDirectory, observeComposeTopology } from '../compose-topology.js'
+import { sharedVolumeNames, suppliedVariables, unresolvedComposeVariables } from '../compose-variables.js'
+import { envFileUnavailable, readComposeArtifacts, readComposeEnvFile, unresolvedVariables } from '../runtime.js'
 import { declaredRuntime } from '../declaration.js'
 import { refusalOutcome as refuse } from '../../refusal.js'
 import {
@@ -266,14 +269,26 @@ async function composeTopologyDiagnostics(
         fix: 'install Docker with the Compose plugin on PATH and make `docker compose config` succeed for environment.compose_files' }]
     const root = dirname(loaded.result.source.path)
     const siblingsRoot = resolve(root, config.cockpit.siblings_root)
-    return assessComposeTopology(observed.services, {
+    const [files, envFiles] = await Promise.all([readComposeArtifacts(root, config.environment.compose_files),
+        Promise.all((config.environment.env_files ?? []).map(entry => readComposeEnvFile(root, stackEnvFilePath(entry))))])
+    // An env file is often untracked, so a fresh clone or a CI job lacks it; what it would set is unknown there, and `up` judges it.
+    const refused = envFiles.flatMap((file, index) => file.kind === 'unavailable' ? [envFileUnavailable(config.environment.env_files![index]!, file.reason)] : [])
+    const supplied = suppliedVariables([...Object.keys(config.ports.bases), ...config.sibling.map(sibling => sibling.var), 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID', 'COMPOSE_PROJECT_NAME'],
+        envFiles.flatMap(file => file.kind === 'complete' ? [file.file] : []))
+    const unset = envFiles.some(file => file.kind !== 'complete') ? [] : (files ?? []).flatMap(({ reference, source }) => {
+        const variables = unresolvedComposeVariables(source, supplied)
+        return variables.length > 0 ? [unresolvedVariables(reference, variables)] : []
+    })
+    const shared = (files ?? []).flatMap(({ source }) => sharedVolumeNames(source, Object.keys(config.ports.bases)))
+    return [...refused, ...unset, ...shared, ...await assessComposeTopology(observed.services, {
         projectDirectory: composeProjectDirectory(root, config.environment.compose_files),
         portVariables: Object.keys(config.ports.bases),
         siblings: config.sibling.map(sibling => ({
             slug: sibling.slug, var: sibling.var, mount: sibling.mount, path: resolve(siblingsRoot, sibling.dir) })),
         hostPaths: config.environment.generated_host_paths.map(declared => ({ declared, path: resolve(root, declared) })),
+        own: { root, paths: (config.environment.mounted_paths ?? []).map(path => resolve(root, path)) },
         profiles: config.environment.profiles,
-    })
+    })]
 }
 
 export async function checkGeneratedEnvironment(

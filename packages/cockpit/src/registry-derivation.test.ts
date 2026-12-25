@@ -25,11 +25,13 @@ function derivedConfig(): Record<string, unknown> {
         environment_files: [{ template: '.env.worker.example', instance: '.env.worker' }],
         derives: { mcp_sources: [{ path: '.mcp.json' }] },
     } as never)
+    config.environment.compose_files = ['compose.yml']
+    config.environment.env_files = ['env/.env.shared', { template: 'env/stack.env.example', instance: 'env/.env.local' }]
     return config as unknown as Record<string, unknown>
 }
 
 describe('registry derivation', () => {
-    it('indexes the MCP sources and secret paths the siblings declare and drops derives from the configuration', () => {
+    it('indexes the MCP sources and secret paths the siblings and the stack declare and drops derives from the configuration', () => {
         const result = deriveRegistry(derivedConfig())
         expect(result.kind).toBe('complete')
         if (result.kind !== 'complete') return
@@ -42,6 +44,7 @@ describe('registry derivation', () => {
         expect(result.result.secretPaths).toEqual([
             { slug: 'app', siblingDir: 'app', path: '.env', kind: 'instance' },
             { slug: 'worker', siblingDir: 'worker', path: '.env.worker', kind: 'instance' },
+            { slug: '.', siblingDir: '.', path: 'env/.env.local', kind: 'instance' },
         ])
         expect(result.result.config.sibling[1]).not.toHaveProperty('derives')
     })

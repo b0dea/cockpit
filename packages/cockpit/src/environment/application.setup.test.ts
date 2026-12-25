@@ -1191,8 +1191,8 @@ describe('setup application choreography', () => {
                 return { kind: 'complete', status: 0, diagnostics: [], result: { steps: [{ id, exitCode: 0, signal: null, stdoutBytes: 0, stderrBytes: 0 }] } }
             },
             observeSource: async () => ({ state: 'available', ...context.source }),
-            withIgnore: async ({ sibling }, use) => { events.push(`ignore:${sibling.slug}`); return use() },
-            planSeed: async ({ sibling }) => { const siblingRoot = resolve(context.siblingsRoot, sibling.dir); const destination = resolve(siblingRoot, '.env'); events.push(`seed-plan:${sibling.slug}`); return seeds.has(sibling.slug) ? { kind: 'unchanged', siblingRoot, destination } : readySeed(siblingRoot) },
+            withIgnore: async ({ sibling }, use) => { events.push(`ignore:${sibling!.slug}`); return use() },
+            planSeed: async ({ sibling, root: siblingRoot }) => { const destination = resolve(siblingRoot, '.env'); events.push(`seed-plan:${sibling!.slug}`); return seeds.has(sibling!.slug) ? { kind: 'unchanged', siblingRoot, destination } : readySeed(siblingRoot) },
             seed: (plan) => { const siblingRoot = plan.kind === 'ready' ? plan.siblingRoot : ''; const slug = siblingRoot.split('/').at(-1) ?? ''; const destination = resolve(siblingRoot, '.env'); events.push(`seed:${slug}`); seeds.add(slug); return { kind: 'created', siblingRoot, destination } },
         }
 
@@ -1250,10 +1250,9 @@ describe('setup application choreography', () => {
                 syncInstructionFiles: async ({ siblingRoot }) => ({ kind: 'none', root: siblingRoot }),
                 execute: async () => ({ kind: 'refusal', status: 2, diagnostics: [{ severity: 'error', code: 'EXECUTION_STEP_FAILED', message: 'failed' }], result: null, execution: { completedStepIds: [], failedStep: { id: 'setup:api:clone', started: true }, compensation: { attemptedStepIds: [], completedStepIds: [], failed: [] } } }),
                 observeSource: async () => ({ state: 'available', ...candidate.source }),
-                withIgnore: async ({ sibling }, use) => { events.push(`ignore:${sibling.slug}`); return use() },
-                planSeed: async ({ sibling }) => {
-                    events.push(`seed-plan:${sibling.slug}`)
-                    const siblingRoot = resolve(candidate.siblingsRoot, sibling.dir)
+                withIgnore: async ({ sibling }, use) => { events.push(`ignore:${sibling!.slug}`); return use() },
+                planSeed: async ({ sibling, root: siblingRoot }) => {
+                    events.push(`seed-plan:${sibling!.slug}`)
                     return existsSync(resolve(siblingRoot, '.env'))
                         ? { kind: 'unchanged', siblingRoot, destination: resolve(siblingRoot, '.env') }
                         : readySeed(siblingRoot)

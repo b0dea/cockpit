@@ -1,16 +1,17 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path'
-import { realpath } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import { parseDocument } from 'yaml'
 import { readBoundedFile } from '../bounded-read.js'
 import { authenticatedExecutionOutcome, failedStepStderr, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
-import { MAX_COLD_START_SECONDS } from '../schema.js'
+import { MAX_COLD_START_SECONDS, stackEnvFilePath } from '../schema.js'
 import { consumeMachineFloorConfigProjection, type MachineFloorConfigProjection } from '../config/load.js'
 import {
     RefusalError,
     DOCKER_CLIENT_ENVIRONMENT,
     ENVIRONMENT_CODES,
     errorCause,
+    hasErrorCode,
     isCanonicalTimestamp,
     HOST_PROCESS_CONTROL_ENV,
     snapshotExecutionPlan,
@@ -18,6 +19,7 @@ import {
     snapshotJson,
     OBSERVATION_REASON_BYTE_LIMIT,
     type EnvironmentCommandOutcome,
+    type EnvironmentDiagnostic,
     type EnvironmentObservation,
     type ExecutionPlan,
     type ExecutionStep,
@@ -25,7 +27,7 @@ import {
     type CockpitId,
     type StackId,
 } from './contract.js'
-import { compareBindSources, composeProjectDirectory } from './compose-topology.js'
+import { compareBindSources, composeProjectDirectory, awaitedCompletions } from './compose-topology.js'
 import { isResolvedDockerExecutable, resolvedDockerExecutable, resolvedExecutable, type ResolvedExecutable } from './executable.js'
 import {
     isIssuedListenerHost,
@@ -44,6 +46,8 @@ import {
 import type { StateNamespace } from './state.js'
 import { consumeSetupCheckoutProjection, type ConsumedSetupCheckoutObservation, type SetupCheckoutProjection } from './setup-observation.js'
 import { composeProcessEnvironment } from './compose-environment.js'
+import { standInValues, suppliedVariables, unresolvedComposeVariables } from './compose-variables.js'
+import { parseEnvKeys } from './env-keys.js'
 import { exactOwnKeys } from '../exact-keys.js'
 
 const OWNER = 'runtime-planning'
@@ -63,6 +67,7 @@ interface RuntimeObservationContract {
     readonly stackId: StackId
     readonly coldStartLimitMillis: number
     readonly expectedMountSources: readonly string[]
+    readonly permittedMountSources: readonly string[]
     readonly runtimeExecutable: ResolvedExecutable
     readonly cwd: string
     readonly env: Readonly<Record<string, string>>
@@ -137,6 +142,40 @@ export async function readComposeArtifact(root: string, reference: string, expec
     }
 }
 
+/** An `environment.env_files` entry inside `root`: the names it sets and its digest. Its values stay in the file. */
+export async function readComposeEnvFile(root: string, reference: string): Promise<
+    Readonly<{ kind: 'complete'; file: ComposeEnvFile }> | Readonly<{ kind: 'missing' | 'unavailable'; reason: string }>> {
+    const artifact = await readComposeArtifact(root, reference)
+    if (!artifact) {
+        const absent = await lstat(resolve(root, reference)).then(() => false, (error: unknown) => hasErrorCode(error, 'ENOENT'))
+        return absent ? { kind: 'missing', reason: 'it does not exist' }
+            : { kind: 'unavailable', reason: 'it is larger than 1 MiB, not UTF-8 text, or reached through a symbolic link' }
+    }
+    // Compose reads some lines cockpit does not, such as KEY: value and a value in backticks, so a control variable is
+    // looked for on every line, and a file with a line that is no plain assignment is not vouched for.
+    const control = artifact.source.split('\n').map((line) => /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*[=:]/.exec(line)?.[1])
+        .find((name) => name !== undefined && HOST_PROCESS_CONTROL_ENV.test(name))
+    if (control !== undefined) return { kind: 'unavailable', reason: `it sets ${control}, which would change how Docker Compose itself runs` }
+    const { keys, unassigned } = parseEnvKeys(artifact.source)
+    if (unassigned > 0) return { kind: 'unavailable', reason: 'it holds a line that is not KEY=value' }
+    return { kind: 'complete', file: { path: artifact.canonicalPath, sha256: artifact.sha256, names: keys.map(({ name }) => name).sort(),
+        empty: keys.filter(({ valueless, quotedEmpty }) => valueless || quotedEmpty).map(({ name }) => name).sort() } }
+}
+
+// A literal fix, so the diagnostic inventory captures it.
+export function envFileUnavailable(entry: Parameters<typeof stackEnvFilePath>[0], reason: string): EnvironmentDiagnostic {
+    const reference = stackEnvFilePath(entry)
+    return {
+        severity: 'error',
+        code: 'COMPOSE_ENV_FILE_UNAVAILABLE' satisfies typeof ENVIRONMENT_CODES.COMPOSE_ENV_FILE_UNAVAILABLE,
+        target: reference,
+        message: `environment.env_files lists ${reference}, which cockpit cannot hand to Compose: ${reason}`,
+        fix: typeof entry === 'string'
+            ? 'create the file with the project\'s own preparation, or in a linked worktree copy it from the checkout that has it, or remove it from environment.env_files in cockpit.toml'
+            : 'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml>, which creates a missing file from its template; correct one that is there but cannot be used',
+    }
+}
+
 export async function readComposeArtifacts(root: string, references: readonly string[]): Promise<readonly ComposeArtifact[] | undefined> {
     const artifacts: ComposeArtifact[] = []
     for (const reference of references) {
@@ -152,21 +191,30 @@ type SiblingDirectoryVariables = Readonly<Record<string, string>>
 
 export type RuntimeAdapterAuthority =
     /** A stack's own Compose files, which interpolate the lease, the sibling directories and their own defaults. */
-    Readonly<{ ownComposeFiles: true; cockpitId: CockpitId; stackId: StackId; portLeaseProjection?: PortLeaseProjection; siblingDirectories?: SiblingDirectoryVariables }>
+    Readonly<{ ownComposeFiles: true; cockpitId: CockpitId; stackId: StackId; portLeaseProjection?: PortLeaseProjection; siblingDirectories?: SiblingDirectoryVariables
+        envFiles?: readonly ComposeEnvFile[]
+        /** The cockpit's own `environment.mounted_paths`, which a service may bind but need not. */
+        permittedMountSources?: readonly string[]
+        /** Removing a stack needs none of its values, so a variable nothing sets does not hold it up. */
+        teardown?: true }>
+
+/** An `environment.env_files` entry as Compose is handed it: the names it sets, never their values. */
+export interface ComposeEnvFile { readonly path: string; readonly sha256: string; readonly names: readonly string[]; readonly empty: readonly string[] }
+
+const RUNTIME_AUTHORITY_OPTIONS = ['portLeaseProjection', 'siblingDirectories', 'envFiles', 'permittedMountSources', 'teardown'] as const
+
+function composeEnvFiles(value: unknown): readonly ComposeEnvFile[] | undefined {
+    if (value === undefined) return []
+    if (!Array.isArray(value) || value.length > 16 || value.some((file) => file === null || typeof file !== 'object'
+        || !exactOwnKeys(file, ['path', 'sha256', 'names', 'empty']) || typeof file.path !== 'string' || !isAbsolute(file.path)
+        || normalize(file.path) !== file.path || !SHA256.test(file.sha256)
+        || !Array.isArray(file.names) || file.names.some((name: unknown) => typeof name !== 'string' || HOST_PROCESS_CONTROL_ENV.test(name))
+        || !Array.isArray(file.empty) || file.empty.some((name: unknown) => !file.names.includes(name)))) return undefined
+    return value as readonly ComposeEnvFile[]
+}
 
 const UNRESOLVED_TOKEN = /(?<!\$)\$(?:\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)|\{\{[^}]*\}\}/
 
-// A cockpit's own Compose file interpolates from the environment cockpit hands Compose: the leased
-// [ports.bases] variables and the sibling directory variables, nothing else. A reference with an
-// explicit default is the file's own choice; any other reference would resolve to empty, so it
-// stays refused.
-function composeTokensResolved(source: string, portNames: readonly string[]): boolean {
-    const tokens = source.match(new RegExp(UNRESOLVED_TOKEN.source, 'g')) ?? []
-    return tokens.every((token) => {
-        const match = token.match(/^\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?])[^}]*)?\}$/)
-        return match !== null && (match[2]?.endsWith('-') === true || portNames.includes(match[1]!))
-    })
-}
 const PROJECT_NAME = /^[a-z0-9][a-z0-9_-]*$/
 const REMOTE_REFERENCE = /^[A-Za-z][A-Za-z0-9+.-]*:/
 const MAX_TIMEOUT_MS = 300_000
@@ -202,6 +250,11 @@ function captureOwnValues(value: unknown, keys: readonly string[]): Readonly<Rec
     }
 }
 
+function isMountSources(value: unknown): value is readonly string[] {
+    return Array.isArray(value) && value.length <= 4_096 && new Set(value).size === value.length
+        && value.every((path) => typeof path === 'string' && isAbsolute(path) && normalize(path) === path && !path.includes('\0'))
+}
+
 function runtimeAdapterInput(value: unknown): RuntimeAdapterInput | undefined {
     const baseKeys = ['runtime', 'composeVersion', 'executable', 'operation', 'cwd', 'composeFiles', 'projectName', 'env', 'ports', 'labels', 'timeoutMs']
     const ownedKeys = [...baseKeys, 'stackId', 'coldStartLimitMillis', 'expectedMountSources']
@@ -222,10 +275,7 @@ function runtimeAdapterInput(value: unknown): RuntimeAdapterInput | undefined {
         || typeof input.projectName !== 'string' || typeof input.timeoutMs !== 'number'
         || input.stackId !== undefined && (typeof input.stackId !== 'string' || !/^stack:[a-f0-9]{64}$/.test(input.stackId))
         || input.coldStartLimitMillis !== undefined && (!Number.isSafeInteger(input.coldStartLimitMillis) || input.coldStartLimitMillis < 1)
-        || input.expectedMountSources !== undefined && (!Array.isArray(input.expectedMountSources)
-            || input.expectedMountSources.length > 4_096
-            || new Set(input.expectedMountSources).size !== input.expectedMountSources.length
-            || input.expectedMountSources.some((path) => typeof path !== 'string' || !isAbsolute(path) || normalize(path) !== path || path.includes('\0')))
+        || input.expectedMountSources !== undefined && !isMountSources(input.expectedMountSources)
         || input.activeProfiles !== undefined && (!Array.isArray(input.activeProfiles)
             || input.activeProfiles.length > 64 || new Set(input.activeProfiles).size !== input.activeProfiles.length
             || input.activeProfiles.some((profile) => typeof profile !== 'string' || !SERVICE_ID.test(profile)))
@@ -685,8 +735,10 @@ function composeArgv(
     projectName: string,
     operation: RuntimeOperation,
     activeProfiles: readonly string[],
+    envFiles: readonly ComposeEnvFile[],
 ): readonly [string, ...string[]] {
-    const fileArgs = files.flatMap((file) => ['--file', file])
+    // Compose gives its process environment precedence over these files, so none can move a leased port.
+    const fileArgs = [...files.flatMap((file) => ['--file', file]), ...envFiles.flatMap(({ path }) => ['--env-file', path])]
     const profileArgs = activeProfiles.flatMap((profile) => ['--profile', profile])
     const operationArgs = operation === 'validate'
         ? ['config', '--quiet']
@@ -702,23 +754,25 @@ function composeStep(
     projectDirectory: string,
     operation: RuntimeOperation,
     compensation: readonly ExecutionStep[],
+    envFiles: readonly ComposeEnvFile[],
 ): ExecutionStep {
     const step: ExecutionStep = {
         id: `runtime:docker-compose:${operation}:${input.projectName}`,
-        argv: [...composeArgv([input.executable.canonicalPath, 'compose'], files, projectDirectory, input.projectName, operation, input.activeProfiles ?? [])] as unknown as [string, ...string[]],
+        argv: [...composeArgv([input.executable.canonicalPath, 'compose'], files, projectDirectory, input.projectName, operation, input.activeProfiles ?? [], envFiles)] as unknown as [string, ...string[]],
         argv0: input.executable.invocationPath,
         cwd: input.cwd,
         env: { ...input.env },
         timeoutMs: input.timeoutMs,
         stdoutLimitBytes: OUTPUT_LIMIT_BYTES,
         stderrLimitBytes: OUTPUT_LIMIT_BYTES,
-        paths: [...files],
+        paths: [...files, ...envFiles.map(({ path }) => path)],
         ports: [...input.ports],
         labels: { ...input.labels, operation, runtime: input.runtime.name, composeVersion: input.composeVersion },
         expected: [],
         consumedFiles: [
         { path: input.executable.canonicalPath, sha256: input.executable.sha256, maxBytes: 536_870_912, argvIndexes: [0], executable: true, executionMode: input.executable.executionMode },
             ...input.composeFiles.map(({ canonicalPath: path, sha256 }, index) => ({ path, sha256, maxBytes: 1_048_576, argvIndexes: [5 + index * 2], executable: false as const })),
+            ...envFiles.map(({ path, sha256 }, index) => ({ path, sha256, maxBytes: 1_048_576, argvIndexes: [5 + (files.length + index) * 2], executable: false as const })),
         ],
         filesystemChecks: [],
         compensation: [...compensation],
@@ -740,6 +794,18 @@ function exactInputValues(input: RuntimeAdapterInput): readonly string[] {
     ]
 }
 
+// A literal fix, so the diagnostic inventory captures it.
+export function unresolvedVariables(reference: string, names: readonly string[]): EnvironmentDiagnostic {
+    return {
+        severity: 'error',
+        code: 'COMPOSE_VARIABLE_UNRESOLVED' satisfies typeof ENVIRONMENT_CODES.COMPOSE_VARIABLE_UNRESOLVED,
+        target: reference,
+        message: `${reference} reads ${names.map((name) => `\${${name}}`).join(', ')}, which nothing sets, so Compose would fill ${names.length === 1 ? 'it' : 'them'} with an empty string; `
+            + 'cockpit gives Compose the [ports.bases] variables, each [[sibling]] var and what environment.env_files sets',
+        fix: 'write a default in the Compose file, as in ${NAME:-value}, or set the variable in a file listed under environment.env_files in cockpit.toml, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>',
+    }
+}
+
 function hasUnresolvedInput(input: RuntimeAdapterInput): boolean {
     return classifyResolvedRuntimeLiterals(exactInputValues(input)) === 'unresolved'
 }
@@ -749,7 +815,9 @@ function localBuildContext(value: unknown): boolean {
         && !/^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[^/\s]+@[^:]+:/i.test(value)
 }
 
-function composeBuildContextsSafe(source: string): boolean {
+function composeBuildContextsSafe(source: string, unread: ReadonlySet<string>): boolean {
+    // A context an env file decides could name a remote repository, and cockpit never reads the value.
+    const local = (value: unknown) => localBuildContext(value) && ![...(value as string).matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].some(([, name]) => unread.has(name!))
     try {
         if (Buffer.byteLength(source) > 1_048_576) return false
         const document = parseDocument(source, { merge: true })
@@ -768,18 +836,18 @@ function composeBuildContextsSafe(source: string): boolean {
             const build = serviceRecord.build
             if (build === undefined) continue
             if (typeof build === 'string') {
-                if (!localBuildContext(build)) return false
+                if (!local(build)) return false
                 continue
             }
             if (build === null || typeof build !== 'object' || Array.isArray(build)) return false
             const buildRecord = build as Record<string, unknown>
-            if (buildRecord.context !== undefined && !localBuildContext(buildRecord.context)) return false
+            if (buildRecord.context !== undefined && !local(buildRecord.context)) return false
             const additional = buildRecord.additional_contexts
             if (additional === undefined) continue
             if (Array.isArray(additional)) {
-                if (additional.some((entry) => typeof entry !== 'string' || !entry.includes('=') || !localBuildContext(entry.slice(entry.indexOf('=') + 1)))) return false
+                if (additional.some((entry) => typeof entry !== 'string' || !entry.includes('=') || !local(entry.slice(entry.indexOf('=') + 1)))) return false
             } else if (additional !== null && typeof additional === 'object') {
-                if (Object.values(additional as Record<string, unknown>).some((entry) => !localBuildContext(entry))) return false
+                if (Object.values(additional as Record<string, unknown>).some((entry) => !local(entry))) return false
             } else return false
         }
         return true
@@ -796,14 +864,15 @@ export function createRuntimeAdapter(
     let input = runtimeAdapterInput(snapshotJson(rawInput))
     if (input === undefined) return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'runtime input must be bounded readable JSON data', 'runtime-input')
     const capturedAuthority = authority === undefined ? undefined
-        : captureOwnValues(authority, ['ownComposeFiles', 'cockpitId', 'stackId'])
-            ?? captureOwnValues(authority, ['ownComposeFiles', 'cockpitId', 'stackId', 'portLeaseProjection'])
-            ?? captureOwnValues(authority, ['ownComposeFiles', 'cockpitId', 'stackId', 'siblingDirectories'])
-            ?? captureOwnValues(authority, ['ownComposeFiles', 'cockpitId', 'stackId', 'portLeaseProjection', 'siblingDirectories'])
+        : captureOwnValues(authority, ['ownComposeFiles', 'cockpitId', 'stackId',
+            ...RUNTIME_AUTHORITY_OPTIONS.filter((option) => Object.hasOwn(authority, option))])
+    const envFiles = composeEnvFiles(snapshotJson(capturedAuthority?.envFiles))
+    const permittedMountSources = capturedAuthority?.permittedMountSources === undefined ? [] : snapshotJson(capturedAuthority.permittedMountSources)
     const ownComposeFiles = capturedAuthority?.ownComposeFiles === true
     const suppliedPortProjection = capturedAuthority?.portLeaseProjection as PortLeaseProjection | undefined
     const portProjection = suppliedPortProjection === undefined ? undefined : inspectPortLeaseProjection(suppliedPortProjection)
-    if ((authority !== undefined && (!capturedAuthority || !ownComposeFiles))
+    if ((authority !== undefined && (!capturedAuthority || !ownComposeFiles)) || envFiles === undefined
+        || !isMountSources(permittedMountSources)
         || (suppliedPortProjection !== undefined && portProjection === undefined)) {
         return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'runtime artifact authority is malformed', 'runtime-input')
     }
@@ -850,6 +919,17 @@ export function createRuntimeAdapter(
         interpolatedNames = [...interpolatedNames, 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID']
         input = { ...input, env: { ...input.env,
             COCKPIT_OWNER_ID: runtimeCockpitId, COCKPIT_STACK_ID: runtimeStackId } }
+    }
+    // Compose sets its project name itself, from the --project-name cockpit passes.
+    let supplied = suppliedVariables([...interpolatedNames, 'COMPOSE_PROJECT_NAME'], envFiles)
+    if (capturedAuthority?.teardown === true) {
+        // Removing a stack uses none of these values, but Compose warns about an unset variable and
+        // refuses a required one, so an env file deleted before `down` would leave the stack behind.
+        const standIns = Object.assign({}, ...input.composeFiles.map(({ source }) => standInValues(source,
+            unresolvedComposeVariables(source, supplied).filter((name) => !HOST_PROCESS_CONTROL_ENV.test(name))))) as Record<string, string>
+        interpolatedNames = [...interpolatedNames, ...Object.keys(standIns)]
+        supplied = suppliedVariables([...interpolatedNames, 'COMPOSE_PROJECT_NAME'], envFiles)
+        input = { ...input, env: { ...input.env, ...standIns } }
     }
     if (hasUnresolvedInput(input)) {
         return refusal(
@@ -903,17 +983,20 @@ export function createRuntimeAdapter(
         return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'compose reference contains an unresolved placeholder', unresolvedCompose.reference)
     }
     const files: string[] = []
+    const unreadNames = new Set(envFiles.flatMap(({ names }) => names).filter((name) => !interpolatedNames.includes(name)))
     for (const source of input.composeFiles) {
         // Only the cockpit's own Compose files, declared as such by readiness, interpolate.
-        if ((UNRESOLVED_TOKEN.test(source.source) && !(ownComposeFiles && composeTokensResolved(source.source, interpolatedNames)))
-            || source.source.includes('\0')) {
+        const unset = ownComposeFiles ? unresolvedComposeVariables(source.source, supplied) : []
+        if (unset.length > 0) return { kind: 'refusal' as const, status: 2 as const, result: null,
+            diagnostics: [unresolvedVariables(source.reference, unset)] }
+        if ((UNRESOLVED_TOKEN.test(source.source) && !ownComposeFiles) || source.source.includes('\0')) {
             return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'compose artifact contains unresolved or unsafe data', source.reference)
         }
         if (createHash('sha256').update(source.source).digest('hex') !== source.sha256) {
             return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'compose artifact digest does not match its source', source.reference)
         }
-        if (!composeBuildContextsSafe(source.source)) {
-            return refusal(ENVIRONMENT_CODES.RUNTIME_COMPOSE_REMOTE, 'compose build contexts must be local, parseable, and structurally supported', source.reference)
+        if (!composeBuildContextsSafe(source.source, unreadNames)) {
+            return refusal(ENVIRONMENT_CODES.RUNTIME_COMPOSE_REMOTE, 'compose build contexts must be local, parseable, structurally supported and named without a variable from an env file', source.reference)
         }
         const local = localComposePath(input.cwd, source)
         if (local === undefined) {
@@ -930,9 +1013,9 @@ export function createRuntimeAdapter(
     // given; without that authority the plan runs from the given directory.
     const projectDirectory = ownComposeFiles ? composeProjectDirectory(input.cwd, files) : input.cwd
     const compensation = input.operation === 'up'
-        ? [composeStep(input, files, projectDirectory, 'down', [])]
+        ? [composeStep(input, files, projectDirectory, 'down', [], envFiles)]
         : []
-    const step = composeStep(input, files, projectDirectory, input.operation, compensation)
+    const step = composeStep(input, files, projectDirectory, input.operation, compensation, envFiles)
     const plan = snapshotExecutionPlan({ steps: [step] })
     if (plan === undefined) return refusal(ENVIRONMENT_CODES.RUNTIME_UNAVAILABLE, 'runtime input did not produce a valid execution plan', input.projectName)
     if (input.stackId && input.coldStartLimitMillis && input.expectedMountSources) {
@@ -941,6 +1024,7 @@ export function createRuntimeAdapter(
             stackId: input.stackId,
             coldStartLimitMillis: input.coldStartLimitMillis,
             expectedMountSources: Object.freeze([...input.expectedMountSources]),
+            permittedMountSources: Object.freeze([...permittedMountSources]),
             runtimeExecutable: Object.freeze({ ...input.executable }),
             cwd: input.cwd,
             env: Object.freeze({ ...input.env }),
@@ -973,6 +1057,8 @@ interface RuntimeTopologyService {
     readonly bindMountSources: readonly string[]
     readonly namedVolumeMounts?: readonly Readonly<{ readonly source: string; readonly name: string; readonly target: string }>[]
     readonly healthcheck: boolean
+    /** A job: another service waits for it with `service_completed_successfully`, so it is done once it exits 0. */
+    readonly runsOnce?: true
 }
 
 export interface RuntimeTopologyEvidence {
@@ -1344,6 +1430,8 @@ function parseTopology(stdout: Buffer, stackId: StackId, configSha256: string, a
         if (names.length === 0) return undefined
         names.sort()
         const known = new Set(names)
+        const jobs = new Set(names.flatMap((name) =>
+            awaitedCompletions(((rawServices as Record<string, unknown>)[name] as Record<string, unknown>).depends_on)))
         const byId = new Map<string, RuntimeTopologyService>()
         const runtimeHealth = new Map<string, RuntimeHealthServiceExpectation>()
         let edgeCount = 0
@@ -1370,6 +1458,7 @@ function parseTopology(stdout: Buffer, stackId: StackId, configSha256: string, a
                 bindMountSources: mounts,
                 namedVolumeMounts: namedMounts,
                 healthcheck,
+                ...jobs.has(id) ? { runsOnce: true as const } : {},
             })
             runtimeHealth.set(id, { bindMounts: exactBindMounts, publishedPorts })
         }
@@ -1423,7 +1512,7 @@ function admitRuntimeTopology(contract: TopologyPlanContract, step: ExecutionSte
         undefinedProfiles: projected.undefinedProfiles,
     }
     const mounts = compareBindSources(projected.services.flatMap(({ bindMountSources }) => bindMountSources),
-        contract.runtime.expectedMountSources)
+        contract.runtime.expectedMountSources, contract.runtime.permittedMountSources)
     // The caller can name the sibling or host path behind each difference; a bare refusal here
     // left `up` reporting only that readiness authority was unavailable.
     if (mounts.missing.length > 0 || mounts.unexpected.length > 0) return {
@@ -1516,7 +1605,7 @@ interface RuntimeLifecycleServiceSemantics {
     readonly status: RuntimeLifecycleExecutionSemantics
     readonly identity: RuntimeLifecycleExecutionSemantics
     readonly inspect: RuntimeLifecycleExecutionSemantics
-    readonly healthAcceptance: Readonly<{ state: 'running'; health: 'healthy' | null }>
+    readonly healthAcceptance: Readonly<{ state: 'running' | 'exited'; health: 'healthy' | null }>
 }
 
 export interface RuntimeLifecycleSemantics {
@@ -1581,7 +1670,8 @@ export interface RuntimeServiceEvidence {
     readonly projectName: string
     readonly service: string
     readonly containerId: string
-    readonly state: 'running'
+    /** `exited` only for a job that finished with status 0. */
+    readonly state: 'running' | 'exited'
     readonly health: 'healthy' | null
     readonly observedAt: string
     readonly observationWindow: RuntimeObservationWindow
@@ -1599,6 +1689,8 @@ export interface RuntimeServiceObservation {
     readonly containerId: string
     readonly state: 'created' | 'running' | 'restarting' | 'paused' | 'exited' | 'dead' | 'removing'
     readonly health: 'healthy' | 'starting' | 'unhealthy' | null
+    /** The exit status of a job's container; absent for a service that keeps running. */
+    readonly exitCode?: number
     readonly observedAt: string
     readonly observationWindow: RuntimeObservationWindow
 }
@@ -1691,7 +1783,8 @@ function runtimeServiceInitialSteps(
             + Math.max(topologyContract.step.timeoutMs, topologyContract.runtime.coldStartLimitMillis) },
         `runtime:docker-compose:start:${service.id}`,
         'up',
-        ['--progress', 'quiet', 'up', '--detach', '--wait', '--no-deps', ...rebuild ? ['--build', '--force-recreate'] : [], service.id],
+        // `up --wait` fails on a job, because its container exits; `docker container wait` follows instead.
+        ['--progress', 'quiet', 'up', '--detach', ...service.runsOnce ? [] : ['--wait'], '--no-deps', ...rebuild ? ['--build', '--force-recreate'] : [], service.id],
         OUTPUT_LIMIT_BYTES,
         issuanceId,
         MAX_OBSERVATION_WINDOW_MS,
@@ -1806,6 +1899,9 @@ function receiptWithinWindow(outcome: Extract<ExecuteProbeOutcome, { kind: 'comp
 // the raw JSON. There a container without a healthcheck has no State.Health key, and a field access
 // on a missing key fails the whole inspect; `index` yields nothing instead.
 const CONTAINER_INSPECT_FORMAT = '{"ID":{{json .Id}},"State":{{json .State.Status}},"Health":{{with index .State "Health"}}{{json .Status}}{{else}}""{{end}},"Labels":{"dev.b0dea.cockpit.stack-id":{{json (index .Config.Labels "dev.b0dea.cockpit.stack-id")}},"dev.b0dea.cockpit.config-sha256":{{json (index .Config.Labels "dev.b0dea.cockpit.config-sha256")}},"com.docker.compose.project":{{json (index .Config.Labels "com.docker.compose.project")}},"com.docker.compose.service":{{json (index .Config.Labels "com.docker.compose.service")}}},"Mounts":{{json .Mounts}},"Ports":{{json .NetworkSettings.Ports}}}'
+// A job's inspection carries its exit status. Every other service keeps the format above, which is
+// part of the work basis a running stack recorded.
+const JOB_INSPECT_FORMAT = CONTAINER_INSPECT_FORMAT.replace('"Health":', '"ExitCode":{{json .State.ExitCode}},"Health":')
 
 function runtimeServiceInspectStep(
     topologyContract: TopologyEvidenceContract,
@@ -1814,10 +1910,34 @@ function runtimeServiceInspectStep(
     issuanceId: string,
     timeoutMs: number,
 ): ExecutionStep | undefined {
+    return runtimeContainerStep(topologyContract, service, 'health',
+        ['inspect', '--format', service.runsOnce ? JOB_INSPECT_FORMAT : CONTAINER_INSPECT_FORMAT, containerId], containerId, issuanceId, timeoutMs)
+}
+
+/** `docker container wait`: returns once the job's container has exited, at once when it already has. */
+function runtimeJobWaitStep(
+    topologyContract: TopologyEvidenceContract,
+    service: RuntimeTopologyService,
+    containerId: string,
+    issuanceId: string,
+): ExecutionStep | undefined {
+    return runtimeContainerStep(topologyContract, service, 'wait', ['wait', containerId], containerId, issuanceId,
+        Math.max(topologyContract.step.timeoutMs, topologyContract.runtime.coldStartLimitMillis))
+}
+
+function runtimeContainerStep(
+    topologyContract: TopologyEvidenceContract,
+    service: RuntimeTopologyService,
+    operation: 'health' | 'wait',
+    args: readonly string[],
+    containerId: string,
+    issuanceId: string,
+    timeoutMs: number,
+): ExecutionStep | undefined {
     const executable = topologyContract.runtime.runtimeExecutable
     return snapshotExecutionPlan({ steps: [{
-        id: `runtime:docker-container:health:${service.id}`,
-        argv: [executable.canonicalPath, 'container', 'inspect', '--format', CONTAINER_INSPECT_FORMAT, containerId] as [string, ...string[]],
+        id: `runtime:docker-container:${operation}:${service.id}`,
+        argv: [executable.canonicalPath, 'container', ...args] as [string, ...string[]],
         argv0: executable.invocationPath,
         cwd: topologyContract.runtime.cwd,
         env: runtimeCommandEnvironment(topologyContract.runtime.env, topologyContract.runtime.interpolatedNames),
@@ -1881,7 +2001,8 @@ export function projectRuntimeLifecycle(topology: RuntimeTopologyEvidence): Runt
             status,
             identity,
             inspect: projectedInspect,
-            healthAcceptance: { state: 'running' as const, health: service.healthcheck ? 'healthy' as const : null },
+            healthAcceptance: service.runsOnce ? { state: 'exited' as const, health: null }
+                : { state: 'running' as const, health: service.healthcheck ? 'healthy' as const : null },
         })
     }
     const semantics = {
@@ -1898,6 +2019,7 @@ export function projectRuntimeLifecycle(topology: RuntimeTopologyEvidence): Runt
                 bindMountSources: [...service.bindMountSources],
                 namedVolumeMounts: service.namedVolumeMounts?.map((mount) => ({ ...mount })) ?? [],
                 healthcheck: service.healthcheck,
+                ...service.runsOnce ? { runsOnce: service.runsOnce } : {},
             })),
         },
         runtimeChecks: {
@@ -1917,6 +2039,7 @@ interface RuntimeServiceInspection {
     readonly containerId: string
     readonly state: RuntimeServiceObservation['state']
     readonly health: RuntimeServiceObservation['health']
+    readonly exitCode?: number
     readonly bindMounts: readonly RuntimeBindMount[]
     readonly publishedPorts: readonly RuntimePublishedPort[]
 }
@@ -1990,11 +2113,14 @@ function parseRuntimeServiceInspection(stdout: Buffer, contract: RuntimeServiceH
             || labels['com.docker.compose.service'] !== contract.service.id
             || labels['dev.b0dea.cockpit.config-sha256'] !== contract.topologyContract.configSha256
             || labels['dev.b0dea.cockpit.stack-id'] !== contract.topologyContract.stackId
-            || !contract.service.healthcheck && value.Health !== '' || !mounts || !ports) return undefined
+            // A job is judged by its exit status, whatever health check its image carries for the service it also runs.
+            || !contract.service.healthcheck && !contract.service.runsOnce && value.Health !== '' || !mounts || !ports
+            || contract.service.runsOnce && !Number.isSafeInteger(value.ExitCode)) return undefined
         return {
             containerId: value.ID,
             state: value.State as RuntimeServiceObservation['state'],
             health: value.Health === '' ? null : value.Health as Exclude<RuntimeServiceObservation['health'], null>,
+            ...contract.service.runsOnce ? { exitCode: value.ExitCode as number } : {},
             bindMounts: mounts,
             publishedPorts: ports,
         }
@@ -2032,6 +2158,7 @@ async function inspectRuntimeService(contract: RuntimeServiceHealthPlanContract,
         containerId: value.containerId,
         state: value.state,
         health: value.health,
+        ...value.exitCode === undefined ? {} : { exitCode: value.exitCode },
         observedAt: outcome.receipt!.finishedAt,
         observationWindow: window,
     }
@@ -2061,6 +2188,7 @@ const STAGE_COMMANDS = {
     start: '`docker compose up`',
     status: '`docker compose ps`',
     identity: '`docker compose ps`',
+    wait: '`docker container wait`',
     inspect: '`docker container inspect`',
 } as const
 
@@ -2070,7 +2198,11 @@ const STAGE_COMMANDS = {
 function failedStageReason(stage: RuntimeServiceFailureLogContext['stage'], outcome: ExecuteProbeOutcome): string {
     const command = STAGE_COMMANDS[stage]
     const stderr = failedStepStderr(outcome.stderr)
-    if (stderr !== undefined) return `${command} failed: ${stderr}`
+    // Compose says a container exited with status 0 when a service that should keep running finished,
+    // which is what a job does; only a waiting dependent tells the two apart.
+    const finished = stage === 'start' && stderr !== undefined && /\bexited \(0\)/.test(stderr)
+        ? '. If this service is a job that runs once, have a service that needs it wait for it with `depends_on: { <job>: { condition: service_completed_successfully } }`' : ''
+    if (stderr !== undefined) return `${command} failed: ${stderr}${finished}`
     if (outcome.kind === 'refusal') return `${command} failed (${outcome.code})`
     if (outcome.stdout.byteLength > 0) return `${command} printed output cockpit could not read`
     return stage === 'inspect' ? `${command} printed nothing` : 'Compose listed no container for the service'
@@ -2079,8 +2211,9 @@ function failedStageReason(stage: RuntimeServiceFailureLogContext['stage'], outc
 const OUTSIDE_WINDOW = 'Docker answered outside the window in which cockpit observes the start'
 
 /**
- * Starts one service with `up --wait`, finds its container through Compose and inspects it. Each
- * step must finish inside the topology's observation window and after the one before it.
+ * Starts one service with `up --wait`, finds its container through Compose and inspects it. A job is
+ * waited for until its container exits. Each step must finish inside the topology's observation
+ * window and after the one before it.
  */
 export async function startRuntimeService(input: {
     readonly topology: RuntimeTopologyEvidence
@@ -2115,9 +2248,20 @@ export async function startRuntimeService(input: {
     if (containerId.kind === 'empty') return failed('identity', identity, status.receipt.finishedAt)
     if (containerId.kind === 'malformed' || !clean(identity, status.receipt.finishedAt)) return { kind: 'failure', stop: steps.stop,
         reason: containerId.kind === 'malformed' ? `${STAGE_COMMANDS.identity} printed output cockpit could not read` : OUTSIDE_WINDOW }
+    let locatedAt = identity.receipt.finishedAt
+    if (contract.service.runsOnce) {
+        const step = runtimeJobWaitStep(contract.topologyContract, contract.service, containerId.value, randomBytes(32).toString('hex'))
+        if (!step) return { kind: 'failure', stop: steps.stop }
+        const waited = await input.execute(step)
+        if (waited.kind !== 'complete' || waited.stderr.byteLength !== 0) {
+            return runtimeServiceFailure(contract, 'wait', waited, locatedAt, containerId.value, steps.stop)
+        }
+        if (!clean(waited, locatedAt)) return { kind: 'failure', stop: steps.stop, reason: OUTSIDE_WINDOW }
+        locatedAt = waited.receipt.finishedAt
+    }
     const inspected = await inspectRuntimeService({
         ...contract, containerId: containerId.value,
-        startStartedAt: start.receipt.startedAt, identityFinishedAt: identity.receipt.finishedAt,
+        startStartedAt: start.receipt.startedAt, identityFinishedAt: locatedAt,
     }, input.execute)
     return inspected.kind === 'stale' ? inspected : { ...inspected, stop: steps.stop }
 }
@@ -2154,7 +2298,8 @@ export async function revalidateRuntimeService(input: {
 
 /**
  * Restarts one service's container in place with `compose restart`, then waits for it as `up` does
- * and inspects it, so the outcome is the same healthy-or-failed evidence a start gives.
+ * and inspects it, so the outcome is the same healthy-or-failed evidence a start gives. A job is
+ * started again as `up` starts it, since a restart followed by that start would run it twice.
  */
 export async function restartRuntimeService(input: {
     readonly topology: RuntimeTopologyEvidence
@@ -2162,6 +2307,7 @@ export async function restartRuntimeService(input: {
     readonly execute: Execute
 }): Promise<RuntimeServiceOutcome> {
     const contract = runtimeServiceContract(input.topology, input.service)
+    if (contract?.service.runsOnce) return startRuntimeService(input)
     const step = contract && derivedComposeStep(
         { ...contract.topologyContract.step, timeoutMs: COMPOSE_STOP_GRACE_MS + contract.topologyContract.step.timeoutMs },
         `runtime:docker-compose:restart:${contract.service.id}`,
@@ -2258,14 +2404,22 @@ export function planRuntimeServiceLogs(input: {
     return step && snapshotExecutionPlan({ steps: [{ ...step, stderrLimitBytes: LOG_OUTPUT_LIMIT_BYTES }] })?.steps[0]
 }
 
-/** The observation as healthy-service evidence, or undefined when the service is not running healthy. */
+/** Whether a service is as `up` leaves it: a job finished with status 0, any other service running and healthy. */
+export function runtimeServiceSettled(
+    service: Readonly<{ healthcheck: boolean; runsOnce?: true }>,
+    observed: Readonly<{ state: string; health: string | null; exitCode?: number | null }>,
+): boolean {
+    if (service.runsOnce) return observed.state === 'exited' && observed.exitCode === 0
+    return observed.state === 'running' && observed.health === (service.healthcheck ? 'healthy' : null)
+}
+
+/** The observation as evidence that the service is as `up` leaves it, or undefined when it is not. */
 export function admitRuntimeServiceHealth(observation: RuntimeServiceObservation): RuntimeServiceEvidence | undefined {
     const contract = issuedRuntimeServiceObservations.get(observation)
     const now = Date.now()
     if (!contract || now < Date.parse(contract.topologyContract.observationWindow.startedAt)
         || now > Date.parse(contract.topologyContract.observationWindow.expiresAt)
-        || observation.state !== 'running'
-        || (contract.service.healthcheck ? observation.health !== 'healthy' : observation.health !== null)) return undefined
+        || !runtimeServiceSettled(contract.service, observation)) return undefined
     const evidence = {
         stackId: observation.stackId,
         configSha256: observation.configSha256,
@@ -2276,8 +2430,8 @@ export function admitRuntimeServiceHealth(observation: RuntimeServiceObservation
         projectName: observation.projectName,
         service: observation.service,
         containerId: observation.containerId,
-        state: 'running' as const,
-        health: observation.health === 'healthy' ? 'healthy' as const : null,
+        state: contract.service.runsOnce ? 'exited' as const : 'running' as const,
+        health: !contract.service.runsOnce && observation.health === 'healthy' ? 'healthy' as const : null,
         observedAt: observation.observedAt,
         observationWindow: observation.observationWindow,
     }
@@ -2287,7 +2441,13 @@ export function admitRuntimeServiceHealth(observation: RuntimeServiceObservation
 
 /** Why `admitRuntimeServiceHealth` refused an observation, in the terms Docker reported. */
 export function runtimeServiceHealthShortfall(observation: RuntimeServiceObservation): string {
-    const expected = issuedRuntimeServiceObservations.get(observation)?.service.healthcheck ? 'healthy' : null
+    const service = issuedRuntimeServiceObservations.get(observation)?.service
+    if (service?.runsOnce) {
+        if (runtimeServiceSettled(service, observation)) return OUTSIDE_WINDOW
+        return observation.state === 'exited' ? `the job exited with status ${observation.exitCode}`
+            : `Docker reported the job's container ${observation.state}, not exited`
+    }
+    const expected = service?.healthcheck ? 'healthy' : null
     if (observation.state === 'running' && observation.health === expected) return OUTSIDE_WINDOW
     const health = observation.health ?? (expected ? 'no health status yet' : undefined)
     return `Docker reported its container ${observation.state}${health ? `, ${health}` : ''}`
@@ -2476,6 +2636,8 @@ export async function observeRuntimePortFamily(input: {
         const listeners: PortListenerBinding[] = []
         const listenerKeys = new Set<string>()
         for (const [serviceId, current] of services) {
+            // A finished job publishes nothing: Docker releases its ports when the container exits.
+            if (current.contract.service.runsOnce) continue
             const expected = topology.runtimeHealth.get(serviceId)?.publishedPorts
             if (!expected || !exactRuntimePorts(expected, current.contract.inspection.publishedPorts)) {
                 return unavailable(`runtime port publication differs from the declared topology for ${serviceId}`)
@@ -2624,7 +2786,7 @@ export function observeRuntimeServiceColdStart(input: {
 }
 
 export interface RuntimeServiceFailureLogContext {
-    readonly stage: 'start' | 'status' | 'identity' | 'inspect'
+    readonly stage: 'start' | 'status' | 'identity' | 'wait' | 'inspect'
     readonly stackId: StackId
     readonly configSha256: string
     readonly batchId: string

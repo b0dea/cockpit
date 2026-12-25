@@ -34,7 +34,7 @@ export function renderCockpitSchema(): string {
     toolLists.maxProperties = 256
     for (const list of Object.values(toolLists.patternProperties as Record<string, JsonSchema>)) list.uniqueItems = true
 
-    for (const field of ['resettable_volumes', 'generated_host_paths', 'compose_files']) {
+    for (const field of ['resettable_volumes', 'generated_host_paths', 'mounted_paths', 'compose_files', 'env_files']) {
         environmentProperties[field].uniqueItems = true
     }
     sibling.allOf = [
@@ -59,7 +59,11 @@ export function renderCockpitSchema(): string {
         { path: 'environment.resettable_volumes[]', rule: 'unique' },
         { path: 'environment.resettable_volumes[]', rule: 'declared_compose_volume_key' },
         { path: 'environment.generated_host_paths[]', rule: 'unique' },
+        { path: 'environment.mounted_paths[]', rule: 'unique' },
         { path: 'environment.compose_files[]', rule: 'unique' },
+        { path: 'environment.env_files[]', rule: 'unique' },
+        { path: 'environment.env_files[].instance', rule: 'unique' },
+        { path: 'environment.env_files[]', rule: 'template_and_instance_differ' },
         { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
         { path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' },
         { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },
@@ -80,6 +84,8 @@ export function renderCockpitSchema(): string {
     schema['x-cockpit-editor-limitations'] = [
         { path: 'sibling[].environment_files[].instance', rule: 'unique' },
         { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },
+        { path: 'environment.env_files[].instance', rule: 'unique' },
+        { path: 'environment.env_files[]', rule: 'template_and_instance_differ' },
         { path: 'sibling[].derives.mcp_sources[].path', rule: 'unique_within_sibling' },
         { path: 'environment.seed', rule: 'requires_resettable_volumes' },
         { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
