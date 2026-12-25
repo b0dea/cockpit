@@ -16,3 +16,6 @@ works after a file is gone.
 A `${VAR}` that nothing sets is now named: `check` and `up` report `COMPOSE_VARIABLE_UNRESOLVED` with the variable and the
 Compose file, where `up` used to say only that the plan held unresolved data. A variable in a comment, or written with
 `${VAR-default}` or `${VAR:+value}`, no longer counts as unresolved.
+
+When a service fails to start while a Compose profile is active, `up` shows its last log lines again instead of `failure
+logs are unavailable`.
