@@ -89,7 +89,8 @@ const MARKERS = Object.freeze({
     recovery: '__COCKPIT_GUARD_RECOVERY__',
 })
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/
-const BRANCH = /^(?!.*\.\.)(?!\/)(?!.*\/$)[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/
+// `refs/heads/main` would protect only a branch of that whole name, and never main.
+const BRANCH = /^(?!refs\/)(?!.*\.\.)(?!\/)(?!.*\/$)[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/
 const GUARD_PATH = '.cockpit/guards/bash-guard.sh'
 const MAX_INSTANCES = 256
 const MAX_POLICY_ROWS = 128
@@ -124,6 +125,11 @@ function boundedUniqueStrings(value: JsonSnapshot | undefined, pattern: RegExp, 
     if (!Array.isArray(value) || value.length > max || !value.every((item) => typeof item === 'string' && pattern.test(item))) return undefined
     const strings = value as readonly string[]
     return new Set(strings).size === strings.length ? strings : undefined
+}
+
+/** Whether a protected branch list, the cockpit's or a sibling's, holds distinct branch names the guard can match. */
+export function protectedBranchNames(value: readonly string[]): boolean {
+    return boundedUniqueStrings([...value], BRANCH, MAX_POLICY_ROWS) !== undefined
 }
 
 function capturePolicy(value: JsonSnapshot | undefined): RestrictionPolicy | undefined {

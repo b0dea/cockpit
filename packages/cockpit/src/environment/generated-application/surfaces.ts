@@ -23,6 +23,7 @@ import {
     type SurfacePriorOwnedEntry,
 } from '../../surfaces/ownership.js'
 import {
+    grantedSiblings,
     observeSiblingGuides,
     planSiblingProjection,
     type GuideObservation,
@@ -33,9 +34,9 @@ import { renderSurfaceSet, type SurfaceInputEvidence } from '../../surfaces/rend
 import { obstructedRefusal } from './path-obstacle.js'
 import { stripDevelopmentMarkers } from '../../surfaces/development-markers.js'
 import { renderConsumerInstructions } from '../../surfaces/consumer-instructions.js'
-import { expandRestrictions } from '../../surfaces/restrictions.js'
+import { expandRestrictions, protectedBranchNames } from '../../surfaces/restrictions.js'
 import { GUARD_LOCAL_PATHS, guardHandlerSuperseded, installedGuardHandler, nodeStatLine, parseGuardLocalIdentity, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { mainCheckoutGuardIdentity, unboundWorktreeBindArgv, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { mainCheckoutGuardIdentity, repositoryOf, unboundWorktreeBindArgv, worktreeBindArgv } from '../../guards/linked-worktree.js'
 import { agentWritablePath, agentWritablePlaces } from '../../guards/agent-writable.js'
 import { formatShellCommand, installedSyncLine, oneCommandLine } from '../../fix-catalogue.js'
 import { fileFingerprint, verifiedDigest } from '../../environment-exec/verified-digest.js'
@@ -143,14 +144,13 @@ export async function prepareSurfaces(
     // Generated files are one per checkout, so they follow the declared default profile set; a
     // profile one run adds with `up --profile` reaches the stack, not the agents' instructions.
     const selected = mounted(config, config.environment.profiles)
-    const requiredSlugs = new Set([...selected.map(row => row.slug), ...prepared.registry.mcpSources.map(row => row.slug)])
     const siblingRoots = new Map<string, string>([[COCKPIT_SLUG, prepared.root]])
     const sourceRoots: SourceRootIdentity[] = []
     if (!await siblingRootsCurrent(prepared.siblingRoots)) return refuse(
         'GENERATED_SIBLING_ROOT_INVALID', 'a sibling directory changed after its root authority was authenticated', 'sibling',
     )
     try {
-        for (const sibling of config.sibling.filter(row => requiredSlugs.has(row.slug))) {
+        for (const sibling of config.sibling) {
             const authority = prepared.siblingRoots.siblings.get(sibling.slug)
             if (!authority) throw new RefusalError('root')
             const root = authority.root
@@ -181,6 +181,7 @@ export async function prepareSurfaces(
         const sourcePath = resolve(siblingRoots.get(sibling.slug)!, guide)
         if (!SIBLING_DEFAULT_GUIDES.includes(guide) && observedGuides.missing.includes(sourcePath)) return siblingGuideMissing(sibling.slug, guide, sourcePath)
     }
+    const granted = grantedSiblings(config.sibling, new Set(selected.map(row => row.slug)), row => siblingRoots.get(row.slug)!, prepared.root)
     const projectionInput: ProjectionPlannerInput = {
         canonicalMainCheckout: prepared.root,
         siblingsRoot: config.cockpit.siblings_root,
@@ -188,7 +189,7 @@ export async function prepareSurfaces(
         guideCapLines: config.cockpit.guide_cap,
         siblings: config.sibling.map(row => ({ slug: row.slug, mount: row.mount, directoryAuthority: row.dir, guides: [...projectionGuides(row)] })),
         mountedPaths: selected.map(row => ({ slug: row.slug, path: siblingRoots.get(row.slug)! })),
-        directoryGrants: selected.flatMap(row => tools.map(target => ({ slug: row.slug, target, path: siblingRoots.get(row.slug)! }))),
+        directoryGrants: granted.flatMap(row => tools.map(target => ({ slug: row.slug, target, path: siblingRoots.get(row.slug)! }))),
         guideObservations: observedGuides.observations,
         standingSources: [],
         loadCharacterizations: GUIDE_LOAD_CHARACTERIZATIONS,
@@ -430,10 +431,23 @@ export async function prepareSurfaces(
         configInode: String(configStat.ino),
         overlaysSha256: overlaySourcesSha256(overlayPaths.map(path => ({ path, sha256: overlayText.get(path)!.sha256 }))),
         node, nodeSha256: prepared.node.sha256, nodeFingerprint, nodeStat, module: modulePath, moduleSha256: moduleRead.sha256 }
+    for (const { field, names } of [{ field: '[guards] protected_branches', names: config.guards.protected_branches },
+        ...config.sibling.map(row => ({ field: `sibling ${row.slug} protected_branches`, names: row.protected_branches ?? [] }))]) {
+        if (!protectedBranchNames(names)) return refuse('RESTRICTION_INPUT_INVALID',
+            `${field} must be distinct branch names as Git lists them, such as main, without wildcards or refs/heads/`, 'surfaces')
+    }
+    // The cockpit's own repository keeps the [guards] list, so a shorter one on a sibling in it would read as a control and change nothing.
+    const cockpitRepository = repositoryOf(prepared.root)?.directory
+    const shared = config.sibling.find(row => {
+        const root = row.protected_branches === undefined ? undefined : prepared.siblingRoots.siblings.get(row.slug)?.root
+        return root !== undefined && cockpitRepository !== undefined && repositoryOf(root)?.directory === cockpitRepository
+    })
+    if (shared) return refuse('SURFACE_INPUT_INVALID',
+        `sibling ${shared.slug} is in the cockpit's own Git repository, whose protected branches are [guards] protected_branches; set them there and remove the sibling's list`, 'surfaces')
     const restrictions = expandRestrictions({
         canonicalProjectRoot: prepared.root,
         restrictedMcpServers: Object.keys(config.mcp.allowed_tools).sort(compareCodeUnits),
-        allowedProjectRoots: [...new Set([prepared.root, ...selected.map(row => siblingRoots.get(row.slug)!)])].sort(compareCodeUnits),
+        allowedProjectRoots: [...new Set([prepared.root, ...config.sibling.map(row => siblingRoots.get(row.slug)!)])].sort(compareCodeUnits),
         guardTemplate: asset(GUARD_ASSET).bytes, guardPath: '.cockpit/guards/bash-guard.sh',
         // A sibling whose directory is the cockpit root may declare the same instance as environment.env_files.
         instances: prepared.registry.secretPaths.filter((row, index, rows) => siblingRoots.has(row.slug)
@@ -458,10 +472,12 @@ export async function prepareSurfaces(
     const instructions = renderConsumerInstructions({
         name: config.cockpit.name,
         configFile: relative(prepared.root, prepared.configPath),
-        siblings: config.sibling.map(row => ({ dir: row.dir, purpose: row.purpose, acquire: row.acquire })),
+        siblings: config.sibling.map(row => ({ dir: row.dir, purpose: row.purpose, acquire: row.acquire,
+            unreadGuides: selected.includes(row) ? [] : projectionGuides(row) })),
         hasStack: config.environment.compose_files.length > 0,
         guards: { declaredDatabaseHosts: config.guards.hosted_db_hosts, declaredVendorHosts: config.guards.vendor_endpoint_hosts,
-            pushRefusedBranches: config.guards.protected_branches },
+            pushRefusedBranches: config.guards.protected_branches,
+            siblingPushRefusedBranches: config.sibling.flatMap(row => row.protected_branches === undefined ? [] : [{ dir: row.dir, branches: row.protected_branches }]) },
         skills: [
             ...merge.surfaces.filter(surface => surface.feature === 'skills').flatMap(surface => surface.sources
                 .filter(source => /^skills\/[^/]+\/SKILL\.md$/.test(source.path))

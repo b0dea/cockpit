@@ -439,6 +439,8 @@ export interface GuardBranchFacts {
     readonly pushRefspecs: boolean
     /** A plain `git pull` on the current branch rebases it. */
     readonly pullRebase: boolean
+    /** Every address a push to `origin` goes to, after Git's own rewrites, where asked; empty where no such remote is, which Git then reads as a directory. */
+    readonly originAddresses?: readonly string[]
 }
 
 /** Git configuration entries matching `pattern`, as `[key, value]`, or null when Git could not say. */
@@ -447,21 +449,23 @@ async function gitConfigEntries(git: ResolvedExecutable, repository: string, pat
     return entries && entries.map(entry => { const cut = entry.indexOf('\n'); return cut < 0 ? [entry, ''] as const : [entry.slice(0, cut), entry.slice(cut + 1)] as const })
 }
 
-export async function guardBranchFacts(repository: string, git: ResolvedExecutable, execute: GuardExecute, env: GuardGitEnvironment = {}): Promise<GuardBranchFacts | null> {
+export async function guardBranchFacts(repository: string, git: ResolvedExecutable, execute: GuardExecute, env: GuardGitEnvironment = {}, asksOrigin = false): Promise<GuardBranchFacts | null> {
     const ref = (lines: readonly string[] | null) => {
         const value = lines?.join('').trim()
         return value && /^refs\/\S+$/.test(value) ? value : null
     }
-    const [head, push, config] = await Promise.all([gitPaths(git, repository, ['symbolic-ref', '-q', 'HEAD'], execute, env),
+    const [head, push, config, origin] = await Promise.all([gitPaths(git, repository, ['symbolic-ref', '-q', 'HEAD'], execute, env),
         gitPaths(git, repository, ['rev-parse', '--symbolic-full-name', '@{push}'], execute, env),
-        gitConfigEntries(git, repository, '^(push\\.default|pull\\.rebase|branch\\..*\\.rebase|remote\\..*\\.push)$', execute, env)])
+        gitConfigEntries(git, repository, '^(push\\.default|pull\\.rebase|branch\\..*\\.rebase|remote\\..*\\.push)$', execute, env),
+        asksOrigin ? gitPaths(git, repository, ['remote', 'get-url', '--push', '--all', 'origin'], execute, env) : null])
     if (config === null) return null
     const current = ref(head)
     const last = (key: string) => config.filter(([name]) => name === key).at(-1)?.[1]
     const rebase = (current && last(`branch.${current.slice('refs/heads/'.length)}.rebase`)) ?? last('pull.rebase')
     return { head: current, push: ref(push), pushDefault: last('push.default') ?? null,
         pushRefspecs: config.some(([name]) => /^remote\..*\.push$/.test(name)),
-        pullRebase: rebase !== undefined && !/^(?:false|no|off|0)$/i.test(rebase) }
+        pullRebase: rebase !== undefined && !/^(?:false|no|off|0)$/i.test(rebase),
+        ...origin ? { originAddresses: origin.join('').split('\n').filter(Boolean) } : {} }
 }
 
 /**
@@ -469,7 +473,7 @@ export async function guardBranchFacts(repository: string, git: ResolvedExecutab
  * branch itself has its tip, or already has every path the branch changed since their merge base as the branch has it, as
  * after a squash or rebase merge whose remote branch was deleted. The holders are HEAD, unless HEAD is that branch, the
  * branch's upstream, and the default branch: origin/HEAD, else each of `defaultCandidates`, the declared protected
- * branches, that resolves locally or as origin/<name>, else main or master. Null when Git could not say.
+ * branches, that resolves locally or as origin/<name>, else main or master, and never the branch itself. Null when Git could not say.
  */
 export async function guardBranchHeld(cwd: string, branch: string, defaultCandidates: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
     env: GuardGitEnvironment = {}): Promise<boolean | null> {
@@ -487,7 +491,7 @@ export async function guardBranchHeld(cwd: string, branch: string, defaultCandid
     const configured = (await Promise.all(defaultCandidates.flatMap(name => [`refs/heads/${name}`, `refs/remotes/origin/${name}`])
         .map(async ref => await commit(ref) ? [ref] : []))).flat()
     const defaults = await commit('refs/remotes/origin/HEAD') ? ['refs/remotes/origin/HEAD'] : configured.length ? configured : ['main', 'master']
-    for (const ref of [...head.join('').trim() === `refs/heads/${branch}` ? [] : ['HEAD'], `${branch}@{upstream}`, ...defaults]) {
+    for (const ref of [...head.join('').trim() === `refs/heads/${branch}` ? [] : ['HEAD'], `${branch}@{upstream}`, ...defaults.filter(ref => ref !== branch && ref !== `refs/heads/${branch}`)]) {
         const holder = await commit(ref)
         if (holder !== undefined && await holdsChanges(run, holder, tip)) return true
     }

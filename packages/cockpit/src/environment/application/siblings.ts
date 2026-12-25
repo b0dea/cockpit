@@ -14,6 +14,7 @@ import { guardWorktreeChanges } from '../../guards/protected-locations.js'
 import { refusalOutcome } from '../../refusal.js'
 import { mounted } from '../../schema.js'
 import { listedSurfaceTargets } from '../../surfaces/harness-registry.js'
+import { grantedSiblings } from '../../surfaces/projection.js'
 import { ENVIRONMENT_CODES, errorCause, isMissing, type Diagnostic, type EnvironmentDiagnostic, type ExecutionStep } from '../contract.js'
 import {
     createGitRunner, inspectSiblingCheckout, loadServedSiblings, missingEnvironmentFileDiagnostics, missingEnvironmentFiles,
@@ -107,7 +108,8 @@ export async function runUse(input: UseCommandInput, dependencies: Readonly<{ ex
     // Naming the declared checkout is the same as clearing: it is what serves the sibling by default.
     const checkouts = served === declared ? others : { ...others, [sibling.slug]: served }
     // The tools that hold a committed grant for this sibling, as sync writes them.
-    const targets = mounted(config, config.environment.profiles).some(row => row.slug === sibling.slug) ? listedSurfaceTargets(config.surfaces.tools) : []
+    const active = new Set(mounted(config, config.environment.profiles).map(row => row.slug))
+    const targets = grantedSiblings([sibling], active, () => declared, root).length > 0 ? listedSurfaceTargets(config.surfaces.tools) : []
     const grants = await planAgentGrants({ root, slug: sibling.slug, declared, served, targets })
     if (grants.kind !== 'complete') return { status: 2, result: null, diagnostics: [grants.diagnostic] }
     const written = previous === checkouts[sibling.slug] ? { kind: 'complete' as const } : await writeSiblingCheckouts(root, checkouts)

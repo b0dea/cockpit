@@ -32,8 +32,9 @@ type DeepReadonly<T> = T extends (...args: never[]) => unknown
 
 /** The name a guard lists an instance under. The cockpit's own carries no slug, so no sibling's can equal it. */
 export function instanceName(slug: string, path: string): string {
-    const digest = sha256Hex(path).slice(0, 12)
-    return slug === COCKPIT_SLUG ? digest : `${slug}-${digest}`
+    // A restriction name holds 64 characters and a slug may be as long, so the digest covers the slug too.
+    const digest = sha256Hex(`${slug}\0${path}`).slice(0, 12)
+    return slug === COCKPIT_SLUG ? digest : `${slug.slice(0, 51)}-${digest}`
 }
 
 export interface DerivedRegistry {

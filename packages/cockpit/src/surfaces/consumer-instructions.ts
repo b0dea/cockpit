@@ -13,10 +13,14 @@ import { cockpitCommand, type ConfiguredCommand } from '../fix-catalogue.js'
 export interface ConsumerInstructionsInput {
     readonly name: string
     readonly configFile: string
-    readonly siblings: readonly Readonly<{ dir: string; purpose: string; acquire: 'auto' | 'manual' | 'none' }>[]
+    readonly siblings: readonly Readonly<{ dir: string; purpose: string; acquire: 'auto' | 'manual' | 'none'
+        /** The guides of a sibling whose text is not copied below, which an agent reads when it works there. */
+        unreadGuides: readonly string[] }>[]
     // False for a surfaces-only cockpit: stack commands would fail there, so they are not mentioned.
     readonly hasStack: boolean
-    readonly guards: Readonly<{ declaredDatabaseHosts: readonly string[]; declaredVendorHosts: readonly string[]; pushRefusedBranches: readonly string[] }>
+    readonly guards: Readonly<{ declaredDatabaseHosts: readonly string[]; declaredVendorHosts: readonly string[]; pushRefusedBranches: readonly string[]
+        /** Each sibling whose own list replaces `pushRefusedBranches`. */
+        siblingPushRefusedBranches: readonly Readonly<{ dir: string; branches: readonly string[] }>[] }>
     readonly skills: readonly Readonly<{ name: string; description: string | undefined }>[]
 }
 
@@ -35,8 +39,9 @@ function hosts(label: string, declared: readonly string[]): string {
 export function renderConsumerInstructions(input: ConsumerInstructionsInput): string {
     const run = (command: ConfiguredCommand, args?: string) => code(cockpitCommand(command, { config: input.configFile, ...(args === undefined ? {} : { args }) }))
     const acquire = { auto: `${run('setup')} clones it`, manual: 'a person clones it', none: 'already on disk' } as const
-    const { declaredDatabaseHosts, declaredVendorHosts, pushRefusedBranches } = input.guards
+    const { declaredDatabaseHosts, declaredVendorHosts, pushRefusedBranches, siblingPushRefusedBranches } = input.guards
     const noHosts = declaredDatabaseHosts.length + declaredVendorHosts.length === 0
+    const unread = input.siblings.filter(row => row.unreadGuides.length > 0)
     const lines: string[] = [
         '# What this is', '',
         `This is the ${code(input.name)} cockpit. It gives every agent the same instructions, skills and guards for the repositories below${input.hasStack ? ', and starts them against your working copies' : ''}.`,
@@ -44,6 +49,8 @@ export function renderConsumerInstructions(input: ConsumerInstructionsInput): st
         '| Directory | Purpose | How it reaches disk |', '| --- | --- | --- |',
         ...input.siblings.map(row => `| ${code(row.dir)} | ${cell(row.purpose)} | ${row.acquire}: ${acquire[row.acquire]} |`),
         '',
+        ...unread.length === 0 ? [] : [`Some guides are not copied below. Read them in the repository before you edit it: ${
+            unread.map(row => `${row.unreadGuides.map(code).join(' and ')} in ${code(row.dir)}`).join('; ')}.`, ''],
         '# How to work here', '',
     ]
     if (input.hasStack) lines.push(
@@ -57,8 +64,10 @@ export function renderConsumerInstructions(input: ConsumerInstructionsInput): st
     lines.push(
         `- Never touch a non-local environment. The guard denies commands that reach a declared non-local host (${hosts('database hosts', declaredDatabaseHosts)}; ${hosts('vendor endpoints', declaredVendorHosts)}). A local mistake is cheap; a production one is not.${noHosts ? ` The guard cannot recognise an undeclared host: declare each in ${code(input.configFile)}, and call no non-local endpoint.` : ''}`,
     )
-    if (pushRefusedBranches.length > 0) lines.push(
-        `- Do not push to ${pushRefusedBranches.map(code).join(' or ')}. The guard refuses it, because those branches are shared and a bad push reaches everyone.`,
+    const branches = (names: readonly string[]) => names.length > 0 ? names.map(code).join(' or ') : 'none'
+    if ([pushRefusedBranches, ...siblingPushRefusedBranches.map(row => row.branches)].some(names => names.length > 0)) lines.push(
+        `- Do not push to ${siblingPushRefusedBranches.length === 0 ? branches(pushRefusedBranches) : `a protected branch: ${
+            siblingPushRefusedBranches.map(row => `in ${code(row.dir)}, ${branches(row.branches)}; `).join('')}everywhere else, ${branches(pushRefusedBranches)}`}. The guard refuses it, because those branches are shared and a bad push reaches everyone.`,
     )
     lines.push(
         `- Do not hand-edit generated files; edit ${code(input.configFile)} and sync. ${run('check')} reports a hand edit as drift and sync refuses to overwrite it; to recover, undo the edit (or delete a file cockpit wrote whole), then sync.`,

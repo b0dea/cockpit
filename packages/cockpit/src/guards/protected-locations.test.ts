@@ -302,6 +302,10 @@ describe('guard protected locations', () => {
         execFileSync('git', ['init', '-q', '-b', 'main', root])
         config('remote.origin.url', 'https://example.test/r.git')
         expect(await guardBranchFacts(root, git, executeProbe)).toEqual({ head: 'refs/heads/main', push: null, pushDefault: null, pushRefspecs: false, pullRebase: false })
+        // Where a push goes is what Git rewrites the address to, not what is configured.
+        config('url.https://mirror.example.test/.pushInsteadOf', 'https://example.test/')
+        expect(await guardBranchFacts(root, git, executeProbe, {}, true)).toMatchObject({ originAddresses: ['https://mirror.example.test/r.git'] })
+        config('--remove-section', 'url.https://mirror.example.test/')
         expect(await guardRemoteCredentials(root, git, executeProbe)).toBe(false)
         mkdirSync(join(root, 'src'))
         expect(await guardRemoteCredentials(join(root, 'src'), git, executeProbe)).toBe(false)
@@ -383,6 +387,10 @@ describe('guard protected locations', () => {
         expect(await held('squashed', ['release'])).toBe(false)
         run('update-ref', 'refs/remotes/origin/release', 'trunk')
         expect(await held('squashed', ['release'])).toBe(true)
+        // A default branch under deletion is no holder of its own work.
+        run('branch', 'main', 'unmerged')
+        expect(await held('main')).toBe(false)
+        expect(await held('main', ['main'])).toBe(false)
         run('update-ref', 'refs/remotes/origin/trunk', 'trunk')
         run('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
         expect(await held('squashed')).toBe(true)

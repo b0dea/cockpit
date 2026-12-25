@@ -1,6 +1,6 @@
 // Which main checkout a linked worktree belongs to, read from Git's own files as the hook's check reads them, so the
 // guard that admits a worktree's bind and the sync that performs it agree with the check that chose the guard.
-import { readdirSync, realpathSync } from 'node:fs'
+import { readdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 
 import { readBoundedFile } from '../bounded-read.js'
@@ -69,6 +69,35 @@ export function checkoutOf(path: string): Readonly<{ top: string; main: string }
             return main === undefined ? undefined : { top: directory, main }
         }
         if (directory === dirname(directory)) return undefined
+    }
+}
+
+/**
+ * The Git directory that holds the branches of the repository a Git command run at `path` acts on, found as Git finds it, so
+ * every linked worktree of a repository and every link to one answers the same; and whether `path` is, unlinked, the top of
+ * that checkout. Undefined where there is none or a `.git` entry does not say.
+ */
+export function repositoryOf(path: string): Readonly<{ directory: string; top: boolean }> | undefined {
+    try {
+        const real = realpathSync(path)
+        for (let directory = real; ; directory = dirname(directory)) {
+            const entry = join(directory, '.git')
+            let found: string | undefined
+            if (lstatIfPresentSync(entry)) {
+                const pointer = statSync(entry).isFile() ? firstLine(entry) : undefined
+                if (pointer === undefined && !statSync(entry).isDirectory() || pointer !== undefined && !pointer.startsWith('gitdir: ')) return undefined
+                found = realpathSync(pointer === undefined ? entry : resolve(directory, pointer.slice('gitdir: '.length)))
+            // A bare repository, or a directory inside a `.git`, is its own Git directory.
+            } else if (['HEAD', 'objects', 'refs'].every(name => lstatIfPresentSync(join(directory, name)))) found = directory
+            if (found !== undefined) {
+                const common = lstatIfPresentSync(join(found, 'commondir')) ? firstLine(join(found, 'commondir')) : undefined
+                return { directory: common === undefined ? found : realpathSync(resolve(found, common)), top: directory === path }
+            }
+            if (directory === dirname(directory)) return undefined
+        }
+    } catch (error) {
+        if (hasErrorCode(error, 'ENOENT', 'ENOTDIR', 'ELOOP', 'EISDIR', 'EACCES')) return undefined
+        throw error
     }
 }
 

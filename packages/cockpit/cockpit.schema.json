@@ -134,6 +134,13 @@
             "minLength": 1,
             "description": "What the sibling is for; printed when its checkout is missing."
           },
+          "protected_branches": {
+            "description": "Branches the guards keep agents from pushing to or rewriting in this sibling, in place of [guards] protected_branches; an empty list protects none. Unset, the sibling takes the [guards] list.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "environment_files": {
             "description": "Template and instance environment file pairs the sibling needs.",
             "type": "array",
@@ -304,7 +311,7 @@
             "main",
             "master"
           ],
-          "description": "Branches the guards keep agents from pushing to or rewriting.",
+          "description": "Branches the guards keep agents from pushing to or rewriting, in the cockpit's own repository and in every sibling without a protected_branches list of its own.",
           "type": "array",
           "items": {
             "type": "string"
@@ -425,11 +432,11 @@
           }
         },
         "rules": {
-          "description": "The action of each built-in guard rule: \"allow\", \"approve\" (left to the agent tool, which asks the person) or \"deny\". Unset rules keep their default. The rules are secrets, credential-stores, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, mcp-tools, cockpit-person-commands, guard-integrity; secrets and guard-integrity are fixed at \"deny\". Moving a rule toward allow waits for a person at approve.",
+          "description": "The action of each built-in guard rule: \"allow\", \"approve\" (left to the agent tool, which asks the person) or \"deny\". Unset rules keep their default. The rules are secrets, credential-stores, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, unproven, agent-settings, mcp-tools, cockpit-person-commands, guard-integrity; secrets and guard-integrity are fixed at \"deny\". Moving a rule toward allow waits for a person at approve.",
           "type": "object",
           "additionalProperties": false,
           "patternProperties": {
-            "^(?:secrets|credential-stores|env-dump|prod-hosts|vendor-hosts|protected-push|force-push|remote-branch-delete|protected-rewrite|git-clean|work-loss|history-expiry|hook-bypass|privilege-escalation|fetched-code|gh-publish|gh-merge-admin|outside-write|outside-reach|git-environment|unread-shell|mcp-tools|cockpit-person-commands|guard-integrity)$": {
+            "^(?:secrets|credential-stores|env-dump|prod-hosts|vendor-hosts|protected-push|force-push|remote-branch-delete|protected-rewrite|git-clean|work-loss|history-expiry|hook-bypass|privilege-escalation|fetched-code|gh-publish|gh-merge-admin|outside-write|outside-reach|git-environment|unread-shell|unproven|agent-settings|mcp-tools|cockpit-person-commands|guard-integrity)$": {
               "type": "string",
               "enum": [
                 "allow",

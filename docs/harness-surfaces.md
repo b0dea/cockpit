@@ -384,6 +384,11 @@ when it names a file the sibling holds, the copy names that file by its plain pa
 instead, in backticks, which every agent can read and none imports. Other `@` tokens, such as package
 names and handles, are copied as written.
 
+**Which siblings.** Every declared sibling is granted to each listed tool, whatever its `mount`, as the
+guard allows work in each: `mount` says how the stack uses a checkout, not where agents may edit. Only
+the guides of the siblings mounted by default are copied, because a copy loads into every session; for
+the others the root **AGENTS.md** tells an agent to read the guide before editing there.
+
 **Codex grants** are `sandbox_workspace_write.writable_roots` entries under
 `sandbox_mode = "workspace-write"`, written relative to `.codex/` (`../../api` for a sibling at
 `../api`) so clones do not drift. Cockpit emits no competing permission profile, because Codex

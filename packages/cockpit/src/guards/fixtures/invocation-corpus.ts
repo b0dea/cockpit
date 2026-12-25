@@ -60,7 +60,7 @@ const protectedPush = 'Refusing push to a declared protected branch.'
 const unreadPush = 'Refusing a forced push, a remote branch deletion or a push that names a protected branch.'
 const untrackedClean = 'Refusing `git clean`: it deletes untracked files, which may be work nobody committed. Remove the paths you mean by name.'
 const hosted = 'Refusing executable use of a declared hosted database host.'
-const pathspec = 'Unproven Git staging pathspec grammar.'
+const pathspec = 'Unproven Git staging pathspec grammar. Git did not list what the pattern matches. To name one file whose path holds brackets, put `:(literal)` in front of it inside the quotes; otherwise name the files, or stage them in their own call.'
 
 export const invocationCorpus = [
     ...rows.map((row) => {

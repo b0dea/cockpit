@@ -127,7 +127,7 @@ describe('production health adapter composition', { timeout: 180_000 }, () => {
         expect(published, JSON.stringify(published)).toMatchObject({ kind: 'complete', status: 0 })
         if (published.kind !== 'complete') throw new Error('published application is unavailable')
         expect(observeGeneratedApplicationSurfaces(published.result.application)?.find(row => row.code === 'DIRECTORY_GRANTS_UNAVAILABLE'))
-            .toMatchObject({ applicability: { state: 'not-applicable' } })
+            .toMatchObject({ applicability: { state: 'required' } })
         await run('git', ['-C', candidate.checkout, 'add', 'cockpit.toml', '.gitignore'])
         await run('git', ['-C', candidate.checkout, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
             'commit', '--quiet', '--allow-empty', '-m', 'publish synthetic surfaces'])

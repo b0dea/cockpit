@@ -97,6 +97,7 @@ const SIBLING_RULES: Rules = {
     // Only the stale-stack warning reads these.
     rebuild_inputs: safe,
     toolchain: safe,
+    protected_branches: onlyAdds,
     // An operator gate keeps a sibling out of default runs; adding one narrows, removing one widens.
     gate: (before, after, at) => before !== undefined && after === undefined ? [at] : [],
 }
@@ -111,6 +112,15 @@ const siblings: Rule = (before: CockpitConfig['sibling'], after: CockpitConfig['
     }),
     ...after.filter(row => !before.some(candidate => candidate.slug === row.slug)).map(row => `${at}.${row.slug}`),
 ]
+
+// A sibling's own list replaces the cockpit's, so where either side declares one, the branches that were protected there are
+// compared with those that will be: a list added, shortened or removed widens when it leaves a branch out. A sibling with a
+// list on neither side follows the cockpit's, which its own rule judges.
+function withEffectiveBranches(config: CockpitConfig, other: CockpitConfig): CockpitConfig {
+    const lists = (row: CockpitConfig['sibling'][number]) => row.protected_branches !== undefined
+        || other.sibling.some(peer => peer.slug === row.slug && peer.protected_branches !== undefined)
+    return { ...config, sibling: config.sibling.map(row => lists(row) ? { ...row, protected_branches: row.protected_branches ?? config.guards.protected_branches } : row) }
+}
 
 // A built-in rule moved toward allow (deny to approve, approve to allow) lets agents do more; removing a setting
 // returns the rule to its default, which widens where the setting was stricter.
@@ -170,7 +180,7 @@ export const POLICY_CHANGE_RULE_PATHS: readonly string[] = Object.freeze([...Obj
  * difference a rule above proves safe is non-widening; every other difference widens.
  */
 export function policyChange(before: CockpitConfig, after: CockpitConfig): PolicyChange {
-    const fields = walk(before, after, CHANGE_RULES, '')
+    const fields = walk(withEffectiveBranches(before, after), withEffectiveBranches(after, before), CHANGE_RULES, '')
     return fields.length ? { kind: 'widening', fields: [...new Set(fields)] } : { kind: 'non-widening' }
 }
 

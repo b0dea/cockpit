@@ -48,6 +48,7 @@ import {
     guardIdentity,
     type GuardDecision,
     type GuardEvaluationPolicy,
+    type GuardRepositoryBranches,
     type GuardProtectedIdentity,
     type GuardInvocationProfile,
     type GitTreeTarget,
@@ -64,7 +65,7 @@ import { nodeAuthority } from '../../generated-environment/transaction.js'
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
 import { installedPackageMetadata } from '../../package-metadata.js'
 import { GUARD_IDENTITY_KEYS, GUARD_LOCAL_PATHS, guardHandlerSuperseded, handlerVersion, parseGuardLocalIdentity, pinnedCockpitVersion, type GuardHandlerIdentity } from '../../guards/local-identity.js'
-import { checkoutOf, LOCKFILE_INSTALLS, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, personSyncCommand, recordedWorktreeHolds, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
+import { checkoutOf, LOCKFILE_INSTALLS, mainCheckoutGuardIdentity, otherCheckoutsOfRepository, personSyncCommand, recordedWorktreeHolds, repositoryOf, unboundLinkedWorktree, worktreeBindArgv } from '../../guards/linked-worktree.js'
 import { inspectGuardRecord } from '../../guards/guard-record.js'
 import {
     guardInstalledDirectories,
@@ -730,6 +731,11 @@ export async function runGuardEvaluationApplication(
         const watchedPaths = [...instancePaths, ...policy.secretPaths ?? []]
         const present = (path: string) => { try { lstatSync(path); return true } catch (error) { if (hasErrorCode(error, 'ENOENT', 'ENAMETOOLONG')) return false; throw error } }
         const allowed = (path: string) => policy.allowedRoots.some(root => confinedPath(root, path))
+        // The branches protected in the repository at a directory, where siblings declare lists of their own and it is known.
+        const ownBranches = (cwd: string) => {
+            const repository = policy.repositoryBranches && repositoryOf(cwd)?.directory
+            return repository === undefined ? undefined : policy.repositoryBranches!.find(row => row.repository === repository)?.branches
+        }
         // The directories outside the roots a read-only Git command runs in, inspected as its working directory only.
         const approvedDirectories = new Set<string>()
         // A Git command requires its repository directory, which it reads through Git, not as content.
@@ -843,7 +849,7 @@ export async function runGuardEvaluationApplication(
                 }
             }
             const deletion = parsed.invocations.length === 1 && guardRuleAction('remote-branch-delete', config.guards.rules) !== 'allow' ? gitRemoteBranchDeletion(command) : undefined
-            if (deletion && !policy.protectedBranches.some(name => name.toLowerCase() === deletion.branch.toLowerCase())) {
+            if (deletion && !(ownBranches(command.cwd) ?? policy.protectedBranches).some(name => name.toLowerCase() === deletion.branch.toLowerCase())) {
                 const { SSH_AUTH_SOCK } = process.env
                 queries.push(async () => { remoteBranches.set(heldKey(command.cwd, deletion.branch), await guardRemoteBranch(command.cwd, deletion.branch, git.value, adapters.execute ?? executeProbe,
                     { ...gitEnvironment, ...SSH_AUTH_SOCK === undefined ? {} : { SSH_AUTH_SOCK } })) })
@@ -852,7 +858,7 @@ export async function runGuardEvaluationApplication(
                 const key = heldKey(command.cwd, branch)
                 if (held.has(key)) continue
                 held.set(key, null)
-                queries.push(async () => { held.set(key, await guardBranchHeld(command.cwd, branch, policy.protectedBranches, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
+                queries.push(async () => { held.set(key, await guardBranchHeld(command.cwd, branch, ownBranches(command.cwd) ?? policy.protectedBranches, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
             }
         }
         for (const invocation of parsed.invocations) {
@@ -864,7 +870,7 @@ export async function runGuardEvaluationApplication(
             }
             if (!command || !GUARD_BRANCH_VERBS.has(command.verb) || command.uncertain || !allowed(command.cwd) || branches.has(command.cwd)) continue
             branches.set(command.cwd, null)
-            queries.push(async () => { branches.set(command.cwd, await guardBranchFacts(command.cwd, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
+            queries.push(async () => { branches.set(command.cwd, await guardBranchFacts(command.cwd, git.value, adapters.execute ?? executeProbe, gitEnvironment, policy.repositoryBranches !== undefined)) })
         }
         for (const invocation of parsed.invocations) {
             // Git lists the protected files a command that prints content prints, wherever its repository lies: one outside the
@@ -934,6 +940,10 @@ export async function runGuardEvaluationApplication(
             if (request.operation === 'branch') {
                 const facts = branches.get(path)
                 return facts ? { status: 'resolved', path, ...facts } : { status: 'unavailable', path, symlink: false }
+            }
+            if (request.operation === 'repository') {
+                const found = repositoryOf(path)
+                return found ? { status: 'resolved', path, ...found } : { status: 'unavailable', path, symlink: false }
             }
             if (request.operation === 'held') {
                 const key = request.revision === undefined ? undefined : heldKey(path, request.revision)
@@ -1432,10 +1442,25 @@ export async function prepareGuardEvaluationPolicy(
                 const group = [top, ...otherCheckoutsOfRepository(top).filter(other => allowedRoots.has(other))].sort()
                 return group.length > 1 ? [[group.join('\0'), group] as const] : []
             })).values()]
+            // Which branches each repository protects, once a sibling declares its own. A repository that serves several
+            // entries, as a sibling kept in the cockpit's own does, keeps every branch any of them protects.
+            const repositoryBranches = new Map<string, GuardRepositoryBranches>()
+            const unlocated: GuardRepositoryBranches[] = []
+            if (config.sibling.some(row => row.protected_branches !== undefined)) {
+                for (const { root, branches, remote } of [{ root: canonicalRoot, branches: config.guards.protected_branches, remote: undefined },
+                    ...checkoutRoots.map(row => ({ root: row.root, branches: row.sibling.protected_branches ?? config.guards.protected_branches, remote: row.sibling.remote }))]) {
+                    const repository = repositoryOf(root)?.directory ?? null
+                    const known = repository === null ? undefined : repositoryBranches.get(repository)
+                    const row = { repository, branches: [...new Set([...known?.branches ?? [], ...branches])], remotes: [...new Set([...known?.remotes ?? [], ...remote === undefined ? [] : [remote]])] }
+                    if (repository === null) unlocated.push(row)
+                    else repositoryBranches.set(repository, row)
+                }
+            }
             const policy = { canonicalRoot, configPath,
                 allowedRoots: [...allowedRoots], instances, templates,
                 protectedIdentities: [...protectedIdentities.values()],
-                protectedBranches: [...config.guards.protected_branches],
+                protectedBranches: [...new Set([config.guards, ...config.sibling].flatMap(row => row.protected_branches ?? []))],
+                ...repositoryBranches.size + unlocated.length ? { repositoryBranches: [...repositoryBranches.values(), ...unlocated] } : {},
                 hostedDatabaseHosts: [...config.guards.hosted_db_hosts],
                 vendorHosts: [...config.guards.vendor_endpoint_hosts],
                 declaredDenies: config.guards.deny.map(rule => ({
