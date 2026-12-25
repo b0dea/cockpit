@@ -465,7 +465,7 @@ function siblingMount(requested: string | undefined, config: CockpitConfig): Mou
             : { value: 'always', source: 'defaulted to always' }
     }
     const parsed = Mount.safeParse(requested)
-    if (!parsed.success) return usage(`--mount ${JSON.stringify(requested)} must be always, none or profile:<name> (lowercase letters, digits and hyphens)`, '--mount')
+    if (!parsed.success) return usage(`--mount ${JSON.stringify(requested)} must be always, optional, none or profile:<name> (lowercase letters, digits and hyphens)`, '--mount')
     return { value: parsed.data, source: '--mount' }
 }
 

@@ -99,7 +99,7 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     gate: 'Declared product gate to run',
     interactive: 'Ask the init questions in a terminal',
     json: 'Emit one machine-readable JSON response',
-    mount: 'How the stack uses the sibling: always, none or profile:<name>',
+    mount: 'How the stack uses the sibling: always, optional, none or profile:<name>',
     note: 'What was and was not done, or why a change to the tests is not a weakening',
     path: 'The schema to print: <slug>:<relative directory>/.env.schema in a sibling, or .env.schema in the cockpit root, as env keys prints it',
     partial: 'Close the order as partly done; --note says what is left',

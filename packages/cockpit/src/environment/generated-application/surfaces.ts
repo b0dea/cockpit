@@ -9,7 +9,7 @@ import { adoptedCopyPath, mergeAdoptedSurface } from '../../surfaces/adoption.js
 import { generateSurfaceEstate, type SurfaceEstateGenerationOutcome } from '../../surfaces/generator-adapter.js'
 import { keptRenders } from '../../surfaces/kept-renders.js'
 import { mergeSurfaceDeclarations } from '../../surfaces/merge.js'
-import { overlaySourceFile, overlayDigests, overlaySourcePaths, overlayTextOpen } from '../../surfaces/overlay-sources.js'
+import { overlayDigests, overlaySourceFile, overlayTextOpen, resolveOverlays } from '../../surfaces/overlay-sources.js'
 import {
     CORE_EVALUATOR_ASSET as EVALUATOR_ASSET,
     CORE_PROCEDURE_ASSETS as PROCEDURE_ASSETS,
@@ -120,7 +120,8 @@ export async function prepareSurfaces(
         const root = prepared.siblingRoots.siblings.get(source.slug)?.root
         return root ? [{ source, read: { root, path: source.path, maxBytes: MAX_GENERATED_BYTES, action: 'read-file' as const } }] : []
     })
-    const overlayPaths = overlaySourcePaths(config)
+    const overlays = resolveOverlays(config)
+    const overlayPaths = overlays.flatMap(overlay => overlay.sources.map(source => source.path))
     const overlayReads = overlayPaths.map(path => ({ root: prepared.root, path: overlaySourceFile(path), maxBytes: MAX_SURFACE_FILE_BYTES, action: 'read-file' as const }))
     // Only Claude Code renders the Claude guide, so only then is the existing one worth reading early.
     const claudeRead = listedSurfaceTargets(config.surfaces.tools).includes('claudecode')
@@ -292,7 +293,7 @@ export async function prepareSurfaces(
     const coreDeclarations = coreSurfaceDeclarations(coreAssets, tools)
     if (!coreDeclarations) return refuse('SURFACE_INPUT_INVALID', 'the shipped core surface declarations could not be read', 'skills/collection.json')
     const shippedSkills = coreDeclarations.filter(declaration => declaration.feature === 'skills').map(declaration => declaration.name)
-    const merge = mergeSurfaceDeclarations(coreDeclarations, config.surfaces.overlays.map(overlay => ({
+    const merge = mergeSurfaceDeclarations(coreDeclarations, overlays.map(overlay => ({
         ...overlay, source: overlaySourceFile(overlay.sources[0]!.path), sources: overlay.sources.map(({ path }) => ({ path, bytes: overlayText.get(path)?.bytes })) })))
     if (merge.kind !== 'complete') return refuse(merge.code, merge.message, 'surfaces')
     const mergedSources: SurfaceSourceFile[] = []
@@ -344,7 +345,7 @@ export async function prepareSurfaces(
         return { path, bytes, sha256 }
     }
     const skillInspection = await inspectRenderedSkillSet({ sources: skillSources,
-        declaredExtensions: config.surfaces.overlays.filter(overlay => overlay.feature === 'skills')
+        declaredExtensions: overlays.filter(overlay => overlay.feature === 'skills')
             .flatMap(overlay => overlay.sources.flatMap(source => /^skills\/([^/]+)\/SKILL\.md$/.exec(source.path)?.[1] ?? []))
             .filter(name => !shippedSkills.some(shipped => shipped === name))
             .sort(compareCodeUnits),
@@ -430,12 +431,12 @@ export async function prepareSurfaces(
     // Another name for the Node file is another path it can be written through, wherever that name lies.
     if (nodeStatus.nlink > 1) return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', `the Node running sync, ${prepared.node.canonicalPath}, has ${nodeStatus.nlink} hard links, `
         + 'and the guard would run whatever is written through any of them', 'guard', 'run sync with a Node whose file has one name, such as a fresh install of Node')
-    const overlays = overlayDigests(overlayPaths.map(path => ({ path, bytes: overlayText.get(path)!.bytes })), overlayTextOpen(config))
+    const digests = overlayDigests(overlayPaths.map(path => ({ path, bytes: overlayText.get(path)!.bytes })), overlayTextOpen(config))
     const guardHandler: GuardHandlerIdentity = { root: prepared.root,
         rootInode: String(rootStat.ino),
         configPath: prepared.configPath, configSha256: prepared.sourceSha256,
         configInode: String(configStat.ino),
-        overlaysSha256: overlays.approved,
+        overlaysSha256: digests.approved,
         node, nodeSha256: prepared.node.sha256, nodeFingerprint, nodeStat, module: modulePath, moduleSha256: moduleRead.sha256 }
     for (const { field, names } of [{ field: '[guards] protected_branches', names: config.guards.protected_branches },
         ...config.sibling.map(row => ({ field: `sibling ${row.slug} protected_branches`, names: row.protected_branches ?? [] }))]) {
@@ -620,7 +621,7 @@ export async function prepareSurfaces(
     if (unsafeGrant) return refuse('SURFACE_INPUT_INVALID',
         `the directory of sibling ${unsafeGrant.slug} contains *, ?, a quote, a backslash or a control character, which OpenCode would read as part of its access pattern; move the checkout to a plain path`,
         unsafeGrant.slug)
-    return { ...prepared, guardHandler, overlays, openCodeGrantRoots, unapprovedMcpServers, mcpApprovals, mcpTransportGaps, mcpServers: mcp.result.servers,
+    return { ...prepared, guardHandler, overlays: digests, openCodeGrantRoots, unapprovedMcpServers, mcpApprovals, mcpTransportGaps, mcpServers: mcp.result.servers,
         surfaces: surfaceEntries, compactSurfacePaths, configuredHarnesses,
         activeSurfaceOverrides: merge.overrides, changedOverrideOriginals: merge.findings,
         surfaceManifest,

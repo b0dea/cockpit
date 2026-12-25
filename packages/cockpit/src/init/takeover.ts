@@ -4,7 +4,8 @@
  */
 import { join, posix, relative as pathRelative, resolve, sep } from 'node:path'
 import { ADOPTABLE_SURFACE_PATHS, ADOPTED_SURFACE_ROOT } from '../surfaces/contract.js'
-import { COMPOSE_NAMES, readBounded } from './derive.js'
+import { SHIPPED_SETUP_SKILL } from '../surfaces/skill-contract.js'
+import { COMPOSE_NAMES, readBounded, readNames } from './derive.js'
 
 export type TakeoverRow = Readonly<{ path: string; note: string }>
 export type Takeover = Readonly<{ takesOver: readonly TakeoverRow[]; staysYours: readonly TakeoverRow[] }>
@@ -16,6 +17,9 @@ interface TakeoverInput {
     readonly configurationRoot?: string
     readonly repositories: readonly Readonly<{ path: string }>[]
 }
+
+// Where the listed tools read a team's own skills and subagents, which sync also writes an overlay's copies to.
+const AGENT_FOLDERS = ['.agents/skills', '.claude/agents', '.claude/skills', '.codex/agents', '.opencode/agent', '.opencode/agents', '.opencode/skill', '.opencode/skills'] as const
 
 const STACK_RECIPE = /\bdocker(?:-compose|\s+compose)\b/
 
@@ -67,6 +71,18 @@ export async function observeTakeover(input: TakeoverInput): Promise<Takeover> {
             : hooks === undefined ? '; it is not JSON, so its hooks are not listed'
                 : hooks.length ? `, and its hooks (${hooks.join('; ')}) keep running beside cockpit's guard until you drop them` : ''
         takesOver.push({ path, note: `cockpit generates this file, so sync refuses until a person moves it to ${ADOPTED_SURFACE_ROOT}/${path}; sync then merges it with cockpit's${kept}` })
+    }
+    if ((await readBounded(input.root, own, 'opencode.json')).kind !== 'absent') {
+        const both = (await readBounded(input.root, own, 'opencode.jsonc')).kind !== 'absent'
+        takesOver.push({ path: 'opencode.json', note: `cockpit writes opencode.jsonc, so with OpenCode listed sync refuses until a person ${both ? 'moves the settings they want kept into that file, which already exists, and removes this one' : 'renames this file to it'}; sync then adds its keys and keeps your others` })
+    }
+    for (const folder of AGENT_FOLDERS) {
+        const read = await readNames(input.root, join(own, folder))
+        if (read.kind === 'skipped') takesOver.push({ path: folder, note: `it ${read.reason}, so what it holds is not listed; with a tool that reads this folder listed, sync refuses until it is a readable directory of its own` })
+        if (read.kind !== 'names') continue
+        // init installs its own setup skill before it asks, and shows this list again after.
+        const entries = read.names.filter(name => name !== SHIPPED_SETUP_SKILL)
+        if (entries.length) staysYours.push({ path: folder, note: `it holds ${entries.slice(0, 10).join(', ')}${entries.length > 10 ? ` and ${entries.length - 10} more` : ''}, which only the tools that read this folder see. To give one to every listed tool, declare it as a surface overlay and remove the original, since sync writes the copies here` })
     }
     for (const directory of [...new Set([own, ...input.repositories.map(row => row.path)])]) {
         const makefile = await readBounded(input.root, directory, 'Makefile')

@@ -1,8 +1,9 @@
 // Owns the text a surface overlay's source files hold: which paths a configuration names, and the one digest that
-// says whether text a person approves changed. Overlay text instructs agents and can register hooks, so a change to it
-// waits for a person as an edit of cockpit.toml that widens does; cockpit.toml holds only the paths, so the guard
-// identity records this digest beside the configuration's. `[guards.rules] agent-instructions = "allow"` leaves plain
-// instructions out of it; text that can run something stays in.
+// says whether text a person approves changed. An overlay that lists no sources takes the one file its feature and name
+// place; a skill's further files are listed, so that a file nobody declared is never published. Overlay text instructs
+// agents and can register hooks, so a change to it waits for a person as an edit of cockpit.toml that widens does;
+// cockpit.toml holds only the paths, so the guard identity records this digest beside the configuration's.
+// `[guards.rules] agent-instructions = "allow"` leaves plain instructions out of it; text that can run something stays in.
 import { join } from 'node:path'
 
 import { readBoundedFile } from '../bounded-read.js'
@@ -11,13 +12,16 @@ import { instructionRisk } from '../guards/instruction-frontmatter.js'
 import { guardRuleAction, type GuardRuleOverrides } from '../guards/rules.js'
 import { markdownFrontmatter } from '../markdown-frontmatter.js'
 import { sha256Hex } from '../sha256.js'
-import { OVERLAY_SOURCE_ROOT, SURFACE_FILE_MAX_BYTES } from './contract.js'
+import { OVERLAY_SOURCE_ROOT, SURFACE_FILE_MAX_BYTES, type SurfaceFeature } from './contract.js'
 
-type OverlayDeclarations = Readonly<{ surfaces: Readonly<{ overlays: readonly Readonly<{ sources: readonly Readonly<{ path: string }>[] }>[] }> }>
+type OverlayDeclaration = Readonly<{ name: string; feature: SurfaceFeature; sources?: readonly Readonly<{ path: string }>[] | undefined }>
+type OverlayDeclarations = Readonly<{ surfaces: Readonly<{ overlays: readonly OverlayDeclaration[] }> }>
 type OverlaySource = Readonly<{ path: string; bytes: string | Uint8Array }>
 
-export function overlaySourcePaths(config: OverlayDeclarations): readonly string[] {
-    return config.surfaces.overlays.flatMap(overlay => overlay.sources.map(source => source.path))
+/** Each overlay with its source files, the one its feature and name place where it lists none. */
+export function resolveOverlays<Overlay extends OverlayDeclaration>(config: Readonly<{ surfaces: Readonly<{ overlays: readonly Overlay[] }> }>) {
+    return config.surfaces.overlays.map(overlay => ({ ...overlay, sources: overlay.sources ?? [{ path: overlay.feature === 'hooks' ? 'hooks.jsonc'
+        : overlay.feature === 'skills' ? `skills/${overlay.name}/SKILL.md` : `${overlay.feature}/${overlay.name}.md` }] }))
 }
 
 /** The file that holds the source declared as `path`, below the cockpit root. */
@@ -64,7 +68,7 @@ export function overlayDigests(sources: readonly OverlaySource[], open: boolean)
 /** The digests of the overlay sources on disk now, or undefined when one cannot be read, which rendering refuses by name. */
 export function currentOverlayDigests(root: string, config: OverlayDeclarations & Parameters<typeof overlayTextOpen>[0]): OverlayDigests | undefined {
     const sources: OverlaySource[] = []
-    for (const path of overlaySourcePaths(config)) {
+    for (const { path } of resolveOverlays(config).flatMap(overlay => overlay.sources)) {
         try {
             const read = readBoundedFile(join(root, overlaySourceFile(path)), SURFACE_FILE_MAX_BYTES)
             if (read.kind !== 'complete') return undefined

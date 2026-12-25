@@ -7,6 +7,6 @@ Rules can be read when they are needed instead of loading into every session. Gi
 Before, `paths` was ignored and the rule loaded everywhere, `globs` was refused, and a team with many rules passed the
 32 KiB of **AGENTS.md** that Codex reads. `paths` is the key Claude Code uses, so files from `.claude/rules` move over as they are.
 
-`agent-instructions = "allow"` under `[guards.rules]` lets agents publish changed rules, skills and agents with `sync`
-themselves. It stays `deny` until a person sets it. Hooks, and text that registers hooks or runs a command as it loads,
+`agent-instructions = "allow"` under `[guards.rules]` lets agents publish new and changed rules, skills and agents with
+`sync` themselves. It stays `deny` until a person sets it. Hooks, and text that registers hooks or runs a command as it loads,
 always wait for a person.

@@ -97,6 +97,8 @@ const SIBLING_RULES: Rules = {
     // Only the stale-stack warning reads these.
     rebuild_inputs: safe,
     toolchain: safe,
+    // Agents may already edit every declared sibling; `mount` only says which containers see it. The gate below reads it.
+    mount: safe,
     protected_branches: onlyAdds,
     // An operator gate keeps a sibling out of default runs; adding one narrows, removing one widens.
     gate: (before, after, at) => before !== undefined && after === undefined ? [at] : [],
@@ -108,7 +110,10 @@ const siblings: Rule = (before: CockpitConfig['sibling'], after: CockpitConfig['
     ...before.flatMap(row => {
         const now = after.find(candidate => candidate.slug === row.slug)
         // A removed sibling takes its instance protection with it, and its directory leaves the guard's view.
-        return now ? walk(row, now, SIBLING_RULES, `${at}.${row.slug}`) : [`${at}.${row.slug}`]
+        if (!now) return [`${at}.${row.slug}`]
+        // An operator gate holds the profile the sibling is mounted under, so moving it to another opens the gate.
+        const ungated = row.gate !== undefined && row.mount !== now.mount ? [`${at}.${row.slug}.mount`] : []
+        return [...walk(row, now, SIBLING_RULES, `${at}.${row.slug}`), ...ungated]
     }),
     ...after.filter(row => !before.some(candidate => candidate.slug === row.slug)).map(row => `${at}.${row.slug}`),
 ]
@@ -196,6 +201,10 @@ type RecordedConfig = Readonly<{ configSha256: string; overlaysSha256: string | 
 // Overlay text instructs agents and can register hooks, so new text widens whatever it says, unless plain instructions are open to agents.
 const OVERLAY_TEXT = 'surfaces.overlays source files'
 
+/** `config` without the overlays that only add rules, skills or agents: hooks run something, and a replacement changes cockpit's own text. */
+const withoutPlainOverlays = (config: CockpitConfig): CockpitConfig => ({ ...config, surfaces: { ...config.surfaces,
+    overlays: config.surfaces.overlays.filter(overlay => overlay.feature === 'hooks' || overlay.replaces !== undefined) } })
+
 /**
  * How the current configuration differs from the one the guards were generated from. `recorded.config` is
  * the copy sync kept of that configuration; one missing, or not the configuration `recorded.configSha256`
@@ -213,7 +222,9 @@ function guardConfigChange(recorded: RecordedConfig, current: JudgedConfig): Gua
     const overlays = judged !== undefined && judged !== text ? [OVERLAY_TEXT] : []
     if (current.sha256 === recorded.configSha256) return overlays.length > 0 ? { kind: 'widening', fields: overlays } : { kind: 'unchanged' }
     if (!before) return { kind: 'unrecorded' }
-    const change = policyChange(before, current.config)
+    // Where plain instructions are open to agents under both, so is declaring the file that holds them; its text is judged above.
+    const open = overlayTextOpen(before) && overlayTextOpen(current.config)
+    const change = policyChange(...open ? [withoutPlainOverlays(before), withoutPlainOverlays(current.config)] as const : [before, current.config] as const)
     return overlays.length > 0 ? { kind: 'widening', fields: [...change.kind === 'widening' ? change.fields : [], ...overlays] } : change
 }
 

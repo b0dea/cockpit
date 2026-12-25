@@ -695,7 +695,7 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 | `unread-shell` | approve | shell the guard does not read whose words name nothing it refuses | allow, approve, deny |
 | `unproven` | deny | a command whose effect on guard files, agent settings or secrets the guard could not tell: merging or checking out a revision an earlier command in the call fetched, a push whose branch an expansion decides, a writer form it does not model | allow, approve, deny |
 | `agent-settings` | deny | agent tool settings, hooks and MCP configuration in a sibling repository, a Git update that changes them there, and skill, command and agent files that register hooks or run a command as they load | allow, approve, deny |
-| `agent-instructions` | deny | `sync` publishing changed text of `[[surfaces.overlays]]` rules, skills and agents without a person; hooks, and text that registers hooks or runs a command as it loads, wait for a person either way | allow, deny |
+| `agent-instructions` | deny | `sync` publishing new or changed `[[surfaces.overlays]]` rules, skills and agents without a person; hooks, and text that registers hooks or runs a command as it loads, wait for a person either way | allow, deny |
 | `mcp-tools` | approve | an MCP tool call `[mcp] allowed_tools` permits | allow, approve, deny |
 | `cockpit-person-commands` | deny | `approve`, an unseeded reset, an operator-gated profile | allow, approve, deny |
 | `guard-integrity` | deny | the guard, the cockpit repository's own hook registrations and agent settings, `.cockpit`, the installed cockpit and the command search path, a package manager's or tool's own configuration, any other global install, Git pointed at another repository, and `curl` reading its options from a file | fixed: deny |
