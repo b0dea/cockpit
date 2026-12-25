@@ -43,6 +43,8 @@ export interface ParsedInvocation {
     readonly piped?: true
     /** It runs as a background job, which outlives the call: its list ends in `&`, or `nohup` or `setsid` detaches it. */
     readonly background?: true
+    /** All it prints becomes the value of this variable: it is the whole of `NAME=$(…)`, alone or after `export`. */
+    readonly capturedAs?: string
     /** A wrapper starts it with an empty environment: `env -i`, `env -`, `exec -c` or `arch -c`. */
     readonly clearsEnvironment?: true
 }
@@ -126,6 +128,8 @@ interface Token {
     braced?: boolean
     /** An expansion that can itself run code: arithmetic on a subscript, a prompt or zsh flag expansion, a zsh glob from a value. */
     evaluates?: boolean
+    /** Each plain `$NAME` or `${NAME}` the shell expands in the word, by its place in `value`: quoting is gone from the value. */
+    references?: readonly { readonly at: number; readonly end: number; readonly name: string }[]
     /** A heredoc body's offsets in the command, before its terminator line, and whether its delimiter was quoted. */
     span?: readonly [number, number]
     literal?: boolean
@@ -314,6 +318,7 @@ function lex(command: string, options: GuardParseOptions, start = 0, depth = 0):
         let status = false
         let evaluates = false
         const substitutions: string[] = []
+        const references: { at: number; end: number; name: string }[] = []
         // Open braces by position in `value`, with the unquoted commas directly inside each and whether any of it was quoted.
         const braces: { at: number; commas: number[]; quoted: boolean }[] = []
         let expansion: { at: number; end: number; items: string[] } | undefined
@@ -401,6 +406,7 @@ function lex(command: string, options: GuardParseOptions, start = 0, depth = 0):
                 if (name === 'HOME' && home !== undefined && (quote || plainHome)) value += home
                 else {
                     dynamic = true
+                    if (/^[A-Za-z_]\w*$/.test(name)) references.push({ at: value.length, end: value.length + name.length + 3, name })
                     value += `\${${name}}`
                 }
                 index = close + 1
@@ -455,6 +461,8 @@ function lex(command: string, options: GuardParseOptions, start = 0, depth = 0):
             }
             // zsh reads `$~x` and `$=x` as glob and split flags, `$[…]` is arithmetic, and `$x[…]` a subscript evaluated as arithmetic.
             if (quote !== "'" && c === '$' && evaluatingReference(command, index + 1)) evaluates = true
+            const referenced = quote !== "'" && c === '$' ? /^[A-Za-z_]\w*/.exec(command.slice(index + 1, index + 257))?.[0] : undefined
+            if (referenced !== undefined) references.push({ at: value.length, end: value.length + referenced.length + 1, name: referenced })
             // A tilde expands only where a word starts, or after `=` or `:` in an assignment; `HEAD~1` stays literal.
             if (quote !== "'" && (c === '$' || !quote && (/[*?]/.test(c) || c === '[' && /^[^\s;&|<>()]*\]/.test(command.slice(index + 1)) || c === '~' && (value === '' && !quoted || /[=:]$/.test(value))))) dynamic = true
             value += c
@@ -470,7 +478,7 @@ function lex(command: string, options: GuardParseOptions, start = 0, depth = 0):
         for (const [i, item] of values.entries()) {
             if (++words > GUARD_INPUT_LIMITS.words || Buffer.byteLength(item) > GUARD_INPUT_LIMITS.wordBytes) forbid('Guard word limit exceeded.')
             tokens.push({ kind: 'word', value: item, quoted, dynamic, status, ...evaluates ? { evaluates } : {},
-                ...substitutions.length && !i ? { substitutions } : {}, ...expansion ? { braced: true } : {} })
+                ...substitutions.length && !i ? { substitutions } : {}, ...expansion ? { braced: true } : {}, ...references.length ? { references } : {} })
         }
         if (awaitingDocument !== undefined) {
             if (dynamic || status || !value || expansion || substitutions.length) refuse('Unsupported heredoc delimiter.')
@@ -832,6 +840,8 @@ const SHELL_BUILTINS = new Set(['.', ':', '[', '-', 'alias', 'autoload', 'bg', '
     'sysread', 'sysopen', 'syswrite', 'sysseek', 'zselect', 'strftime', 'zsystem', 'ztie', 'zuntie', 'zgdbmpath', 'zpty'])
 // Builtins that neither evaluate text nor set a variable they are handed by name.
 const INERT_BUILTINS = new Set(['cd', 'pwd', 'echo', 'test', '[', 'true', 'false', ':', 'exit', 'return', 'printf'])
+// Builtins that set no variable of the shell a command may read, beside the inert ones.
+const LEAVES_VARIABLES = new Set([...INERT_BUILTINS, 'break', 'continue', 'kill', 'type', 'umask', 'jobs', 'command', 'exec', 'set', 'log', 'help', 'history'].filter(name => !['printf', 'set'].includes(name)))
 
 /**
  * Whether a parsed invocation leaves the calling shell's CDPATH as it found it: an external program, which runs in a
@@ -858,6 +868,50 @@ function evaluationRefusal(token: Token): never {
 const word = (role: InvocationRole, token: Token): InvocationWord => token.dynamic ? { role, value: token.value, dynamic: true } : { role, value: token.value }
 const fetches = (item: ParsedInvocation) => item.executable !== null && (FETCHERS.has(posix.basename(item.executable))
     || posix.basename(item.executable) === 'gh' && item.argv.find((value) => !value.startsWith('-')) === 'api')
+// Python an inline program may hold and still only read what it is given: imports of these modules, and none of the words
+// that run text, start a program or reach one by a name the guard cannot see.
+const PLAIN_MODULES = new Set(['json', 'sys', 're', 'collections', 'csv', 'math', 'datetime', 'itertools', 'functools', 'textwrap', 'html', 'statistics', 'string', 'base64', 'hashlib', 'time', 'pathlib', 'os'])
+const PYTHON_RUNS = /\b(?:eval|\w*exec\w*|compile|getattr|setattr|globals|locals|vars|builtins|modules|import_module|system|\w*popen\w*|\w*spawn\w*|fork\w*|startfile|_os|pickle|marshal|runpy|code|ctypes)\b|__/i
+function readsOnly(python: string): boolean {
+    if (PYTHON_RUNS.test(python)) return false
+    const imports = [...python.matchAll(/\bimport\b/g)].length
+    const read = [...python.matchAll(/(?:^|[;\n])[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import[ \t]+[\w, \t*]+|import[ \t]+([\w., \t]+))/g)]
+    return read.length === imports && read.every(([, from, named]) => (from ?? named!).split(',').every(name => PLAIN_MODULES.has(name.trim().split(/[.\s]/)[0]!)))
+}
+/**
+ * Whether an interpreter's program is written in the command or in a script it names, so that a download piped to it, or
+ * passed as an argument, is the data that program reads. Of inline programs only awk's and Python's are read, and one
+ * that may run text does not count; any other form stays code.
+ */
+function bringsItsProgram(words: readonly { readonly value: string; readonly dynamic?: boolean }[], heredoc: string | undefined): boolean {
+    const [program, ...args] = words
+    if (!program || program.dynamic) return false
+    const name = foldGuardSpelling(posix.basename(program.value))
+    const literal = (word: (typeof args)[number] | undefined) => word !== undefined && !word.dynamic
+    if (/^[gmn]?awk$/.test(name)) {
+        let at = 0
+        while (args[at] && /^-[Fv]/.test(args[at]!.value)) at += args[at]!.value.length === 2 ? 2 : 1
+        return literal(args[at]) && !/^-|system|getline|@/i.test(args[at]!.value) && !args[at]!.value.replaceAll('||', '').includes('|')
+    }
+    const python = /^python[\d.]*$/.test(name)
+    if (!python && !/^(?:sh|bash|zsh|dash|ksh|node(?:js)?|ruby|perl|php)$/.test(name)) return false
+    let at = 0
+    while (python && args[at] && /^-[BEIOSsu]+$/.test(args[at]!.value)) at++
+    if (python && args[at]?.value === '-c') return literal(args[at + 1]) && readsOnly(args[at + 1]!.value)
+    // With no script, or `-`, the program is standard input: a quoted heredoc on the command replaces the pipe.
+    if (python && (args[at] === undefined || args[at]!.value === '-')) return heredoc !== undefined && readsOnly(heredoc)
+    return literal(args[at]) && !/^-|^\/dev\//.test(args[at]!.value)
+}
+const itemBringsItsProgram = (item: ParsedInvocation) => {
+    const bodies = item.words.filter((entry) => entry.role === 'heredoc-body')
+    return bringsItsProgram([{ value: item.executable! }, ...item.words.filter((entry) => entry.role === 'argument')], bodies.length === 1 && !bodies[0]!.dynamic ? bodies[0]!.value : undefined)
+}
+/** The same for a simple command's own words, before it is read. */
+function wordsBringTheirProgram(tokens: readonly Token[]): boolean {
+    const words = tokens.filter((token, at) => token.kind === 'word' && !(tokens[at - 1]?.kind === 'op' && redirects.has(tokens[at - 1]!.value)))
+    const bodies = tokens.filter((token) => token.kind === 'body')
+    return bringsItsProgram(words, bodies.length === 1 && bodies[0]!.literal && !tokens.some((token) => token.kind === 'op' && ['<', '<<<'].includes(token.value)) ? bodies[0]!.value : undefined)
+}
 // `.` sources what a pipe feeds it as `source` does; as any other word, such as jq's filter, it is only a word.
 const interprets = (item: ParsedInvocation) => item.executable !== null && (namesInterpreter(item.executable) || item.executable === '.')
 
@@ -1023,35 +1077,145 @@ interface Seen { background: boolean; loop: boolean; fetchedValue?: true; cdByNa
 // A word that sets a variable before the command it precedes, as `NAME=value cmd`.
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 /**
- * The literal the first command of the whole call assigned, as `NAME=value` on its own, which only the second command may
- * read. Anything earlier, a builtin such as `typeset -L`, `declare -n` or `read`, or a hook function, can change what the
- * name holds under a spelling the guard does not match.
+ * The plain variables of the shell the commands run in whose value the text shows: each was last set by `NAME=value` on
+ * its own, with a value that is literal or built from other held ones. `untraceable` once a command may set a variable
+ * the text does not show, as `read`, `declare -n`, `eval`, a sourced file or a hook function can under any spelling.
  */
-interface Literals { commands: number; held?: { readonly name: string; readonly value: string } }
-interface Context { readonly options: GuardParseOptions; readonly definitions: Set<string>; readonly depth: number; readonly seen: Seen; readonly literals?: Literals
+interface Variables { readonly held: Map<string, string>; untraceable: boolean
+    /** Names held only until the and-or list ends, since the assignment ran only if the command before it succeeded. */
+    readonly gated: Set<string> }
+interface Context { readonly options: GuardParseOptions; readonly definitions: Set<string>; readonly depth: number; readonly seen: Seen; readonly variables?: Variables
     /** The call sets or names CDPATH, or a shell option that changes cd, so a cd by name may go anywhere. */
     readonly cdSteered?: true }
 // Names the shell itself sets as commands run, whatever the list assigned them.
-const SHELL_SET = /^(?:_|REPLY|OPTARG|OPTIND|MAPFILE|BASH_\w*|PWD|OLDPWD|IFS|HOME|RANDOM|SECONDS|LINENO|reply|match|MATCH)$/
+// They include zsh's names tied to another, as `path` is to PATH, and the ones it reads as numbers.
+const SHELL_SET = /^(?:_|REPLY|OPTARG|OPTIND|MAPFILE|BASH_\w*|PWD|OLDPWD|IFS|HOME|RANDOM|SECONDS|LINENO|COLUMNS|LINES|SHLVL|E?[UG]ID|reply|match|MATCH|path|cdpath|fpath|mailpath|manpath|module_path|psvar|watch|argv|status|pipestatus)$/
 
 /**
- * The value a plain `$NAME` in the call's second command stands for, when its first command assigned NAME a literal, and
- * as an operand also `$NAME/rest` with a literal rest: the path is then judged as if it were written out. A redirect
- * follows only the plain name.
+ * The word `target` stands for where every expansion in it is a plain `$NAME` or `${NAME}` whose value the call shows:
+ * the path is then judged as if it were written out. Undefined where the word would pass the limit one word may reach.
  */
-function heldTarget(target: Token, tokens: readonly Token[], context: Context, operand: boolean): string | undefined {
-    const [, plain, braced, rest = ''] = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})((?:\/[\w.@+%,:=-]*)*)$/.exec(target.value) ?? []
-    if (rest && !operand) return undefined
-    const name = plain ?? braced
-    const held = context.depth === 0 && context.literals?.commands === 1 ? context.literals.held : undefined
-    // An assignment on the redirecting command itself may run before the redirect, and bash's `{NAME}>` sets NAME to a descriptor.
-    if (name === undefined || held?.name !== name || SHELL_SET.test(name)
-        || tokens.some(token => token.kind === 'word' && (ASSIGNMENT.test(token.value) || /^\{\w+\}$/.test(token.value)))) return undefined
-    return held.value && (target.quoted || !/[\s*?[\]{}~]/.test(held.value)) ? held.value + rest : undefined
+function heldWord(target: Token, context: Context): string | undefined {
+    const { variables } = context
+    if (!variables || variables.untraceable || target.status || target.braced || target.evaluates || target.substitutions || !target.references) return undefined
+    let value = ''
+    let from = 0
+    for (const { at, end, name } of [...target.references, { at: target.value.length, end: target.value.length, name: undefined }]) {
+        // The text between holds no glob, tilde or `$` the shell was given quoted.
+        const literal = target.value.slice(from, at)
+        if (!/^[\w.@+%,:=/-]*$/.test(literal)) return undefined
+        const held = name === undefined ? '' : SHELL_SET.test(name) ? undefined : variables.held.get(name)
+        // Unquoted, a value is split on whitespace and globbed, and an empty one drops the word.
+        if (held === undefined || name !== undefined && (!held || !target.quoted && /[\s*?[\]{}~]/.test(held))) return undefined
+        value += literal + held
+        if (Buffer.byteLength(value) > GUARD_INPUT_LIMITS.wordBytes) return undefined
+        from = end
+    }
+    return value
 }
 
-function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvocation[] {
+/** `tokens` with each argument and redirect target the call's own assignments decide written out. */
+function writtenOut(tokens: readonly Token[], context: Context): Token[] {
+    if (!context.variables?.held.size || context.variables.untraceable) return [...tokens]
+    // An assignment on the command itself may run before its redirect, and bash's `{NAME}>` sets NAME to a descriptor.
+    const reassigns = tokens.some(token => token.kind === 'word' && (ASSIGNMENT.test(token.value) || /^\{\w+\}$/.test(token.value)))
+    let program = false
+    return tokens.map((token, at) => {
+        if (token.kind !== 'word') return token
+        const redirected = tokens[at - 1]?.kind === 'op' && redirects.has(tokens[at - 1]!.value)
+        const first = !redirected && !program && !ASSIGNMENT.test(token.value)
+        if (first) program = true
+        // The program's own name stays as spelled: one an expansion chooses is refused as such.
+        if (!token.dynamic || first || redirected && reassigns || ['<<', '<<-'].includes(tokens[at - 1]?.value ?? '')) return token
+        const value = heldWord(token, context)
+        return value === undefined ? token : { ...token, value, dynamic: false }
+    })
+}
+
+/** An assignment word with a leading tilde in its value written out, as bash and zsh expand it there. */
+function assignmentWord(token: Token, options: GuardParseOptions): Token {
+    const at = token.value.indexOf('=')
+    const raw = token.value.slice(at + 1)
+    const user = !token.quoted && token.dynamic && options.home !== undefined && raw.startsWith('~') ? tildeUser(raw.slice(1)) : undefined
+    const rest = user === undefined ? '' : raw.slice(1 + user.length)
+    return user === undefined || /[$`*?[~]/.test(rest) ? token : { ...token, value: `${token.value.slice(0, at + 1)}${tildeHome(options.home!, user)}${rest}`, dynamic: false }
+}
+
+/** The variables as a subshell, substitution or branch starts with them: what it sets does not reach the shell around it unseen. */
+const forked = (variables: Variables | undefined): Variables | undefined =>
+    variables && { held: new Map(variables.held), untraceable: variables.untraceable, gated: new Set() }
+
+/** Take every name a compound command's text may set out of `variables`: a later pass or a branch not taken leaves it unknown. */
+function forgetAssigned(tokens: readonly Token[], variables: Variables): void {
+    let start = true
+    for (const [at, token] of tokens.entries()) {
+        if (token.kind === 'op') start ||= !redirects.has(token.value)
+        if (token.kind !== 'word') continue
+        const end = tokens.findIndex((item, index) => index > at && item.kind !== 'word')
+        const rest = tokens.slice(at + 1, end < 0 ? undefined : end)
+        if (ASSIGNMENT.test(token.value)) {
+            variables.held.delete(token.value.slice(0, token.value.indexOf('=')))
+            // How an unquoted value splits changes with IFS; `IFS= read` sets it for `read` alone.
+            if (token.value.startsWith('IFS=') && start && rest.every(item => ASSIGNMENT.test(item.value))) variables.untraceable = true
+        } else if (start && token.value === 'for') { variables.held.delete(rest[0]?.value ?? ''); start = false }
+        // A wrapper, with its options, or a reserved word is followed by the command it runs.
+        else if (start && !reserved.has(token.value) && token.value !== 'builtin' && !wrappers.has(token.value) && !token.value.startsWith('-')) {
+            start = false
+            if (token.value === 'read' && !rest.some(item => item.dynamic)) rest.forEach(item => variables.held.delete(item.value))
+            else if (token.dynamic || SHELL_BUILTINS.has(token.value) && !LEAVES_VARIABLES.has(token.value)
+                && !(token.value === 'printf' && !rest.some(item => item.dynamic || /^-[^-]*v/.test(item.value)))) variables.untraceable = true
+        }
+    }
+}
+/** The same for a whole compound command, part by part, so the first word of each part is read as the command it is. */
+function forgetCompound(compound: Compound, variables: Variables): void {
+    if (compound.kind === 'for') variables.held.delete(compound.name)
+    for (const part of compound.kind === 'if' ? compound.parts : compound.kind === 'while' ? [compound.condition, compound.body] : [compound.body]) forgetAssigned(part, variables)
+}
+
+/**
+ * What a command that ran leaves in `variables`. `current` is its words, or the compound command, and `items` what it was
+ * parsed to. `sure` is false where the shell may have skipped it or run it in a subshell; `gated` where it ran only
+ * if the command before it succeeded.
+ */
+function recordVariables(variables: Variables, current: readonly Token[] | Compound, tokens: readonly Token[], items: readonly ParsedInvocation[],
+    context: Context, { sure, gated }: { sure: boolean; gated: boolean }): void {
+    // `${NAME:=value}` sets NAME wherever it stands, bash's `{NAME}>` a descriptor, and a hook function anything at any time.
+    if (context.definitions.size || tokens.some(token => token.kind === 'word' && (/\$\{\w+:?=/.test(token.value) || /^\{\w+\}$/.test(token.value)
+        || /^\w+(?:\[.*\])?\+=|^\w+\[.*\]=/s.test(token.value)))) { variables.untraceable = true; return }
+    if ('kind' in current) { forgetCompound(current, variables); return }
+    // `time NAME=value` assigns in this shell too, so a word of that shape is never taken as harmless.
+    const forget = () => current.forEach((token) => { if (token.kind === 'word' && ASSIGNMENT.test(token.value)) variables.held.delete(token.value.slice(0, token.value.indexOf('='))) })
+    const words = current.filter(token => token.kind !== 'comment')
+    const exported = words[0]?.value === 'export' && words.length > 1
+    const assigning = exported ? words.slice(1) : words
+    if (assigning.length && assigning.every(token => token.kind === 'word' && (ASSIGNMENT.test(token.value) || exported && /^[A-Za-z_]\w*$/.test(token.value) && !token.dynamic))) {
+        // Plain assignments run left to right; `export` expands every argument before it sets one.
+        const before = exported ? { ...variables, held: new Map(variables.held) } : variables
+        for (const token of assigning) {
+            const at = token.value.indexOf('=')
+            if (at < 0) continue
+            const name = token.value.slice(0, at)
+            const written = assignmentWord(token, context.options)
+            const value = written.dynamic || written.status || written.braced || written.substitutions ? heldWord(written, { ...context, variables: before }) : written.value
+            if (name === 'IFS') variables.untraceable = true
+            if (sure && value !== undefined) { variables.held.set(name, value.slice(at + 1)); if (gated) variables.gated.add(name) } else variables.held.delete(name)
+        }
+        return
+    }
+    forget()
+    for (const item of items) {
+        if (!setsShellState(item) || LEAVES_VARIABLES.has(item.executable!)) continue
+        // `set -euo pipefail` names no variable, and `read` with plain names sets only those.
+        if (item.executable === 'set' && item.argv.every(arg => /^[-+][a-z]+$/.test(arg) || ['pipefail', 'errexit', 'nounset', 'xtrace'].includes(arg))) continue
+        if (item.executable === 'read' && !item.dynamic && item.argv.every(arg => /^(?:-r|[A-Za-z_]\w*)$/.test(arg))) { item.argv.forEach(arg => variables.held.delete(arg)); continue }
+        variables.untraceable = true
+    }
+}
+
+function invocation(written: readonly Token[], cwd: string, context: Context): ParsedInvocation[] {
     const { definitions, options } = context
+    const tokens = writtenOut(written, context)
     const words: InvocationWord[] = []
     const redirectPaths: { target: string; write: boolean; truncate: boolean }[] = []
     const args: Token[] = []
@@ -1067,22 +1231,17 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
             if (tokens[i + 1]?.kind !== 'op' || !redirects.has(tokens[i + 1].value)) refuse('Descriptor lacks a redirect.')
         } else if (token.kind === 'op' && redirects.has(token.value)) {
             const target = tokens[++i]
-            const held = target?.kind === 'word' && target.dynamic && !target.status && !target.braced ? heldTarget(target, tokens, context, false) : undefined
-            if (!target || target.kind !== 'word' || target.dynamic && held === undefined || target.status || target.braced) {
-                refuse('Missing or dynamic redirect target. Write the path out, or assign it once as `NAME=path` on its own before the redirect: the guard does not follow any other variable into a redirect.')
+            if (!target || target.kind !== 'word' || target.dynamic || target.status || target.braced) {
+                refuse('Missing or dynamic redirect target. Write the path out, or set it as `NAME=path` on its own earlier in the call: the guard follows no other variable into a redirect.')
             }
-            const value = held ?? target.value
+            const { value } = target
             words.push({ role: 'redirect-target', value })
             if (!token.value.startsWith('<<') && !['>&', '<&'].includes(token.value)
                 && !(token.value === '<' ? value === '/dev/null' : DEVICE_SINKS.has(value))) {
                 redirectPaths.push({ target: path(value), write: token.value !== '<', truncate: token.value === '>' || token.value === '>|' })
             } else if (['>&', '<&'].includes(token.value) && !/^(?:\d+|-)$/.test(value)) refuse('Unsupported descriptor redirect.')
         } else if (token.kind !== 'word') refuse('Unsupported shell operator.')
-        else {
-            // An operand that is the call's first-command literal is that literal; the program's own name stays as spelled.
-            const held = token.dynamic && !token.status && !token.braced && args.some(item => !ASSIGNMENT.test(item.value)) ? heldTarget(token, tokens, context, true) : undefined
-            args.push(held === undefined ? token : { ...token, value: held, dynamic: false })
-        }
+        else args.push(token)
     }
     // Definitions are data until invoked. Never guess the shell's alias expansion mode.
     if (args[0]?.value === 'alias') {
@@ -1104,12 +1263,7 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
             // Bash and zsh do not brace-expand an assignment, so the expanded words misstate it.
             if (token.braced) refuse(`Unsupported brace expansion in the assignment ${shown(token.value)}. Write the value out.`)
             const at = token.value.indexOf('=')
-            const raw = token.value.slice(at + 1)
-            // Bash and zsh expand a leading tilde in an assignment's value as at the start of a word.
-            const user = !token.quoted && token.dynamic && options.home !== undefined && raw.startsWith('~') ? tildeUser(raw.slice(1)) : undefined
-            const rest = user === undefined ? '' : raw.slice(1 + user.length)
-            const value = user !== undefined && !/[$`*?[~]/.test(rest) ? tildeHome(options.home!, user) + rest : undefined
-            const expanded = value === undefined ? token : { ...token, value: `${token.value.slice(0, at + 1)}${value}`, dynamic: false }
+            const expanded = assignmentWord(token, options)
             assigned.push(expanded)
             words.push({ ...word('environment-assignment-value', { ...expanded, value: expanded.value.slice(at + 1) }), name: token.value.slice(0, at) })
         }
@@ -1229,7 +1383,7 @@ function invocation(tokens: Token[], cwd: string, context: Context): ParsedInvoc
         if (privileged.has(name) || name === 'osascript' && args.slice(cursor + 1).some((token) => /administrator\s+privileges/i.test(token.value))) forbid(`${shown(executable)} runs a command with another user's privileges. Privilege escalation is a person's action: ask them to run it in their own terminal.`)
         // The string runs in a child shell: its commands are judged as these are, and its `cd` moves only that shell.
         // A child shell reads its own start-up files, and a tmux one the server's environment, so the hook's CDPATH is not its.
-        const childShell = (text: string, directory: string) => parseShell(text, directory, { ...context, options: { ...context.options, cdpath: undefined }, depth: context.depth + 1 })
+        const childShell = (text: string, directory: string) => parseShell(text, directory, { ...context, options: { ...context.options, cdpath: undefined }, depth: context.depth + 1, variables: undefined })
             .map((item) => ({ ...item, wrapped: true }))
         // An assignment on the program is in the environment of every command its string runs, as one on a launcher is in its program's.
         const inherited = words.filter((item) => item.role === 'environment-assignment-value')
@@ -1446,13 +1600,19 @@ function parseShell(command: string, cwd: string, context: Context): ParsedInvoc
     const cdSteered = context.cdSteered || names(CHANGES_CD)
     options = { ...options, ...names(NAMES_HOME) ? { home: undefined } : {}, ...cdSteered ? { cdpath: undefined } : {} }
     return parseTokens(lex(command, options).tokens, cwd, { ...context, options, ...cdSteered ? { cdSteered: true as const } : {},
-        ...context.depth === 0 ? { literals: { commands: 0 } } : {} }, true)
+        ...context.depth === 0 ? { variables: { held: new Map(), untraceable: false, gated: new Set<string>() } } : {} }, true)
 }
 
 function parseTokens(tokens: readonly Token[], cwd: string, context: Context, cdAllowed: boolean): ParsedInvocation[] {
     const { definitions, options } = context
     if (context.depth > NESTING_LIMIT) forbid(`Commands nested more than ${NESTING_LIMIT} levels deep are unsupported.`)
-    const deeper = { ...context, depth: context.depth + 1 }
+    // A child shell and a function body start with variables of their own; a compound command and a substitution read these.
+    const deeper = { ...context, depth: context.depth + 1, variables: undefined }
+    const inside = (repeated?: Compound) => {
+        const variables = forked(context.variables)
+        if (repeated && variables) forgetCompound(repeated, variables)
+        return { ...deeper, variables }
+    }
     const result: ParsedInvocation[] = []
     let current: Token[] = []
     let compound: Compound | undefined
@@ -1479,6 +1639,8 @@ function parseTokens(tokens: readonly Token[], cwd: string, context: Context, cd
     let ran: readonly string[] = [cwd]
     // A list ending in `&` runs in a background subshell, so its cd moves nothing after it.
     let list = states
+    // The variables held where that list starts.
+    let listHeld = context.variables && new Map(context.variables.held)
     // Where the current and-or list starts in `result`: a list ending in `&` runs all of it in the background.
     let listStart = 0
     // An earlier stage of the current pipeline downloads.
@@ -1491,10 +1653,13 @@ function parseTokens(tokens: readonly Token[], cwd: string, context: Context, cd
     // word of an interpreter's, is code from the network; held in a value or printed, it is data, unless the call also
     // runs an interpreter or a command named by a value, which the parse checks once the whole call is read.
     const substituted = (items: readonly Token[], directory: string, command = false) => items.flatMap((token) => {
-        const inner = (token.substitutions ?? []).flatMap((text) => parseShell(text, directory, deeper))
+        const parsed = (token.substitutions ?? []).flatMap((text) => parseShell(text, directory, inside()))
+        const name = parsed.length === 1 && !parsed[0]!.redirects.length && (items.length === 1 || items.length === 2 && items[0]!.value === 'export')
+            ? /^([A-Za-z_]\w*)=/.exec(token.value)?.[1] : undefined
+        const inner = name !== undefined && token.value === `${name}=$(${token.substitutions![0]})` ? [{ ...parsed[0]!, capturedAs: name }] : parsed
         if (!inner.some(fetches)) return inner
         const first = items.find((item) => item.kind === 'word' && !ASSIGNMENT.test(item.value))
-        if (command && (token === first || items.some((item) => item.kind === 'word' && namesInterpreter(item.value)))) forbid(FETCHED_CODE)
+        if (command && (token === first || items.some((item) => item.kind === 'word' && namesInterpreter(item.value)) && !wordsBringTheirProgram(items))) forbid(FETCHED_CODE)
         context.seen.fetchedValue = true
         return inner
     })
@@ -1502,25 +1667,26 @@ function parseTokens(tokens: readonly Token[], cwd: string, context: Context, cd
         if (!compound) return [...substituted(current, directory, true), ...invocation(current, directory, context)]
         // Redirects after a compound command apply to every command inside, so they are judged once as a bare redirect.
         const redirected = compound.redirects.length ? [...substituted(compound.redirects, directory), ...invocation(compound.redirects, directory, context)] : []
-        if (compound.kind === 'subshell') return [...parseTokens(compound.body, directory, deeper, true), ...redirected]
+        if (compound.kind === 'subshell') return [...parseTokens(compound.body, directory, inside(), true), ...redirected]
         // A cd in a branch moves the commands after the if only when that branch runs, so it is refused as in a loop.
-        if (compound.kind === 'if') return [...compound.parts.flatMap(part => parseTokens(part, directory, deeper, false)), ...redirected]
+        if (compound.kind === 'if') return [...compound.parts.flatMap(part => parseTokens(part, directory, inside(compound), false)), ...redirected]
         // A cd in a loop would move every later pass, so its commands are judged once only without one.
-        if (compound.kind === 'while') return [...parseTokens(compound.condition, directory, deeper, false), ...parseTokens(compound.body, directory, deeper, false), ...redirected]
+        if (compound.kind === 'while') return [...parseTokens(compound.condition, directory, inside(compound), false), ...parseTokens(compound.body, directory, inside(compound), false), ...redirected]
         const evaluating = compound.items.find((token) => token.evaluates)
         if (evaluating) evaluationRefusal(evaluating)
         const header: ParsedInvocation = { executable: null, argv: [], cwd: directory, wrapped: false, redirects: [],
             words: [{ role: 'definition', value: compound.name }, ...compound.items.map((token) => word('argument', token))],
             ...compound.items.some((token) => token.status) ? { expandsStatus: true as const } : {},
             ...compound.items.some((token) => token.dynamic) ? { dynamic: true as const } : {} }
-        return [...substituted(compound.items, directory), header, ...parseTokens(compound.body, directory, deeper, false), ...redirected]
+        return [...substituted(compound.items, directory), header, ...parseTokens(compound.body, directory, inside(compound), false), ...redirected]
     }
     const flush = (separator?: string) => {
         // Any word naming an interpreter counts, so a program that runs the rest of its line cannot hide one, and it is
         // named before the stage is read, so a bare `| bash` is refused for what it runs.
         const words = compound ? compoundTokens(compound) : current
-        if (gate === '|' && fetched && words.some((token) => token.kind === 'word' && namesInterpreter(token.value))) forbid(FETCHED_CODE)
-        const target = current.length ? changedDirectory(current, context, states.filter((state) => gate === undefined || state.ok === (gate === '&&')).map((state) => state.directory)) : undefined
+        if (gate === '|' && fetched && words.some((token) => token.kind === 'word' && namesInterpreter(token.value))
+            && !(!compound && wordsBringTheirProgram(current))) forbid(FETCHED_CODE)
+        const target = current.length ? changedDirectory(writtenOut(current, context), context, states.filter((state) => gate === undefined || state.ok === (gate === '&&')).map((state) => state.directory)) : undefined
         if (target !== undefined && !cdAllowed) refuse(`${CD_REFUSAL} A cd inside a loop or an if is not.`)
         // Every directory state assumes a cd's own status, which `!` flips.
         if (target !== undefined && negated) refuse(`${CD_REFUSAL} A cd after ! is not.`)
@@ -1547,16 +1713,21 @@ function parseTokens(tokens: readonly Token[], cwd: string, context: Context, cd
             }
             states = [...new Map(next.map((state) => [`${state.ok}\0${state.directory}`, state])).values()]
         }
-        // The call's first command, a `NAME=literal` neither piped nor in the background, holds that value for the second.
-        if (context.depth === 0 && context.literals && (current.length || compound)) {
-            const assignment = !context.literals.commands++ && current.length === 1 && !compound ? current[0]! : undefined
-            const at = assignment?.value.indexOf('=') ?? -1
-            context.literals.held = assignment?.kind === 'word' && ASSIGNMENT.test(assignment.value) && !assignment.dynamic && !assignment.status && !assignment.braced
-                && separator !== '|' && separator !== '&' ? { name: assignment.value.slice(0, at), value: assignment.value.slice(at + 1) } : undefined
+        if (context.variables && (current.length || compound)) {
+            recordVariables(context.variables, compound ?? current, words, result.slice(first), context, {
+                sure: !groups.length && (gate === undefined || gate === '&&') && separator !== '|' && separator !== '&', gated: gate === '&&' })
+        }
+        if (context.variables && separator !== '&&') {
+            const { held, gated } = context.variables
+            gated.forEach(name => held.delete(name))
+            gated.clear()
+            // A list ending in `&` ran in a subshell, whichever of its commands assigned.
+            if (separator === '&') for (const [name, value] of [...held]) if (listHeld?.get(name) !== value) held.delete(name)
+            if (separator !== '||' && separator !== '|') listHeld = new Map(held)
         }
         // A group that feeds a pipeline is that pipeline's stage, with any redirect after it.
         const stageItems = [...closed?.piped ?? [], ...result.slice(first)]
-        if (gate === '|' && fetched && stageItems.some(interprets)) forbid(FETCHED_CODE)
+        if (gate === '|' && fetched && stageItems.some((item) => interprets(item) && !itemBringsItsProgram(item))) forbid(FETCHED_CODE)
         fetched = (gate === '|' && fetched) || stageItems.some(fetches)
         current = []
         compound = undefined
@@ -1638,8 +1809,8 @@ function parseTokens(tokens: readonly Token[], cwd: string, context: Context, cd
             if (depth) refuse('Unterminated function definition.')
             i--
             definitions.add(foldGuardSpelling(name))
-            // A definition counts as a command: zsh runs a hook such as TRAPDEBUG before the next one, which can set any name.
-            if (context.depth === 0 && context.literals) { context.literals.commands++; context.literals.held = undefined }
+            // zsh runs a hook such as TRAPDEBUG before the next command, which can set any name.
+            if (context.variables) context.variables.untraceable = true
             functions.push(commands)
             append({ executable: null, argv: [], cwd: states[0]!.directory, wrapped: false, words: body, redirects: [] })
             needsCommand = false
@@ -1800,7 +1971,7 @@ export function parseGuardInput(input: unknown, options: GuardParseOptions = {})
         const shell = (command: string): ParsedInvocation[] => {
             try {
                 const parsed = parseShell(command, cwd, { options, definitions: new Set(), depth: 0, seen })
-                if (seen.fetchedValue && parsed.some((item) => interprets(item) || item.words.some((word) => word.role === 'executable' && word.dynamic))) forbid(FETCHED_CODE)
+                if (seen.fetchedValue && parsed.some((item) => interprets(item) && !itemBringsItsProgram(item) || item.words.some((word) => word.role === 'executable' && word.dynamic))) forbid(FETCHED_CODE)
                 return parsed
             }
             catch (error) {
