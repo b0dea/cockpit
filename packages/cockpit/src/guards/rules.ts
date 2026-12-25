@@ -39,9 +39,11 @@ const DEFINITIONS = {
     'outside-reach': { default: 'approve', covers: 'a call that reads or runs something outside the roots' },
     'git-environment': { default: 'deny', covers: 'writing Git metadata or configuration, and Git keys and options that choose a program, except one pager or editor program with literal arguments set with git -c' },
     'unread-shell': { default: 'approve', covers: 'shell the guard does not read, such as eval, case or an expanding heredoc, whose words name nothing it refuses' },
+    'unproven': { default: 'deny', covers: 'a command whose effect on guard files, agent settings or secrets the guard could not tell, such as merging a revision that an earlier command in the call fetched, a push whose branch an expansion decides, or a writer form it does not model' },
+    'agent-settings': { default: 'deny', covers: 'agent tool settings, hooks and MCP configuration below a sibling or a subdirectory, and skill, command and agent files that register hooks or run a command as they load; the cockpit root\'s own stay with guard-integrity' },
     'mcp-tools': { default: 'approve', covers: 'an MCP tool call that [mcp] allowed_tools permits' },
     'cockpit-person-commands': { default: 'deny', covers: 'cockpit commands only a person runs: approve, an unseeded reset and an operator-gated profile' },
-    'guard-integrity': { default: 'deny', actions: FIXED, covers: 'writing, moving or removing the guard, its hook registrations, agent settings, .cockpit, the installed cockpit or a command search path, a package manager\'s or tool\'s own configuration, any other global install, and any command whose effect on them the guard cannot see, such as Git pointed at another repository or curl reading its options from a file' },
+    'guard-integrity': { default: 'deny', actions: FIXED, covers: 'writing, moving or removing the guard, the cockpit root\'s hook registrations and agent settings, .cockpit, the installed cockpit or a command search path, a package manager\'s or tool\'s own configuration, any other global install, Git pointed at another repository and curl reading its options from a file' },
 } as const satisfies Readonly<Record<string, GuardRuleDefinition>>
 
 export const GUARD_RULES: Readonly<Record<keyof typeof DEFINITIONS, GuardRuleDefinition>> = Object.freeze(DEFINITIONS)
