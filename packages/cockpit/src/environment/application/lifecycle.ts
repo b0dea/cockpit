@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { constants as osConstants } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
-import { basename, dirname, isAbsolute, resolve, sep } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import {
     ENVIRONMENT_CODES,
     type EnvironmentCommandOutcome,
@@ -12,6 +12,7 @@ import {
     forwardedRefusal,
 } from '../contract.js'
 import { cockpitCommand, formatShellCommand } from '../../fix-catalogue.js'
+import { commandPathWithin } from '../executable.js'
 import {
     decodeLifecycleRecord,
     earlierNameRefusalMessage,
@@ -991,14 +992,11 @@ export async function runSession(
         diagnostics: [{ severity: 'error' as const, code: ENVIRONMENT_CODES.EXECUTION_ABORTED,
             message: 'the supervised session was cancelled before environment bring-up', target: input.argv[0] }],
     }
-    // A relative command path such as `./node_modules/.bin/tool` names a file under the directory the
-    // session runs in, so it resolves there; one that climbs out of it is refused rather than guessed.
     const argv0 = input.argv[0]
-    const relativePath = !isAbsolute(argv0) && argv0.includes('/')
-    const commandPath = relativePath ? resolve(input.cwd, argv0) : argv0
-    if (relativePath && !commandPath.startsWith(`${input.cwd}${sep}`)) return lifecycleRefusal(
+    const commandPath = commandPathWithin(input.cwd, argv0)
+    if (commandPath === undefined) return lifecycleRefusal(
         ENVIRONMENT_CODES.EXECUTION_PRECONDITION_CHANGED,
-        `the command path resolves to ${commandPath}, outside the session working directory ${input.cwd}; give an absolute path or a PATH entry name`,
+        `the command path resolves to ${resolve(input.cwd, argv0)}, outside the session working directory ${input.cwd}; give an absolute path or a PATH entry name`,
         argv0,
         'name the command after -- by an absolute path, a path inside the session working directory, or a name found on PATH',
     )

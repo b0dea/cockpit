@@ -4,12 +4,12 @@
  * and runs what it carries, so the commit is judged while it is still only an object. Only a command that ran and
  * exited 0 passes: one that fails, is stopped, outlives its limit, writes too much or cannot start refuses the commit.
  */
-import { isAbsolute, resolve, sep } from 'node:path'
+import { resolve } from 'node:path'
 import { authenticatedExecutionOutcome, failedStepStderr, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { formatShellCommand, oneCommandLine } from '../fix-catalogue.js'
 import type { PullCheck } from '../schema.js'
 import { ENVIRONMENT_CODES, INHERITED_TOOL_ENVIRONMENT, type ExecutionStep } from './contract.js'
-import { resolveExecutable } from './executable.js'
+import { commandPathWithin, resolveExecutable } from './executable.js'
 
 /** Why a commit was refused, and the end of what the command wrote, bounded and redacted. */
 export type PullCheckRefusal = Readonly<{ reason: string; output?: string }>
@@ -32,11 +32,9 @@ export function declaredPullCheck(declared: PullCheck, cockpitRoot: string, call
     return {
         line: (path, from, to) => oneCommandLine([formatShellCommand([...argv, path, from, to])], cockpitRoot),
         async run(path, from, to) {
-            // As in `session`: a relative path names a file under the directory the command runs in, and none outside it.
-            const relativePath = !isAbsolute(argv[0]!) && argv[0]!.includes('/')
-            const command = relativePath ? resolve(cockpitRoot, argv[0]!) : argv[0]!
-            if (relativePath && !command.startsWith(`${cockpitRoot}${sep}`)) {
-                return { reason: `it could not be started: ${argv[0]} resolves to ${command}, outside the cockpit directory; give an absolute path, a path inside the cockpit or a PATH entry name` }
+            const command = commandPathWithin(cockpitRoot, argv[0]!)
+            if (command === undefined) {
+                return { reason: `it could not be started: ${argv[0]} resolves to ${resolve(cockpitRoot, argv[0]!)}, outside the cockpit directory; give an absolute path, a path inside the cockpit or a PATH entry name` }
             }
             const executable = await resolveExecutable(command, env)
             if (executable.state !== 'available') return { reason: `it could not be started: ${executable.reason}` }
