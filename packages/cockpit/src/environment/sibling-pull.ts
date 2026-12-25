@@ -4,10 +4,12 @@
  * stashes, switches branch or touches a modified file; a checkout it cannot fast-forward cleanly
  * is left exactly as it was and reported with the reason. That is what makes it safe to run
  * unprompted: the only change it can make is one `git merge --ff-only` would make, and in the cockpit
- * itself, one the guard would let an agent make with it.
+ * itself, one the guard would let an agent make with it. Judging a checkout and moving it are two steps, so a
+ * caller can judge every checkout before the first one moves.
  */
 import { formatShellCommand } from '../fix-catalogue.js'
 import { parseGitBranchStatus, type GitBranchStatus } from './git-observation.js'
+import type { DeclaredPullCheck, PullCheckRefusal } from './pull-check.js'
 import type { GitRunner } from './sibling-checkouts.js'
 
 export type PullRow =
@@ -15,6 +17,11 @@ export type PullRow =
     | Readonly<{ state: 'current'; path: string; branch: string; upstream: string; ahead: number }>
     // `blocked` when something stands in the way; a branch that follows nothing is a choice, not a problem.
     | Readonly<{ state: 'skipped'; path: string; reason: string; fix: string; blocked: boolean }>
+    // The declared check did not pass `to`, so the checkout still stands at `from`.
+    | Readonly<{ state: 'refused'; path: string; branch: string; upstream: string; from: string; to: string; fix: string }> & PullCheckRefusal
+
+/** A checkout that would move, and the move itself. */
+type PendingMove = Readonly<{ state: 'pending'; fastForward: () => Promise<PullRow> }>
 
 // Keys that make fetch or merge spawn a command the repository's own configuration names. Agents cannot
 // write under `.git`, so this is defence in depth. Git lower-cases section and variable names in its output.
@@ -38,8 +45,8 @@ async function branchStatus(git: GitRunner, path: string): Promise<GitBranchStat
  * not define. cockpit's Git reads no global configuration, where `git lfs install` puts its driver,
  * and a checkout through an undefined filter writes the stored pointer silently, with no error.
  */
-async function unconfiguredFilters(git: GitRunner, path: string): Promise<readonly string[] | Readonly<{ reason: string }>> {
-    const named = await git.run(path, 'pull:filters', ['grep', '-h', '-o', '-I', '-E', 'filter=[^[:space:]]+', '@{upstream}', '--', ':(glob)**/.gitattributes'])
+async function unconfiguredFilters(git: GitRunner, path: string, commit: string): Promise<readonly string[] | Readonly<{ reason: string }>> {
+    const named = await git.run(path, 'pull:filters', ['grep', '-h', '-o', '-I', '-E', 'filter=[^[:space:]]+', commit, '--', ':(glob)**/.gitattributes'])
     // grep exits 1 when nothing matches.
     if (named.kind !== 'complete') return named.exitCode === 1 ? [] : { reason: `its attributes could not be read (${named.detail})` }
     const drivers = [...new Set(named.stdout.split('\n').map(line => line.trim().slice('filter='.length)).filter(Boolean))]
@@ -56,11 +63,14 @@ async function unconfiguredFilters(git: GitRunner, path: string): Promise<readon
 }
 
 /**
- * Fast-forwards the checkout at `path`. `guardFiles` lists the guard files and agent settings a commit would change there, or
- * says why it could not; a fast-forward that changes any is left to a person, as the guard leaves the same `git merge`.
+ * Fetches the checkout at `path` and decides whether it may fast-forward, moving nothing. `guardFiles` lists the guard files
+ * and agent settings a commit would change there, or says why it could not; a fast-forward that changes any is left to a
+ * person, as the guard leaves the same `git merge`. `check` is the project's own judgement of the commit, asked last.
  */
-export async function fastForwardCheckout(git: GitRunner, path: string,
-    guardFiles?: (commit: string) => Promise<readonly string[] | Readonly<{ reason: string }>>): Promise<PullRow> {
+export async function prepareFastForward(git: GitRunner, path: string, { guardFiles, check }: Readonly<{
+    guardFiles?: ((commit: string) => Promise<readonly string[] | Readonly<{ reason: string }>>) | undefined
+    check?: DeclaredPullCheck | undefined
+}> = {}): Promise<PullRow | PendingMove> {
     const shell = (...args: string[]) => formatShellCommand(['git', '-C', path, ...args])
     const skipped = (reason: string, fix: string, blocked = true): PullRow => ({ state: 'skipped', path, reason, fix, blocked })
     const before = await branchStatus(git, path)
@@ -71,7 +81,8 @@ export async function fastForwardCheckout(git: GitRunner, path: string,
     const command = await commandBearingKey(git, path)
     if (typeof command === 'object') return skipped(command.reason, `inspect it with ${shell('config', '--list')}`)
     if (command !== undefined) return skipped(`its Git configuration sets ${command}, which would run a command during the fetch`,
-        `review ${shell('config', '--list', '--show-origin')}; if you trust the setting, run ${shell('fetch')}, then ${shell('merge', '--ff-only', '@{upstream}')} in a call of its own`)
+        `review ${shell('config', '--list', '--show-origin')}; if you trust the setting, run ${shell('fetch')}, then ${check
+            ? 'the [pull] check on the commit it fetched, and only if that exits 0 ' : ''}${shell('merge', '--ff-only', '@{upstream}')} in a call of its own`)
     const fetched = await git.run(path, 'pull:fetch', ['fetch', '--quiet', '--prune'], { timeoutMs: 120_000 })
     if (fetched.kind !== 'complete') {
         return skipped(`fetching ${before.upstream} failed (${fetched.detail})`,
@@ -83,25 +94,41 @@ export async function fastForwardCheckout(git: GitRunner, path: string,
     if (!after.adjacencyReported) return skipped(`${upstream}, which ${after.branch} tracks, no longer exists`,
         `push the branch to recreate it, or stop tracking it with ${shell('branch', '--unset-upstream')}`)
     if (after.behind === 0) return { state: 'current', path, branch: after.branch, upstream, ahead: after.ahead }
-    if (after.ahead > 0) return skipped(`${after.branch} has diverged from ${upstream} (${after.behind} behind, ${after.ahead} ahead)`,
-        `reconcile it by hand, for example with ${shell('rebase', upstream)}; cockpit only fast-forwards`)
-    if (after.trackedDirtyCount > 0) return skipped(`${after.branch} is ${after.behind} behind ${upstream}, but ${after.trackedDirtyCount} tracked file(s) are modified`,
-        `commit or stash the changes (see ${shell('status', '--short')}), then run pull again; cockpit never moves a checkout with work in it`)
-    const filters = await unconfiguredFilters(git, path)
-    if ('reason' in filters) return skipped(filters.reason, `inspect it with ${shell('check-attr', '-a', '--', '<path>')}`)
-    if (filters.length > 0) return skipped(`it uses the Git filter ${filters.join(', ')} (Git LFS, for one), which is configured only outside the repository, `
-        + 'so a fast-forward here would check out its placeholder files instead of their content', `run ${shell('fetch')}, then ${shell('merge', '--ff-only', '@{upstream}')} in a call of its own`)
     // The commit is named once, so what is merged is what was judged.
     const target = await git.run(path, 'pull:target', ['rev-parse', '--verify', '@{upstream}^{commit}'])
     if (target.kind !== 'complete') return skipped(`${upstream} could not be read (${target.detail})`, `inspect it with ${shell('log', '-1', '@{upstream}')}`)
-    const guarded = await guardFiles?.(target.stdout) ?? []
-    if ('reason' in guarded) return skipped(guarded.reason, `run ${shell('merge', '--ff-only', '@{upstream}')} yourself after reviewing it`)
+    const to = target.stdout
+    // A remedy that brings the commit in by hand passes the declared check first, and then names the commit it passed.
+    const checkFirst = check ? `run ${check.line(path, after.revision, to)}, and only if it exits 0: ` : ''
+    const fetchFirst = check ? checkFirst : `run ${shell('fetch')}, then `
+    const merge = shell('merge', '--ff-only', check ? to : '@{upstream}')
+    if (after.ahead > 0) return skipped(`${after.branch} has diverged from ${upstream} (${after.behind} behind, ${after.ahead} ahead)`,
+        `${checkFirst}reconcile it by hand, for example with ${shell('rebase', check ? to : upstream)}; cockpit only fast-forwards`)
+    if (after.trackedDirtyCount > 0) return skipped(`${after.branch} is ${after.behind} behind ${upstream}, but ${after.trackedDirtyCount} tracked file(s) are modified`,
+        `commit or stash the changes (see ${shell('status', '--short')}), then run pull again; cockpit never moves a checkout with work in it`)
+    const filters = await unconfiguredFilters(git, path, to)
+    if ('reason' in filters) return skipped(filters.reason, `inspect it with ${shell('check-attr', '-a', '--', '<path>')}`)
+    if (filters.length > 0) return skipped(`it uses the Git filter ${filters.join(', ')} (Git LFS, for one), which is configured only outside the repository, `
+        + 'so a fast-forward here would check out its placeholder files instead of their content', `${fetchFirst}${merge} in a call of its own`)
+    const guarded = await guardFiles?.(to) ?? []
+    if ('reason' in guarded) return skipped(guarded.reason, `${checkFirst}run ${merge} yourself after reviewing it`)
     if (guarded.length > 0) return skipped(`${upstream} changes ${guarded.length} guard file(s) or agent setting(s) here, ${guarded[0]} among them, which every guarded call rests on`,
-        `a person reviews them, runs ${shell('merge', '--ff-only', '@{upstream}')} and then cockpit sync, in a terminal outside the agent`)
-    const merged = await git.run(path, 'pull:fast-forward', ['merge', '--ff-only', '--quiet', target.stdout], { timeoutMs: 120_000 })
-    if (merged.kind !== 'complete') return skipped(`fast-forwarding ${after.branch} to ${upstream} failed (${merged.detail})`,
-        `run ${shell('merge', '--ff-only', '@{upstream}')} yourself to see what is in the way`)
-    const head = await git.run(path, 'pull:head', ['rev-parse', 'HEAD'])
-    return { state: 'advanced', path, branch: after.branch, upstream, from: after.revision,
-        to: head.kind === 'complete' ? head.stdout : 'unknown', commits: after.behind }
+        `${checkFirst}a person reviews them, runs ${merge} and then cockpit sync, in a terminal outside the agent`)
+    const refusal = await check?.run(path, after.revision, to)
+    if (check && refusal) return { state: 'refused', path, branch: after.branch, upstream, from: after.revision, to, ...refusal,
+        fix: `do not merge, build or lint that commit: read it where it is with ${shell('log', '-p', `${after.revision}..${to}`)}, have ${upstream} corrected, then run pull again; `
+            + `where the check itself is at fault, correct it, trying it with ${check.line(path, after.revision, to)}` }
+    return { state: 'pending', fastForward: async () => {
+        // Other checkouts were fetched and checked since this one was read, long enough for someone to work in it.
+        const now = await branchStatus(git, path)
+        if ('reason' in now || now.branch !== after.branch || now.revision !== after.revision || now.trackedDirtyCount > 0) {
+            return skipped('it changed while the checkouts were fetched and checked', `see ${shell('status')}, then run pull again`)
+        }
+        const merged = await git.run(path, 'pull:fast-forward', ['merge', '--ff-only', '--quiet', to], { timeoutMs: 120_000 })
+        if (merged.kind !== 'complete') return skipped(`fast-forwarding ${after.branch} to ${upstream} failed (${merged.detail})`,
+            `run ${merge} yourself to see what is in the way`)
+        const head = await git.run(path, 'pull:head', ['rev-parse', 'HEAD'])
+        return { state: 'advanced', path, branch: after.branch, upstream, from: after.revision,
+            to: head.kind === 'complete' ? head.stdout : 'unknown', commits: after.behind }
+    } }
 }

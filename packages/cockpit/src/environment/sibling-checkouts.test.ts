@@ -3,8 +3,12 @@ import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { runCli } from '../cli.js'
 import { executeProbe } from '../environment-exec/execute.js'
 import { loadCockpitConfig } from '../config/load.js'
+import { GUARD_SCRIPT_PATH, writeGuardRecord } from '../guards/guard-record.js'
+import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS } from '../guards/local-identity.js'
+import { sha256Hex } from '../sha256.js'
 import { inspectServedSiblings, runPull, runUse } from './application/siblings.js'
 import { createGitRunner, loadServedSiblings } from './sibling-checkouts.js'
 import { forgetStackInputs, recordStackInputs, staleStackDiagnostics } from './stack-inputs.js'
@@ -230,6 +234,115 @@ describe('pull', () => {
         expect(await pull()).toMatchObject({ state: 'skipped', reason: expect.stringContaining('config/service.json') })
         await rm(join(cockpit, '.cockpit/local/guard-config'))
         expect(await pull()).toMatchObject({ state: 'advanced' })
+    })
+})
+
+// [pull] check as cockpit.toml spells it, following the [environment] table the estate writes.
+const pullCheck = (argv: readonly string[], timeoutSeconds = 30) => ['', '[pull]', `check = { argv = ${JSON.stringify(argv)}, timeout_seconds = ${timeoutSeconds} }`]
+
+/** Pushes one commit to the upstream of `slug` from a clone beside it, and returns its id. */
+async function publish(root: string, slug: string, file: string, text: string): Promise<string> {
+    const clone = join(root, `${slug}-upstream`)
+    if (!await exists(clone)) git(root, 'clone', '--quiet', join(root, `${slug}.git`), clone)
+    await commit(clone, file, text, 'Upstream change')
+    git(clone, 'push', '--quiet')
+    return git(clone, 'rev-parse', 'HEAD')
+}
+
+describe('pull with a declared check', () => {
+    it('moves only what the check passes, to exactly the commit it was given, and names each refusal', async () => {
+        const { root, cockpit, configPath } = await estate([['api', []], ['web', []], ['docs', []], ['jobs', []]], pullCheck(['sh', 'scan.sh']))
+        const head = (slug: string) => git(join(root, slug), 'rev-parse', 'HEAD')
+        const before = { api: head('api'), web: head('web'), jobs: head('jobs') }
+        const fetched = { api: await publish(root, 'api', 'a.txt', 'a\n'), web: await publish(root, 'web', 'a.txt', 'a\n'), jobs: await publish(root, 'jobs', 'a.txt', 'a\n') }
+        // While api is checked its upstream moves on and is fetched, so its ref no longer names the checked commit; jobs changes branch.
+        await commit(join(root, 'api-upstream'), 'later.txt', 'later\n', 'Later change')
+        await writeFile(join(cockpit, 'scan.sh'), ['pwd >> calls', 'printf "%s\\n" "$#" "$@" >> calls.$(basename "$1")', 'case "$1" in',
+            `*/api) git -C ${join(root, 'api-upstream')} push --quiet && git -C "$1" fetch --quiet ;;`,
+            '*/jobs) git -C "$1" switch --quiet -c other ;;',
+            '*/web) echo "config.js: hidden code"; echo "api_key=synthetic-value" >&2; exit 3 ;;', 'esac', ''].join('\n'))
+
+        let written = ''
+        const io = { stdout: { write: (text: string) => { written += text; return true } }, stderr: { write: () => true } }
+        const status = await runCli(['pull', '--config', configPath, '--json'], io as never, {}, { env })
+
+        const { result, diagnostics, guidance } = JSON.parse(written) as { result: { repositories: { label: string; state: string }[] }; diagnostics: { code: string; target: string; message: string }[]; guidance: { code: string; text: string }[] }
+        const rows = Object.fromEntries(result.repositories.map(row => [row.label, row]))
+        expect(status).toBe(2)
+        expect(rows).toMatchObject({ api: { state: 'advanced', from: before.api, to: fetched.api },
+            web: { state: 'refused', from: before.web, to: fetched.web, reason: expect.stringContaining('status 3') }, docs: { state: 'current' },
+            jobs: { state: 'skipped', reason: expect.stringContaining('changed while') } })
+        expect({ api: head('api'), web: head('web'), jobs: head('jobs') }).toEqual({ ...before, api: fetched.api })
+        expect(await exists(join(root, 'web', 'a.txt'))).toBe(false)
+        const refused = diagnostics.filter(({ code }) => code === 'PULL_CHECK_REFUSED')
+        expect(refused).toEqual([expect.objectContaining({ severity: 'error', target: join(root, 'web') })])
+        expect(guidance).toContainEqual(expect.objectContaining({ code: 'PULL_CHECK_REFUSED', text: expect.stringContaining(`sh scan.sh ${join(root, 'web')} ${before.web} ${fetched.web}`) }))
+        for (const part of ['web', fetched.web, 'status 3', 'config.js: hidden code', 'api_key=[redacted]']) expect(refused[0]!.message).toContain(part)
+        // The path and both ids, whole, from the cockpit root; the checkout that was up to date ran nothing.
+        for (const slug of ['api', 'web', 'jobs'] as const) expect(await readFile(join(cockpit, `calls.${slug}`), 'utf8')).toBe(`3\n${join(root, slug)}\n${before[slug]}\n${fetched[slug]}\n`)
+        expect(await readFile(join(cockpit, 'calls'), 'utf8')).toBe(`${cockpit}\n`.repeat(3))
+    })
+
+    it('refuses a commit whose check does not finish or cannot start', async () => {
+        const { root, cockpit, configPath } = await estate([['api', []]], pullCheck(['sh', 'scan.sh'], 1))
+        const before = git(join(root, 'api'), 'rev-parse', 'HEAD')
+        await publish(root, 'api', 'a.txt', 'a\n')
+        await writeFile(join(cockpit, 'scan.sh'), 'exec sleep 30\n')
+        const refusal = async () => (await runPull({ configPath, env }, deps)).diagnostics.map(({ code, message }) => [code, message])
+        expect(await refusal()).toEqual([['PULL_CHECK_REFUSED', expect.stringContaining('did not finish within 1 second')]])
+        await writeFile(configPath, (await readFile(configPath, 'utf8')).replace('"sh"', '"cockpit-synthetic-missing"'))
+        expect(await refusal()).toEqual([['PULL_CHECK_REFUSED', expect.stringContaining('could not be started')]])
+        expect(git(join(root, 'api'), 'rev-parse', 'HEAD')).toBe(before)
+        // A skip whose remedy brings the commit in by hand puts the check in front of it.
+        await commit(join(root, 'api'), 'LOCAL.md', 'local\n', 'Local change')
+        const { result } = await runPull({ configPath, env }, deps)
+        expect((result as { repositories: unknown[] }).repositories[1]).toMatchObject({ state: 'skipped', fix: expect.stringMatching(/scan\.sh .*only if it exits 0.* rebase [a-f0-9]{40}/) })
+    })
+
+    it('checks the cockpit too, and judges every sibling with the script that stood before the cockpit moved', async () => {
+        const { root, cockpit, configPath } = await estate([['web', []]], pullCheck(['sh', 'scan.sh']))
+        await writeFile(join(cockpit, 'scan.sh'), 'case "$1" in */web) exit 1 ;; esac\n')
+        git(root, 'init', '--quiet', '--bare', 'cockpit.git')
+        git(cockpit, 'init', '--quiet')
+        git(cockpit, 'add', 'scan.sh', 'cockpit.toml')
+        git(cockpit, 'commit', '--quiet', '-m', 'Configuration')
+        git(cockpit, 'remote', 'add', 'origin', join(root, 'cockpit.git'))
+        git(cockpit, 'push', '--quiet', '-u', 'origin', 'main')
+        await publish(root, 'web', 'a.txt', 'a\n')
+        // The update replaces the script with one that passes web and refuses the cockpit.
+        await publish(root, 'cockpit', 'scan.sh', 'case "$1" in */cockpit) exit 1 ;; esac\n')
+        const states = async () => ((await runPull({ configPath, env }, deps)).result as { repositories: { label: string; state: string }[] }).repositories.map(({ label, state }) => [label, state])
+        expect(await states()).toEqual([['cockpit', 'advanced'], ['web', 'refused']])
+        await publish(root, 'cockpit', 'b.txt', 'b\n')
+        expect(await states()).toEqual([['cockpit', 'refused'], ['web', 'advanced']])
+    })
+
+    it('pulls nothing while an edit that drops or changes the check waits for a person', async () => {
+        const { root, cockpit, configPath } = await estate([['api', []]], pullCheck(['sh', 'scan.sh']))
+        const before = git(join(root, 'api'), 'rev-parse', 'HEAD')
+        await publish(root, 'api', 'a.txt', 'a\n')
+        const synced = await readFile(configPath, 'utf8')
+        // What sync leaves for the configuration it generated the guards from.
+        const identity = Object.fromEntries(['rootInode', 'configInode', 'overlaysSha256', 'node', 'nodeSha256', 'nodeFingerprint', 'nodeStat', 'module', 'moduleSha256'].map(key => [key, 'synthetic']))
+        await mkdir(join(cockpit, GUARD_LOCAL_PATHS.directory), { recursive: true })
+        await mkdir(join(cockpit, GUARD_SCRIPT_PATH, '..'), { recursive: true })
+        await writeFile(join(cockpit, GUARD_LOCAL_PATHS.identity), encodeGuardLocalIdentity({ ...identity, root: cockpit, configPath, configSha256: sha256Hex(Buffer.from(synced)) } as never))
+        await writeFile(join(cockpit, GUARD_LOCAL_PATHS.generatedConfig), synced)
+        await writeFile(join(cockpit, GUARD_SCRIPT_PATH), '#!/bin/sh\n')
+        expect(await writeGuardRecord(cockpit)).toEqual({ kind: 'complete' })
+        await writeFile(join(cockpit, 'scan.sh'), 'touch check-ran\n')
+
+        for (const edit of [synced.replace(/\[pull\][^]*$/, ''), synced.replace('"scan.sh"', '"-c", "touch check-ran"')]) {
+            await writeFile(configPath, edit)
+            expect(await runPull({ configPath, env }, deps)).toMatchObject({ status: 2, result: null,
+                diagnostics: [{ code: 'GUARD_CONFIG_WIDENED', message: expect.stringMatching(/pull\.check.*nothing was pulled/) }] })
+        }
+        expect(await exists(join(cockpit, 'check-ran'))).toBe(false)
+        expect(git(join(root, 'api'), 'rev-parse', 'HEAD')).toBe(before)
+        // Any other edit waiting for a person leaves pull as it was.
+        await writeFile(configPath, synced.replace('compose_files = ["compose.yml"]', 'compose_files = ["compose.yml", "extra.yml"]'))
+        expect(await runPull({ configPath, env }, deps)).toMatchObject({ status: 0 })
+        expect(git(join(root, 'api'), 'rev-parse', 'HEAD')).not.toBe(before)
     })
 })
 

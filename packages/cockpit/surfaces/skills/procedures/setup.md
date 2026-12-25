@@ -402,7 +402,8 @@ gives one to the person.
    only fetches and fast-forwards the cockpit and every sibling. In the cockpit's own checkout use it
    instead of `git pull`, which the guard refuses there. A checkout it skips (`PULL_SKIPPED`) stays as
    it was: follow the fix the finding names. An update that changes a guard file or agent setting in the
-   cockpit's checkout is the person's to merge. Done when every checkout is current or reported.
+   cockpit's checkout is the person's to merge. `PULL_CHECK_REFUSED` means the team's own check did not
+   pass the fetched commit: never bring that commit in another way, and give the person the finding. Done when every checkout is current or reported.
 2. **Serve a sibling from a worktree** with
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs use sibling-slug /absolute/path/to/worktree --config cockpit.toml`,
    and go back with `use sibling-slug --clear`. The choice holds for this cockpit checkout only. A

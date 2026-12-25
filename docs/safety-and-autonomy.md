@@ -1291,6 +1291,7 @@ An edit does not widen only when every difference is one of these:
   `environment.machine` and `docs.living`;
 - a test stage's `timeout_seconds`, since what times out never passes;
 - added agent tools and sibling operator gates;
+- a first [`[pull]` check](environment.md#check-fetched-commits-before-they-land), which only adds a refusal;
 - removed Compose files, Compose profiles and resettable volumes;
 - removed guard write paths; added guard deny rules,
   secret paths, protected branches, hosted database hosts and vendor endpoint hosts; guard
@@ -1303,8 +1304,8 @@ until a person approves it.
 
 Every other difference widens. That includes any other change, in either direction, to `[work] grading`,
 `[testing]` (whose stages `test-run` runs unprompted); new or changed MCP
-approvals, removed or expanded MCP tool allowlists, new write paths or removed guard restrictions; a new sibling; a sibling's changed `dir`, `guides`, environment files or
-derived MCP sources; and every command field, such as `environment.seed`. A field the classification
+approvals, removed or expanded MCP tool allowlists, a changed or removed `[pull]` check, new write paths or removed guard restrictions; a new sibling; a sibling's changed `dir`, `guides`, environment files or
+derived MCP sources; and every other command field, such as `environment.seed`. A field the classification
 has no rule for widens too. A missing or mismatched copy of the generated configuration holds every
 guarded call. `check` reports the same classification: `GUARD_CONFIG_UNSYNCED` as a warning,
 `GUARD_CONFIG_WIDENED` as an error naming the fields.

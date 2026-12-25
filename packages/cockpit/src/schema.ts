@@ -446,6 +446,15 @@ export const Testing = z.object({
     }
 })
 
+// An upstream commit is untrusted until it is read: a dev server, a build or a linter runs what it carries as soon
+// as a checkout holds it. `check` is required, so a [pull] table cannot parse and do nothing.
+const Pull = z.object({
+    check: z.object({
+        argv: CommandArgv.max(256).describe('Command, as an argument list. Pull appends the absolute path of the checkout, the full id of its current commit and the full id of the fetched commit it would move to. It runs from the cockpit directory with PATH, HOME, USER and the locale, not the caller\'s other variables. Exit 0 lets the checkout move; anything else leaves it as it was.'),
+        timeout_seconds: z.number().int().min(1).max(3600).describe('Seconds the check of one checkout may run before it is stopped and the commit refused.'),
+    }).strict().describe('Command pull runs on each fetched commit before a checkout moves to it.'),
+}).strict()
+
 const CockpitMeta = z
     .object({
         name: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe('Name of this cockpit.'),
@@ -603,6 +612,7 @@ export const CockpitConfig = z
         testing: Testing.optional().describe('Test stages and gates.'),
         environment: Environment.prefault({}).describe('How the stack is built, addressed and kept.'),
         surfaces: Surfaces.prefault({}).describe('Instructions, skills and settings generated for agent tools.'),
+        pull: Pull.optional().describe('What cockpit pull runs before it moves a checkout.'),
         docs: Docs.optional().describe('Living documents and decision records: docs check keeps them true, and work orders record their decisions there.'),
     })
     .strict()
@@ -684,6 +694,7 @@ export type ResettableVolumeId = z.infer<typeof ResettableVolumeId>
 export type GeneratedHostPath = z.infer<typeof GeneratedHostPath>
 export type InstallPolicy = z.infer<typeof InstallPolicy>
 export type Testing = z.infer<typeof Testing>
+export type PullCheck = z.infer<typeof Pull>['check']
 export type Docs = z.infer<typeof Docs>
 type SurfaceSource = z.infer<typeof SurfaceSource>
 type SurfaceOverrideReference = z.infer<typeof SurfaceOverrideReference>
@@ -729,7 +740,7 @@ function canonicalJson(value: unknown): string {
  * until it was torn down.
  *
  * It covers everything except what is known not to reach a container: comments and formatting,
- * guards, MCP, work orders, surfaces, testing, the guide settings, the descriptive sibling fields,
+ * guards, MCP, work orders, surfaces, testing, the pull check, the guide settings, the descriptive sibling fields,
  * the host-only environment fields, siblings with mount "none", and descriptive prose anywhere.
  * A new field is therefore counted as runtime until someone decides otherwise: the failure is a needless down, never a stack running
  * an older declaration than the one on disk. The contents of `environment.compose_files` are
