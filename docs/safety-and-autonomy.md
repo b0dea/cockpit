@@ -629,8 +629,19 @@ objects or moves refs (`commit-tree`, `update-ref`, `symbolic-ref`, `notes`) and
 
 ### Declared rules
 
-Each vector starts with the executable. `[[guards.deny]]` matches a command-vector prefix or a contiguous
-sequence and may name a safe fix.
+A `[[guards.deny]]` entry matches the start of a command (`prefix`) or a run of words anywhere in it
+(`contains`), and may name a safe `fix`. A prefix starts with the program and misses a word that comes after
+an option: `["kubectl", "delete"]` does not match `kubectl -n shared delete pod x`. Name the program in
+`prefix` and the words in `contains_any` to refuse them wherever they stand:
+
+```toml
+[[guards.deny]]
+prefix = ["kubectl"]
+contains_any = ["delete", "apply"]
+reason = "A person changes the cluster."
+```
+
+Each word matches as a whole, so `--field=delete` does not match `delete`.
 
 Malformed or oversized input, incomplete policy, escaped or symlinked path evidence, inspection
 failure and exceeded limits produce `unavailable`. The
@@ -705,7 +716,8 @@ Let agents force-push work branches without a lease, and refuse any Terraform ap
 force-push = "allow"
 
 [[guards.deny]]
-prefix = ["terraform", "apply"]
+prefix = ["terraform"]
+contains_any = ["apply"]
 reason = "A person reads the plan and applies it."
 ```
 

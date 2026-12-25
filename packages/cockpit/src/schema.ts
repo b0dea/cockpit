@@ -322,7 +322,8 @@ const GuardWritePath = z.object({
 const GuardSecretPath = z.string().max(1_024).regex(REPOSITORY_FILE,
     'one relative path without wildcards, optionally <sibling slug>:path, without . or .. segments or a leading or trailing /')
 const GuardDeny = z.union([
-    z.object({ prefix: GuardCommandArgv.describe('Command prefix, as an argument list, that is refused.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
+    z.object({ prefix: GuardCommandArgv.describe('Command prefix, as an argument list, that is refused.'),
+        contains_any: GuardCommandArgv.optional().describe('Refuse the prefix only when one of these words follows it, wherever options put the word.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
     z.object({ contains: GuardCommandArgv.describe('Argument sequence that is refused wherever it appears in a command.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
 ])
 

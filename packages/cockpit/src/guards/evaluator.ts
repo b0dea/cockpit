@@ -45,6 +45,8 @@ export interface GuardProtectedIdentity {
 interface GuardDeclaredDeny {
     readonly match: 'prefix' | 'contains'
     readonly argv: readonly string[]
+    /** Where given, the rule holds only for a command with one of these words after `argv`. */
+    readonly containsAny?: readonly string[]
     readonly reason: string
     readonly fix?: string
 }
@@ -410,7 +412,8 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
             || p.checkoutGroups.some(group => !strings(group) || group.length < 2 || new Set(group).size !== group.length || !group.every(top => canonical(top) && roots.includes(top))))
         || !p.templates.every(confined)
         || p.declaredDenies.length > 64 || p.declaredDenies.some((item) => !record(item)
-            || !keys(item, item.fix === undefined ? ['match', 'argv', 'reason'] : ['match', 'argv', 'reason', 'fix'])
+            || !keys(item, ['match', 'argv', 'reason', ...['containsAny', 'fix'].filter(key => item[key] !== undefined)])
+            || item.containsAny !== undefined && (item.match !== 'prefix' || !ruleArgv(item.containsAny))
             || !['prefix', 'contains'].includes(String(item.match)) || !ruleArgv(item.argv) || !scalar(item.reason)
             || item.fix !== undefined && !scalar(item.fix))
         || [p.cockpitInvocations, ...p.personInvocations === undefined ? [] : [p.personInvocations]].some(list => !Array.isArray(list) || list.some((item) => !record(item) || !keys(item, ['executable', 'cwd', 'argv'])
@@ -520,8 +523,12 @@ function installsFromRegistry(invocation: ParsedInvocation): boolean {
 function ruleMatches(invocation: ParsedInvocation, rule: GuardDeclaredDeny): boolean {
     if (invocation.executable === null) return false
     const words = [invocation.executable, ...invocation.argv]
-    if (rule.match === 'prefix') return rule.argv.every((_, index) => ruleWordMatches(rule.argv, index, words[index]))
-    return words.some((_, start) => rule.argv.every((_, index) => ruleWordMatches(rule.argv, index, words[start + index])))
+    return rule.match === 'prefix' ? ruleMatchesAt(words, 0, rule) : words.some((_, start) => ruleMatchesAt(words, start, rule))
+}
+
+function ruleMatchesAt(words: readonly string[], start: number, rule: GuardDeclaredDeny): boolean {
+    return rule.argv.every((_, index) => ruleWordMatches(rule.argv, index, words[start + index]))
+        && (rule.containsAny === undefined || words.slice(start + rule.argv.length).some(word => rule.containsAny!.includes(word)))
 }
 
 // A rule's first word names a program, and the parser reads a program's name folded, so the rule's is folded too.
@@ -3068,9 +3075,13 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         }
         return [...new Set(found)]
     }
-    // `[[guards.deny]]` matched against words the guard does not read as commands.
-    const declaredInWords = (words: readonly string[]) =>
-        resolved.declaredDenies.find(rule => words.some((_, at) => rule.argv.every((_, offset) => ruleWordMatches(rule.argv, offset, words[at + offset]))))
+    // `[[guards.deny]]` matched against text the guard does not read as commands. A rule whose word may stand anywhere
+    // after its program looks no further than that command's end, or `delete` in the next one would refuse this one.
+    const declaredInText = (text: string) => {
+        const words = (part: string) => part.split(/[\s;&|()<>`"'{}]+/).filter(Boolean)
+        const whole = [words(text)], commands = text.replace(/\\\n/g, ' ').split(/[\n;&|()`{}]+/).map(words)
+        return resolved.declaredDenies.find(rule => (rule.containsAny ? commands : whole).some(run => run.some((_, at) => ruleMatchesAt(run, at, rule))))
+    }
     // Shell the parser does not read is judged by the words its text spells: a refused name, host or push, or a person's
     // declared deny, and by the commands inside it the guard can read. Nothing else about it is known, so the rest is
     // left to the agent tool's own permissions, except text that may dump the environment or substitute a download,
@@ -3079,8 +3090,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // The body of a heredoc that is only data is left out of what is judged, as a file tool's content is; reasons show the whole text.
         const inner = unreadInner(input)
         const judged = inner.judged ?? input.unreadable.text
-        const words = judged.split(/[\s;&|()<>`"'{}]+/).filter(Boolean)
-        const declared = declaredInWords(words)
+        const declared = declaredInText(judged)
         const fragment = EXPANDED_TARGET.some(target => target.test(outsideSingleQuotes(judged))) ? controlFragment(judged) : undefined
         const candidates = [...textDenials(judged, input.cwd), ...fragment === undefined ? []
             : [deny(`Refusing a shell form the guard does not read (${input.unreadable.reason}) that writes or removes a path: ${expansionTargetReason(fragment)}`, 'guard-integrity')]]

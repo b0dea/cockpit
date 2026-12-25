@@ -157,6 +157,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
 | `prefix` | Command prefix, as an argument list, that is refused. | array of string |  | required; 1–32 items; each item: pattern [P3](#patterns) |
+| `contains_any` | Refuse the prefix only when one of these words follows it, wherever options put the word. | array of string |  | 1–32 items; each item: pattern [P3](#patterns) |
 | `reason` | Why the command is refused. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
 | `fix` | Safer command or step to suggest instead. | string |  | 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
 

@@ -40,7 +40,7 @@ function policy() {
     return {
         canonicalRoot: root, configPath: `${root}/cockpit.toml`, allowedRoots: [root, other], instances: [{ name: 'active', path: instance }], templates: [] as string[], protectedIdentities: protectedIdentities([{ path: instance }]),
         protectedBranches: ['main', 'release/stable'], hostedDatabaseHosts: ['db.example.test', '*.database.example.test'], vendorHosts: ['api.vendor.example.test'],
-        declaredDenies: [] as Array<{ match: 'prefix' | 'contains'; argv: string[]; reason: string; fix?: string }>,
+        declaredDenies: [] as Array<{ match: 'prefix' | 'contains'; argv: string[]; containsAny?: string[]; reason: string; fix?: string }>,
         ripgrepConfigActive: false,
         // The installed package, as the application lists it from the running cockpit.
         executionDirectories: [`${root}/node_modules/@b00dea/cockpit`],
@@ -103,6 +103,24 @@ describe('resolved guard evaluation', () => {
         expect(decide('timeout 30 make verify', configured).decision).toBe('allow')
         expect(decide('printf db.example.test', configured).decision).toBe('deny')
         expect(decide('printf ok > /outside/result', configured).decision).toBe('deny')
+    })
+
+    it('refuses a program given one of the declared words, wherever its options put the word', () => {
+        const configured = policy()
+        configured.declaredDenies.push({ match: 'prefix', argv: ['clusterctl'], containsAny: ['delete', 'apply'], reason: 'Cluster changes are a person\'s.' })
+        for (const command of ['clusterctl delete pod x', 'clusterctl -n shared delete pod x', 'clusterctl --context=shared -n shared apply -f a.yml',
+            'timeout 30 clusterctl -n shared delete pod x', '/usr/bin/clusterctl -n shared delete pod x',
+            // Shell the parser does not read is judged one command at a time, a continued line included.
+            'select x in a; do clusterctl -n shared delete pod x; done', 'select x in a; do clusterctl -n shared \\\n delete pod x; done']) {
+            expect(decide(command, configured), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('Cluster changes are a person\'s.') })
+        }
+        // The word alone, another program given it, and a word that only holds it refuse nothing.
+        for (const command of ['clusterctl -n shared get pods', 'clusterctl get pods --field=delete', 'clusterctl logs delete-worker', 'tool delete x',
+            'clusterctl get pods | grep delete', 'select x in a; do clusterctl get pods | grep delete; done']) {
+            expect(decide(command, configured).reason ?? '', command).not.toContain('Cluster changes')
+        }
+        configured.declaredDenies.push({ match: 'contains', argv: ['--shared'], containsAny: ['delete'], reason: 'Names no program.' })
+        expect(decide('ls', configured).decision).toBe('unavailable')
     })
 
     it('judges a program under any spelling of its name, as a case-insensitive volume runs GIT as git', () => {

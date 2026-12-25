@@ -116,6 +116,9 @@ describe('the published cockpit schema', () => {
                 deny: [{ contains: ['--environment', 'shared'], reason: 'Shared environments require an operator.', fix: 'Use local.' }] }, true],
             [{ deny: [{ prefix: [], reason: 'Empty.' }] }, false],
             [{ deny: [{ prefix: ['make'], contains: ['release'], reason: 'Ambiguous.' }] }, false],
+            [{ deny: [{ prefix: ['clusterctl'], contains_any: ['delete', 'apply'], reason: 'Changes need a person.' }] }, true],
+            [{ deny: [{ prefix: ['clusterctl'], contains_any: [], reason: 'Refuses nothing.' }] }, false],
+            [{ deny: [{ contains: ['delete'], contains_any: ['apply'], reason: 'Names no program.' }] }, false],
             [{ write_paths: [{ path: '../outside', reason: 'Escapes.' }] }, false],
         ] as Array<[Record<string, unknown>, boolean]>) {
             const config = { ...validConfig, guards }
