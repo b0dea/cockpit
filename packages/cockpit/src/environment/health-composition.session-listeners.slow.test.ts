@@ -106,7 +106,9 @@ describe('session-owned host listeners on leased ports', { timeout: 300_000 }, (
         const candidate = await fixture({ configuredRuntime: true, unseeded: true })
         await rm(join(candidate.checkout, COMPOSE_OWNERSHIP_FILE))
         const appPort = await freePort()
-        const webPort = await freePort()
+        // The fixture steps stacks by 10 ports, so the schema refuses two bases a multiple of 10 apart.
+        let webPort = await freePort()
+        while ((webPort - appPort) % 10 === 0) webPort = await freePort()
         const config = (await readFile(candidate.configPath, 'utf8'))
             .replace('bases = { APP_PORT = 61230 }', `bases = { APP_PORT = ${appPort}, WEB_PORT = ${webPort} }`)
         await writeFile(candidate.configPath, config)
