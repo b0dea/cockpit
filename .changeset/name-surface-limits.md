@@ -8,3 +8,6 @@ to shorten.
 
 Where a destination is a symbolic link or runs through one, has a file where a directory is needed, or cannot be
 read, `sync`, `check` and `init` now name that path, say why and how to fix it. cockpit still follows no link.
+
+A skill's description may be up to 1024 characters, as the Agent Skills specification allows. The limit was 512 bytes,
+which refused skills installed as their authors published them.

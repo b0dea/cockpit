@@ -115,7 +115,8 @@ interface SkillDeclaration {
     readonly procedure?: string
 }
 
-const DESCRIPTION_MAX_BYTES = 512
+// What the Agent Skills specification allows, so a skill kept as its author published it is admitted.
+const DESCRIPTION_MAX_CHARACTERS = 1_024
 const INSTALLED_SET_CAP_MAX_BYTES = 65_536
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const PROCEDURE = /^procedures\/[a-z0-9][a-z0-9-]*\.md$/
@@ -237,8 +238,8 @@ function declaration(source: SurfaceSourceFile): SkillDeclaration | SkillContrac
     const { frontmatter } = parsed
     if (typeof frontmatter.name !== 'string' || !NAME.test(frontmatter.name)
         || typeof frontmatter.description !== 'string' || frontmatter.description.trim().length === 0
-        || Buffer.byteLength(frontmatter.description) > DESCRIPTION_MAX_BYTES) {
-        return refusal('SKILL_IDENTITY_INVALID', `skill name or description is missing or invalid (a description is at most ${DESCRIPTION_MAX_BYTES} bytes)`, source.path)
+        || [...frontmatter.description].length > DESCRIPTION_MAX_CHARACTERS) {
+        return refusal('SKILL_IDENTITY_INVALID', `skill name or description is missing or invalid (a description is at most ${DESCRIPTION_MAX_CHARACTERS} characters)`, source.path)
     }
     const contract = frontmatter.cockpit
     const procedure = object(contract) && typeof contract.procedure === 'string' ? contract.procedure : undefined
