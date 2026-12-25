@@ -49,7 +49,7 @@ const SurfacePath = SafeRelativePath.and(z.string().max(4096).regex(
 const LocalComposePath = SafeRelativePath.regex(/^[^:]+$/, 'expected a local compose file path')
 const environmentFile = (instance: typeof SafeRelativePath) => z
     .object({
-        template: SafeRelativePath.describe('Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes. In a file of environment.env_files, `up` refuses a value that still holds {fill}, which a person replaces.'),
+        template: SafeRelativePath.describe('Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes. In a file of environment.env_files, `up` refuses a value a starting service reads that still holds {fill}, which a person replaces.'),
         instance: instance.describe('Machine-local file created from the template and left out of version control.'),
     })
     .strict()

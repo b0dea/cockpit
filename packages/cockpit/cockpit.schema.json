@@ -151,7 +151,7 @@
                 "template": {
                   "type": "string",
                   "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$",
-                  "description": "Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes. In a file of environment.env_files, `up` refuses a value that still holds {fill}, which a person replaces."
+                  "description": "Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes. In a file of environment.env_files, `up` refuses a value a starting service reads that still holds {fill}, which a person replaces."
                 },
                 "instance": {
                   "type": "string",
@@ -862,7 +862,7 @@
                   "template": {
                     "type": "string",
                     "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$",
-                    "description": "Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes. In a file of environment.env_files, `up` refuses a value that still holds {fill}, which a person replaces."
+                    "description": "Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes. In a file of environment.env_files, `up` refuses a value a starting service reads that still holds {fill}, which a person replaces."
                   },
                   "instance": {
                     "type": "string",

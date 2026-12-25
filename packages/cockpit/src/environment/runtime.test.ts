@@ -1303,11 +1303,10 @@ fi
                 expect(await readComposeEnvFile(realpathSync(directory), 'stack.env'), text).toMatchObject({ kind: 'unavailable', reason: expect.stringContaining(reason) })
             }
             expect(await readComposeEnvFile(realpathSync(directory), 'absent.env')).toMatchObject({ kind: 'missing' })
-            // A value the template left to a person: `up` names it before any container starts, and never the rest of the line.
+            // A value the template left to a person is named, and never the rest of its line.
             writeFileSync(envPath, 'API_KEY="{fill}" # sk_test_...\nexport CLIENT_ID=id_{fill}\nLATER= # {fill}\nREFERENCE=${fill}\n# OFF={fill}\n')
             const unfilled = await readComposeEnvFile(realpathSync(directory), 'stack.env')
-            if (unfilled.kind !== 'missing') throw new Error('an unfilled value was handed to Compose')
-            expect(unfilled.reason).toBe('a person still has to replace {fill} in it, for API_KEY, CLIENT_ID')
+            expect(unfilled).toMatchObject({ kind: 'complete', unfilled: ['API_KEY', 'CLIENT_ID'] })
             // Compose reads a quoted empty value as empty, so ${FLAG:-…} falls back for it.
             writeFileSync(envPath, 'BARE=\nDOUBLE=""\nSINGLE=\'\' # none\nSET="x"\n')
             expect(await readComposeEnvFile(realpathSync(directory), 'stack.env')).toMatchObject({ kind: 'complete', file: { empty: ['BARE', 'DOUBLE', 'SINGLE'] } })

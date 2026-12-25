@@ -1017,6 +1017,28 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
         expect(await runServicePs({ configPath }, services)).toMatchObject({ kind: 'complete' })
     })
 
+    it('names a value a person still has to fill in before it starts anything, where a service reads it', async () => {
+        const candidate = await stackFixture()
+        const { configPath } = candidate
+        await writeFile(configPath, (await readFile(configPath, 'utf8')).replace('compose_files = ["compose.yml"]',
+            'compose_files = ["compose.yml"]\nenv_files = ["shared.values", "own.values"]'))
+        const compose = join(candidate.checkout, 'compose.yml')
+        await writeFile(compose, (await readFile(compose, 'utf8')).replace('"./app:/workspace/source"', '"./app:/workspace/source", "./${SESSION_KEY}:/keys", "./${OWN_KEY}:/own"'))
+        await writeFile(join(candidate.checkout, 'shared.values'), 'SESSION_KEY={fill}\nOWN_KEY={fill}\nUNREAD_KEY={fill}\n')
+        await writeFile(join(candidate.checkout, 'own.values'), 'OWN_KEY=synthetic\n')
+        const env = { PATH: `${candidate.root}:/usr/bin:/bin`, HOME: candidate.home }
+        const steps: ExecutionStep[] = []
+        const adapters = createLifecycleCommandAdapters({ configPath, env, sessionId: 'unfilled', timeoutMs: 5_000 },
+            async (step) => { steps.push(step); return executeProbe(step) })
+        const loaded = await adapters.load({ configPath })
+        if (loaded.kind !== 'complete') throw new Error(JSON.stringify(loaded))
+        await configureStackDocker(candidate, loaded.result)
+
+        expect(await runUp({ configPath }, adapters)).toMatchObject({ kind: 'refusal', diagnostics: [{ code: 'COMPOSE_ENV_FILE_UNAVAILABLE',
+            target: 'shared.values', message: expect.stringMatching(/replace \{fill\} in it, for SESSION_KEY$/) }] })
+        expect(steps.filter(({ argv }) => argv.includes('up'))).toEqual([])
+    })
+
     it('names the variable, never the value, of a bind an env file is part of', async () => {
         const candidate = await stackFixture()
         const { configPath } = candidate

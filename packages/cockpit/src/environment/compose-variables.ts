@@ -76,6 +76,23 @@ export function unresolvedComposeVariables(source: string, supplied: SuppliedVar
     return [...found].sort()
 }
 
+/** Those of `names` that a service `up` starts reads: one without a profile, or with one of `activeProfiles` in any file. */
+export function startedServiceVariables(sources: readonly string[], activeProfiles: readonly string[], names: readonly string[]): readonly string[] {
+    const services = sources.flatMap((source) => {
+        const document = parseDocument(source, { merge: true })
+        // Compose's own resolution of a file that is not YAML names what is wrong with it.
+        return document.errors.length > 0 ? [] : Object.entries(record(record(document.toJS({ maxAliasCount: 100 }))?.services) ?? {})
+    })
+    const profiles = new Map<string, readonly unknown[]>()
+    for (const [id, service] of services) {
+        const own = record(service)?.profiles
+        profiles.set(id, [...profiles.get(id) ?? [], ...Array.isArray(own) ? own : []])
+    }
+    const started = JSON.stringify(services.filter(([id]) => profiles.get(id)!.length === 0
+        || profiles.get(id)!.some((profile) => activeProfiles.includes(String(profile)))))
+    return names.filter((name) => new RegExp(`\\$\\{?${name}(?![A-Za-z0-9_])`).test(started))
+}
+
 /** Those of `names` that a service's `volumes` read, so a path Compose resolved may hold one of their values. */
 export function mountVariables(source: string, names: readonly string[]): readonly string[] {
     const document = parseDocument(source, { merge: true })

@@ -6,7 +6,7 @@ import { loadCockpitConfig, projectMachineFloorConfig } from '../config/load.js'
 import type { ConsumedLoadedConfig } from '../config/load.js'
 import { cockpitCommand, oneCommandLine } from '../fix-catalogue.js'
 import { bindBounds, redirectedBindSources } from './compose-topology.js'
-import { mountVariables } from './compose-variables.js'
+import { mountVariables, startedServiceVariables } from './compose-variables.js'
 import { authenticatedExecutionOutcome, failedStepStderr, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { mounted, stackEnvFilePath, type CockpitConfig } from '../schema.js'
 import { COMPOSE_OWNERSHIP_FILE, renderComposeOwnership } from './compose-ownership.js'
@@ -637,14 +637,21 @@ export function createLifecycleCommandAdapters(
             `${COMPOSE_OWNERSHIP_FILE} is missing or does not match the current Compose files and cockpit.toml; run ${cockpitCommand('sync')}`,
             COMPOSE_OWNERSHIP_FILE))
         const envFiles: ComposeEnvFile[] = []
+        // Compose takes a name from the last file that sets it.
+        const unfilled = new Map<string, Parameters<typeof envFileUnavailable>[0]>()
         for (const entry of currentBinding.config.environment.env_files ?? []) {
             const reference = stackEnvFilePath(entry)
             const file = await readComposeEnvFile(currentBinding.checkoutRoot, reference)
             if (file.kind === 'complete') {
                 envFiles.push(file.file)
+                file.file.names.forEach((name) => unfilled.delete(name))
+                file.unfilled.forEach((name) => unfilled.set(name, entry))
                 inputs = { ...inputs, [reference]: file.file.sha256 }
             } else if (purpose !== 'teardown') return refuse?.([envFileUnavailable(entry, file.reason)])
         }
+        const needed = purpose === 'teardown' ? [] : startedServiceVariables(declared.map(({ source }) => source), activeProfiles, [...unfilled.keys()])
+        if (needed.length > 0) return refuse?.([...new Set(needed.map((name) => unfilled.get(name)!))].map((entry) => envFileUnavailable(entry,
+            `a person still has to replace {fill} in it, for ${needed.filter((name) => unfilled.get(name) === entry).join(', ')}`)))
         artifacts = [...declared, override]
         inputs = { ...inputs, ...Object.fromEntries(declared.map(({ reference, sha256 }) => [reference, sha256])),
             ...(activeProfiles.length === 0 ? {} : {
