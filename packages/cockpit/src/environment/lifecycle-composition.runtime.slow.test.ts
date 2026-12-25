@@ -986,6 +986,26 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
             fix: expect.stringContaining('cockpit.toml declares no step that creates a bind source') }))
     })
 
+    it('sends an up without its templated env file to setup, and starts once the instance is there', async () => {
+        const candidate = await stackFixture()
+        const configPath = candidate.configPath
+        await writeFile(configPath, (await readFile(configPath, 'utf8')).replace('compose_files = ["compose.yml"]',
+            'compose_files = ["compose.yml"]\nenv_files = [{ template = "stack.env.example", instance = ".env.stack" }]'))
+        const env = { PATH: `${candidate.root}:/usr/bin:/bin`, HOME: candidate.home }
+        const adapters = createLifecycleCommandAdapters({ configPath, env, sessionId: 'templated-env', timeoutMs: 5_000 }, executeProbe)
+        const loaded = await adapters.load({ configPath })
+        if (loaded.kind !== 'complete') throw new Error(JSON.stringify(loaded))
+        await configureStackDocker(candidate, loaded.result)
+        listenerProbeControl.enabled = true
+
+        expect(await runUp({ configPath }, adapters)).toMatchObject({ kind: 'refusal', diagnostics: [{
+            code: 'COMPOSE_ENV_FILE_UNAVAILABLE', target: '.env.stack', fix: expect.stringContaining('cockpit.mjs setup --config') }] })
+
+        await writeFile(join(candidate.checkout, '.env.stack'), 'TOKEN=synthetic\n')
+        const started = await runUp({ configPath }, adapters)
+        expect(started, JSON.stringify(started)).toMatchObject({ kind: 'complete' })
+    })
+
     // A session ended on its up's refusal without the closing sleep, so an up that had started a
     // service left the session's hold, and the service, behind.
     it('releases a session whose up refused after starting a service', async () => {

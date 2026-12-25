@@ -2,7 +2,7 @@ import { lstat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { loadCockpitConfig } from '../config/load.js'
 import { evaluatorSearchDirectories, evaluatorUnavailable, findEvaluators } from '../grading/evaluate.js'
-import { GRADING } from '../schema.js'
+import { GRADING, stackEnvironmentFiles } from '../schema.js'
 import { createWorkStore } from '../work-orders/store.js'
 import { cockpitCommand } from '../fix-catalogue.js'
 import type { ExecuteProbeOutcome } from '../environment-exec/execute.js'
@@ -529,6 +529,7 @@ function producers(input: {
         templates: async () => observeTemplateHealth({
             stackId: input.stack, observedAt: observedAt(), siblingRoot,
             siblings: input.config.result.config.sibling,
+            cockpit: { root: dirname(input.config.result.source.path), environmentFiles: stackEnvironmentFiles(input.config.result.config) },
         }),
     }
     // A running stack that could never be read, as one a live session holds, gave no check its evidence;

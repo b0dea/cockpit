@@ -117,7 +117,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `template` | Tracked template file the instance is created from. | string |  | required; pattern [P1](#patterns) |
+| `template` | Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes. | string |  | required; pattern [P1](#patterns) |
 | `instance` | Machine-local file created from the template and left out of version control. | string |  | required; pattern [P1](#patterns) |
 
 ### `[sibling.derives]`
@@ -231,7 +231,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `generated_host_paths` | Host paths cockpit generates and owns, relative to the cockpit. | array of string | `[]` | unique items; each item: pattern [P1](#patterns) |
 | `mounted_paths` | Files and directories of the cockpit itself, relative to it, that a Compose service may bind-mount; cockpit never deletes them. | array of string |  | 1–64 items; unique items; each item: pattern [P1](#patterns) |
 | `compose_files` | Compose files, relative to the cockpit, that make up the stack; cockpit runs them as written. | array of string | `[]` | unique items; each item: pattern [P1](#patterns), pattern `^[^:]+$` |
-| `env_files` | Dotenv files, relative to the cockpit, that set the ${VAR} references of the Compose files, as docker compose --env-file reads them; a later file wins, and a leased port or sibling variable wins over all. | array of string |  | 1–16 items; unique items; each item: pattern [P1](#patterns), pattern `^[^:]+$` |
+| `env_files` | Dotenv files, relative to the cockpit, that set the ${VAR} references of the Compose files, as docker compose --env-file reads them; a later file wins, and a leased port or sibling variable wins over all. Give a template and an instance instead of a path to have setup create the file. | array of string or table: [`[[environment.env_files]]`](#environmentenv_files) |  | 1–16 items; unique items; each item: either (string, pattern [P1](#patterns), pattern `^[^:]+$`) or (table: [`[[environment.env_files]]`](#environmentenv_files)) |
 | `profiles` | Compose profiles every up and session activates; up --profile adds more for one run. | array of string | `[]` | at most 64 items; each item: pattern `^[a-z0-9][a-z0-9_.-]*$`, at most 64 characters |
 | `install_policies` | Lockfiles watched for each toolchain, beside the common lockfile names, to warn when a running stack is stale. | array of table: [`[[environment.install_policies]]`](#environmentinstall_policies) | `[]` |  |
 | `seed` | Command up runs once the stack is healthy, whenever a resettable volume was created since the last successful seed. | table: [`[environment.seed]`](#environmentseed) |  |  |
@@ -244,6 +244,13 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `runtime_cpus` | Least number of CPUs the container runtime must offer before the stack starts. | number |  | required; greater than 0 |
 | `free_disk_mb` | Least free disk space in megabytes the stack needs before it starts. | integer |  | required; greater than 0; at most 9007199254740991 |
 | `cold_start_seconds` | Seconds a first start may take; start fails and reports unhealthy beyond it. At most one hour. | integer |  | required; greater than 0; at most 3600 |
+
+### `[[environment.env_files]]`
+
+| Key | Meaning | Type | Default | Constraints |
+| --- | --- | --- | --- | --- |
+| `template` | Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes. | string |  | required; pattern [P1](#patterns) |
+| `instance` | Machine-local file created from the template and left out of version control. | string |  | required; pattern [P1](#patterns); pattern `^[^:]+$` |
 
 ### `[[environment.install_policies]]`
 
@@ -340,6 +347,8 @@ cockpit checks these rules when it loads the configuration (`x-cockpit-runtime-c
 | `environment.mounted_paths[]` | `unique` |  |
 | `environment.compose_files[]` | `unique` |  |
 | `environment.env_files[]` | `unique` |  |
+| `environment.env_files[].instance` | `unique` | yes |
+| `environment.env_files[]` | `template_and_instance_differ` | yes |
 | `environment.install_policies[].toolchain+lockfile` | `unique` | yes |
 | `testing.gates[].stages[]` | `references_declared_testing_stage` | yes |
 | `sibling[].environment_files[]` | `template_and_instance_differ` | yes |

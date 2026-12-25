@@ -29,7 +29,8 @@ npm run cockpit:check
 
 With pnpm or yarn, run the same scripts with `pnpm run` or `yarn run`.
 
-- `setup` clones or verifies the declared sibling repositories.
+- `setup` clones or verifies the declared sibling repositories and creates the declared environment files
+  from their templates.
 - `sync` checks this checkout, writes its machine identity under `.cockpit/local/`, and refreshes
   the generated files. Committed files do not depend on where you cloned.
 - `check` confirms the generated files match `cockpit.toml`.

@@ -366,6 +366,29 @@ describe('environment ignore observation', () => {
         expect(calls).toBe(1)
     })
 
+    it('judges the cockpit\'s own env files by the repository that holds the cockpit, which may start above it', async () => {
+        const root = await repository()
+        const cockpitRoot = join(root, 'control')
+        await mkdir(cockpitRoot)
+        const own = { template: 'stack.env.example', instance: '.env' }
+        const configPath = join(cockpitRoot, 'cockpit.toml')
+        const bytes = Buffer.from(`${configText().replace('siblings_root = "."', 'siblings_root = ".."')}\n[environment]\nenv_files = ["shared.env", { template = "${own.template}", instance = "${own.instance}" }]\n`)
+        await writeFile(configPath, bytes)
+        await writeFile(join(cockpitRoot, own.template), 'TOKEN={generate:hex:32}\n')
+        await run('git', ['-C', root, 'add', 'control'])
+        const observe = async (change: object = {}) => observeEnvironmentIgnore({
+            ...await authority(root), siblingIndex: null, siblingSlug: null, siblingRoot: cockpitRoot, checkoutId: checkoutId({ checkoutPath: cockpitRoot }), environmentFile: own,
+            source: { path: configPath, byteLength: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }, ...change,
+        }, () => 'authorized')
+
+        expect(await observe()).toBe('authorized')
+        // The declaration and the directory are the cockpit's, whatever the caller names.
+        expect(await observe({ environmentFile: declaration })).toBeUndefined()
+        expect(await observe({ siblingRoot: root, checkoutId: checkoutId({ checkoutPath: root }) })).toBeUndefined()
+        await writeFile(join(root, '.gitignore'), '')
+        expect(await observe()).toEqual({ kind: 'refusal', code: 'INSTANCE_NOT_IGNORED', path: own.instance })
+    })
+
     it('reports exact Git exit-one facts without treating them as execution failures', async () => {
         const root = await repository()
         await writeFile(join(root, '.gitignore'), '')

@@ -16,7 +16,7 @@ import { cockpitCommand } from '../fix-catalogue.js'
 import { refusalOutcome } from '../refusal.js'
 import { REPOSITORY_FILE, splitRepositoryPath } from '../repository-path.js'
 import { guardProtectedLocations, isSensitiveGuardName, foldGuardSpelling } from '../guards/evaluator.js'
-import { deriveRegistry } from '../registry-derivation.js'
+import { COCKPIT_SLUG, deriveRegistry } from '../registry-derivation.js'
 import { ENVIRONMENT_CODES, errorCause, isMissing, type Diagnostic, type ExecutionStep } from './contract.js'
 import { parseEnvKeys, type EnvKey } from './env-keys.js'
 import { discoverSchemaRoots, entryName, reasonName, type SchemaRoot } from './env-schema-observation.js'
@@ -112,7 +112,7 @@ async function discover(input: EnvCommandInput, command: 'env keys' | 'env schem
     // The guard's own derivation of declared instances, below the same served checkouts.
     const derived = deriveRegistry(config)
     const instances = derived.kind === 'complete'
-        ? derived.result.secretPaths.map(({ slug, path }) => resolve(servedPath(served.siblings, slug), path)) : undefined
+        ? derived.result.secretPaths.map(({ slug, path }) => resolve(slug === COCKPIT_SLUG ? cockpitRoot : servedPath(served.siblings, slug), path)) : undefined
     if (instances === undefined) return refusalOutcome(ENVIRONMENT_CODES.EVIDENCE_UNAVAILABLE, `${command} could not derive the declared instances from ${source.path}`, 'config', 'fix the configuration, then rerun the command')
     return { cockpitRoot, configPath: source.path, instances, git: git.value, roots, lookedIn: [...new Set([cockpitRoot, ...siblings.map(({ root }) => root), ...roots.map(({ schema }) => schema.root)])].slice(0, SOURCE_OUTPUT_LIMIT) }
 }

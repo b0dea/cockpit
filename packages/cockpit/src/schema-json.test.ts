@@ -302,6 +302,7 @@ describe('the published cockpit schema', () => {
         ['mounted_paths', ['stubs', 'stubs']],
         ['compose_files', ['compose.yml', 'compose.yml']],
         ['env_files', ['env/.env.local', 'env/.env.local']],
+        ['env_files', [{ template: 'env/stack.env.example', instance: 'env/.env.local' }, { template: 'env/stack.env.example', instance: 'env/.env.local' }]],
     ])('rejects duplicate %s identities through runtime and editor schemas', (field, values) => {
         const config = { ...structuredClone(validConfig), environment: { [field]: values } }
 
@@ -323,6 +324,18 @@ describe('the published cockpit schema', () => {
         const config = { ...structuredClone(validConfig), environment }
         expect(CockpitConfig.safeParse(config).success).toBe(false)
         expect(editorAccepts(config)).toBe(true)
+    })
+
+    it('takes a stack env file as a path or as a template and its instance, one instance once', () => {
+        const parse = (env_files: unknown) => CockpitConfig.safeParse({ ...structuredClone(validConfig), environment: { env_files } }).success
+        const pair = { template: 'env/stack.env.example', instance: 'env/.env.local' }
+
+        expect(parse(['env/.env.shared', pair])).toBe(true)
+        expect(editorAccepts({ ...structuredClone(validConfig), environment: { env_files: ['env/.env.shared', pair] } })).toBe(true)
+        expect(parse(['env/.env.local', pair])).toBe(false)
+        expect(parse([{ ...pair, instance: pair.template }])).toBe(false)
+        expect(parse([{ ...pair, instance: '../.env' }])).toBe(false)
+        expect(parse([{ ...pair, keys: ['TOKEN'] }])).toBe(false)
     })
 
     it('rejects duplicate environment instance paths at runtime', () => {
@@ -510,6 +523,8 @@ describe('the published cockpit schema', () => {
                 { path: 'environment.mounted_paths[]', rule: 'unique' },
                 { path: 'environment.compose_files[]', rule: 'unique' },
                 { path: 'environment.env_files[]', rule: 'unique' },
+                { path: 'environment.env_files[].instance', rule: 'unique' },
+                { path: 'environment.env_files[]', rule: 'template_and_instance_differ' },
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
                 { path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' },
                 { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },
@@ -524,6 +539,8 @@ describe('the published cockpit schema', () => {
             expect(schema['x-cockpit-editor-limitations']).toEqual([
                 { path: 'sibling[].environment_files[].instance', rule: 'unique' },
                 { path: 'sibling[].environment_files[]', rule: 'template_and_instance_differ' },
+                { path: 'environment.env_files[].instance', rule: 'unique' },
+                { path: 'environment.env_files[]', rule: 'template_and_instance_differ' },
                 ...derivedRowAndSeedRuntimeChecks,
                 { path: 'environment.install_policies[].toolchain+lockfile', rule: 'unique' },
                 { path: 'testing.gates[].stages[]', rule: 'references_declared_testing_stage' },

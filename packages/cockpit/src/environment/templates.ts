@@ -4,9 +4,12 @@ import {
     fchmodSync,
     fstatSync,
     fsyncSync,
+    ftruncateSync,
     linkSync,
     lstatSync,
+    mkdirSync,
     openSync,
+    readFileSync,
     readSync,
     realpathSync,
     unlinkSync,
@@ -14,7 +17,7 @@ import {
     type BigIntStats,
 } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path'
 import { EnvironmentFile, Sibling, type EnvironmentFile as EnvironmentFileDeclaration } from '../schema.js'
 import { ENVIRONMENT_CODES, OBSERVATION_REASON_BYTE_LIMIT, isCanonicalTimestamp, snapshotJson, type EnvironmentObservation, type JsonSnapshot, type StackId, RefusalError, hasErrorCode } from './contract.js'
@@ -51,6 +54,8 @@ export async function observeSiblingPresence(input: { readonly stackId: StackId;
         applicability: { state: 'required', posture: 'environment' }, freshness: { state: 'current' }, remedy: 'restore the declared sibling checkout' }
 }
 
+const KEYS_REMEDY = 'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> to add the keys the template gained; a person removes a key the template no longer has'
+const FILE_REMEDY = 'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> to create the missing environment instance from its tracked template'
 const DEFAULT_MAX_BYTES = 1024 * 1024
 const ENVIRONMENT_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
 
@@ -314,12 +319,12 @@ export async function observeEnvironmentKeys(input: {
                 ? { state: 'failed', reason: `${inspection.file} environment file could not be projected`, observedAt: owned.observedAt }
                 : { state: 'available', value: fresh, observedAt: owned.observedAt },
             expectation: { kind: 'equal', value: true }, applicability: { state: 'required', posture: 'environment' }, freshness: { state: 'current' },
-            remedy: 'synchronize the instance key names with its tracked template',
+            remedy: KEYS_REMEDY,
         },
         {
             code: ENVIRONMENT_CODES.ENVIRONMENT_FILE_NOT_FOUND, owner: OWNER, stackId: owned.stackId as StackId, source,
             observed: { state: 'available', value: presence, observedAt: owned.observedAt }, expectation: { kind: 'equal', value: true },
-            applicability: { state: 'required', posture: 'environment' }, freshness: { state: 'current' }, remedy: 'seed the missing environment instance from its tracked template',
+            applicability: { state: 'required', posture: 'environment' }, freshness: { state: 'current' }, remedy: FILE_REMEDY,
         },
     ]
 }
@@ -330,6 +335,8 @@ export async function observeTemplateHealth(input: {
     readonly observedAt: string
     readonly siblingRoot: string
     readonly siblings: readonly unknown[]
+    /** The cockpit's own instances, from `environment.env_files`. */
+    readonly cockpit?: Readonly<{ root: string; environmentFiles: readonly EnvironmentFileDeclaration[] }>
 }): Promise<readonly EnvironmentObservation[]> {
     const groups = new Map<string, EnvironmentObservation[]>()
     let environmentFileCount = 0
@@ -338,29 +345,32 @@ export async function observeTemplateHealth(input: {
         group.push(observation)
         groups.set(observation.code, group)
     }
+    const addEnvironmentFiles = async (root: string, declarations: readonly EnvironmentFileDeclaration[]) => {
+        for (const declaration of declarations) {
+            environmentFileCount += 1
+            const observations = await observeEnvironmentKeys({ stackId: input.stackId, observedAt: input.observedAt, siblingRoot: root, declaration })
+            observations.forEach(add)
+        }
+    }
     for (const value of input.siblings) {
         const sibling = Sibling.parse(value)
         add(await observeSiblingPresence({ stackId: input.stackId, observedAt: input.observedAt,
             siblingRoot: input.siblingRoot, sibling }))
-        for (const declaration of sibling.environment_files ?? []) {
-            environmentFileCount += 1
-            const observations = await observeEnvironmentKeys({ stackId: input.stackId, observedAt: input.observedAt,
-                siblingRoot: resolve(input.siblingRoot, sibling.dir), declaration })
-            observations.forEach(add)
-        }
+        await addEnvironmentFiles(resolve(input.siblingRoot, sibling.dir), sibling.environment_files ?? [])
     }
+    if (input.cockpit) await addEnvironmentFiles(input.cockpit.root, input.cockpit.environmentFiles)
     if (environmentFileCount === 0) {
         add({
             code: ENVIRONMENT_CODES.ENVIRONMENT_KEYS_STALE, owner: OWNER, stackId: input.stackId,
             source: input.siblingRoot, observed: { state: 'available', value: true, observedAt: input.observedAt },
             expectation: { kind: 'equal', value: true }, applicability: { state: 'required', posture: 'environment' },
-            freshness: { state: 'current' }, remedy: 'synchronize the instance key names with its tracked template',
+            freshness: { state: 'current' }, remedy: KEYS_REMEDY,
         })
         add({
             code: ENVIRONMENT_CODES.ENVIRONMENT_FILE_NOT_FOUND, owner: OWNER, stackId: input.stackId,
             source: input.siblingRoot, observed: { state: 'available', value: true, observedAt: input.observedAt },
             expectation: { kind: 'equal', value: true }, applicability: { state: 'required', posture: 'environment' },
-            freshness: { state: 'current' }, remedy: 'seed the missing environment instance from its tracked template',
+            freshness: { state: 'current' }, remedy: FILE_REMEDY,
         })
     }
     return [...groups.values()].map(group => {
@@ -388,26 +398,38 @@ interface FileIdentity {
     ctimeNs: string
 }
 
+interface SeedAuthority {
+    siblingRoot: string
+    canonicalRoot: string
+    source: string
+    destination: string
+    rootIdentity: FileIdentity
+    sourceIdentity: FileIdentity
+    /** The instance's directory, or the deepest one above it that exists. */
+    destinationParentIdentity: FileIdentity
+    /** The directories below that one which the instance needs, outermost first. */
+    missingDirectories?: readonly string[]
+}
+
+/** Why a file could not be seeded; `line` and `key` place a fault inside the file, never its text. */
+export type EnvironmentSeedRefusal = { kind: 'refusal'; code: SeedRefusalCode; path: string; line?: number; key?: string }
+
 export type EnvironmentSeedPlan =
     | { kind: 'none' }
     | { kind: 'unchanged'; siblingRoot: string; destination: string }
-    | { kind: 'refusal'; code: SeedRefusalCode; path: string }
-    | {
-          kind: 'ready'
-          siblingRoot: string
-          canonicalRoot: string
-          source: string
-          destination: string
-          rootIdentity: FileIdentity
-          sourceIdentity: FileIdentity
-          destinationParentIdentity: FileIdentity
-      }
+    | EnvironmentSeedRefusal
+    | ({ kind: 'ready' } & SeedAuthority)
+    /** The instance exists and lacks `missingKeys`, which its template has. */
+    | ({ kind: 'append'; destinationIdentity: FileIdentity; missingKeys: readonly string[] } & SeedAuthority)
+
+type InstanceParentCode = typeof ENVIRONMENT_CODES.SETUP_PATH_SYMLINK | typeof ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID
 
 type SeedRefusalCode =
+    | InspectionCode
+    | InstanceParentCode
     | typeof ENVIRONMENT_CODES.TEMPLATE_NOT_FOUND
     | typeof ENVIRONMENT_CODES.TEMPLATE_NOT_TRACKED
     | typeof ENVIRONMENT_CODES.TEMPLATE_IGNORED
-    | typeof ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT
     | typeof ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED
     | typeof ENVIRONMENT_CODES.ENVIRONMENT_SEED_PRECONDITION_CHANGED
     | typeof ENVIRONMENT_CODES.ENVIRONMENT_SEED_FAILED
@@ -415,7 +437,8 @@ type SeedRefusalCode =
 export type EnvironmentSeedResult =
     | { kind: 'none' }
     | { kind: 'created' | 'unchanged'; siblingRoot: string; destination: string }
-    | { kind: 'refusal'; code: SeedRefusalCode; path: string }
+    | { kind: 'appended'; siblingRoot: string; destination: string; addedKeys: readonly string[] }
+    | EnvironmentSeedRefusal
 
 function identityOf(stat: BigIntStats): FileIdentity {
     return {
@@ -463,15 +486,14 @@ async function secureIdentity(path: string): Promise<{
     }
 }
 
-async function hasSafeComponents(root: string, relativePath: string, includeLeaf: boolean): Promise<boolean> {
+async function hasSafeComponents(root: string, relativePath: string): Promise<boolean> {
     const parts = relativePath.split('/')
-    const limit = includeLeaf ? parts.length : parts.length - 1
     let current = root
-    for (let index = 0; index < limit; index += 1) {
+    for (let index = 0; index < parts.length; index += 1) {
         current = join(current, parts[index]!)
         try {
             const component = await secureIdentity(current)
-            if (component.symbolicLink || (index < limit - 1 && !component.directory)) return false
+            if (component.symbolicLink || (index < parts.length - 1 && !component.directory)) return false
             const canonical = await realpath(current)
             if (!isContained(root, canonical)) return false
         } catch {
@@ -482,8 +504,127 @@ async function hasSafeComponents(root: string, relativePath: string, includeLeaf
     return true
 }
 
-function refusal(code: SeedRefusalCode, path: string): EnvironmentSeedPlan & { kind: 'refusal' } {
+/**
+ * The deepest existing directory above `instance` and the names still missing below it, or the first component that is a
+ * link or not a directory, by its path below `root`. A gitignored directory is never in a fresh clone.
+ */
+export async function observeInstanceParent(root: string, instance: string): Promise<
+    | { kind: 'directory'; path: string; identity: FileIdentity; missing: readonly string[] }
+    | { kind: 'refusal'; code: InstanceParentCode; path: string }
+> {
+    const names = instance.split('/').slice(0, -1)
+    let path = root
+    let { identity } = await secureIdentity(root)
+    for (const [index, name] of names.entries()) {
+        let component: Awaited<ReturnType<typeof secureIdentity>>
+        try {
+            component = await secureIdentity(join(path, name))
+        } catch (error) {
+            if (hasErrorCode(error, 'ENOENT')) return { kind: 'directory', path, identity, missing: names.slice(index) }
+            throw error
+        }
+        if (component.symbolicLink || !component.directory) {
+            return {
+                kind: 'refusal',
+                code: component.symbolicLink ? ENVIRONMENT_CODES.SETUP_PATH_SYMLINK : ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID,
+                path: names.slice(0, index + 1).join('/'),
+            }
+        }
+        path = join(path, name)
+        identity = component.identity
+    }
+    return { kind: 'directory', path, identity, missing: [] }
+}
+
+/** The directory whose identity the plan holds. */
+function existingParent(plan: SeedAuthority): string {
+    return (plan.missingDirectories ?? []).reduce((path) => dirname(path), dirname(plan.destination))
+}
+
+/** Creates `name` in the working directory and enters it; undefined when what is entered is not that directory. */
+function enterNewDirectory(name: string, parent: string): { path: string; identity: FileIdentity } | undefined {
+    try {
+        mkdirSync(name, { mode: 0o700 })
+    } catch (error) {
+        // Another setup may have created it since the plan; the checks below hold for its directory too.
+        if (!hasErrorCode(error, 'EEXIST')) throw error
+    }
+    const created = lstatSync(name, { bigint: true })
+    if (!created.isDirectory()) return undefined
+    process.chdir(name)
+    const path = join(parent, name)
+    const identity = identityOf(lstatSync('.', { bigint: true }))
+    return realpathSync('.') === path && sameNode(identity, identityOf(created)) ? { path, identity } : undefined
+}
+
+function refusal(code: SeedRefusalCode, path: string): EnvironmentSeedRefusal {
     return { kind: 'refusal', code, path }
+}
+
+// Whole only as `{generate:<encoding>:<two digits>}`; a match without the groups is a token that is not. `${generate:-x}` is a
+// Compose reference to a variable of that name, so a `$` before the brace leaves the text alone.
+const GENERATE_TOKEN = /(?<!\$)\{generate:(?:(hex|base64):(\d\d)\})?/g
+const QUOTED_VALUE = /^\s*(?:"(?:\\.|[^"\\])*"|'[^']*')?/
+
+interface TemplateLine { readonly key: string | null; readonly text: string }
+
+/**
+ * A template's lines with every generation token in a value replaced by fresh random bytes. The text is read as latin1, one
+ * character per byte, so a template without a token comes back byte for byte.
+ */
+function renderTemplate(bytes: Buffer, path: string): readonly TemplateLine[] | EnvironmentSeedRefusal {
+    const rendered: TemplateLine[] = []
+    for (const [index, line] of bytes.toString('latin1').split('\n').entries()) {
+        const equal = line.indexOf('=')
+        const key = equal < 0 ? null : projectAssignment(line.slice(0, equal))
+        const valueStart = key === null ? 0 : equal + 1
+        const quoted = key === null ? 0 : QUOTED_VALUE.exec(line.slice(valueStart))![0].length
+        const comment = line.slice(valueStart + quoted).search(/(?:^|\s)#/)
+        const end = comment < 0 ? line.length : valueStart + quoted + comment
+        let malformed = false
+        const value = line.slice(valueStart, end).replace(GENERATE_TOKEN, (token: string, encoding?: 'hex' | 'base64', size?: string) => {
+            const count = Number(size)
+            // A token outside a value would reach the instance as its own text.
+            if (key === null || encoding === undefined || count < 16 || count > 64) {
+                malformed = true
+                return token
+            }
+            return randomBytes(count).toString(encoding)
+        })
+        if (malformed) {
+            return { ...refusal(ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED, path), line: index + 1, ...(key === null ? {} : { key }) }
+        }
+        rendered.push({ key, text: line.slice(0, valueStart) + value + line.slice(end) })
+    }
+    return rendered
+}
+
+/** The template's lines, only while it is still the file the plan observed. */
+function renderPlannedTemplate(plan: SeedAuthority): readonly TemplateLine[] | EnvironmentSeedRefusal {
+    const changed = refusal(ENVIRONMENT_CODES.ENVIRONMENT_SEED_PRECONDITION_CHANGED, plan.source)
+    const descriptor = openSync(plan.source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+        const named = lstatSync(plan.source, { bigint: true })
+        if (
+            !identitiesMatch(identityOf(fstatSync(descriptor, { bigint: true })), plan.sourceIdentity) ||
+            named.isSymbolicLink() ||
+            !named.isFile() ||
+            named.dev !== BigInt(plan.sourceIdentity.dev) ||
+            named.ino !== BigInt(plan.sourceIdentity.ino) ||
+            !isContained(plan.canonicalRoot, realpathSync(plan.source))
+        ) return changed
+        const bytes = readFileSync(descriptor)
+        return identitiesMatch(identityOf(fstatSync(descriptor, { bigint: true })), plan.sourceIdentity)
+            ? renderTemplate(bytes, plan.source)
+            : changed
+    } finally {
+        closeSync(descriptor)
+    }
+}
+
+function writeAll(descriptor: number, bytes: Buffer): void {
+    let offset = 0
+    while (offset < bytes.length) offset += writeSync(descriptor, bytes, offset)
 }
 
 export async function planEnvironmentSeed(input: {
@@ -518,34 +659,32 @@ export async function planEnvironmentSeed(input: {
     if (!isContained(canonicalRoot, source) || !isContained(canonicalRoot, destination) || source === destination) {
         return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, destination)
     }
-    if (!(await hasSafeComponents(canonicalRoot, declaration.data.template, true))) {
+    if (!(await hasSafeComponents(canonicalRoot, declaration.data.template))) {
         return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, source)
     }
-    if (!(await hasSafeComponents(canonicalRoot, declaration.data.instance, false))) {
+    let parent: Awaited<ReturnType<typeof observeInstanceParent>>
+    try {
+        parent = await observeInstanceParent(canonicalRoot, declaration.data.instance)
+    } catch {
+        // The refusal carries a code and path, not a cause.
         return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, destination)
     }
+    if (parent.kind === 'refusal') return refusal(parent.code, join(canonicalRoot, parent.path))
 
     let sourceState: Awaited<ReturnType<typeof secureIdentity>>
-    let parentState: Awaited<ReturnType<typeof secureIdentity>>
     try {
         sourceState = await secureIdentity(source)
     } catch {
         // The refusal carries a code and path, not a cause.
         return refusal(ENVIRONMENT_CODES.TEMPLATE_NOT_FOUND, source)
     }
-    try {
-        parentState = await secureIdentity(dirname(destination))
-    } catch {
-        // The refusal carries a code and path, not a cause.
-        return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, destination)
-    }
-    if (sourceState.symbolicLink || !sourceState.file || parentState.symbolicLink || !parentState.directory) {
+    if (sourceState.symbolicLink || !sourceState.file) {
         return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, source)
     }
     try {
         if (
             !isContained(canonicalRoot, await realpath(source)) ||
-            !isContained(canonicalRoot, await realpath(dirname(destination)))
+            !isContained(canonicalRoot, await realpath(parent.path))
         ) {
             return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, source)
         }
@@ -554,8 +693,19 @@ export async function planEnvironmentSeed(input: {
         return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, source)
     }
 
+    const authority: SeedAuthority = {
+        siblingRoot: input.siblingRoot,
+        canonicalRoot,
+        source,
+        destination,
+        rootIdentity: root.identity,
+        sourceIdentity: sourceState.identity,
+        destinationParentIdentity: parent.identity,
+        ...(parent.missing.length === 0 ? {} : { missingDirectories: parent.missing }),
+    }
+    let destinationState: Awaited<ReturnType<typeof secureIdentity>>
     try {
-        const destinationState = await secureIdentity(destination)
+        destinationState = await secureIdentity(destination)
         if (destinationState.symbolicLink || !destinationState.file) {
             return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, destination)
         }
@@ -565,27 +715,27 @@ export async function planEnvironmentSeed(input: {
         ) {
             return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, destination)
         }
-        return { kind: 'unchanged', siblingRoot: input.siblingRoot, destination }
     } catch (error) {
-        if (!hasErrorCode(error, 'ENOENT')) {
-            return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, destination)
-        }
+        return hasErrorCode(error, 'ENOENT')
+            ? { kind: 'ready', ...authority }
+            : refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, destination)
     }
 
-    return {
-        kind: 'ready',
-        siblingRoot: input.siblingRoot,
-        canonicalRoot,
-        source,
-        destination,
-        rootIdentity: root.identity,
-        sourceIdentity: sourceState.identity,
-        destinationParentIdentity: parentState.identity,
+    // The reader health uses decides what is missing, so an instance setup completed is one doctor accepts.
+    const inspection = await inspectEnvironmentKeys({ siblingRoot: input.siblingRoot, templatePath: source, instancePath: destination })
+    if (inspection.kind === 'unreadable' || inspection.kind === 'malformed') {
+        // A template that is not one assignment per line can still seed an instance, but says nothing about one that exists.
+        return inspection.file === 'template'
+            ? { kind: 'unchanged', siblingRoot: input.siblingRoot, destination }
+            : { ...refusal(inspection.code, destination), ...(inspection.kind === 'malformed' ? { line: inspection.line } : {}) }
     }
+    return inspection.missingKeys.length === 0
+        ? { kind: 'unchanged', siblingRoot: input.siblingRoot, destination }
+        : { kind: 'append', ...authority, destinationIdentity: destinationState.identity, missingKeys: inspection.missingKeys }
 }
 
 function revalidatePlan(
-    plan: EnvironmentSeedPlan & { kind: 'ready' },
+    plan: SeedAuthority,
 ):
     | typeof ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT
     | typeof ENVIRONMENT_CODES.ENVIRONMENT_SEED_PRECONDITION_CHANGED
@@ -594,7 +744,7 @@ function revalidatePlan(
     try {
         const rootStat = lstatSync(plan.canonicalRoot, { bigint: true })
         const sourceStat = lstatSync(plan.source, { bigint: true })
-        const parentStat = lstatSync(dirname(plan.destination), { bigint: true })
+        const parentStat = lstatSync(existingParent(plan), { bigint: true })
         const root = { identity: identityOf(rootStat), directory: rootStat.isDirectory(), symbolicLink: rootStat.isSymbolicLink() }
         const source = { identity: identityOf(sourceStat), file: sourceStat.isFile(), symbolicLink: sourceStat.isSymbolicLink() }
         const parent = { identity: identityOf(parentStat), directory: parentStat.isDirectory(), symbolicLink: parentStat.isSymbolicLink() }
@@ -608,7 +758,7 @@ function revalidatePlan(
             sameNode(root.identity, plan.rootIdentity) &&
             sameNode(parent.identity, plan.destinationParentIdentity) &&
             isContained(plan.canonicalRoot, realpathSync(plan.source)) &&
-            isContained(plan.canonicalRoot, realpathSync(dirname(plan.destination)))
+            isContained(plan.canonicalRoot, realpathSync(existingParent(plan)))
         if (!structurallySafe) return ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT
         // A regular template replaced inside the root is a changed precondition like an in-place
         // rewrite, whatever inode it lands on: ext4 often reuses the one just freed, APFS does not.
@@ -621,12 +771,11 @@ function revalidatePlan(
     }
 }
 
-function seedFromPinnedDirectory(plan: EnvironmentSeedPlan & { kind: 'ready' }): EnvironmentSeedResult {
+function seedFromPinnedDirectory(plan: SeedAuthority): EnvironmentSeedResult {
     const destinationDirectory = dirname(plan.destination)
     const destinationName = basename(plan.destination)
     const temporaryName = `.${destinationName}.cockpit-seed-${randomUUID()}`
     const originalDirectory = process.cwd()
-    let sourceDescriptor: number | undefined
     let temporaryDescriptor: number | undefined
     let temporaryCreated = false
     let result: EnvironmentSeedResult = {
@@ -636,9 +785,9 @@ function seedFromPinnedDirectory(plan: EnvironmentSeedPlan & { kind: 'ready' }):
     }
 
     try {
-        process.chdir(destinationDirectory)
+        process.chdir(existingParent(plan))
         const pinnedDirectory = realpathSync('.')
-        const declaredDirectory = realpathSync(destinationDirectory)
+        const declaredDirectory = realpathSync(existingParent(plan))
         const pinnedState = lstatSync('.', { bigint: true })
         if (
             pinnedDirectory !== declaredDirectory ||
@@ -652,25 +801,14 @@ function seedFromPinnedDirectory(plan: EnvironmentSeedPlan & { kind: 'ready' }):
                 path: plan.destination,
             }
         } else {
-            sourceDescriptor = openSync(
-                plan.source,
-                constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-            )
-            const sourceBefore = identityOf(fstatSync(sourceDescriptor, { bigint: true }))
-            const namedSource = lstatSync(plan.source, { bigint: true })
-            if (
-                namedSource.isSymbolicLink() ||
-                !namedSource.isFile() ||
-                !identitiesMatch(sourceBefore, plan.sourceIdentity) ||
-                namedSource.dev !== BigInt(sourceBefore.dev) ||
-                namedSource.ino !== BigInt(sourceBefore.ino) ||
-                !isContained(plan.canonicalRoot, realpathSync(plan.source))
-            ) {
-                result = {
-                    kind: 'refusal',
-                    code: ENVIRONMENT_CODES.ENVIRONMENT_SEED_PRECONDITION_CHANGED,
-                    path: plan.source,
-                }
+            // Read only once the directory is pinned, so nothing swapped since the plan reaches the instance.
+            const lines = renderPlannedTemplate(plan)
+            let parent: { path: string; identity: FileIdentity } | undefined = { path: pinnedDirectory, identity: plan.destinationParentIdentity }
+            if (!('kind' in lines)) for (const name of plan.missingDirectories ?? []) parent &&= enterNewDirectory(name, parent.path)
+            if ('kind' in lines) {
+                result = lines
+            } else if (parent === undefined) {
+                result = refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, plan.destination)
             } else {
                 temporaryDescriptor = openSync(
                     temporaryName,
@@ -678,25 +816,13 @@ function seedFromPinnedDirectory(plan: EnvironmentSeedPlan & { kind: 'ready' }):
                     0o600,
                 )
                 temporaryCreated = true
-                const buffer = Buffer.allocUnsafe(64 * 1024)
-                while (true) {
-                    const count = readSync(sourceDescriptor, buffer, 0, buffer.byteLength, null)
-                    if (count === 0) break
-                    let offset = 0
-                    while (offset < count) offset += writeSync(temporaryDescriptor, buffer, offset, count - offset)
-                }
+                writeAll(temporaryDescriptor, Buffer.from(lines.map(({ text }) => text).join('\n'), 'latin1'))
                 fchmodSync(temporaryDescriptor, 0o600)
                 fsyncSync(temporaryDescriptor)
 
-                if (!identitiesMatch(identityOf(fstatSync(sourceDescriptor, { bigint: true })), plan.sourceIdentity)) {
-                    result = {
-                        kind: 'refusal',
-                        code: ENVIRONMENT_CODES.ENVIRONMENT_SEED_PRECONDITION_CHANGED,
-                        path: plan.source,
-                    }
-                } else if (
-                    realpathSync(destinationDirectory) !== pinnedDirectory ||
-                    !sameNode(identityOf(lstatSync('.', { bigint: true })), plan.destinationParentIdentity)
+                if (
+                    realpathSync(destinationDirectory) !== parent.path ||
+                    !sameNode(identityOf(lstatSync('.', { bigint: true })), parent.identity)
                 ) {
                     result = {
                         kind: 'refusal',
@@ -738,8 +864,8 @@ function seedFromPinnedDirectory(plan: EnvironmentSeedPlan & { kind: 'ready' }):
                                     namedDestination.dev === openedDestination.dev &&
                                     namedDestination.ino === openedDestination.ino
                                 const aliasesSource =
-                                    openedDestination.dev === BigInt(sourceBefore.dev) &&
-                                    openedDestination.ino === BigInt(sourceBefore.ino)
+                                    openedDestination.dev === BigInt(plan.sourceIdentity.dev) &&
+                                    openedDestination.ino === BigInt(plan.sourceIdentity.ino)
                                 result =
                                     namedDestination.isFile() &&
                                     openedDestination.isFile() &&
@@ -779,7 +905,6 @@ function seedFromPinnedDirectory(plan: EnvironmentSeedPlan & { kind: 'ready' }):
         }
     } finally {
         if (temporaryDescriptor !== undefined) closeSync(temporaryDescriptor)
-        if (sourceDescriptor !== undefined) closeSync(sourceDescriptor)
         if (temporaryCreated) {
             try {
                 unlinkSync(temporaryName)
@@ -798,8 +923,39 @@ function seedFromPinnedDirectory(plan: EnvironmentSeedPlan & { kind: 'ready' }):
     return result
 }
 
+// Appended in place, never replaced: a container may bind-mount this file, and nothing already in it is rewritten.
+function appendMissingKeys(plan: EnvironmentSeedPlan & { kind: 'append' }): EnvironmentSeedResult {
+    const lines = renderPlannedTemplate(plan)
+    if ('kind' in lines) return lines
+    const missing = new Set(plan.missingKeys)
+    const added = lines.filter(({ key }) => key !== null && missing.has(key))
+    const descriptor = openSync(plan.destination, constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+        const opened = fstatSync(descriptor, { bigint: true })
+        if (!identitiesMatch(identityOf(opened), plan.destinationIdentity)) {
+            return refusal(ENVIRONMENT_CODES.ENVIRONMENT_SEED_PRECONDITION_CHANGED, plan.destination)
+        }
+        // Another name for the file may lie where nothing proved it ignored.
+        if (opened.nlink !== 1n) return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, plan.destination)
+        const size = Number(opened.size)
+        const last = Buffer.alloc(1)
+        const continues = size > 0 && readSync(descriptor, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a
+        try {
+            writeAll(descriptor, Buffer.from(`${continues ? '\n' : ''}${added.map(({ text }) => text).join('\n')}\n`, 'latin1'))
+            fsyncSync(descriptor)
+        } catch (error) {
+            // A value cut short would read as a key that is present.
+            ftruncateSync(descriptor, size)
+            throw error
+        }
+    } finally {
+        closeSync(descriptor)
+    }
+    return { kind: 'appended', siblingRoot: plan.siblingRoot, destination: plan.destination, addedKeys: added.map(({ key }) => key!) }
+}
+
 export function seedEnvironmentInstanceSync(plan: EnvironmentSeedPlan): EnvironmentSeedResult {
-    if (plan.kind !== 'ready') return plan
+    if (plan.kind !== 'ready' && plan.kind !== 'append') return plan
     const invalidPlan = revalidatePlan(plan)
     if (invalidPlan !== undefined) {
         return {
@@ -810,5 +966,11 @@ export function seedEnvironmentInstanceSync(plan: EnvironmentSeedPlan): Environm
                 : plan.destination,
         }
     }
-    return seedFromPinnedDirectory(plan)
+    if (plan.kind === 'ready') return seedFromPinnedDirectory(plan)
+    try {
+        return appendMissingKeys(plan)
+    } catch {
+        // The refusal carries a code and path, not a cause.
+        return refusal(ENVIRONMENT_CODES.ENVIRONMENT_SEED_FAILED, plan.destination)
+    }
 }

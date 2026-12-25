@@ -19,9 +19,9 @@ import {
 import { gitEnvironment, resolveLocalRemote, type SetupObservation, type SetupResult } from '../setup.js'
 import type { SiblingInstructionFilesResult } from '../sibling-instructions.js'
 import { resolvedGitExecutable, type ResolvedExecutable } from '../executable.js'
-import type { Sibling } from '../../schema.js'
+import { stackEnvironmentFiles, type EnvironmentFile, type Sibling } from '../../schema.js'
 import { authenticateStateNamespace, type StateNamespace } from '../state.js'
-import type { EnvironmentSeedPlan, EnvironmentSeedResult } from '../templates.js'
+import type { EnvironmentSeedPlan, EnvironmentSeedRefusal, EnvironmentSeedResult } from '../templates.js'
 import { holderId as deriveHolderId, stackId as deriveStackId } from '../identity.js'
 import {
     consumeSetupCheckoutProjection,
@@ -41,10 +41,12 @@ export interface SetupCommandInput {
     gitExecutable?: ResolvedExecutable
 }
 
+type EnvironmentSeedReport = Extract<EnvironmentSeedResult, { kind: 'created' | 'unchanged' | 'appended' }>
+
 export interface SetupCommandResult {
     source: SourceProvenance
     siblings: readonly SetupResult[]
-    environmentFiles?: readonly Extract<EnvironmentSeedResult, { kind: 'created' | 'unchanged' }>[]
+    environmentFiles?: readonly EnvironmentSeedReport[]
 }
 
 export interface SetupRunContext {
@@ -52,6 +54,8 @@ export interface SetupRunContext {
     readonly mainCheckoutPath: string
     readonly siblingsRoot: string
     readonly siblings: readonly Sibling[]
+    /** The cockpit's own instances, from `environment.env_files`. */
+    readonly environmentFiles: readonly EnvironmentFile[]
     readonly env: Readonly<Record<string, string>>
     readonly gitExecutable: ResolvedExecutable
     readonly namespace: StateNamespace
@@ -134,6 +138,7 @@ export function issueSetupRunContext(input: SetupRunContextInput): EnvironmentCo
             mainCheckoutPath: checkout.mainCheckoutPath,
             siblingsRoot: expectedSiblingsRoot,
             siblings: config.sibling,
+            environmentFiles: stackEnvironmentFiles(config),
             env,
             gitExecutable: executable,
             namespace,
@@ -153,8 +158,14 @@ interface SiblingOperationInput {
     readonly sibling: Sibling
 }
 
-interface TimedSiblingOperationInput extends SiblingOperationInput {
-    readonly observedAt: string
+/** One declared environment file and the directory it lives in: a sibling's checkout, or the cockpit root when `sibling` is null. */
+interface EnvironmentFileInput {
+    readonly context: SetupRunContext
+    readonly siblingIndex: number | null
+    readonly sibling: Sibling | null
+    readonly root: string
+    readonly environmentFileIndex: number
+    readonly environmentFile: EnvironmentFile
 }
 
 export interface SetupCommandAdapters {
@@ -166,16 +177,10 @@ export interface SetupCommandAdapters {
     execute(plan: ExecutionPlan): Promise<ExecutePlanOutcome>
     observeSource(path: string): Promise<ConfigSourceSnapshot>
     withIgnore<T>(
-        input: TimedSiblingOperationInput & {
-            readonly environmentFileIndex: number
-            readonly environmentFile: NonNullable<Sibling['environment_files']>[number]
-        },
+        input: EnvironmentFileInput & { readonly observedAt: string },
         use: () => T extends PromiseLike<unknown> ? never : T,
     ): Promise<(T extends PromiseLike<unknown> ? never : T) | EnvironmentIgnoreRefusal | undefined>
-    planSeed(input: SiblingOperationInput & {
-        readonly environmentFileIndex: number
-        readonly environmentFile: NonNullable<Sibling['environment_files']>[number]
-    }): Promise<EnvironmentSeedPlan>
+    planSeed(input: EnvironmentFileInput): Promise<EnvironmentSeedPlan>
     seed(plan: EnvironmentSeedPlan): EnvironmentSeedResult
 }
 
@@ -306,9 +311,7 @@ function exactInstructionFilesResult(value: unknown, siblingRoot: string): Sibli
     return { kind: result.kind, root: siblingRoot, change: result.change }
 }
 
-type ReadyEnvironmentSeedPlan = Extract<EnvironmentSeedPlan, { kind: 'ready' }>
-type EnvironmentSeedIdentity = ReadyEnvironmentSeedPlan['rootIdentity']
-type EnvironmentSeedRefusal = Extract<EnvironmentSeedPlan, { kind: 'refusal' }>
+type EnvironmentSeedIdentity = Extract<EnvironmentSeedPlan, { kind: 'ready' }>['rootIdentity']
 
 function exactSeedIdentity(value: unknown): EnvironmentSeedIdentity | undefined {
     const snapshot = snapshotJson(value)
@@ -328,10 +331,54 @@ function exactSeedIdentity(value: unknown): EnvironmentSeedIdentity | undefined 
     }
 }
 
+const ENVIRONMENT_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+function exactKeyNames(value: unknown): readonly string[] | undefined {
+    return Array.isArray(value) && value.length > 0 && value.every((key) => typeof key === 'string' && ENVIRONMENT_KEY.test(key))
+        ? value as readonly string[]
+        : undefined
+}
+
+const isBlockedParent = (code: unknown) => code === ENVIRONMENT_CODES.SETUP_PATH_SYMLINK || code === ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID
+
+function exactSeedRefusal(
+    refusal: Record<string, unknown>,
+    authentic: (code: unknown, path: unknown) => boolean,
+): EnvironmentSeedRefusal | undefined {
+    const { kind, code, path, line, key, ...rest } = refusal
+    return kind === 'refusal' && typeof path === 'string' && Object.keys(rest).length === 0 && authentic(code, path)
+        && (line === undefined || code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED && Number.isSafeInteger(line) && (line as number) > 0)
+        && (key === undefined || line !== undefined && typeof key === 'string' && ENVIRONMENT_KEY.test(key))
+        ? {
+              kind, code: code as EnvironmentSeedRefusal['code'], path,
+              ...(line === undefined ? {} : { line: line as number }), ...(key === undefined ? {} : { key }),
+          }
+        : undefined
+}
+
+function pathRefusalDiagnostic(refusal: EnvironmentSeedRefusal | EnvironmentIgnoreRefusal, message: string): EnvironmentDiagnostic {
+    if (refusal.code !== ENVIRONMENT_CODES.SETUP_PATH_SYMLINK && refusal.code !== ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID) {
+        return ownerDiagnostic(refusal.code, message, refusal.path)
+    }
+    return ownerDiagnostic(refusal.code, `${message}: ${refusal.path}, a directory it needs, ${refusal.code === ENVIRONMENT_CODES.SETUP_PATH_SYMLINK
+        ? 'is a symbolic link' : 'exists and is not a directory'}`, refusal.path,
+        'a person replaces it with a directory, or moves it away so setup creates one, then runs ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again')
+}
+
+function seedRefusalDiagnostic(refusal: EnvironmentSeedRefusal, instance: string, message: string): EnvironmentDiagnostic {
+    if (refusal.line === undefined) return pathRefusalDiagnostic(refusal, message)
+    const place = `${refusal.path} line ${refusal.line}${refusal.key === undefined ? '' : `, key ${refusal.key}`}`
+    return refusal.path === instance
+        ? ownerDiagnostic(refusal.code, `${message}: ${place} is not a single KEY=value assignment, or repeats a key, so cockpit cannot tell which keys its template added`, refusal.path,
+              'a person writes each key of that file once, on one line, as KEY=value, then runs ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again')
+        : ownerDiagnostic(refusal.code, `${message}: ${place} holds a {generate:...} token that cockpit cannot fill`, refusal.path,
+              'write the token inside a value as {generate:hex:32} or {generate:base64:32}, with a byte count from 16 to 64, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again')
+}
+
 function exactSeedPlan(
     value: unknown,
     siblingRoot: string,
-    environmentFile: NonNullable<Sibling['environment_files']>[number],
+    environmentFile: EnvironmentFile,
 ): Exclude<EnvironmentSeedPlan, { kind: 'none' }> | undefined {
     const snapshot = snapshotJson(value)
     if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return undefined
@@ -345,32 +392,43 @@ function exactSeedPlan(
             : undefined
     }
     if (plan.kind === 'refusal') {
-        const authenticRefusal = plan.code === ENVIRONMENT_CODES.TEMPLATE_NOT_FOUND
-            ? plan.path === source
-            : plan.code === ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT
-                && [siblingRoot, source, destination].includes(plan.path as string)
-        return Object.keys(plan).sort().join('\0') === ['code', 'kind', 'path'].join('\0')
-            && typeof plan.path === 'string'
-            && authenticRefusal
-            ? { kind: 'refusal', code: plan.code, path: plan.path } as Extract<EnvironmentSeedPlan, { kind: 'refusal' }>
-            : undefined
+        return exactSeedRefusal(plan, (code, path) => code === ENVIRONMENT_CODES.TEMPLATE_NOT_FOUND
+            ? path === source
+            : code === ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT
+                ? [siblingRoot, source, destination].includes(path as string)
+                : isBlockedParent(code) ? typeof path === 'string' && destination.startsWith(`${path}/`) && path.startsWith(`${siblingRoot}/`)
+                : [
+                      ENVIRONMENT_CODES.ENVIRONMENT_FILE_UNREADABLE,
+                      ENVIRONMENT_CODES.ENVIRONMENT_FILE_TOO_LARGE,
+                      ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED,
+                  ].includes(code as never) && path === destination)
     }
-    if (plan.kind !== 'ready'
+    if (plan.kind !== 'ready' && plan.kind !== 'append'
         || Object.keys(plan).sort().join('\0') !== [
-            'canonicalRoot', 'destination', 'destinationParentIdentity', 'kind', 'rootIdentity',
-            'siblingRoot', 'source', 'sourceIdentity',
+            'canonicalRoot', 'destination', ...(plan.kind === 'append' ? ['destinationIdentity'] : []), 'destinationParentIdentity', 'kind',
+            ...(plan.missingDirectories === undefined ? [] : ['missingDirectories']), ...(plan.kind === 'append' ? ['missingKeys'] : []), 'rootIdentity', 'siblingRoot', 'source', 'sourceIdentity',
         ].join('\0')
         || plan.siblingRoot !== siblingRoot || plan.canonicalRoot !== siblingRoot
         || plan.source !== source || plan.destination !== destination) return undefined
     const rootIdentity = exactSeedIdentity(plan.rootIdentity)
     const sourceIdentity = exactSeedIdentity(plan.sourceIdentity)
     const destinationParentIdentity = exactSeedIdentity(plan.destinationParentIdentity)
-    return rootIdentity && sourceIdentity && destinationParentIdentity
-        ? {
-              kind: 'ready', siblingRoot, canonicalRoot: siblingRoot, source, destination,
-              rootIdentity, sourceIdentity, destinationParentIdentity,
-          }
-        : undefined
+    if (!rootIdentity || !sourceIdentity || !destinationParentIdentity) return undefined
+    const authority = { siblingRoot, canonicalRoot: siblingRoot, source, destination, rootIdentity, sourceIdentity, destinationParentIdentity }
+    if (plan.kind === 'ready') {
+        if (plan.missingDirectories === undefined) return { kind: 'ready', ...authority }
+        const missing = plan.missingDirectories
+        const needed = environmentFile.instance.split('/').slice(0, -1)
+        // Only the innermost directories the declaration names can be missing.
+        return Array.isArray(missing) && missing.length > 0 && missing.length <= needed.length
+            && missing.every((name, index) => name === needed[needed.length - missing.length + index])
+            ? { kind: 'ready', ...authority, missingDirectories: missing as readonly string[] }
+            : undefined
+    }
+    if (plan.missingDirectories !== undefined) return undefined
+    const destinationIdentity = exactSeedIdentity(plan.destinationIdentity)
+    const missingKeys = exactKeyNames(plan.missingKeys)
+    return destinationIdentity && missingKeys ? { kind: 'append', ...authority, destinationIdentity, missingKeys } : undefined
 }
 
 function exactSeedOutcome(
@@ -385,17 +443,19 @@ function exactSeedOutcome(
     if (result.kind === 'created' || result.kind === 'unchanged') {
         return exactSeedReport(result, result.kind, siblingRoot, destination)
     }
-    const authenticRefusal = result.code === ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT
-        ? [source, destination].includes(result.path as string)
-        : result.code === ENVIRONMENT_CODES.ENVIRONMENT_SEED_PRECONDITION_CHANGED
-            ? result.path === source
-            : result.code === ENVIRONMENT_CODES.ENVIRONMENT_SEED_FAILED && result.path === destination
-    return result.kind === 'refusal'
-        && Object.keys(result).sort().join('\0') === ['code', 'kind', 'path'].join('\0')
-        && typeof result.path === 'string'
-        && authenticRefusal
-        ? { kind: 'refusal', code: result.code, path: result.path } as EnvironmentSeedRefusal
-        : undefined
+    if (result.kind === 'appended') {
+        const { addedKeys, ...report } = result
+        const added = exactKeyNames(addedKeys)
+        return added && exactSeedReport({ ...report, kind: 'unchanged' }, 'unchanged', siblingRoot, destination)
+            ? { kind: 'appended', siblingRoot, destination, addedKeys: added }
+            : undefined
+    }
+    return exactSeedRefusal(result, (code, path) => code === ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT
+        || code === ENVIRONMENT_CODES.ENVIRONMENT_SEED_PRECONDITION_CHANGED
+        ? [source, destination].includes(path as string)
+        : code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED
+            ? path === source
+            : code === ENVIRONMENT_CODES.ENVIRONMENT_SEED_FAILED && path === destination)
 }
 
 // A failed clone is the step a person most often has to fix by hand, and the executor's generic
@@ -494,7 +554,7 @@ function attributePlannerDiagnostics(
 
 function exactIgnoreRefusal(
     value: unknown,
-    environmentFile: NonNullable<Sibling['environment_files']>[number],
+    environmentFile: EnvironmentFile,
 ): EnvironmentIgnoreRefusal | undefined {
     const snapshot = snapshotJson(value)
     if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
@@ -505,10 +565,15 @@ function exactIgnoreRefusal(
                 ENVIRONMENT_CODES.TEMPLATE_NOT_TRACKED,
                 ENVIRONMENT_CODES.TEMPLATE_IGNORED,
                 ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED,
+                ENVIRONMENT_CODES.SETUP_PATH_SYMLINK,
+                ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID,
             ].includes(refusal.code as never)
-            && refusal.path === (refusal.code === ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED
-                ? environmentFile.instance
-                : environmentFile.template)) {
+            && typeof refusal.path === 'string'
+            && (isBlockedParent(refusal.code)
+                ? environmentFile.instance.startsWith(`${refusal.path}/`)
+                : refusal.path === (refusal.code === ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED
+                    ? environmentFile.instance
+                    : environmentFile.template))) {
             return {
                 kind: 'refusal',
                 code: refusal.code as EnvironmentIgnoreRefusal['code'],
@@ -521,13 +586,13 @@ function exactIgnoreRefusal(
 
 function ignoreDiagnostic(
     value: unknown,
-    environmentFile: NonNullable<Sibling['environment_files']>[number],
+    environmentFile: EnvironmentFile,
     unavailableTarget: string,
     refusalMessage: string,
 ): EnvironmentDiagnostic | undefined {
     if (value === true) return undefined
     const refusal = exactIgnoreRefusal(value, environmentFile)
-    if (refusal) return ownerDiagnostic(refusal.code, refusalMessage, refusal.path)
+    if (refusal) return pathRefusalDiagnostic(refusal, refusalMessage)
     return ownerDiagnostic(
         ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID,
         'environment ignore evidence is unavailable',
@@ -554,7 +619,7 @@ export async function runSetup(
     const context = loaded.result
     const diagnostics: EnvironmentDiagnostic[] = [...loaded.diagnostics]
     const siblings: SetupResult[] = []
-    const environmentFiles: Extract<EnvironmentSeedResult, { kind: 'created' | 'unchanged' }>[] = []
+    const environmentFiles: EnvironmentSeedReport[] = []
     const completedStepIds: string[] = []
     let mutationMayHaveOccurred = false
 
@@ -597,6 +662,208 @@ export async function runSetup(
                   )],
                   executionEvidence(completedStepIds, mutationMayHaveOccurred),
               )
+    }
+
+    const seedEnvironmentFile = async (input: EnvironmentFileInput): Promise<SetupApplicationOutcome | undefined> => {
+        const { environmentFile, root } = input
+        const destination = resolve(root, environmentFile.instance)
+        const initialObservedAt = await nextOperationTimestamp()
+        if (typeof initialObservedAt !== 'string') return initialObservedAt
+        const initialAuthority = await adapters.withIgnore({
+            ...input,
+            observedAt: initialObservedAt,
+        }, () => true)
+        const initialAuthorityDiagnostic = ignoreDiagnostic(
+            initialAuthority,
+            environmentFile,
+            root,
+            'environment instance could not be seeded',
+        )
+        if (initialAuthorityDiagnostic) {
+            return sequenceRefusal(
+                context,
+                adapters,
+                [...diagnostics, initialAuthorityDiagnostic],
+                executionEvidence(completedStepIds, mutationMayHaveOccurred),
+            )
+        }
+        let seedPlan = exactSeedPlan(
+            await adapters.planSeed(input),
+            root,
+            environmentFile,
+        )
+        if (!seedPlan) {
+            return sequenceRefusal(
+                context,
+                adapters,
+                [...diagnostics, ownerDiagnostic(
+                    ENVIRONMENT_CODES.SETUP_POSTCHECK_FAILED,
+                    'environment instance plan did not match the declared state',
+                    root,
+                )],
+                executionEvidence(completedStepIds, mutationMayHaveOccurred),
+            )
+        }
+        if (seedPlan.kind === 'refusal') {
+            return sequenceRefusal(
+                context,
+                adapters,
+                [...diagnostics, seedRefusalDiagnostic(seedPlan, destination, 'environment instance could not be seeded')],
+                executionEvidence(completedStepIds, mutationMayHaveOccurred),
+            )
+        }
+        if (seedPlan.kind === 'unchanged') {
+            const report = exactSeedReport(
+                seedPlan,
+                'unchanged',
+                root,
+                destination,
+            )
+            if (!report) {
+                return sequenceRefusal(
+                    context,
+                    adapters,
+                    [...diagnostics, ownerDiagnostic(
+                        ENVIRONMENT_CODES.SETUP_POSTCHECK_FAILED,
+                        'environment instance report did not match the declared state',
+                        root,
+                    )],
+                    executionEvidence(completedStepIds, mutationMayHaveOccurred),
+                )
+            }
+            const finalObservedAt = await nextOperationTimestamp()
+            if (typeof finalObservedAt !== 'string') return finalObservedAt
+            const finalAuthority = await adapters.withIgnore({
+                ...input,
+                observedAt: finalObservedAt,
+            }, () => true)
+            const finalAuthorityDiagnostic = ignoreDiagnostic(
+                finalAuthority,
+                environmentFile,
+                root,
+                'environment instance could not be verified',
+            )
+            if (finalAuthorityDiagnostic) {
+                return sequenceRefusal(
+                    context,
+                    adapters,
+                    [...diagnostics, finalAuthorityDiagnostic],
+                    executionEvidence(completedStepIds, mutationMayHaveOccurred),
+                )
+            }
+            environmentFiles.push(report)
+        }
+        if (seedPlan.kind === 'ready' || seedPlan.kind === 'append') {
+            const pendingPlan = seedPlan
+            const sourceFailure = await refuseSourceDrift()
+            if (sourceFailure) return sourceFailure
+            const seedObservedAt = await nextOperationTimestamp()
+            if (typeof seedObservedAt !== 'string') return seedObservedAt
+            const seededValue = await adapters.withIgnore({
+                ...input,
+                observedAt: seedObservedAt,
+            }, () => adapters.seed(pendingPlan))
+            if (seededValue === undefined) {
+                return sequenceRefusal(
+                    context,
+                    adapters,
+                    [...diagnostics, ownerDiagnostic(
+                        ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID,
+                        'environment ignore evidence is unavailable',
+                        root,
+                    )],
+                    executionEvidence(completedStepIds, mutationMayHaveOccurred),
+                )
+            }
+            const ignoreRefusal = exactIgnoreRefusal(seededValue, environmentFile)
+            if (ignoreRefusal) {
+                return sequenceRefusal(
+                    context,
+                    adapters,
+                    [...diagnostics, pathRefusalDiagnostic(ignoreRefusal, 'environment instance seed failed')],
+                    executionEvidence(completedStepIds, true),
+                )
+            }
+            const seeded = exactSeedOutcome(
+                seededValue,
+                root,
+                pendingPlan.source,
+                destination,
+            )
+            if (!seeded) {
+                return sequenceRefusal(
+                    context,
+                    adapters,
+                    [...diagnostics, ownerDiagnostic(
+                        ENVIRONMENT_CODES.SETUP_POSTCHECK_FAILED,
+                        'environment instance seed returned an invalid report',
+                        root,
+                    )],
+                    executionEvidence(completedStepIds, true),
+                )
+            }
+            if (seeded.kind === 'refusal') {
+                return sequenceRefusal(
+                    context,
+                    adapters,
+                    [...diagnostics, seedRefusalDiagnostic(seeded, destination, 'environment instance seed failed')],
+                    executionEvidence(completedStepIds, true),
+                )
+            }
+            mutationMayHaveOccurred ||= seeded.kind !== 'unchanged'
+            seedPlan = exactSeedPlan(
+                await adapters.planSeed(input),
+                root,
+                environmentFile,
+            )
+            const postcheckReport = seedPlan?.kind === 'unchanged'
+                ? exactSeedReport(seedPlan, 'unchanged', root, destination)
+                : undefined
+            const finalObservedAt = await nextOperationTimestamp()
+            if (typeof finalObservedAt !== 'string') return finalObservedAt
+            const finalAuthority = await adapters.withIgnore({
+                ...input,
+                observedAt: finalObservedAt,
+            }, () => true)
+            const afterSeed = await adapters.observeSource(context.source.path)
+            if (!snapshotMatches(context.source, afterSeed) || !postcheckReport
+                || finalAuthority !== true) {
+                const authorityDiagnostic = ignoreDiagnostic(
+                    finalAuthority,
+                    environmentFile,
+                    root,
+                    'environment instance could not be verified',
+                )
+                return sequenceRefusal(
+                    context,
+                    adapters,
+                    [
+                        ...diagnostics,
+                        ...(authorityDiagnostic ? [authorityDiagnostic] : []),
+                        ...(!snapshotMatches(context.source, afterSeed)
+                            ? [configChangedDiagnostic(context.source)]
+                            : []),
+                        ...(!postcheckReport
+                            ? [ownerDiagnostic(
+                                  ENVIRONMENT_CODES.SETUP_POSTCHECK_FAILED,
+                                  'environment instance postcheck did not verify the declared state',
+                                  root,
+                              )]
+                            : []),
+                    ],
+                    executionEvidence(completedStepIds, mutationMayHaveOccurred),
+                )
+            }
+            environmentFiles.push(seeded)
+            if (seeded.kind === 'appended') diagnostics.push({
+                severity: 'info',
+                code: ENVIRONMENT_CODES.SETUP_ENVIRONMENT_KEYS_ADDED,
+                message: `setup added the keys ${environmentFile.template} has and ${environmentFile.instance} lacked: ${seeded.addedKeys.join(', ')}`,
+                target: destination,
+                fix: 'a person fills in any added key whose template value is empty or a placeholder; a running stack reads the file only after down and up',
+            })
+        }
+        return undefined
     }
 
     for (const [siblingIndex, sibling] of context.siblings.entries()) {
@@ -714,205 +981,18 @@ export async function runSetup(
         }
 
         for (const [environmentFileIndex, environmentFile] of (sibling.environment_files ?? []).entries()) {
-            const ignoreInput = { ...siblingInput, environmentFileIndex, environmentFile }
-            const expectedSiblingRoot = siblingResult.target
-            const expectedDestination = resolve(expectedSiblingRoot, environmentFile.instance)
-            const initialObservedAt = await nextOperationTimestamp()
-            if (typeof initialObservedAt !== 'string') return initialObservedAt
-            const initialAuthority = await adapters.withIgnore({
-                ...ignoreInput,
-                observedAt: initialObservedAt,
-            }, () => true)
-            const initialAuthorityDiagnostic = ignoreDiagnostic(
-                initialAuthority,
-                environmentFile,
-                siblingResult.target,
-                'environment instance could not be seeded',
-            )
-            if (initialAuthorityDiagnostic) {
-                return sequenceRefusal(
-                    context,
-                    adapters,
-                    [...diagnostics, initialAuthorityDiagnostic],
-                    executionEvidence(completedStepIds, mutationMayHaveOccurred),
-                )
-            }
-            let seedPlan = exactSeedPlan(
-                await adapters.planSeed(ignoreInput),
-                expectedSiblingRoot,
-                environmentFile,
-            )
-            if (!seedPlan) {
-                return sequenceRefusal(
-                    context,
-                    adapters,
-                    [...diagnostics, ownerDiagnostic(
-                        ENVIRONMENT_CODES.SETUP_POSTCHECK_FAILED,
-                        'environment instance plan did not match the declared state',
-                        siblingResult.target,
-                    )],
-                    executionEvidence(completedStepIds, mutationMayHaveOccurred),
-                )
-            }
-            if (seedPlan.kind === 'refusal') {
-                return sequenceRefusal(
-                    context,
-                    adapters,
-                    [...diagnostics, ownerDiagnostic(seedPlan.code, 'environment instance could not be seeded', seedPlan.path)],
-                    executionEvidence(completedStepIds, mutationMayHaveOccurred),
-                )
-            }
-            if (seedPlan.kind === 'unchanged') {
-                const report = exactSeedReport(
-                    seedPlan,
-                    'unchanged',
-                    expectedSiblingRoot,
-                    expectedDestination,
-                )
-                if (!report) {
-                    return sequenceRefusal(
-                        context,
-                        adapters,
-                        [...diagnostics, ownerDiagnostic(
-                            ENVIRONMENT_CODES.SETUP_POSTCHECK_FAILED,
-                            'environment instance report did not match the declared state',
-                            siblingResult.target,
-                        )],
-                        executionEvidence(completedStepIds, mutationMayHaveOccurred),
-                    )
-                }
-                const finalObservedAt = await nextOperationTimestamp()
-                if (typeof finalObservedAt !== 'string') return finalObservedAt
-                const finalAuthority = await adapters.withIgnore({
-                    ...ignoreInput,
-                    observedAt: finalObservedAt,
-                }, () => true)
-                const finalAuthorityDiagnostic = ignoreDiagnostic(
-                    finalAuthority,
-                    environmentFile,
-                    siblingResult.target,
-                    'environment instance could not be verified',
-                )
-                if (finalAuthorityDiagnostic) {
-                    return sequenceRefusal(
-                        context,
-                        adapters,
-                        [...diagnostics, finalAuthorityDiagnostic],
-                        executionEvidence(completedStepIds, mutationMayHaveOccurred),
-                    )
-                }
-                environmentFiles.push(report)
-            }
-            if (seedPlan.kind === 'ready') {
-                const readyPlan = seedPlan
-                const sourceFailure = await refuseSourceDrift()
-                if (sourceFailure) return sourceFailure
-                const seedObservedAt = await nextOperationTimestamp()
-                if (typeof seedObservedAt !== 'string') return seedObservedAt
-                const seededValue = await adapters.withIgnore({
-                    ...ignoreInput,
-                    observedAt: seedObservedAt,
-                }, () => adapters.seed(readyPlan))
-                if (seededValue === undefined) {
-                    return sequenceRefusal(
-                        context,
-                        adapters,
-                        [...diagnostics, ownerDiagnostic(
-                            ENVIRONMENT_CODES.SETUP_PATH_TYPE_INVALID,
-                            'environment ignore evidence is unavailable',
-                            siblingResult.target,
-                        )],
-                        executionEvidence(completedStepIds, mutationMayHaveOccurred),
-                    )
-                }
-                const ignoreRefusal = exactIgnoreRefusal(seededValue, environmentFile)
-                if (ignoreRefusal) {
-                    return sequenceRefusal(
-                        context,
-                        adapters,
-                        [...diagnostics, ownerDiagnostic(
-                            ignoreRefusal.code,
-                            'environment instance seed failed',
-                            ignoreRefusal.path,
-                        )],
-                        executionEvidence(completedStepIds, true),
-                    )
-                }
-                const seeded = exactSeedOutcome(
-                    seededValue,
-                    expectedSiblingRoot,
-                    readyPlan.source,
-                    expectedDestination,
-                )
-                if (!seeded) {
-                    return sequenceRefusal(
-                        context,
-                        adapters,
-                        [...diagnostics, ownerDiagnostic(
-                            ENVIRONMENT_CODES.SETUP_POSTCHECK_FAILED,
-                            'environment instance seed returned an invalid report',
-                            siblingResult.target,
-                        )],
-                        executionEvidence(completedStepIds, true),
-                    )
-                }
-                if (seeded.kind === 'refusal') {
-                    return sequenceRefusal(
-                        context,
-                        adapters,
-                        [...diagnostics, ownerDiagnostic(seeded.code, 'environment instance seed failed', seeded.path)],
-                        executionEvidence(completedStepIds, true),
-                    )
-                }
-                mutationMayHaveOccurred ||= seeded.kind === 'created'
-                seedPlan = exactSeedPlan(
-                    await adapters.planSeed(ignoreInput),
-                    expectedSiblingRoot,
-                    environmentFile,
-                )
-                const postcheckReport = seedPlan?.kind === 'unchanged'
-                    ? exactSeedReport(seedPlan, 'unchanged', expectedSiblingRoot, expectedDestination)
-                    : undefined
-                const finalObservedAt = await nextOperationTimestamp()
-                if (typeof finalObservedAt !== 'string') return finalObservedAt
-                const finalAuthority = await adapters.withIgnore({
-                    ...ignoreInput,
-                    observedAt: finalObservedAt,
-                }, () => true)
-                const afterSeed = await adapters.observeSource(context.source.path)
-                if (!snapshotMatches(context.source, afterSeed) || !postcheckReport
-                    || finalAuthority !== true) {
-                    const authorityDiagnostic = ignoreDiagnostic(
-                        finalAuthority,
-                        environmentFile,
-                        siblingResult.target,
-                        'environment instance could not be verified',
-                    )
-                    return sequenceRefusal(
-                        context,
-                        adapters,
-                        [
-                            ...diagnostics,
-                            ...(authorityDiagnostic ? [authorityDiagnostic] : []),
-                            ...(!snapshotMatches(context.source, afterSeed)
-                                ? [configChangedDiagnostic(context.source)]
-                                : []),
-                            ...(!postcheckReport
-                                ? [ownerDiagnostic(
-                                      ENVIRONMENT_CODES.SETUP_POSTCHECK_FAILED,
-                                      'environment instance postcheck did not verify the declared state',
-                                      siblingResult.target,
-                                  )]
-                                : []),
-                        ],
-                        executionEvidence(completedStepIds, mutationMayHaveOccurred),
-                    )
-                }
-                environmentFiles.push(seeded)
-            }
+            const failure = await seedEnvironmentFile({ ...siblingInput, root: siblingResult.target, environmentFileIndex, environmentFile })
+            if (failure) return failure
         }
 
         siblings.push(siblingResult)
+    }
+
+    for (const [environmentFileIndex, environmentFile] of context.environmentFiles.entries()) {
+        const failure = await seedEnvironmentFile({
+            context, siblingIndex: null, sibling: null, root: dirname(context.source.path), environmentFileIndex, environmentFile,
+        })
+        if (failure) return failure
     }
 
     const sourceFailure = await refuseSourceDrift()
