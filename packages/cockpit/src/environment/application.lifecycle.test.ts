@@ -572,7 +572,7 @@ describe('lifecycle application contracts', () => {
             steps: Object.freeze([]), resumeBoundary: Object.freeze({ completedStepIds: Object.freeze([]), nextStepId: 'service' }),
             compensation: Object.freeze([]), diagnostics: Object.freeze([]),
         })
-        const topology = Object.freeze({ projectName: 'synthetic-stack', services: Object.freeze([{ id: 'api' }]) })
+        const topology = Object.freeze({ projectName: 'synthetic-stack', services: Object.freeze([{ id: 'api', dependsOn: [] }]) })
         const steps = Object.freeze({ start: Object.freeze({ id: 'start' }), status: Object.freeze({ id: 'status' }), identity: Object.freeze({ id: 'identity' }), inspect: Object.freeze({ id: 'inspect' }) })
         const observation = Object.freeze({ service: 'api', containerId })
         const evidence = Object.freeze({ service: 'api', containerId })
