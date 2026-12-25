@@ -281,7 +281,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | --- | --- | --- | --- | --- |
 | `name` | Name of the declaration; an overlay that reuses a core name replaces it. | string |  | required; pattern `^[a-z0-9][a-z0-9-]*$`; at most 128 characters |
 | `feature` | Kind of surface the overlay provides. | string |  | required; one of `"rules"`, `"subagents"`, `"skills"`, `"hooks"` |
-| `sources` | Files that make up the declaration. | array of table: [`[[surfaces.overlays.sources]]`](#surfacesoverlayssources) |  | required; 1–1024 items |
+| `sources` | Files that make up the declaration. Left out, it is the one its feature and name place: rules/<name>.md, subagents/<name>.md, skills/<name>/SKILL.md or hooks.jsonc. List them all when a skill has more files. | array of table: [`[[surfaces.overlays.sources]]`](#surfacesoverlayssources) |  | 1–1024 items |
 | `replaces` | Core declaration this overlay replaces; required when the name matches a core one. | table: [`[surfaces.overlays.replaces]`](#surfacesoverlaysreplaces) |  |  |
 
 ### `[[surfaces.overlays.sources]]`

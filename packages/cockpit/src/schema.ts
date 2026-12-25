@@ -534,12 +534,12 @@ const DECLARATION_FIELDS = {
 }
 
 function checkSurfaceDeclaration(declaration: Readonly<{
-    name: string; feature: SurfaceFeature; sources: readonly Readonly<{ path: string; bytes?: string }>[]; replaces?: Readonly<{ name: string }> | undefined
+    name: string; feature: SurfaceFeature; sources?: readonly Readonly<{ path: string; bytes?: string }>[] | undefined; replaces?: Readonly<{ name: string }> | undefined
 }>, ctx: z.RefinementCtx): void {
-    if (!surfaceSourcesMatchFeature(declaration.sources.map(({ path, bytes = '' }) => ({ path, bytes })), declaration.feature)) {
+    if (declaration.sources && !surfaceSourcesMatchFeature(declaration.sources.map(({ path, bytes = '' }) => ({ path, bytes })), declaration.feature)) {
         ctx.addIssue({ code: 'custom', path: ['sources'], message: 'surface sources must match their feature and include every skill definition' })
     }
-    if (hasDuplicate(declaration.sources.map((source) => source.path))) {
+    if (declaration.sources && hasDuplicate(declaration.sources.map((source) => source.path))) {
         ctx.addIssue({ code: 'custom', path: ['sources'], message: 'surface source paths must be unique' })
     }
     if (declaration.replaces && declaration.replaces.name !== declaration.name) {
@@ -565,7 +565,8 @@ export const SurfaceOverlay = z.object({
     feature: OverlayFeature,
     sources: z.array(z.object({
         path: SurfacePath.describe(`Path of the source file below ${OVERLAY_SOURCE_ROOT}/ beside cockpit.toml. Sync reads its text there: UTF-8, at most 65536 bytes.`),
-    }).strict()).min(1).max(SURFACE_OUTPUT_MAX_FILES).describe('Files that make up the declaration.'),
+    }).strict()).min(1).max(SURFACE_OUTPUT_MAX_FILES).optional()
+        .describe('Files that make up the declaration. Left out, it is the one its feature and name place: rules/<name>.md, subagents/<name>.md, skills/<name>/SKILL.md or hooks.jsonc. List them all when a skill has more files.'),
     replaces: DECLARATION_FIELDS.replaces,
 }).strict().superRefine(checkSurfaceDeclaration)
 

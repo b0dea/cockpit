@@ -396,6 +396,23 @@ function openCodeOwnedGroup(existing: string, keys: readonly string[]): {
     return { finish, separatorPrefix, sha256: sha256Hex(JSON.stringify(group)) }
 }
 
+const OPENCODE_SCHEMA_KEY = '$schema'
+
+/**
+ * A team's opencode.jsonc without a `$schema` that says what cockpit's says. OpenCode tells everyone to set it, so
+ * refusing it refused nearly every existing file; cockpit writes the same line back in its own group.
+ */
+function withoutSharedSchema(bytes: string, parsed: RootObject, desired: readonly OpenCodeRootMember[]): RootObject & Readonly<{ bytes: string }> {
+    const index = parsed.members.findIndex(member => member.key === OPENCODE_SCHEMA_KEY)
+    const ours = desired.find(member => member.key === OPENCODE_SCHEMA_KEY)
+    if (index < 0 || !ours || rootMemberValues(bytes)?.[index]?.valueBytes !== ours.valueBytes) return { ...parsed, bytes }
+    const [from, to] = index + 1 < parsed.members.length ? [parsed.members[index]!.start, parsed.members[index + 1]!.start]
+        : [index > 0 ? parsed.members[index - 1]!.end : parsed.members[index]!.start, parsed.members[index]!.end]
+    const kept = `${bytes.slice(0, from)}${bytes.slice(to)}`
+    const reparsed = rootObject(kept)
+    return reparsed ? { ...reparsed, bytes: kept } : { ...parsed, bytes }
+}
+
 export function renderSharedPostimage(existingBytes: string, entry: SurfaceDesiredEntry, priorOwned?: OwnershipEntry, manifest?: OwnershipManifest): SharedPostimageResult {
     const authority = manifest && issuedManifests.get(manifest)
     if (manifest && (!authority || priorOwned && !manifest.entries.some(row => sameData(row, priorOwned)))) {
@@ -445,8 +462,10 @@ export function renderSharedPostimage(existingBytes: string, entry: SurfaceDesir
     const markers = owner ? ownerMarkers(owner, 'json') : ['', '']
     const group = `${markers[0]}${entry.region.members.map(member => `${JSON.stringify(member.key)}:${member.valueBytes}`).join(',')}${markers[1]}`
     if (priorOwned === undefined) {
-        if (parsed.members.some(member => desiredKeys.includes(member.key))) return refusal('SURFACE_STATE_CONFLICT', 'OpenCode root property exists without prior ownership', entry.path)
-        return { kind: 'complete', bytes: `${existingBytes.slice(0, parsed.open + 1)}${group}${parsed.members.length === 0 ? '' : ','}${existingBytes.slice(parsed.open + 1)}` }
+        const team = withoutSharedSchema(existingBytes, parsed, entry.region.members)
+        const claimed = team.members.map(member => member.key).filter(key => desiredKeys.includes(key))
+        if (claimed.length) return refusal('SURFACE_STATE_CONFLICT', unrecordedKeysMessage(entry.path, claimed), entry.path, unrecordedKeysFix(entry.path, claimed))
+        return { kind: 'complete', bytes: `${team.bytes.slice(0, team.open + 1)}${group}${team.members.length === 0 ? '' : ','}${team.bytes.slice(team.open + 1)}` }
     }
     if (priorOwned.kind !== 'shared-region' || priorOwned.region.format !== 'opencode-json-root-properties') return refusal('SURFACE_STATE_CONFLICT', 'prior OpenCode ownership is invalid', entry.path)
     const prior = openCodeOwnedGroup(existingBytes, priorOwned.region.keys)
@@ -773,6 +792,37 @@ function captureNativeBytes(input: unknown): Uint8Array | undefined {
     }
 }
 
+// Where cockpit takes what a team kept under each key it writes in opencode.jsonc.
+const OPENCODE_KEY_HOME: Readonly<Record<string, string>> = Object.freeze({
+    instructions: 'to keep a file `instructions` lists, make it a rules overlay, or a guide of the sibling it belongs to',
+    mcp: 'to keep a server `mcp` declares, put it in a JSON `mcpServers` file that a sibling names in derives.mcp_sources',
+    permission: 'to keep a command `permission` denies, declare it under [guards] deny',
+})
+
+const unrecordedKeysMessage = (path: string, keys: readonly string[]) => `${path} already sets ${keys.map(key => `\`${key}\``).join(', ')}, which cockpit writes there and has no record of writing`
+const unrecordedKeysFix = (path: string, keys: readonly string[]) => `${keys.flatMap(key => OPENCODE_KEY_HOME[key] ?? []).map(home => `${home}; `).join('')}then have a person delete ${keys.map(key => `\`${key}\``).join(', ')} from ${path}, whose other keys stay, and rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>`
+
+/** The keys cockpit writes that a team's own opencode.jsonc already sets. `$schema` is judged by its value when the file is written. */
+function unrecordedOpenCodeKeys(keys: readonly string[], parsed: RootObject): readonly string[] {
+    return parsed.owner ? [] : parsed.members.map(member => member.key).filter(key => key !== OPENCODE_SCHEMA_KEY && keys.includes(key))
+}
+
+/** What is wrong with an opencode.jsonc whose cockpit keys cannot be found, where the file itself shows it. */
+function openCodeProblem(fact: GeneratedPathFact, row: Record<string, unknown> | undefined): Pick<SurfaceDiagnostic, 'message' | 'fix'> | undefined {
+    const { entry } = fact
+    if (row?.kind !== 'file' || entry.kind !== 'shared-region' || entry.region.format !== 'opencode-json-root-properties') return undefined
+    // Only a path no sync has written may be missing. In one cockpit wrote, its owner comments must stay.
+    if (!fact.allowsMissing) return { message: `${fact.path} no longer holds the keys cockpit wrote there, between its two owner comments, in otherwise plain JSON`,
+        fix: `restore that part of ${fact.path} from version control, keep comments out of the rest, and rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>` }
+    const bytes = captureNativeBytes(row.bytes)
+    if (!bytes) return undefined
+    const parsed = rootObject(Buffer.from(bytes).toString('utf8'))
+    if (!parsed) return { message: `${fact.path} is not plain JSON with each key once, so cockpit cannot add its keys and keep the rest as it is`,
+        fix: `have a person remove its comments, trailing commas and repeated keys, then rerun ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>` }
+    const claimed = unrecordedOpenCodeKeys(entry.region.keys, parsed)
+    return claimed.length ? { message: unrecordedKeysMessage(fact.path, claimed), fix: unrecordedKeysFix(fact.path, claimed) } : undefined
+}
+
 export function classifyGeneratedPaths(facts: readonly GeneratedPathFact[], observations: unknown): GeneratedPathClassificationResult {
     if (!Array.isArray(facts) || facts.length > OWNED_FILES_MAX || facts.some(fact => !issuedFacts.has(fact))
         || new Set(facts.map(fact => fact.path)).size !== facts.length) return refusal('SURFACE_OWNERSHIP_INVALID', 'classification requires unique issued ownership facts')
@@ -811,12 +861,14 @@ export function classifyGeneratedPaths(facts: readonly GeneratedPathFact[], obse
                         const expectedOwner = openCodeOwner(entry.regionId)
                         if (group && (!parsed?.owner || parsed.owner.id === fact.authority.cockpitId)
                             && (!expectedOwner || parsed?.owner?.id === expectedOwner)) state = group.sha256 === entry.region.sha256 ? 'unchanged' : 'modified'
-                        else if (parsed && !parsed.owner && !parsed.members.some(member => entry.region.format === 'opencode-json-root-properties' && entry.region.keys.includes(member.key))) state = 'missing'
+                        else if (parsed && !parsed.owner && unrecordedOpenCodeKeys(entry.region.keys, parsed).length === 0) state = 'missing'
                     }
                 }
             }
         }
+        const openCode = state === 'unknown' ? openCodeProblem(fact, row) : undefined
         const diagnostics: readonly SurfaceDiagnostic[] = state === 'unchanged' || state === 'missing' && fact.allowsMissing ? []
+            : openCode ? [{ code: 'SURFACE_STATE_CONFLICT' as const, target: fact.path, ...openCode }]
             : [{ code: 'SURFACE_STATE_CONFLICT' as const, target: fact.path,
                 message: state === 'unknown' ? 'cockpit could not confirm this generated path is still the plain file or link inside the cockpit root that it last wrote'
                     : state === 'missing' ? 'this generated path is missing and nothing in this sync recreates it'

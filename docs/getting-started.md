@@ -454,7 +454,17 @@ links, special files and copies that change while being read, and a copy for a t
 tools` does not list.
 
 `opencode.jsonc` needs no adoption: cockpit writes only its `$schema`, `instructions`, `mcp` and
-`permission` keys and keeps the team's others.
+`permission` keys and keeps the team's others. Where the file already sets one of the last three, `sync`
+names it and where its content belongs. The file must be plain JSON, without comments. Rename an
+`opencode.json` to `opencode.jsonc` first, or merge the two where both exist.
+
+### Bring existing skills and subagents
+
+A skill or subagent already in a tool's own folder, such as `.claude/skills/`, stays as it is and only
+the tools that read that folder see it. To give it to every listed tool, move it to
+`cockpit/overlays/skills/<name>/` or `cockpit/overlays/subagents/<name>.md`,
+[declare it](extending.md#write-an-overlay) and run `sync`. Where such a folder is a link, `sync`
+refuses until a person replaces the link with a real folder.
 
 ### Complete the cutover
 

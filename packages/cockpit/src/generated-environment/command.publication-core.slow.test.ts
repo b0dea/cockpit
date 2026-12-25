@@ -85,6 +85,52 @@ describe('generated environment command', () => {
             diagnostics: [expect.objectContaining({ code: 'SURFACE_RULE_SCOPE_UNSUPPORTED', target: 'cockpit/overlays/rules/synthetic.md' })] })
     })
 
+    it('publishes the skill an overlay names when it lists no sources, and an edit to it is a change', async () => {
+        const fixture = await surfaceConsumer('skill-by-name')
+        const { configPath } = fixture
+        const config = parse(await readFile(configPath, 'utf8')) as { surfaces?: { overlays?: unknown[] } }
+        config.surfaces = { ...config.surfaces, overlays: [{ name: 'synthetic-deploy', feature: 'skills' }] }
+        await writeFile(configPath, stringify(config))
+        const source = join(fixture.root, 'cockpit/overlays/skills/synthetic-deploy/SKILL.md')
+        const text = '---\nname: synthetic-deploy\ndescription: Use when deploying the synthetic product.\n---\n\nStep one.\n'
+        await mkdir(join(source, '..'), { recursive: true })
+        await writeFile(source, text)
+        const synced = await syncTeamGeneratedEnvironment({ configPath })
+        expect(synced, JSON.stringify(synced.diagnostics)).toMatchObject({ kind: 'complete' })
+        expect(await readFile(join(fixture.root, '.agents/skills/synthetic-deploy/SKILL.md'), 'utf8')).toContain('Step one.')
+        expect(await checkGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        await writeFile(source, `${text}Step two.\n`)
+        expect(await checkGeneratedEnvironment({ configPath })).not.toMatchObject({ kind: 'complete' })
+    })
+
+    it('names the keys a team already set in opencode.jsonc that cockpit writes, and where each belongs', async () => {
+        const fixture = await surfaceConsumer('opencode-keys')
+        await writeFile(join(fixture.root, 'opencode.jsonc'), '{\n  "$schema": "https://opencode.ai/config.json",\n  "theme": "dark",\n  "instructions": ["docs/rules.md"],\n  "permission": { "bash": "ask" }\n}\n')
+        const refused = await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })
+        expect(refused).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'SURFACE_STATE_CONFLICT', target: 'opencode.jsonc',
+            message: 'opencode.jsonc already sets `permission`, which cockpit writes there and has no record of writing', fix: expect.stringMatching(/\[guards\] deny; then have a person delete `permission`/) })] })
+        // A team's settings file and its OpenCode keys are found in different steps, and reported together.
+        await mkdir(join(fixture.root, '.codex'), { recursive: true })
+        await writeFile(join(fixture.root, '.codex/config.toml'), 'model = "synthetic"\n')
+        const both = await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })
+        expect(both.diagnostics.map(row => row.target)).toEqual(['opencode.jsonc', '.codex/config.toml'])
+        await rm(join(fixture.root, '.codex/config.toml'))
+        await writeFile(join(fixture.root, 'opencode.jsonc'), '{\n  // ours\n  "theme": "dark"\n}\n')
+        expect(await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })).toMatchObject({ kind: 'refusal',
+            diagnostics: [expect.objectContaining({ target: 'opencode.jsonc', message: expect.stringContaining('is not plain JSON'), fix: expect.stringContaining('remove its comments') })] })
+        // The schema line OpenCode tells everyone to add is no conflict, and what cockpit does not write stays.
+        await writeFile(join(fixture.root, 'opencode.jsonc'), '{\n  "$schema": "https://opencode.ai/config.json",\n  "theme": "dark"\n}\n')
+        expect(await syncGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'complete' })
+        const written = await readFile(join(fixture.root, 'opencode.jsonc'), 'utf8')
+        expect(written).toContain('"theme": "dark"')
+        expect(written.match(/\$schema/g)).toHaveLength(1)
+        expect(await checkGeneratedEnvironment({ configPath: fixture.configPath })).toMatchObject({ kind: 'complete' })
+        // Once cockpit wrote the file, removing its comments would remove the ones that mark its keys.
+        await writeFile(join(fixture.root, 'opencode.jsonc'), written.replace('"theme"', '// ours\n  "theme"'))
+        expect(await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })).toMatchObject({ kind: 'refusal',
+            diagnostics: [expect.objectContaining({ target: 'opencode.jsonc', message: expect.stringContaining('owner comments'), fix: expect.stringContaining('from version control') })] })
+    })
+
     // cockpit.toml names the file and never changes here, so only reading the file can tell.
     it('fails check once an overlay source file changes, until a person approves the text and sync publishes it', async () => {
         const fixture = await surfaceConsumer('overlay-source', { rules: true })
@@ -148,7 +194,7 @@ describe('generated environment command', () => {
         await writeFile(markdownPath, markdown.replaceAll(id, foreign))
         await writeFile(openCodePath, openCode.replaceAll(id, foreign))
         const refused = await syncGeneratedEnvironment({ configPath: fixture.configPath })
-        expect(refused).toMatchObject({ kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'SURFACE_STATE_CONFLICT' })] })
+        expect(refused).toMatchObject({ kind: 'refusal', diagnostics: ['CLAUDE.md', 'opencode.jsonc'].map(target => expect.objectContaining({ code: 'SURFACE_STATE_CONFLICT', target })) })
         expect(await readFile(ledgerPath, 'utf8')).toBe(ledger)
         expect(await readFile(markdownPath, 'utf8')).toBe(markdown.replaceAll(id, foreign))
         expect(await readFile(openCodePath, 'utf8')).toBe(openCode.replaceAll(id, foreign))

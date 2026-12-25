@@ -989,6 +989,7 @@
                 "description": "Kind of surface the overlay provides."
               },
               "sources": {
+                "description": "Files that make up the declaration. Left out, it is the one its feature and name place: rules/<name>.md, subagents/<name>.md, skills/<name>/SKILL.md or hooks.jsonc. List them all when a skill has more files.",
                 "minItems": 1,
                 "maxItems": 1024,
                 "type": "array",
@@ -1014,8 +1015,7 @@
                     "path"
                   ],
                   "additionalProperties": false
-                },
-                "description": "Files that make up the declaration."
+                }
               },
               "replaces": {
                 "description": "Core declaration this overlay replaces; required when the name matches a core one.",
@@ -1042,8 +1042,7 @@
             },
             "required": [
               "name",
-              "feature",
-              "sources"
+              "feature"
             ],
             "additionalProperties": false
           }
