@@ -513,7 +513,7 @@ function cloneFailureDiagnostics(
     ]
 }
 
-function configChangedDiagnostic(source: SourceProvenance): EnvironmentDiagnostic {
+export function configChangedDiagnostic(source: SourceProvenance): EnvironmentDiagnostic {
     return {
         severity: 'error',
         code: ENVIRONMENT_CODES.CONFIG_CHANGED_DURING_EXECUTION,

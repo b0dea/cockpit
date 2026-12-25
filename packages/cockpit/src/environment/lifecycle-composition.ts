@@ -47,6 +47,7 @@ import {
     type PortLeaseProjection,
     type PortListenerEvidenceInput,
     leaseVariables,
+    withoutProfileVariables,
 } from './ports.js'
 import {
     measureMachineFloor,
@@ -179,7 +180,7 @@ async function missingBindSources(
     return observed.filter((entry) => entry !== undefined).map(({ service, source }) => ({
         severity: 'error' as const, code: ENVIRONMENT_CODES.BIND_SOURCE_MISSING, target: service,
         message: `service ${service} bind-mounts ${name.text(source)}, which did not exist when up started it; Docker creates a missing bind source as an empty directory, so a service that expects a file there fails`,
-        fix: `cockpit.toml declares no step that creates a bind source: create ${name.text(source)} before up, as the project's own preparation script would, remove any empty directory Docker left in its place, then run ${cockpitCommand('up')}`,
+        fix: `create ${name.text(source)} before up, as the command environment.prepare declares can do at every setup, remove any empty directory Docker left in its place, then run ${cockpitCommand('up')}`,
     }))
 }
 
@@ -534,7 +535,7 @@ export function createLifecycleCommandAdapters(
         if (created === undefined) return seedUnavailable(context, 'Docker did not report when the resettable volumes were created')
         if (!seedDue(seededAt, created)) return { kind: 'current' as const }
         const env = {
-            ...Object.fromEntries(Object.entries(input.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
+            ...withoutProfileVariables(Object.fromEntries(Object.entries(input.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))),
             ...leaseVariables(up.ports, up.entrypoints, up.profiles),
             ...servedSiblingVariables(binding.config, binding.served),
         }

@@ -165,6 +165,8 @@ it('tells a script the leased ports and the checkout that serves each sibling, a
     expect(started.stdout).toContain(`${leased} ${feature}`)
     expect(script()).toMatchObject({ status: 0, stdout: `${leased} ${feature}` })
     expect(ok(shop, ['env', 'stack']).json?.result.variables).toMatchObject({ APP_PORT: String(leased), APP_DIR: feature, COCKPIT_ENTRYPOINT_APP_PORT: `http://127.0.0.1:${leased}/` })
+    // A shell that evaluated the lines of a stack with more profiles forgets them.
+    expect(shop.cockpit(['env', 'stack'], { json: false, env: { COCKPIT_PROFILE_OLD: 'old' } }).stdout).toMatch(/^unset COCKPIT_PROFILE_OLD\nexport /)
     // The running stack still mounts the worktree; the lines stay clean and the warning goes beside them.
     ok(shop, ['use', 'app', '--clear'])
     expect(script()).toMatchObject({ status: 0, stdout: `${leased} ${app}`, stderr: expect.stringContaining('STACK_INPUTS_CHANGED') })
@@ -198,6 +200,8 @@ it('prepares what no template can hold in the setup of every checkout, and leave
     expect(failed.stdout + failed.stderr).not.toContain('synthetic-resolved-value')
     shop.write('cockpit.toml', declared.replace('"prepare.sh"]', '"other.sh"]'))
     shop.write('other.sh', 'touch ran\n')
+    expect(shop.cockpit(['setup']).errors).toEqual(['GUARD_CONFIG_WIDENED'])
+    shop.write('cockpit.toml', declared.replace(/^prepare = .*\n/m, ''))
     expect(shop.cockpit(['setup']).errors).toEqual(['GUARD_CONFIG_WIDENED'])
     expect(existsSync(join(shop.root, 'ran'))).toBe(false)
 }, JOURNEY_TIMEOUT)

@@ -268,7 +268,7 @@
           "additionalProperties": false,
           "description": "Base host port for each port variable; stack n publishes base plus n times step.",
           "patternProperties": {
-            "^[A-Z][A-Z0-9_]*$": {
+            "^(?!COCKPIT_PROFILE_)[A-Z][A-Z0-9_]*$": {
               "type": "integer",
               "minimum": 1,
               "maximum": 65535

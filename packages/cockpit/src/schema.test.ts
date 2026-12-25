@@ -26,7 +26,7 @@ describe('bounded exact project command declarations', () => {
     it('refuses a sibling variable that steers Docker, Compose or the host process', () => {
         const sibling = { slug: 'app', dir: 'app', mount: 'always', acquire: 'none', var: 'APP_DIR', purpose: 'Synthetic source' }
         for (const variable of [
-            'GIT_DIR', 'HOME', 'COCKPIT_SESSION_ID', 'DOCKER_HOST', 'COMPOSE_PRODUCT_DIR', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'LIBPATH',
+            'GIT_DIR', 'HOME', 'COCKPIT_PROFILE_WORKER', 'COCKPIT_SESSION_ID', 'DOCKER_HOST', 'COMPOSE_PRODUCT_DIR', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES', 'LIBPATH',
             'SHLIB_PATH', 'NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV', 'PATH', 'IFS',
         ]) {
             expect(Sibling.safeParse({ ...sibling, var: variable }).success, variable).toBe(false)

@@ -184,6 +184,11 @@ export function profileVariables(profiles: readonly string[]): Readonly<Record<s
     return Object.fromEntries(profiles.map((profile) => [`COCKPIT_PROFILE_${profile.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`, profile]))
 }
 
+/** `env` without the profile variables a surrounding session set, which would read as profiles this stack runs. */
+export function withoutProfileVariables<T>(env: Readonly<Record<string, T>>): Record<string, T> {
+    return Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('COCKPIT_PROFILE_')))
+}
+
 // The variables a command run for a leased stack reads its ports and addresses from: each leased
 // [ports.bases] name with its port, one COCKPIT_ENTRYPOINT_<NAME> per leased port's local URL, and what the Compose files
 // read of the active profiles.

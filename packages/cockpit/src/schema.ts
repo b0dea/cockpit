@@ -260,7 +260,7 @@ export const PORT_STACK_COUNT = 27
 const Ports = z
     .object({
         step: z.number().int().positive().default(100).describe('Offset between consecutive stacks\' published ports.'),
-        bases: z.record(z.string().regex(/^[A-Z][A-Z0-9_]*$/), z.number().int().min(1).max(65535)).describe('Base host port for each port variable; stack n publishes base plus n times step.'),
+        bases: z.record(z.string().regex(/^(?!COCKPIT_PROFILE_)[A-Z][A-Z0-9_]*$/), z.number().int().min(1).max(65535)).describe('Base host port for each port variable; stack n publishes base plus n times step.'),
     })
     .strict()
     .superRefine((ports, context) => {

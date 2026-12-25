@@ -138,7 +138,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
 | `step` | Offset between consecutive stacks' published ports. | integer | `100` | greater than 0; at most 9007199254740991 |
-| `bases` | Base host port for each port variable; stack n publishes base plus n times step. | table of integer |  | required; each key: pattern `^[A-Z][A-Z0-9_]*$`; each value: 1–65535 |
+| `bases` | Base host port for each port variable; stack n publishes base plus n times step. | table of integer |  | required; each key: pattern `^(?!COCKPIT_PROFILE_)[A-Z][A-Z0-9_]*$`; each value: 1–65535 |
 
 ### `[guards]`
 

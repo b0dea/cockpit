@@ -129,7 +129,8 @@ export const INHERITED_TOOL_ENVIRONMENT = Object.freeze(['HOME', 'USER', 'LOGNAM
 export const DOCKER_CLIENT_ENVIRONMENT: ReadonlySet<string> = new Set(['PATH', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH'])
 // Names that reconfigure the Docker client, the dynamic loader, Node or a shell; a stack-declared
 // variable may never take one of them.
-export const HOST_PROCESS_CONTROL_ENV = /^(?:DOCKER_|COMPOSE_|LD_|DYLD_|LIBPATH$|SHLIB_PATH$|NODE_OPTIONS$|NODE_PATH$|BASH_ENV$|ENV$|PATH$|IFS$)/
+// COCKPIT_PROFILE_ is cockpit's own word on which profiles run, so no port, sibling or env file may set it either.
+export const HOST_PROCESS_CONTROL_ENV = /^(?:DOCKER_|COMPOSE_|COCKPIT_PROFILE_|LD_|DYLD_|LIBPATH$|SHLIB_PATH$|NODE_OPTIONS$|NODE_PATH$|BASH_ENV$|ENV$|PATH$|IFS$)/
 export const OBSERVATION_PRODUCER_BYTE_LIMIT = 256
 export const OBSERVATION_REASON_BYTE_LIMIT = 1_024
 export const ENVIRONMENT_CODES = Object.freeze({

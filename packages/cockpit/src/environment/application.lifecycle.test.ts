@@ -244,7 +244,7 @@ describe('lifecycle application contracts', () => {
         const children: Readonly<Record<string, string>>[] = []
         const outcome = await runSession({
             configPath: '/synthetic/cockpit.toml', argv: ['synthetic-agent'], cwd: '/synthetic',
-            env: { PATH: '/synthetic/bin', SHOP_HOST_PORT: '80', COCKPIT_ENTRYPOINT_SHOP_HOST_PORT: 'http://stale.localhost/' },
+            env: { PATH: '/synthetic/bin', COCKPIT_PROFILE_OFF: 'off', SHOP_HOST_PORT: '80', COCKPIT_ENTRYPOINT_SHOP_HOST_PORT: 'http://stale.localhost/' },
         }, {
             up: async () => ({ kind: 'complete', status: 0, diagnostics: [], result: {
                 stackId: stack, change: 'started', profiles: ['back-office'], ports: { SHOP_HOST_PORT: 8180, ADMIN_HOST_PORT: 8181 },

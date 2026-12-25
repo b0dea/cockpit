@@ -81,5 +81,7 @@ export async function runEnvStack(input: Readonly<{ configPath: string; env: Env
     const variables = { ...leased, ...siblings.variables }
     // A `use` since the stack came up leaves it mounting another checkout than the one named here.
     return { status: 0 as const, diagnostics: await siblings.stale(), destination: null, result: { variables },
-        artifact: Object.entries(variables).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`).join('') }
+        // A shell that evaluated an earlier stack's lines still names the profiles that one ran.
+        artifact: Object.keys(input.env).filter(name => name.startsWith('COCKPIT_PROFILE_') && !(name in variables)).map(name => `unset ${name}\n`).join('')
+            + Object.entries(variables).map(([name, value]) => `export ${name}=${shellQuote(value)}\n`).join('') }
 }

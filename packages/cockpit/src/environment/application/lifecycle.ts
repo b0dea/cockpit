@@ -37,6 +37,7 @@ import {
     type LeasePortFamilyResult,
     type PortLeaseProjection,
     leaseVariables,
+    withoutProfileVariables,
 } from '../ports.js'
 import { consumeLifecycleIssuance, admitUpProgress, planAdmittedUp, recordedForWork } from '../lifecycle.js'
 import {
@@ -1001,7 +1002,7 @@ function sessionChildEnvironment(
     env: Readonly<Record<string, string>>,
     up: Extract<UpCommandResult, { kind: 'complete' }>['result'],
 ): Readonly<Record<string, string>> {
-    return { ...env, ...leaseVariables(up.ports, up.entrypoints, up.profiles) }
+    return { ...withoutProfileVariables(env), ...leaseVariables(up.ports, up.entrypoints, up.profiles) }
 }
 
 // A session over a stack something else still holds ends with the containers running, which read as
