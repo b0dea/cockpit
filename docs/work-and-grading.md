@@ -433,9 +433,9 @@ no grade by itself, and under `checks` and `off` it decides nothing.
 ## Browser checks
 
 cockpit does not drive a browser. To have a work order or a fix proved in one, declare the product's own
-browser tests as a [`[testing]` gate](#choose-the-proving-test-tier). To let agents drive a browser, list
-your own [MCP server](harness-surfaces.md#mcp-servers-and-restrictions), or add a skill that runs your
-tooling as a [surface overlay](harness-surfaces.md#ownership-and-extension).
+browser tests as a [`[testing]` gate](#choose-the-proving-test-tier). To let agents drive a browser, follow
+[Give agents a browser](browser.md), or list your own
+[MCP server](harness-surfaces.md#mcp-servers-and-restrictions).
 
 ## Choose the proving test tier
 

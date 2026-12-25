@@ -20,6 +20,8 @@ on cockpit itself, start with [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [Environment lifecycle](environment.md): setup, bring-up, health, logs, reset and seeding;
   worktrees, Compose profiles, one-service commands and pruning stacks across the machine.
 - [Compose patterns](compose-patterns.md): vendor stubs, TLS and data restore in plain Compose.
+- [Give agents a browser](browser.md): a clean browser per checkout, test users, and keeping your own
+  sign-ins out of reach.
 - [Harness surfaces](harness-surfaces.md): what `sync` writes for each agent tool, and overlays.
 - [Extending cockpit](extending.md): supported extension points, what an upgrade replaces and the
   build-beside pattern.

@@ -279,6 +279,31 @@ instance or stale key names. Restore the checkout, or run `setup` to
 no longer has is a person's to remove. When nothing declares an environment file with a template, these
 checks pass.
 
+## Work on a feature in its own worktree
+
+Give a feature its own checkout and its own running stack while the first one keeps going. From the
+cockpit root, for a feature that changes the `api` repository:
+
+```sh
+git worktree add ../my-app-feature -b feature
+git -C ../api worktree add ../api-feature -b feature
+cd ../my-app-feature
+npm ci
+npx --no cockpit setup --config cockpit.toml                    # creates env files from their templates
+npx --no cockpit use api ../api-feature --config cockpit.toml   # serves the feature's api
+npx --no cockpit sync --config cockpit.toml
+npx --no cockpit up --config cockpit.toml                       # its own ports and containers
+```
+
+A worktree holds only what Git tracks, so commit the files `sync` writes. If `up` refuses because
+`compose.cockpit.yml` is missing, a broad ignore rule such as `/*.yml` covers it: add
+`!/compose.cockpit.yml` below that rule and commit the file.
+
+An agent runs the same steps. In a new worktree the guard first asks it to bind that worktree, and its
+refusal prints the command.
+
+When the work is merged, run `down` there and remove both worktrees.
+
 ## Serve a sibling from a worktree
 
 Point a sibling at another checkout of its repository, usually a linked worktree, for this cockpit
