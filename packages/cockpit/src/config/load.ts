@@ -13,7 +13,7 @@ import {
     type SourceProvenance,
     snapshotJson,
 } from '../environment/contract.js'
-import { CockpitConfig, EVALUATOR_COMMANDS, isRetiredGradeMode, runtimeDeclarationSha256, type EvaluatorTool, type WorkGrading } from '../schema.js'
+import { CockpitConfig, EVALUATOR_COMMANDS, isRetiredGradeMode, runtimeDeclarationSha256, stackEnvironmentFiles, type EvaluatorTool, type WorkGrading } from '../schema.js'
 import { formatShellCommand } from '../fix-catalogue.js'
 import { readBoundedFile, type BoundedRead } from '../bounded-read.js'
 import { OVERLAY_SOURCE_ROOT } from '../surfaces/contract.js'
@@ -71,6 +71,8 @@ export interface ConsumedWorkEnvironmentConfig {
     readonly siblingsRoot: string
     readonly source: SourceProvenance
     readonly siblings: readonly Readonly<{ slug: string; dir: string; environmentFiles: readonly Readonly<{ template: string; instance: string }>[] }>[]
+    /** The cockpit's own instances, from `environment.env_files`. */
+    readonly environmentFiles?: readonly Readonly<{ template: string; instance: string }>[]
     readonly grading: WorkGrading
     readonly evaluators: readonly EvaluatorTool[]
     readonly testing?: ReturnType<typeof projectTestingConfig>
@@ -106,6 +108,7 @@ export function projectWorkEnvironmentConfig(
     const loaded = configuration && typeof configuration === 'object' ? issuedConfigProjections.get(configuration) : undefined
     if (!loaded) return undefined
     const testing = loaded.config.testing === undefined ? undefined : projectTestingConfig(loaded.config.testing)
+    const environmentFiles = stackEnvironmentFiles(loaded.config).map(row => ({ template: row.template, instance: row.instance }))
     const result = { kind: 'work-environment-config-projection' as const }
     issuedWorkEnvironmentConfigProjections.set(result, Object.freeze({
         cockpitName: loaded.config.cockpit.name,
@@ -115,6 +118,7 @@ export function projectWorkEnvironmentConfig(
         siblings: Object.freeze(loaded.config.sibling.map(({ slug, dir, environment_files }) => ({ slug, dir,
             environmentFiles: (environment_files ?? []).map(row => ({ template: row.template, instance: row.instance })),
         }))),
+        ...(environmentFiles.length === 0 ? {} : { environmentFiles }),
         grading: loaded.config.work.grading,
         evaluators: Object.freeze([...evaluatorTools(loaded.config)]),
         ...(testing === undefined ? {} : { testing }),

@@ -4,7 +4,7 @@ import { realpath } from 'node:fs/promises'
 import { parseDocument } from 'yaml'
 import { readBoundedFile } from '../bounded-read.js'
 import { authenticatedExecutionOutcome, failedStepStderr, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
-import { MAX_COLD_START_SECONDS } from '../schema.js'
+import { MAX_COLD_START_SECONDS, stackEnvFilePath } from '../schema.js'
 import { consumeMachineFloorConfigProjection, type MachineFloorConfigProjection } from '../config/load.js'
 import {
     RefusalError,
@@ -153,13 +153,16 @@ export async function readComposeEnvFile(root: string, reference: string): Promi
 }
 
 // A literal fix, so the diagnostic inventory captures it.
-export function envFileUnavailable(reference: string, reason: string): EnvironmentDiagnostic {
+export function envFileUnavailable(entry: Parameters<typeof stackEnvFilePath>[0], reason: string): EnvironmentDiagnostic {
+    const reference = stackEnvFilePath(entry)
     return {
         severity: 'error',
         code: 'COMPOSE_ENV_FILE_UNAVAILABLE' satisfies typeof ENVIRONMENT_CODES.COMPOSE_ENV_FILE_UNAVAILABLE,
         target: reference,
         message: `environment.env_files lists ${reference}, which cockpit cannot hand to Compose: ${reason}`,
-        fix: 'create the file with the project\'s own preparation, or in a linked worktree copy it from the checkout that has it, or remove it from environment.env_files in cockpit.toml',
+        fix: typeof entry === 'string'
+            ? 'create the file with the project\'s own preparation, or in a linked worktree copy it from the checkout that has it, or remove it from environment.env_files in cockpit.toml'
+            : 'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml>, which creates a missing file from its template; correct one that is there but cannot be used',
     }
 }
 

@@ -5,7 +5,7 @@ import { lstat, open, readFile, readdir, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isProxy } from 'node:util/types'
-import { EnvironmentFile, type EnvironmentFile as EnvironmentFileValue } from '../schema.js'
+import { EnvironmentFile, stackEnvironmentFiles, type EnvironmentFile as EnvironmentFileValue } from '../schema.js'
 import { loadCockpitConfig } from '../config/load.js'
 import { cockpitCommand, formatShellCommand } from '../fix-catalogue.js'
 import { authenticatedExecutionOutcome, executeProbe, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
@@ -175,8 +175,9 @@ function validSource(value: unknown): value is SourceProvenance {
 
 interface EnvironmentIgnoreInput {
     readonly source: SourceProvenance
-    readonly siblingIndex: number
-    readonly siblingSlug: string
+    /** Both null for the cockpit's own files, which `environment.env_files` declares. */
+    readonly siblingIndex: number | null
+    readonly siblingSlug: string | null
     readonly mainCheckoutPath: string
     readonly siblingsRoot: string
     readonly siblingRoot: string
@@ -210,8 +211,9 @@ function snapshotIgnoreInput(value: unknown): EnvironmentIgnoreInput | undefined
     const environment = input.env
     if (!exactKeys(input, expectedKeys)
         || !validSource(input.source)
-        || !Number.isSafeInteger(input.siblingIndex) || (input.siblingIndex as number) < 0
-        || typeof input.siblingSlug !== 'string' || !SLUG.test(input.siblingSlug)
+        || !(input.siblingIndex === null && input.siblingSlug === null)
+            && (!Number.isSafeInteger(input.siblingIndex) || (input.siblingIndex as number) < 0
+                || typeof input.siblingSlug !== 'string' || !SLUG.test(input.siblingSlug))
         || typeof input.mainCheckoutPath !== 'string' || !isAbsolute(input.mainCheckoutPath)
         || resolve(input.mainCheckoutPath) !== input.mainCheckoutPath || input.mainCheckoutPath.includes('\0')
         || typeof input.siblingsRoot !== 'string' || !isAbsolute(input.siblingsRoot)
@@ -225,8 +227,8 @@ function snapshotIgnoreInput(value: unknown): EnvironmentIgnoreInput | undefined
         || Object.values(environment).some((entry) => typeof entry !== 'string')) return undefined
     return {
         source: { ...input.source },
-        siblingIndex: input.siblingIndex as number,
-        siblingSlug: input.siblingSlug,
+        siblingIndex: input.siblingIndex as number | null,
+        siblingSlug: input.siblingSlug as string | null,
         mainCheckoutPath: input.mainCheckoutPath,
         siblingsRoot: input.siblingsRoot,
         siblingRoot: input.siblingRoot,
@@ -391,15 +393,15 @@ async function boundedFileCheck(path: string): Promise<FilesystemCheck | undefin
     }
 }
 
-function ignoreFiles(root: string, declarations: EnvironmentFileValue): readonly string[] | undefined {
+function ignoreFiles(topLevel: string, root: string, declarations: EnvironmentFileValue): readonly string[] | undefined {
     const result = new Set<string>()
     for (const relativePath of [declarations.instance, declarations.template]) {
         const absolute = resolve(root, relativePath)
         if (!confinedPath(root, absolute)) return undefined
         let cursor = dirname(absolute)
-        while (confinedPath(root, cursor)) {
+        while (confinedPath(topLevel, cursor)) {
             result.add(resolve(cursor, '.gitignore'))
-            if (cursor === root) break
+            if (cursor === topLevel) break
             cursor = dirname(cursor)
         }
     }
@@ -409,7 +411,7 @@ function ignoreFiles(root: string, declarations: EnvironmentFileValue): readonly
 async function ignoreRepositoryChecks(
     input: EnvironmentIgnoreInput,
     root: { canonicalPath: string; identity: DirectoryIdentity },
-): Promise<readonly FilesystemCheck[] | undefined> {
+): Promise<Readonly<{ topLevel: string; checks: readonly FilesystemCheck[] }> | undefined> {
     const rootCheck = await directoryCheck(root.canonicalPath, root.identity)
     if (!rootCheck) return undefined
     const identityStep = probeStep(
@@ -438,12 +440,14 @@ async function ignoreRepositoryChecks(
     const [topLevel, gitDirectory, commonDirectory] = await Promise.all(lines.map(async (path) => {
         try { return await realpath(path) } catch { /* An unresolvable Git path yields no identity; the caller reports the failed observation. */ return undefined }
     }))
-    if (topLevel !== root.canonicalPath || !gitDirectory || !commonDirectory) return undefined
-    const [git, common] = await Promise.all([stableDirectory(gitDirectory), stableDirectory(commonDirectory)])
-    if (!git || !common) return undefined
-    const ignored = ignoreFiles(root.canonicalPath, input.environmentFile)
+    // A sibling is a whole checkout; the cockpit root may be a directory inside one.
+    if (!topLevel || !gitDirectory || !commonDirectory
+        || (input.siblingIndex === null ? !confinedPath(topLevel, root.canonicalPath) : topLevel !== root.canonicalPath)) return undefined
+    const [top, git, common] = await Promise.all([topLevel, gitDirectory, commonDirectory].map(stableDirectory))
+    if (!top || !git || !common) return undefined
+    const ignored = ignoreFiles(topLevel, root.canonicalPath, input.environmentFile)
     if (!ignored) return undefined
-    const dotGit = resolve(root.canonicalPath, '.git')
+    const dotGit = resolve(topLevel, '.git')
     let administrativeFile: string | undefined
     try {
         const status = await lstat(dotGit)
@@ -458,7 +462,7 @@ async function ignoreRepositoryChecks(
     const worktreeConfig = resolve(git.canonicalPath, 'config.worktree')
     const checks = await setupFilesystemChecks({
         sourcePath: input.source.path,
-        directories: [root, git, common],
+        directories: [root, top, git, common],
         configurationPaths: [resolve(common.canonicalPath, 'config')],
         administrativePaths: [
             ...(administrativeFile ? [administrativeFile] : []),
@@ -480,11 +484,11 @@ async function ignoreRepositoryChecks(
         checks,
     ))
     return configurationInventory
-        && await validConfigurationInventory(configurationInventory, root.canonicalPath, [
+        && await validConfigurationInventory(configurationInventory, topLevel, [
             resolve(common.canonicalPath, 'config'),
             worktreeConfig,
         ]) === 'valid'
-        ? checks
+        ? { topLevel, checks }
         : undefined
 }
 
@@ -506,15 +510,19 @@ export async function observeEnvironmentIgnore<T>(
         stableDirectory(input.siblingsRoot),
     ])
     if (!mainCheckout || !siblingsDirectory) return undefined
-    const sibling = loaded.result.config.sibling[input.siblingIndex]
-    const environmentFile = sibling?.environment_files?.[input.environmentFileIndex]
-    const expectedRoot = sibling ? resolve(input.siblingsRoot, sibling.dir) : undefined
-    if (!sibling || sibling.slug !== input.siblingSlug || expectedRoot !== root.canonicalPath
+    const { config } = loaded.result
+    const sibling = input.siblingIndex === null ? undefined : config.sibling[input.siblingIndex]
+    const declared = input.siblingIndex === null ? stackEnvironmentFiles(config) : sibling?.environment_files
+    const environmentFile = declared?.[input.environmentFileIndex]
+    const expectedRoot = input.siblingIndex === null ? dirname(loaded.result.source.path)
+        : sibling ? resolve(input.siblingsRoot, sibling.dir) : undefined
+    if (!environmentFile || (sibling?.slug ?? null) !== input.siblingSlug || expectedRoot !== root.canonicalPath
         || resolve(dirname(loaded.result.source.path), loaded.result.config.cockpit.siblings_root) !== siblingsDirectory.canonicalPath
         || JSON.stringify(environmentFile) !== JSON.stringify(input.environmentFile)) return undefined
     const sanitizedInput = { ...input, env: gitEnvironment(input.env) }
-    const repositoryChecks = await ignoreRepositoryChecks(sanitizedInput, root)
-    if (!repositoryChecks) return undefined
+    const repository = await ignoreRepositoryChecks(sanitizedInput, root)
+    if (!repository) return undefined
+    const repositoryChecks = repository.checks
 
     const ignoreStatus = await observeIgnoreStatus(ignoreProbeStep(
         'setup:observe:environment-ignore',
@@ -550,7 +558,7 @@ export async function observeEnvironmentIgnore<T>(
         ['rev-parse', '--path-format=absolute', '--show-toplevel'],
         repositoryChecks,
     ))
-    if (!finalRoot || finalRoot.toString('utf8').trimEnd() !== root.canonicalPath
+    if (!finalRoot || finalRoot.toString('utf8').trimEnd() !== repository.topLevel
         || Date.now() > validThrough) return undefined
 
     const result: unknown = use()

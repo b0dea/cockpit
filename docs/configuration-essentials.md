@@ -43,6 +43,9 @@ template = ".env.example"   # tracked in the sibling
 instance = ".env"           # created from it by setup
 ```
 
+A template can ask `setup` for
+[random values](environment.md#create-environment-files-from-templates), such as `SESSION_KEY={generate:hex:32}`.
+
 ## `[ports]`
 
 The base host port of every published port, by variable name. Each parallel stack publishes the

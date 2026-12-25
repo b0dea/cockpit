@@ -7,7 +7,7 @@ import type { ConsumedLoadedConfig } from '../config/load.js'
 import { cockpitCommand, oneCommandLine } from '../fix-catalogue.js'
 import { bindBounds, redirectedBindSources } from './compose-topology.js'
 import { authenticatedExecutionOutcome, failedStepStderr, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
-import { mounted, type CockpitConfig } from '../schema.js'
+import { mounted, stackEnvFilePath, type CockpitConfig } from '../schema.js'
 import { COMPOSE_OWNERSHIP_FILE, renderComposeOwnership } from './compose-ownership.js'
 import {
     issueLifecycleRunContext,
@@ -620,12 +620,13 @@ export function createLifecycleCommandAdapters(
             `${COMPOSE_OWNERSHIP_FILE} is missing or does not match the current Compose files and cockpit.toml; run ${cockpitCommand('sync')}`,
             COMPOSE_OWNERSHIP_FILE))
         const envFiles: ComposeEnvFile[] = []
-        for (const reference of currentBinding.config.environment.env_files ?? []) {
+        for (const entry of currentBinding.config.environment.env_files ?? []) {
+            const reference = stackEnvFilePath(entry)
             const file = await readComposeEnvFile(currentBinding.checkoutRoot, reference)
             if (file.kind === 'complete') {
                 envFiles.push(file.file)
                 inputs = { ...inputs, [reference]: file.file.sha256 }
-            } else if (purpose !== 'teardown') return refuse?.([envFileUnavailable(reference, file.reason)])
+            } else if (purpose !== 'teardown') return refuse?.([envFileUnavailable(entry, file.reason)])
         }
         artifacts = [...declared, override]
         inputs = { ...inputs, ...Object.fromEntries(declared.map(({ reference, sha256 }) => [reference, sha256])),

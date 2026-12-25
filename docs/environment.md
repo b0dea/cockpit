@@ -116,15 +116,20 @@ Keep the values your Compose files interpolate in dotenv files and declare them,
 ```toml
 [environment]
 compose_files = ["compose.yml"]
-env_files = ["env/.env.shared", "env/.env.local"]
+env_files = [
+  "env/.env.shared",
+  { template = "env/stack.env.example", instance = "env/.env.local" },
+]
 ```
 
+- A path names a file the project prepares itself. A `template` and an `instance` name a file `setup`
+  [creates from the tracked template](#create-environment-files-from-templates).
 - A later file wins over an earlier one. A leased port or a sibling variable wins over every file, so
   a file that also serves plain `docker compose` cannot move a stack onto another checkout's port.
 - cockpit reads the names and a digest. It records no value, prints none, and hands Compose the path.
 - `up` refuses with `COMPOSE_ENV_FILE_UNAVAILABLE` when a file is missing, is a symbolic link, or sets a
   variable that steers Docker itself (`COMPOSE_*`, `DOCKER_*`). `check` accepts a missing one, because a fresh clone and a CI job
-  have none. `down` and `reset` need no file.
+  have none. `down` and `reset` need no file. Where the entry has a template, the refusal says to run `setup`.
 - A changed file changes the stack's inputs: run `down`, then `up`.
 
 A `${VAR}` that neither cockpit nor a declared file sets, and that has no default, is refused with
@@ -133,6 +138,34 @@ project's `.env` by itself here: declare that file if the stack needs it.
 
 An untracked file that holds secrets belongs where the guard keeps agents out: a name starting
 `.env`, a `.secrets` directory, or a path listed in [`[guards] secret_paths`](configuration-reference.md#guards).
+The guard keeps agents out of an `instance` whatever its name.
+
+### Create environment files from templates
+
+`setup` creates each missing instance from its tracked template, for a sibling's
+[`environment_files`](configuration-reference.md#siblingenvironment_files) and for the stack's own `env_files`.
+The template must be tracked, the instance must be ignored by the repository, and only you can read the new file.
+
+Let `setup` make the throwaway secrets a local stack needs. In the template, write a token where the
+random part of a value goes:
+
+```dotenv
+SESSION_KEY={generate:hex:32}
+WEBHOOK_SECRET=whsec_{generate:base64:32}
+DATABASE_URL=postgres://shop:{generate:hex:16}@db/shop
+```
+
+- Each token becomes that many fresh random bytes, from 16 to 64, written as `hex` or `base64`. Use `hex`
+  inside a URL. Every token gets its own value, so write a secret two services share under one name.
+- The rest of the template is copied as it is. A token in a comment stays text.
+- `setup` refuses a token it cannot fill with `ENVIRONMENT_FILE_MALFORMED`, naming the template, line and key,
+  and writes nothing.
+- When a template gains keys, the next `setup` appends them to the existing instance, generated values
+  included, and lists their names under `SETUP_ENVIRONMENT_KEYS_ADDED`. It never changes, reorders or removes
+  a line that is there. Delete a line to have its value generated again.
+- `setup` compares key names line by line, so it refuses to append to an instance that repeats a key or
+  spreads a value over several lines. It leaves the instance alone where the template does.
+- No generated value is printed, logged or recorded outside the instance.
 
 ### Jobs that run once
 
@@ -222,10 +255,12 @@ cleanup, even when its holder is no longer running.
 exist inside the siblings root, both as written and after following links. Get missing checkouts
 onto disk, for example with `cockpit setup`, before `sync`.
 
-`doctor` and `preflight` inspect every declared environment file in every sibling and list all
-failing paths, so one healthy file cannot hide another's missing instance or stale key names.
-Restore the checkout or bring its instance keys in line with its template. When no sibling declares
-an environment file, these checks pass.
+`doctor` and `preflight` inspect every declared environment file in every sibling, and each `env_files`
+entry with a template, and list all failing paths, so one healthy file cannot hide another's missing
+instance or stale key names. Restore the checkout, or run `setup` to
+[create the instance or add the missing keys](#create-environment-files-from-templates); a key the template
+no longer has is a person's to remove. When nothing declares an environment file with a template, these
+checks pass.
 
 ## Serve a sibling from a worktree
 
@@ -286,8 +321,8 @@ files; run `git fetch` in it, then `git merge --ff-only '@{upstream}'` in a call
 ## Lifecycle and ownership
 
 `setup` gets the declared sibling checkouts onto disk and wires them up. `mount` controls how the
-stack uses a checkout and `acquire` how it gets onto disk; the two are independent. Setup looks at
-declared secret-file paths but never reads or copies their contents.
+stack uses a checkout and `acquire` how it gets onto disk; the two are independent. It also
+[creates the declared environment files from their templates](#create-environment-files-from-templates).
 
 **Instruction files.** An agent started inside a sibling loads only what its own tool reads: Codex
 and OpenCode read **AGENTS.md**, Claude Code reads **CLAUDE.md**, as runs of each tool beside a

@@ -3,6 +3,7 @@ import { proposeGeneratedEnvironmentRepair } from '../../repair.js'
 import { dirname, join, resolve } from 'node:path'
 import { loadCockpitConfig, observeConfigSource } from '../../config/load.js'
 import type { Diagnostic } from '../../diagnostics.js'
+import { stackEnvFilePath } from '../../schema.js'
 import { classifyGeneratedPaths, encodeOwnershipManifest, type SurfacePriorOwnedEntry } from '../../surfaces/ownership.js'
 import { SIBLING_GUIDE_MARKER } from '../../surfaces/projection.js'
 import type { SurfaceObservedEntry } from '../../surfaces/sync.js'
@@ -268,7 +269,7 @@ async function composeTopologyDiagnostics(
     const root = dirname(loaded.result.source.path)
     const siblingsRoot = resolve(root, config.cockpit.siblings_root)
     const [files, envFiles] = await Promise.all([readComposeArtifacts(root, config.environment.compose_files),
-        Promise.all((config.environment.env_files ?? []).map(reference => readComposeEnvFile(root, reference)))])
+        Promise.all((config.environment.env_files ?? []).map(entry => readComposeEnvFile(root, stackEnvFilePath(entry))))])
     // An env file is often untracked, so a fresh clone or a CI job lacks it; what it would set is unknown there, and `up` judges it.
     const names = envFiles.flatMap(file => file.kind === 'complete' ? file.file.names : [])
     const supplied = new Set([...Object.keys(config.ports.bases), ...config.sibling.map(sibling => sibling.var), 'COCKPIT_OWNER_ID', 'COCKPIT_STACK_ID', ...names])

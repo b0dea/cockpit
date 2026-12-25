@@ -49,7 +49,7 @@ each measurement. In short: Claude Code and OpenCode are `enforced`; Codex only 
 
 Only in paths the configuration declares and a preview you accepted shows. cockpit writes generated
 files into the cockpit checkout, plus declared outputs in a sibling such as an environment file
-seeded from its template, and records every generated file. `setup` can clone a missing sibling from
+created from its template, and records every generated file. `setup` can clone a missing sibling from
 its declared remote. It never rewrites Git remotes or edits undeclared files.
 
 ## Can two agents use the same machine at once?
@@ -59,7 +59,8 @@ Yes. Each checkout, a linked worktree included, leases its own port family and r
 
 ## What happens to my secrets?
 
-`setup` inspects declared secret-file paths without reading or copying their contents. `sync`
+`setup` [creates a declared environment file from its template](environment.md#create-environment-files-from-templates)
+and reads an existing one only for its key names. It prints and records no value. `sync`
 creates an ignore boundary for central secret sources before any exist, and where a tool runs the
 guard, it denies agents editing or staging declared environment and secret files and reading
 secrets. None of this isolates secrets from malicious code running as your user. See

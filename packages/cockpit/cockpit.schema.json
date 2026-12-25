@@ -143,7 +143,7 @@
                 "template": {
                   "type": "string",
                   "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$",
-                  "description": "Tracked template file the instance is created from."
+                  "description": "Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes."
                 },
                 "instance": {
                   "type": "string",
@@ -798,20 +798,53 @@
           "uniqueItems": true
         },
         "env_files": {
-          "description": "Dotenv files, relative to the cockpit, that set the ${VAR} references of the Compose files, as docker compose --env-file reads them; a later file wins, and a leased port or sibling variable wins over all.",
+          "description": "Dotenv files, relative to the cockpit, that set the ${VAR} references of the Compose files, as docker compose --env-file reads them; a later file wins, and a leased port or sibling variable wins over all. Give a template and an instance instead of a path to have setup create the file.",
           "minItems": 1,
           "maxItems": 16,
           "type": "array",
           "items": {
-            "type": "string",
-            "allOf": [
+            "anyOf": [
               {
                 "type": "string",
-                "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$"
+                "allOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$"
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^[^:]+$"
+                  }
+                ]
               },
               {
-                "type": "string",
-                "pattern": "^[^:]+$"
+                "type": "object",
+                "properties": {
+                  "template": {
+                    "type": "string",
+                    "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$",
+                    "description": "Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes."
+                  },
+                  "instance": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(?!\\/)(?![A-Za-z][A-Za-z0-9+.-]*:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\\\)(?:[^/\\x00-\\x1f\\x7f]+\\/)*[^/\\x00-\\x1f\\x7f]+$"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[^:]+$"
+                      }
+                    ],
+                    "description": "Machine-local file created from the template and left out of version control."
+                  }
+                },
+                "required": [
+                  "template",
+                  "instance"
+                ],
+                "additionalProperties": false
               }
             ]
           },
@@ -1074,6 +1107,14 @@
       "rule": "unique"
     },
     {
+      "path": "environment.env_files[].instance",
+      "rule": "unique"
+    },
+    {
+      "path": "environment.env_files[]",
+      "rule": "template_and_instance_differ"
+    },
+    {
       "path": "environment.install_policies[].toolchain+lockfile",
       "rule": "unique"
     },
@@ -1126,6 +1167,14 @@
     },
     {
       "path": "sibling[].environment_files[]",
+      "rule": "template_and_instance_differ"
+    },
+    {
+      "path": "environment.env_files[].instance",
+      "rule": "unique"
+    },
+    {
+      "path": "environment.env_files[]",
       "rule": "template_and_instance_differ"
     },
     {

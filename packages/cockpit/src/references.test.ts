@@ -54,6 +54,8 @@ function configurationReferenceGaps(page: string, schema: SchemaNode): string[] 
         const branches = Array.isArray(node.anyOf) ? node.anyOf : Array.isArray(node.oneOf) ? node.oneOf : []
         return !isTable(node) && branches.length > 0 && branches.every(isTable) ? branches as SchemaNode[] : undefined
     }
+    /** The branches of a union that are tables, where a list also takes a plain value in their place. */
+    const tableBranches = (node: SchemaNode) => (Array.isArray(node.anyOf) ? node.anyOf : Array.isArray(node.oneOf) ? node.oneOf : []).filter(isTable) as SchemaNode[]
     const facts = (node: SchemaNode, row: string, where: string) => {
         if (node.default !== undefined) expectText(row, JSON.stringify(node.default), where, 'default')
         if (typeof node.description === 'string') expectText(row, node.description, where, 'description')
@@ -96,7 +98,7 @@ function configurationReferenceGaps(page: string, schema: SchemaNode): string[] 
             if (required.has(key)) expectText(matches[0]![4]!, 'required', path, 'required')
             // The field's own sentence belongs in the Meaning cell, not folded into the constraints.
             if (typeof child.description === 'string' && matches[0]![1] !== child.description) gaps.push(`${path}: Meaning cell does not hold the description`)
-            const nested = isTable(child) ? [child] : isTable(child.items) ? [child.items as SchemaNode] : variants(child) ?? (isNode(child.items) ? variants(child.items) : undefined) ?? []
+            const nested = isTable(child) ? [child] : isTable(child.items) ? [child.items as SchemaNode] : variants(child) ?? (isNode(child.items) ? tableBranches(child.items) : [])
             const links = [...matches[0]![2]!.matchAll(/\]\(#([^)]+)\)/g)].map(match => match[1]!)
             if (links.length !== nested.length) gaps.push(`${path}: links ${links.length} tables, expected ${nested.length}`)
             nested.forEach((branch, index) => table(branch, links[index] ?? '', path))
