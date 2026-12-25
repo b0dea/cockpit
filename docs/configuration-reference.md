@@ -118,7 +118,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `template` | Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes. | string |  | required; pattern [P1](#patterns) |
+| `template` | Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes. In a file of environment.env_files, `up` refuses a value that still holds {fill}, which a person replaces. | string |  | required; pattern [P1](#patterns) |
 | `instance` | Machine-local file created from the template and left out of version control. | string |  | required; pattern [P1](#patterns) |
 
 ### `[sibling.derives]`
@@ -259,7 +259,7 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 
 | Key | Meaning | Type | Default | Constraints |
 | --- | --- | --- | --- | --- |
-| `template` | Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes. | string |  | required; pattern [P1](#patterns) |
+| `template` | Tracked template file the instance is created from; {generate:hex:32} or {generate:base64:32} in a value becomes that many fresh random bytes. In a file of environment.env_files, `up` refuses a value that still holds {fill}, which a person replaces. | string |  | required; pattern [P1](#patterns) |
 | `instance` | Machine-local file created from the template and left out of version control. | string |  | required; pattern [P1](#patterns); pattern `^[^:]+$` |
 
 ### `[[environment.install_policies]]`

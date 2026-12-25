@@ -143,6 +143,9 @@ export async function readComposeArtifact(root: string, reference: string, expec
     }
 }
 
+// `KEY={fill}`, which a template writes for a value only a person has. A trailing comment and Compose's `${fill}` are not one.
+const UNFILLED_VALUE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(?:(?!\s#).)*(?<!\$)\{fill\}/
+
 /** An `environment.env_files` entry inside `root`: the names it sets and its digest. Its values stay in the file. */
 export async function readComposeEnvFile(root: string, reference: string): Promise<
     Readonly<{ kind: 'complete'; file: ComposeEnvFile }> | Readonly<{ kind: 'missing' | 'unavailable'; reason: string }>> {
@@ -159,6 +162,8 @@ export async function readComposeEnvFile(root: string, reference: string): Promi
     if (control !== undefined) return { kind: 'unavailable', reason: `it sets ${control}, which ${control.startsWith('COCKPIT_') ? 'cockpit sets for each active profile' : 'would change how Docker Compose itself runs'}` }
     const { keys, unassigned } = parseEnvKeys(artifact.source)
     if (unassigned > 0) return { kind: 'unavailable', reason: 'it holds a line that is not KEY=value' }
+    const unfilled = artifact.source.split('\n').flatMap((line) => UNFILLED_VALUE.exec(line)?.[1] ?? [])
+    if (unfilled.length > 0) return { kind: 'missing', reason: `a person still has to replace {fill} in it, for ${unfilled.join(', ')}` }
     return { kind: 'complete', file: { path: artifact.canonicalPath, sha256: artifact.sha256, names: keys.map(({ name }) => name).sort(),
         empty: keys.filter(({ valueless, quotedEmpty }) => valueless || quotedEmpty).map(({ name }) => name).sort() } }
 }
