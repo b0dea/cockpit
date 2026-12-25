@@ -732,7 +732,7 @@ describe('authenticated runtime topology and service health', () => {
                 const labels = typeof value.Labels === 'string'
                     ? Object.fromEntries(value.Labels.split(',').map((item) => [item.slice(0, item.indexOf('=')), item.slice(item.indexOf('=') + 1)]))
                     : value.Labels
-                return JSON.stringify({ ID: value.ID, State: value.State, Health: value.Health, Labels: labels,
+                return JSON.stringify({ ID: value.ID, State: value.State, Health: value.Health, ExitCode: value.ExitCode, Labels: labels,
                     Mounts: value.Mounts ?? [], Ports: value.Ports ?? {} })
             })()
             : '{}'
@@ -800,6 +800,11 @@ suffix_7_is_start() {
   shift $(( $# - 7 ))
   [ "$1" = --progress ] && [ "$2" = quiet ] && [ "$3" = up ] && [ "$4" = --detach ] && [ "$5" = --wait ] && [ "$6" = --no-deps ] && [ "$7" = api ]
 }
+suffix_6_is_job_start() {
+  [ "$#" -ge 6 ] || return 1
+  shift $(( $# - 6 ))
+  [ "$1" = --progress ] && [ "$2" = quiet ] && [ "$3" = up ] && [ "$4" = --detach ] && [ "$5" = --no-deps ] && [ "$6" = api ]
+}
 suffix_5_is_status() {
   [ "$#" -ge 5 ] || return 1
   shift $(( $# - 5 ))
@@ -844,7 +849,7 @@ suffix_has_abi_command() {
 if has_argument config "$@" && has_argument --no-env-resolution "$@"; then
   printf '%s' ${shellQuote(topologyStderr)} >&2
   ${topologyInvalidUtf8 ? "printf '\\377'" : `printf '%s' ${shellQuote(topologyOutput)}`}
-elif suffix_7_is_start "$@"; then
+elif suffix_7_is_start "$@" || suffix_6_is_job_start "$@"; then
   printf '%s' ${shellQuote(startStderr)} >&2
   ${startDelayMs === 0 ? ':' : `/bin/sleep ${(startDelayMs / 1_000).toFixed(3)}`}
   exit ${startExitCode}
@@ -866,6 +871,8 @@ elif suffix_11_is_launcher "$@"; then
   exit ${launcherExitCode}
 elif suffix_5_is_running "$@"; then
   exit 0
+elif has_argument container "$@" && has_argument wait "$@"; then
+  printf '%s\\n' ${Number(controls.ExitCode ?? 0)}
 elif has_argument inspect "$@" && has_dependency_inspect_argument "$@"; then
   printf '%s' ${shellQuote(dependencyInspectOutput)}
 elif has_argument exec "$@" && suffix_2_is_architecture "$@"; then
@@ -1349,6 +1356,33 @@ fi
         }))
         expect(isRuntimeServiceEvidence(evidence)).toBe(true)
         expect(isRuntimeServiceEvidence({ ...evidence })).toBe(false)
+    })
+
+    it('waits for a job another service needs finished, and admits it only once it exited with status 0', async () => {
+        const services = { api: {}, web: { depends_on: { api: { condition: 'service_completed_successfully' } } } }
+        const finished = await serviceRun(await admittedTopology({ services }, [running({ State: 'exited' })]))
+        expect(finished.stages).toEqual(['start', 'status', 'identity', 'wait', 'health'])
+        // Compose's own --wait reports a container that exits as a failure, whatever its status.
+        expect(finished.steps[0]!.argv).not.toContain('--wait')
+        if (finished.outcome.kind !== 'observed') throw new Error(finished.outcome.kind)
+        expect(admitRuntimeServiceHealth(finished.outcome.observation)).toMatchObject({ service: 'api', state: 'exited', health: null })
+
+        for (const [controls, shortfall] of [
+            [{ State: 'exited', ExitCode: 3 }, 'the job exited with status 3'],
+            [{ State: 'running' }, "Docker reported the job's container running, not exited"],
+        ] as const) {
+            const { outcome } = await serviceRun(await admittedTopology({ services }, [running(controls)]))
+            if (outcome.kind !== 'observed') throw new Error(outcome.kind)
+            expect(admitRuntimeServiceHealth(outcome.observation)).toBeUndefined()
+            expect(runtimeServiceHealthShortfall(outcome.observation)).toBe(shortfall)
+        }
+    })
+
+    it('refuses a finished service nothing waits for, and says how to declare a job', async () => {
+        const topology = await admittedTopology({ services: { api: {}, web: { depends_on: { api: { condition: 'service_started' } } } } },
+            [running({ State: 'exited', StartExitCode: 1, StartStderr: 'container synthetic-api-1 exited (0)' })])
+        const { outcome } = await serviceRun(topology)
+        expect(outcome).toMatchObject({ kind: 'failure', reason: expect.stringContaining('condition: service_completed_successfully') })
     })
 
     it('issues mount materialization only from exact current container mounts', async () => {

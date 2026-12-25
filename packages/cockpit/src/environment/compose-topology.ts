@@ -50,6 +50,8 @@ export interface ComposeServiceTopology {
     readonly id: string
     readonly ports: readonly ComposePublishedPort[]
     readonly healthcheck: boolean
+    /** A job another service waits for with `service_completed_successfully`; it exits rather than serving. */
+    readonly runsOnce?: true
     readonly image: string | null
     readonly build: boolean
     /** The service's fixed `container_name`, `null` when Compose names the container itself. */
@@ -180,6 +182,12 @@ export function composePublishedPorts(rawPorts: unknown = []): readonly ComposeP
     return ports.every(port => port !== undefined) ? ports : undefined
 }
 
+/** The dependencies a service waits for to finish, which is how Compose files declare a job. */
+export function awaitedCompletions(dependsOn: unknown): readonly string[] {
+    return Object.entries(record(dependsOn) ?? {}).flatMap(([name, dependency]) =>
+        record(dependency)?.condition === 'service_completed_successfully' ? [name] : [])
+}
+
 function projectServices(stdout: Buffer): readonly ComposeServiceTopology[] | undefined {
     let parsed: unknown
     try { parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(stdout)) } catch { return undefined } // The caller refuses output that is not UTF-8 JSON; parser text would quote it.
@@ -187,6 +195,7 @@ function projectServices(stdout: Buffer): readonly ComposeServiceTopology[] | un
     if (!services) return undefined
     const names = Object.keys(services).sort()
     if (names.length > SERVICE_LIMIT || names.some(name => !SERVICE_ID.test(name))) return undefined
+    const jobs = new Set(names.flatMap(name => awaitedCompletions(record(services[name])?.depends_on)))
     const projected: ComposeServiceTopology[] = []
     for (const id of names) {
         const service = record(services[id])
@@ -214,7 +223,7 @@ function projectServices(stdout: Buffer): readonly ComposeServiceTopology[] | un
             mountSources.push(source)
         }
         projected.push({
-            id, ports, healthcheck,
+            id, ports, healthcheck, ...jobs.has(id) ? { runsOnce: true as const } : {},
             image: image ?? null, build: service.build !== undefined, containerName: containerName ?? null, mountSources,
             ...profiles.length > 0 ? { profiles: profiles as string[] } : {},
         })
@@ -505,7 +514,8 @@ export async function assessComposeTopology(
             message: `service ${service.id} sets container_name ${JSON.stringify(service.containerName)}, and Docker allows one container of a name, so a second checkout's stack fails to start`,
             fix: `remove container_name from service ${service.id} and address it by its Compose service name, or with docker compose exec ${service.id}`,
         })
-        if (!service.healthcheck) diagnostics.push({
+        // A job is ready once it has finished, so a healthcheck would add nothing.
+        if (!service.healthcheck && !service.runsOnce) diagnostics.push({
             severity: 'warning' as const, code: 'COMPOSE_HEALTHCHECK_MISSING', target: `compose:${service.id}`,
             message: `service ${service.id} declares no Compose healthcheck, so running is treated as ready`,
             fix: `add a healthcheck to service ${service.id} that succeeds only once it serves requests`,

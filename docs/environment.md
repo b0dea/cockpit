@@ -67,7 +67,7 @@ ones name no relative paths.
 | `COMPOSE_CONTAINER_NAME_FIXED` | fails | Docker allows one container of a name, so a second checkout's stack would fail to start. Remove `container_name` and address the service by its Compose name. |
 | `COMPOSE_IMAGE_TAG_SHARED` | fails | With `build` and a fixed `image`, one checkout's build replaces the image another's stack runs. Remove `image`. |
 | `COMPOSE_PROFILE_UNDEFINED` | fails | A profile in `environment.profiles` or a `profile:<name>` mount that no service declares: Compose would accept it and start nothing. |
-| `COMPOSE_HEALTHCHECK_MISSING` | warns | Without a healthcheck, running is treated as ready. |
+| `COMPOSE_HEALTHCHECK_MISSING` | warns | Without a healthcheck, running is treated as ready. A [job](#jobs-that-run-once) needs none. |
 | `COMPOSE_IMAGE_UNPINNED` | warns | An image referenced by tag rather than digest. |
 
 `doctor` reports a refusal from this check as itself, with its fix. `init` shows the port, container
@@ -103,6 +103,35 @@ Mounts must match the declaration in both directions:
   there fails. When a service fails to start, `up` adds `BIND_SOURCE_MISSING` for each of its bind
   sources that did not exist beforehand. `cockpit.toml` has no step that creates one: create it with
   the project's own preparation before `up`.
+
+### Jobs that run once
+
+A migration, a bucket setup or a replica-set initiation runs, finishes and exits. Declare it the way
+Compose does, by having each service that needs it wait for it to finish:
+
+```yaml
+services:
+  api:
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  migrate:
+    build: ${API_DIR:-./api}
+    command: ["npm", "run", "db:migrate"]
+```
+
+`up` then waits until the job exits, counts exit status 0 as ready, and refuses any other status with
+the job's last log lines. `cold_start_seconds` covers the wait. A later `up` of a stack that is already
+up does not run the job again; one that starts a stopped stack does, as Compose would, so write the
+job to be rerun. `restart --service <job>` runs it again and `preflight` accepts it as finished.
+
+`up` starts services one after another in dependency order and waits for each, so a healthcheck must not
+wait for what a later job does. A database whose healthcheck passes only once its replica set exists,
+initiated by a job that depends on it, never becomes healthy: let the healthcheck say the server
+answers, and let the services that need the replica set wait for the job.
+
+A service that exits while nothing waits for it to finish is refused, whatever its status, because
+cockpit cannot tell a finished job from a server that quit.
 
 ### Scaffold a Compose file
 
@@ -889,7 +918,8 @@ started by `up` from this checkout; after `down` they refuse and name `up`.
 - `ps` lists every service with its container state, health and status; a service with no container
   is `absent`.
 - `restart --service <name>` restarts the container in place, without its dependents, then waits for
-  it as `up` does and reports its last log lines when it does not become healthy.
+  it as `up` does and reports its last log lines when it does not become healthy. A
+  [job](#jobs-that-run-once) runs again.
 - `rebuild --service <name>` builds the image, replaces the container and waits the same way, for a
   change baked into the image. It also works on a stack whose start stopped at that service, and
   records the new container so `preflight` follows it.

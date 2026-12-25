@@ -40,6 +40,7 @@ import {
 import { consumeLifecycleIssuance, admitUpProgress, planAdmittedUp } from '../lifecycle.js'
 import {
     admitRuntimeServiceHealth,
+    runtimeServiceSettled,
     revalidateRuntimeService,
     startRuntimeService,
     observeRuntimeServiceColdStart,
@@ -518,7 +519,7 @@ async function executeUpRound(
                     if (states.kind !== 'complete') setAside(service.id, [], { unread: states.reason })
                     else {
                         const state = states.services.find(({ service: name }) => name === service.id)
-                        if (state?.state !== 'running' || state.health !== (service.healthcheck ? 'healthy' : null)) setAside(service.id, [])
+                        if (!state || !runtimeServiceSettled(service, state)) setAside(service.id, [])
                     }
                 }
             }

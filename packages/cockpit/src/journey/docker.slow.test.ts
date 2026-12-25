@@ -4,25 +4,40 @@ import { createMachine, createProduct, explain, JOURNEY_TIMEOUT, ok, PRODUCT_FIL
 
 afterAll(removeScratch)
 
+// A job the app waits for, as a migration or a bucket setup is: it runs once and exits.
+const withJob = (compose: string, image: string) => compose.replace('  app:\n', `  prepare:
+    image: ${image}
+    command: ["sh", "-c", "echo prepared"]
+  app:
+    depends_on: { prepare: { condition: service_completed_successfully } }
+`)
+
 // Keeps the fake docker honest: the same journey against a real daemon. Opt in with
 // COCKPIT_JOURNEY_DOCKER=1 and a running daemon; COCKPIT_JOURNEY_IMAGE names a local image with a
 // shell (default alpine:3.20), which must already be local so the journey needs no registry. It
 // never starts a daemon. Set DOCKER_HOST when the daemon is not on the default socket: each command runs
 // with an isolated home, so the Docker CLI does not see the current user's contexts.
-it.skipIf(process.env.COCKPIT_JOURNEY_DOCKER !== '1')('brings a tiny stack up and down against the real Docker daemon', () => {
+it.skipIf(process.env.COCKPIT_JOURNEY_DOCKER !== '1')('brings a tiny stack with a job up and down against the real Docker daemon', () => {
     const image = process.env.COCKPIT_JOURNEY_IMAGE ?? 'alpine:3.20'
     const docker = execFileSync('/bin/sh', ['-c', 'command -v docker'], { encoding: 'utf8' }).trim()
     const info = spawnSync(docker, ['image', 'inspect', image], { encoding: 'utf8' })
     expect(info.status, `docker cannot reach a daemon holding ${image}: ${info.stderr}`).toBe(0)
     const machine = createMachine('real', { realDocker: docker })
-    const shop = createProduct('real', { machine, files: { 'compose.yml': PRODUCT_FILES['compose.yml']!.replace('node:22-alpine', image) } })
+    const shop = createProduct('real', { machine, files: { 'compose.yml': withJob(PRODUCT_FILES['compose.yml']!.replace('node:22-alpine', image), image) } })
     for (const name of ['DOCKER_HOST', 'DOCKER_CONTEXT'] as const) if (process.env[name]) shop.env[name] = process.env[name]
     ok(shop, ['sync'])
     ok(shop, ['check'])
     let stackId: string | undefined
     try {
         stackId = ok(shop, ['up']).json?.result.stackId
-        expect(ok(shop, ['ps']).json?.result.services).toEqual([expect.objectContaining({ service: 'app', state: 'running' })])
+        expect(ok(shop, ['ps']).json?.result.services).toEqual([
+            expect.objectContaining({ service: 'app', state: 'running' }),
+            expect.objectContaining({ service: 'prepare', state: 'exited' }),
+        ])
+        // A finished job is not a stopped service: the next up and preflight find the stack as it was left.
+        expect(ok(shop, ['up']).json?.result.change).toBe('unchanged')
+        ok(shop, ['preflight'])
+        expect(ok(shop, ['restart', '--service', 'prepare']).json?.result.change).toBe('reran')
     } finally {
         const down = shop.cockpit(['down'])
         // down keeps the stack's named volumes by design; the journey removes the ones it made.

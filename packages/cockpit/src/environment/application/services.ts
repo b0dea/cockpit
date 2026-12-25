@@ -97,7 +97,7 @@ export async function runServiceLogs(
 export async function runServiceRestart(
     input: Readonly<{ configPath: string; service: string; verb: 'restart' | 'rebuild' }>,
     adapters: ServiceCommandAdapters,
-): Promise<EnvironmentCommandOutcome<Readonly<{ service: string; containerId: string; change: 'restarted' | 'rebuilt' }>>> {
+): Promise<EnvironmentCommandOutcome<Readonly<{ service: string; containerId: string; change: 'restarted' | 'rebuilt' | 'reran' }>>> {
     const observed = await observeStack(input.verb, input.configPath, adapters, input.service)
     if ('kind' in observed) return observed
     const run = { topology: observed.topology, service: input.service, execute: adapters.execute }
@@ -120,7 +120,7 @@ export async function runServiceRestart(
         if (refused.length > 0) return forwardedRefusal(refused)
     }
     return { kind: 'complete', status: 0, diagnostics: [],
-        result: { service: input.service, containerId: evidence.containerId, change: input.verb === 'rebuild' ? 'rebuilt' : 'restarted' } }
+        result: { service: input.service, containerId: evidence.containerId, change: input.verb === 'rebuild' ? 'rebuilt' : evidence.state === 'exited' ? 'reran' : 'restarted' } }
 }
 
 // Like a session, a completed exec exits with its command's own status (128 plus the signal number

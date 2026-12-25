@@ -25,7 +25,7 @@ import {
     type CockpitId,
     type StackId,
 } from './contract.js'
-import { compareBindSources, composeProjectDirectory } from './compose-topology.js'
+import { compareBindSources, composeProjectDirectory, awaitedCompletions } from './compose-topology.js'
 import { isResolvedDockerExecutable, resolvedDockerExecutable, resolvedExecutable, type ResolvedExecutable } from './executable.js'
 import {
     isIssuedListenerHost,
@@ -973,6 +973,8 @@ interface RuntimeTopologyService {
     readonly bindMountSources: readonly string[]
     readonly namedVolumeMounts?: readonly Readonly<{ readonly source: string; readonly name: string; readonly target: string }>[]
     readonly healthcheck: boolean
+    /** A job: another service waits for it with `service_completed_successfully`, so it is done once it exits 0. */
+    readonly runsOnce?: true
 }
 
 export interface RuntimeTopologyEvidence {
@@ -1344,6 +1346,8 @@ function parseTopology(stdout: Buffer, stackId: StackId, configSha256: string, a
         if (names.length === 0) return undefined
         names.sort()
         const known = new Set(names)
+        const jobs = new Set(names.flatMap((name) =>
+            awaitedCompletions(((rawServices as Record<string, unknown>)[name] as Record<string, unknown>).depends_on)))
         const byId = new Map<string, RuntimeTopologyService>()
         const runtimeHealth = new Map<string, RuntimeHealthServiceExpectation>()
         let edgeCount = 0
@@ -1370,6 +1374,7 @@ function parseTopology(stdout: Buffer, stackId: StackId, configSha256: string, a
                 bindMountSources: mounts,
                 namedVolumeMounts: namedMounts,
                 healthcheck,
+                ...jobs.has(id) ? { runsOnce: true as const } : {},
             })
             runtimeHealth.set(id, { bindMounts: exactBindMounts, publishedPorts })
         }
@@ -1516,7 +1521,7 @@ interface RuntimeLifecycleServiceSemantics {
     readonly status: RuntimeLifecycleExecutionSemantics
     readonly identity: RuntimeLifecycleExecutionSemantics
     readonly inspect: RuntimeLifecycleExecutionSemantics
-    readonly healthAcceptance: Readonly<{ state: 'running'; health: 'healthy' | null }>
+    readonly healthAcceptance: Readonly<{ state: 'running' | 'exited'; health: 'healthy' | null }>
 }
 
 export interface RuntimeLifecycleSemantics {
@@ -1581,7 +1586,8 @@ export interface RuntimeServiceEvidence {
     readonly projectName: string
     readonly service: string
     readonly containerId: string
-    readonly state: 'running'
+    /** `exited` only for a job that finished with status 0. */
+    readonly state: 'running' | 'exited'
     readonly health: 'healthy' | null
     readonly observedAt: string
     readonly observationWindow: RuntimeObservationWindow
@@ -1599,6 +1605,8 @@ export interface RuntimeServiceObservation {
     readonly containerId: string
     readonly state: 'created' | 'running' | 'restarting' | 'paused' | 'exited' | 'dead' | 'removing'
     readonly health: 'healthy' | 'starting' | 'unhealthy' | null
+    /** The exit status of a job's container; absent for a service that keeps running. */
+    readonly exitCode?: number
     readonly observedAt: string
     readonly observationWindow: RuntimeObservationWindow
 }
@@ -1691,7 +1699,8 @@ function runtimeServiceInitialSteps(
             + Math.max(topologyContract.step.timeoutMs, topologyContract.runtime.coldStartLimitMillis) },
         `runtime:docker-compose:start:${service.id}`,
         'up',
-        ['--progress', 'quiet', 'up', '--detach', '--wait', '--no-deps', ...rebuild ? ['--build', '--force-recreate'] : [], service.id],
+        // `up --wait` fails on a job, because its container exits; `docker container wait` follows instead.
+        ['--progress', 'quiet', 'up', '--detach', ...service.runsOnce ? [] : ['--wait'], '--no-deps', ...rebuild ? ['--build', '--force-recreate'] : [], service.id],
         OUTPUT_LIMIT_BYTES,
         issuanceId,
         MAX_OBSERVATION_WINDOW_MS,
@@ -1806,6 +1815,9 @@ function receiptWithinWindow(outcome: Extract<ExecuteProbeOutcome, { kind: 'comp
 // the raw JSON. There a container without a healthcheck has no State.Health key, and a field access
 // on a missing key fails the whole inspect; `index` yields nothing instead.
 const CONTAINER_INSPECT_FORMAT = '{"ID":{{json .Id}},"State":{{json .State.Status}},"Health":{{with index .State "Health"}}{{json .Status}}{{else}}""{{end}},"Labels":{"dev.b0dea.cockpit.stack-id":{{json (index .Config.Labels "dev.b0dea.cockpit.stack-id")}},"dev.b0dea.cockpit.config-sha256":{{json (index .Config.Labels "dev.b0dea.cockpit.config-sha256")}},"com.docker.compose.project":{{json (index .Config.Labels "com.docker.compose.project")}},"com.docker.compose.service":{{json (index .Config.Labels "com.docker.compose.service")}}},"Mounts":{{json .Mounts}},"Ports":{{json .NetworkSettings.Ports}}}'
+// A job's inspection carries its exit status. Every other service keeps the format above, which is
+// part of the work basis a running stack recorded.
+const JOB_INSPECT_FORMAT = CONTAINER_INSPECT_FORMAT.replace('"Health":', '"ExitCode":{{json .State.ExitCode}},"Health":')
 
 function runtimeServiceInspectStep(
     topologyContract: TopologyEvidenceContract,
@@ -1814,10 +1826,34 @@ function runtimeServiceInspectStep(
     issuanceId: string,
     timeoutMs: number,
 ): ExecutionStep | undefined {
+    return runtimeContainerStep(topologyContract, service, 'health',
+        ['inspect', '--format', service.runsOnce ? JOB_INSPECT_FORMAT : CONTAINER_INSPECT_FORMAT, containerId], containerId, issuanceId, timeoutMs)
+}
+
+/** `docker container wait`: returns once the job's container has exited, at once when it already has. */
+function runtimeJobWaitStep(
+    topologyContract: TopologyEvidenceContract,
+    service: RuntimeTopologyService,
+    containerId: string,
+    issuanceId: string,
+): ExecutionStep | undefined {
+    return runtimeContainerStep(topologyContract, service, 'wait', ['wait', containerId], containerId, issuanceId,
+        Math.max(topologyContract.step.timeoutMs, topologyContract.runtime.coldStartLimitMillis))
+}
+
+function runtimeContainerStep(
+    topologyContract: TopologyEvidenceContract,
+    service: RuntimeTopologyService,
+    operation: 'health' | 'wait',
+    args: readonly string[],
+    containerId: string,
+    issuanceId: string,
+    timeoutMs: number,
+): ExecutionStep | undefined {
     const executable = topologyContract.runtime.runtimeExecutable
     return snapshotExecutionPlan({ steps: [{
-        id: `runtime:docker-container:health:${service.id}`,
-        argv: [executable.canonicalPath, 'container', 'inspect', '--format', CONTAINER_INSPECT_FORMAT, containerId] as [string, ...string[]],
+        id: `runtime:docker-container:${operation}:${service.id}`,
+        argv: [executable.canonicalPath, 'container', ...args] as [string, ...string[]],
         argv0: executable.invocationPath,
         cwd: topologyContract.runtime.cwd,
         env: runtimeCommandEnvironment(topologyContract.runtime.env, topologyContract.runtime.interpolatedNames),
@@ -1881,7 +1917,8 @@ export function projectRuntimeLifecycle(topology: RuntimeTopologyEvidence): Runt
             status,
             identity,
             inspect: projectedInspect,
-            healthAcceptance: { state: 'running' as const, health: service.healthcheck ? 'healthy' as const : null },
+            healthAcceptance: service.runsOnce ? { state: 'exited' as const, health: null }
+                : { state: 'running' as const, health: service.healthcheck ? 'healthy' as const : null },
         })
     }
     const semantics = {
@@ -1898,6 +1935,7 @@ export function projectRuntimeLifecycle(topology: RuntimeTopologyEvidence): Runt
                 bindMountSources: [...service.bindMountSources],
                 namedVolumeMounts: service.namedVolumeMounts?.map((mount) => ({ ...mount })) ?? [],
                 healthcheck: service.healthcheck,
+                ...service.runsOnce ? { runsOnce: service.runsOnce } : {},
             })),
         },
         runtimeChecks: {
@@ -1917,6 +1955,7 @@ interface RuntimeServiceInspection {
     readonly containerId: string
     readonly state: RuntimeServiceObservation['state']
     readonly health: RuntimeServiceObservation['health']
+    readonly exitCode?: number
     readonly bindMounts: readonly RuntimeBindMount[]
     readonly publishedPorts: readonly RuntimePublishedPort[]
 }
@@ -1990,11 +2029,13 @@ function parseRuntimeServiceInspection(stdout: Buffer, contract: RuntimeServiceH
             || labels['com.docker.compose.service'] !== contract.service.id
             || labels['dev.b0dea.cockpit.config-sha256'] !== contract.topologyContract.configSha256
             || labels['dev.b0dea.cockpit.stack-id'] !== contract.topologyContract.stackId
-            || !contract.service.healthcheck && value.Health !== '' || !mounts || !ports) return undefined
+            || !contract.service.healthcheck && value.Health !== '' || !mounts || !ports
+            || contract.service.runsOnce && !Number.isSafeInteger(value.ExitCode)) return undefined
         return {
             containerId: value.ID,
             state: value.State as RuntimeServiceObservation['state'],
             health: value.Health === '' ? null : value.Health as Exclude<RuntimeServiceObservation['health'], null>,
+            ...contract.service.runsOnce ? { exitCode: value.ExitCode as number } : {},
             bindMounts: mounts,
             publishedPorts: ports,
         }
@@ -2032,6 +2073,7 @@ async function inspectRuntimeService(contract: RuntimeServiceHealthPlanContract,
         containerId: value.containerId,
         state: value.state,
         health: value.health,
+        ...value.exitCode === undefined ? {} : { exitCode: value.exitCode },
         observedAt: outcome.receipt!.finishedAt,
         observationWindow: window,
     }
@@ -2061,6 +2103,7 @@ const STAGE_COMMANDS = {
     start: '`docker compose up`',
     status: '`docker compose ps`',
     identity: '`docker compose ps`',
+    wait: '`docker container wait`',
     inspect: '`docker container inspect`',
 } as const
 
@@ -2070,7 +2113,11 @@ const STAGE_COMMANDS = {
 function failedStageReason(stage: RuntimeServiceFailureLogContext['stage'], outcome: ExecuteProbeOutcome): string {
     const command = STAGE_COMMANDS[stage]
     const stderr = failedStepStderr(outcome.stderr)
-    if (stderr !== undefined) return `${command} failed: ${stderr}`
+    // Compose says a container exited with status 0 when a service that should keep running finished,
+    // which is what a job does; only a waiting dependent tells the two apart.
+    const finished = stage === 'start' && stderr !== undefined && /\bexited \(0\)/.test(stderr)
+        ? '. If this service is a job that runs once, have a service that needs it wait for it with `depends_on: { <job>: { condition: service_completed_successfully } }`' : ''
+    if (stderr !== undefined) return `${command} failed: ${stderr}${finished}`
     if (outcome.kind === 'refusal') return `${command} failed (${outcome.code})`
     if (outcome.stdout.byteLength > 0) return `${command} printed output cockpit could not read`
     return stage === 'inspect' ? `${command} printed nothing` : 'Compose listed no container for the service'
@@ -2079,8 +2126,9 @@ function failedStageReason(stage: RuntimeServiceFailureLogContext['stage'], outc
 const OUTSIDE_WINDOW = 'Docker answered outside the window in which cockpit observes the start'
 
 /**
- * Starts one service with `up --wait`, finds its container through Compose and inspects it. Each
- * step must finish inside the topology's observation window and after the one before it.
+ * Starts one service with `up --wait`, finds its container through Compose and inspects it. A job is
+ * waited for until its container exits. Each step must finish inside the topology's observation
+ * window and after the one before it.
  */
 export async function startRuntimeService(input: {
     readonly topology: RuntimeTopologyEvidence
@@ -2115,9 +2163,20 @@ export async function startRuntimeService(input: {
     if (containerId.kind === 'empty') return failed('identity', identity, status.receipt.finishedAt)
     if (containerId.kind === 'malformed' || !clean(identity, status.receipt.finishedAt)) return { kind: 'failure', stop: steps.stop,
         reason: containerId.kind === 'malformed' ? `${STAGE_COMMANDS.identity} printed output cockpit could not read` : OUTSIDE_WINDOW }
+    let locatedAt = identity.receipt.finishedAt
+    if (contract.service.runsOnce) {
+        const step = runtimeJobWaitStep(contract.topologyContract, contract.service, containerId.value, randomBytes(32).toString('hex'))
+        if (!step) return { kind: 'failure', stop: steps.stop }
+        const waited = await input.execute(step)
+        if (waited.kind !== 'complete' || waited.stderr.byteLength !== 0) {
+            return runtimeServiceFailure(contract, 'wait', waited, locatedAt, containerId.value, steps.stop)
+        }
+        if (!clean(waited, locatedAt)) return { kind: 'failure', stop: steps.stop, reason: OUTSIDE_WINDOW }
+        locatedAt = waited.receipt.finishedAt
+    }
     const inspected = await inspectRuntimeService({
         ...contract, containerId: containerId.value,
-        startStartedAt: start.receipt.startedAt, identityFinishedAt: identity.receipt.finishedAt,
+        startStartedAt: start.receipt.startedAt, identityFinishedAt: locatedAt,
     }, input.execute)
     return inspected.kind === 'stale' ? inspected : { ...inspected, stop: steps.stop }
 }
@@ -2154,7 +2213,8 @@ export async function revalidateRuntimeService(input: {
 
 /**
  * Restarts one service's container in place with `compose restart`, then waits for it as `up` does
- * and inspects it, so the outcome is the same healthy-or-failed evidence a start gives.
+ * and inspects it, so the outcome is the same healthy-or-failed evidence a start gives. A job is
+ * started again as `up` starts it, since a restart followed by that start would run it twice.
  */
 export async function restartRuntimeService(input: {
     readonly topology: RuntimeTopologyEvidence
@@ -2162,6 +2222,7 @@ export async function restartRuntimeService(input: {
     readonly execute: Execute
 }): Promise<RuntimeServiceOutcome> {
     const contract = runtimeServiceContract(input.topology, input.service)
+    if (contract?.service.runsOnce) return startRuntimeService(input)
     const step = contract && derivedComposeStep(
         { ...contract.topologyContract.step, timeoutMs: COMPOSE_STOP_GRACE_MS + contract.topologyContract.step.timeoutMs },
         `runtime:docker-compose:restart:${contract.service.id}`,
@@ -2258,14 +2319,22 @@ export function planRuntimeServiceLogs(input: {
     return step && snapshotExecutionPlan({ steps: [{ ...step, stderrLimitBytes: LOG_OUTPUT_LIMIT_BYTES }] })?.steps[0]
 }
 
-/** The observation as healthy-service evidence, or undefined when the service is not running healthy. */
+/** Whether a service is as `up` leaves it: a job finished with status 0, any other service running and healthy. */
+export function runtimeServiceSettled(
+    service: Readonly<{ healthcheck: boolean; runsOnce?: true }>,
+    observed: Readonly<{ state: string; health: string | null; exitCode?: number | null }>,
+): boolean {
+    if (service.runsOnce) return observed.state === 'exited' && observed.exitCode === 0
+    return observed.state === 'running' && observed.health === (service.healthcheck ? 'healthy' : null)
+}
+
+/** The observation as evidence that the service is as `up` leaves it, or undefined when it is not. */
 export function admitRuntimeServiceHealth(observation: RuntimeServiceObservation): RuntimeServiceEvidence | undefined {
     const contract = issuedRuntimeServiceObservations.get(observation)
     const now = Date.now()
     if (!contract || now < Date.parse(contract.topologyContract.observationWindow.startedAt)
         || now > Date.parse(contract.topologyContract.observationWindow.expiresAt)
-        || observation.state !== 'running'
-        || (contract.service.healthcheck ? observation.health !== 'healthy' : observation.health !== null)) return undefined
+        || !runtimeServiceSettled(contract.service, observation)) return undefined
     const evidence = {
         stackId: observation.stackId,
         configSha256: observation.configSha256,
@@ -2276,8 +2345,8 @@ export function admitRuntimeServiceHealth(observation: RuntimeServiceObservation
         projectName: observation.projectName,
         service: observation.service,
         containerId: observation.containerId,
-        state: 'running' as const,
-        health: observation.health === 'healthy' ? 'healthy' as const : null,
+        state: contract.service.runsOnce ? 'exited' as const : 'running' as const,
+        health: !contract.service.runsOnce && observation.health === 'healthy' ? 'healthy' as const : null,
         observedAt: observation.observedAt,
         observationWindow: observation.observationWindow,
     }
@@ -2287,7 +2356,13 @@ export function admitRuntimeServiceHealth(observation: RuntimeServiceObservation
 
 /** Why `admitRuntimeServiceHealth` refused an observation, in the terms Docker reported. */
 export function runtimeServiceHealthShortfall(observation: RuntimeServiceObservation): string {
-    const expected = issuedRuntimeServiceObservations.get(observation)?.service.healthcheck ? 'healthy' : null
+    const service = issuedRuntimeServiceObservations.get(observation)?.service
+    if (service?.runsOnce) {
+        if (runtimeServiceSettled(service, observation)) return OUTSIDE_WINDOW
+        return observation.state === 'exited' ? `the job exited with status ${observation.exitCode}`
+            : `Docker reported the job's container ${observation.state}, not exited`
+    }
+    const expected = service?.healthcheck ? 'healthy' : null
     if (observation.state === 'running' && observation.health === expected) return OUTSIDE_WINDOW
     const health = observation.health ?? (expected ? 'no health status yet' : undefined)
     return `Docker reported its container ${observation.state}${health ? `, ${health}` : ''}`
@@ -2476,6 +2551,8 @@ export async function observeRuntimePortFamily(input: {
         const listeners: PortListenerBinding[] = []
         const listenerKeys = new Set<string>()
         for (const [serviceId, current] of services) {
+            // A finished job publishes nothing: Docker releases its ports when the container exits.
+            if (current.contract.service.runsOnce) continue
             const expected = topology.runtimeHealth.get(serviceId)?.publishedPorts
             if (!expected || !exactRuntimePorts(expected, current.contract.inspection.publishedPorts)) {
                 return unavailable(`runtime port publication differs from the declared topology for ${serviceId}`)
@@ -2624,7 +2701,7 @@ export function observeRuntimeServiceColdStart(input: {
 }
 
 export interface RuntimeServiceFailureLogContext {
-    readonly stage: 'start' | 'status' | 'identity' | 'inspect'
+    readonly stage: 'start' | 'status' | 'identity' | 'wait' | 'inspect'
     readonly stackId: StackId
     readonly configSha256: string
     readonly batchId: string
