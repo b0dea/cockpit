@@ -33,7 +33,7 @@ const EVENT_KEYS: Readonly<Record<string, string>> = Object.freeze({
     SubagentStart: 'subagent_start', SubagentStop: 'subagent_stop', UserPromptSubmit: 'user_prompt_submit', Stop: 'stop',
 })
 const MATCHERLESS = new Set(['user_prompt_submit', 'stop'])
-const HANDLER_KEYS = new Set(['type', 'command', 'commandWindows', 'timeout', 'async', 'statusMessage'])
+const HANDLER_KEYS = new Set(['type', 'command', 'commandWindows', 'timeout', 'async', 'statusMessage', 'onFailure'])
 
 interface CodexHook { readonly suffix: string; readonly hash: string }
 type Trust = 'trusted' | 'untrusted' | 'modified' | 'disabled'
@@ -73,7 +73,8 @@ function codexHooks(bytes: string): readonly CodexHook[] | string {
                     || Object.keys(handler).some(name => !HANDLER_KEYS.has(name))
                     || handler.timeout !== undefined && !Number.isSafeInteger(handler.timeout)
                     || handler.async !== undefined && typeof handler.async !== 'boolean'
-                    || handler.statusMessage !== undefined && typeof handler.statusMessage !== 'string') {
+                    || handler.statusMessage !== undefined && typeof handler.statusMessage !== 'string'
+                    || handler.onFailure !== undefined && handler.onFailure !== 'continue' && handler.onFailure !== 'block') {
                     return `its ${event} hook ${groupIndex}:${handlerIndex} has a shape whose trust identity cockpit does not reproduce`
                 }
                 // Codex hashes the handler after normalizing it: the timeout defaults to ten minutes and
@@ -81,6 +82,7 @@ function codexHooks(bytes: string): readonly CodexHook[] | string {
                 const normalized = {
                     type: 'command', command: handler.command, timeout: Math.max(1, (handler.timeout as number | undefined) ?? 600),
                     async: handler.async ?? false, ...(handler.statusMessage === undefined ? {} : { statusMessage: handler.statusMessage }),
+                    ...(handler.onFailure === undefined ? {} : { onFailure: handler.onFailure }),
                 }
                 const identity = { event_name: key, hooks: [normalized],
                     ...(group.matcher === undefined || MATCHERLESS.has(key) ? {} : { matcher: group.matcher }) }

@@ -128,6 +128,17 @@ describe('Codex hook trust', () => {
         expect(await fixture.inspect()).toEqual([expect.objectContaining({ message: expect.stringContaining('is disabled in') })])
     })
 
+    it('counts the failure policy in the identity a person trusts', async () => {
+        const guard = { type: 'command', command: 'exit 0', timeout: 30 }
+        const fixture = await estate({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ ...guard, onFailure: 'block' }] }] } })
+        // The hash Codex 0.180.0 `app-server` reported for this hook (2026-12-25).
+        await fixture.trust(fixture.root, { 'pre_tool_use:0:0': 'sha256:d5768e4c719087ea590d3a9a0a3824059f78187764e34bdbf8b08e29ef83b634' })
+        expect(await fixture.inspect()).toEqual([])
+        // Trust given before the policy was set does not cover it.
+        await writeFile(join(fixture.root, '.codex/hooks.json'), JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [guard] }] } }))
+        expect(await fixture.inspect()).toEqual([expect.objectContaining({ message: expect.stringContaining('trusted an earlier version') })])
+    })
+
     it('says unverified, never trusted, when the hook or the Codex configuration cannot be read', async () => {
         const unverified = [expect.objectContaining({ code: 'CODEX_HOOK_UNTRUSTED', message: expect.stringContaining('could not verify') })]
         const malformed = await estate()
@@ -165,7 +176,8 @@ describe('Codex hook trust', () => {
     // generates for a root cockpit.toml, and reported both trusted once recorded (2026-11-19); one changed
     // character in the session-start text made that hook "modified". The hash covers the command, so a
     // release that changes either command makes every Codex user trust the hooks again, and Codex skips
-    // them, unguarded, until then. Behaviour changes belong in the check script and package they run.
+    // them, unguarded, until then. Behaviour changes belong in the check script and package they run. The guard
+    // hook's hash is the one Codex 0.180.0 reported once it set onFailure (2026-12-25), which only the hook can say.
     it('keeps the generated hooks under the trust Codex recorded for them', async () => {
         const read = (name: string) => readFile(new URL(`../../surfaces/guards/${name}`, import.meta.url), 'utf8')
         const expanded = expandRestrictions({ canonicalProjectRoot: '/workspace/product', guardTemplate: await read('bash-guard.sh'),
@@ -174,7 +186,7 @@ describe('Codex hook trust', () => {
         if (expanded.kind !== 'complete') throw new Error(expanded.message)
         const fixture = await estate(expanded.targets.find(row => row.target === 'codexcli')!.files[0]!.bytes)
         await fixture.trust(fixture.root, {
-            'pre_tool_use:0:0': 'sha256:57e4c7a8e43e96ac4cf9e0e6e10894d0b19c738ae9b5cb9417f35582caec1a56',
+            'pre_tool_use:0:0': 'sha256:758089318106892b721209b2f2cba919cbe4b263bdf39ce2810e56b35702b508',
             'session_start:0:0': 'sha256:7128588ed2167b4530cd46d58c4332be7439417f1da900b2202319bc15ce91a9',
         })
         expect(await fixture.inspect()).toEqual([])
