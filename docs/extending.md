@@ -42,7 +42,26 @@ sources = [
 ```
 
 `sync` reads the files and `check` fails once one changes, until `sync` publishes the new text. That
-sync waits for a person's yes, as a widening edit of `cockpit.toml` does.
+sync waits for a person's yes, as a widening edit of `cockpit.toml` does. To let agents publish changed
+rules, skills and agents themselves, set [`agent-instructions`](safety-and-autonomy.md#rule-overrides) to `allow`.
+
+### Rules read when needed
+
+Text in **AGENTS.md** costs every session, and Codex drops what passes 32 KiB. Give a rule that only
+some work needs a scope in its frontmatter, as files, in words or both:
+
+```markdown
+---
+paths: ["db/**"]
+when: running a migration
+---
+
+Keep migrations additive.
+```
+
+**AGENTS.md** then holds one line, telling agents to read the file before editing `db/**` or running a
+migration, and `sync` publishes the text under `.cockpit/rules/`. `paths` is the key Claude Code uses in
+`.claude/rules`, so those files move over as they are.
 
 ## Build beside cockpit
 

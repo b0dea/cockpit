@@ -45,8 +45,8 @@ set `replaces` to that name and the recorded SHA-256 of the original, and cannot
 until you review it and update `replaces.sha256`. `sync --dry-run` and `doctor` list active
 overrides and changed originals, and `doctor` says so when its preview cannot run. Markdown
 frontmatter must use plain `---` delimiters and valid YAML of reasonable size. A rules overlay is
-written into the instruction file every harness loads at start, so one that narrows itself with
-`globs` is refused as `SURFACE_RULE_SCOPE_UNSUPPORTED`.
+written into the instruction file every harness loads at start, unless its frontmatter says
+[what work it is for](extending.md#rules-read-when-needed); then that file only points to it.
 
 **The generator.** A checked-in, SHA-pinned bundle of
 [Rulesync](https://github.com/dyoshikawa/rulesync) only spells the output for each harness.

@@ -9,7 +9,7 @@ import { adoptedCopyPath, mergeAdoptedSurface } from '../../surfaces/adoption.js
 import { generateSurfaceEstate, type SurfaceEstateGenerationOutcome } from '../../surfaces/generator-adapter.js'
 import { keptRenders } from '../../surfaces/kept-renders.js'
 import { mergeSurfaceDeclarations } from '../../surfaces/merge.js'
-import { overlaySourceFile, overlaySourcesSha256, resolveOverlays } from '../../surfaces/overlay-sources.js'
+import { overlayDigests, overlaySourceFile, overlayTextOpen, resolveOverlays } from '../../surfaces/overlay-sources.js'
 import {
     CORE_EVALUATOR_ASSET as EVALUATOR_ASSET,
     CORE_PROCEDURE_ASSETS as PROCEDURE_ASSETS,
@@ -79,7 +79,7 @@ import {
 } from './shared.js'
 import {
     GUIDE_LOAD_CHARACTERIZATIONS,
-    alwaysLoadedRule,
+    readRuleOverlay,
     bindNativeGrantsToMcp,
     emptyGeneration,
     expectedSurfaceOutputs,
@@ -297,12 +297,14 @@ export async function prepareSurfaces(
         ...overlay, source: overlaySourceFile(overlay.sources[0]!.path), sources: overlay.sources.map(({ path }) => ({ path, bytes: overlayText.get(path)?.bytes })) })))
     if (merge.kind !== 'complete') return refuse(merge.code, merge.message, 'surfaces')
     const mergedSources: SurfaceSourceFile[] = []
+    const rulesWhenNeeded: { before: string; file: string; bytes: string }[] = []
     for (const source of merge.surfaces.flatMap(surface => surface.sources)) {
         if (!source.path.startsWith('rules/')) { mergedSources.push({ path: source.path, bytes: source.bytes }); continue }
-        const rule = alwaysLoadedRule(source.bytes)
+        const rule = readRuleOverlay(source.bytes)
         if (rule.kind === 'refusal') return refuse('SURFACE_RULE_SCOPE_UNSUPPORTED', `rules overlay ${overlaySourceFile(source.path)} ${rule.reason}`, overlaySourceFile(source.path),
-            'remove `globs` from the rule frontmatter, or narrow the rule text itself to the files it is about, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>')
-        mergedSources.push({ path: source.path, bytes: rule.bytes })
+            'correct the rule frontmatter: `paths` takes path patterns and `when` one line saying before what work to read it; or remove both to load the rule in every session; then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs sync --config <your cockpit.toml>')
+        if (rule.kind === 'when-needed') rulesWhenNeeded.push({ before: rule.before, file: `.cockpit/${source.path}`, bytes: rule.bytes })
+        else mergedSources.push({ path: source.path, bytes: rule.bytes })
     }
     // Every sibling directory relative to the cockpit root, whether or not a grant names it.
     const siblingDirectories = [{ slug: COCKPIT_SLUG, path: '' },
@@ -328,6 +330,9 @@ export async function prepareSurfaces(
         const said = failure?.stderr?.split('\n').map(line => line.trim().replace(/^Error: /, ''))
             .filter(line => line.length > 0 && !/^at /.test(line)) ?? []
         const cause = said.at(-1)
+        // The generator meets the size limit first where the rules alone pass it, and its advice names settings cockpit has not.
+        const tooLong = /(?:AGENTS|CLAUDE)\.md\)? (?:is|holds) (\d+) bytes/.exec(`${cause ?? ''} ${failure?.message ?? ''}`)
+        if (tooLong) return guideBytesExceeded(Number(tooLong[1]))
         return refuse('SURFACE_GENERATION_FAILED', [cause, failure?.message ?? 'built-in surface generation was refused',
             ...said.length > 1 ? [`generator output: ${said.slice(0, -1).join(' ')}`] : []]
             .filter((part): part is string => part !== undefined).join('; '), failure?.target)
@@ -426,11 +431,12 @@ export async function prepareSurfaces(
     // Another name for the Node file is another path it can be written through, wherever that name lies.
     if (nodeStatus.nlink > 1) return refuse('GENERATED_EXECUTABLE_UNAVAILABLE', `the Node running sync, ${prepared.node.canonicalPath}, has ${nodeStatus.nlink} hard links, `
         + 'and the guard would run whatever is written through any of them', 'guard', 'run sync with a Node whose file has one name, such as a fresh install of Node')
+    const digests = overlayDigests(overlayPaths.map(path => ({ path, bytes: overlayText.get(path)!.bytes })), overlayTextOpen(config))
     const guardHandler: GuardHandlerIdentity = { root: prepared.root,
         rootInode: String(rootStat.ino),
         configPath: prepared.configPath, configSha256: prepared.sourceSha256,
         configInode: String(configStat.ino),
-        overlaysSha256: overlaySourcesSha256(overlayPaths.map(path => ({ path, sha256: overlayText.get(path)!.sha256 }))),
+        overlaysSha256: digests.approved,
         node, nodeSha256: prepared.node.sha256, nodeFingerprint, nodeStat, module: modulePath, moduleSha256: moduleRead.sha256 }
     for (const { field, names } of [{ field: '[guards] protected_branches', names: config.guards.protected_branches },
         ...config.sibling.map(row => ({ field: `sibling ${row.slug} protected_branches`, names: row.protected_branches ?? [] }))]) {
@@ -475,6 +481,7 @@ export async function prepareSurfaces(
         configFile: relative(prepared.root, prepared.configPath),
         siblings: config.sibling.map(row => ({ dir: row.dir, purpose: row.purpose, acquire: row.acquire,
             unreadGuides: selected.includes(row) ? [] : projectionGuides(row) })),
+        rulesWhenNeeded,
         hasStack: config.environment.compose_files.length > 0,
         guards: { declaredDatabaseHosts: config.guards.hosted_db_hosts, declaredVendorHosts: config.guards.vendor_endpoint_hosts,
             pushRefusedBranches: config.guards.protected_branches,
@@ -513,7 +520,11 @@ export async function prepareSurfaces(
     if (rendered.kind !== 'complete') return refuse(rendered.diagnostic.code, rendered.diagnostic.message, rendered.diagnostic.target)
     const adopted = await mergeAdoptedSurfaces(prepared, rendered.entries, configuredHarnesses, adapters)
     if ('status' in adopted) return adopted
-    let adoptedEntries = adopted.entries
+    // Agents read the text a sync published, as they do every other rule, not the source an edit may have changed since.
+    let adoptedEntries: readonly SurfaceDesiredEntry[] = [...adopted.entries, ...rulesWhenNeeded.map(({ file, bytes }) => ({
+        kind: 'file' as const, path: file, harnesses: [...configuredHarnesses] as [string, ...string[]], scope: 'scoped' as const, capability: 'instructed' as const,
+        writer: 'cockpit' as const, schemaVersion: 1 as const, ownership: 'whole-file' as const, bytes, sha256: sha256(bytes) }))]
+        .sort((left, right) => compareCodeUnits(left.path, right.path))
     if (adopted.entries.some(entry => entry.path === 'CLAUDE.md')) {
         const existingClaude = claudeRow && claudeRow.kind !== 'complete' ? claudeRow
             : await readAnchoredEntry(prepared.root, 'CLAUDE.md', MAX_SURFACE_FILE_BYTES, prepared.node, adapters)
@@ -540,7 +551,7 @@ export async function prepareSurfaces(
                 return refuse('SURFACE_STATE_CONFLICT', 'the existing Claude guide contains an unowned cockpit marker', 'CLAUDE.md')
             }
             if (imports.length === 1) {
-                adoptedEntries = adopted.entries.filter(entry => entry.path !== 'CLAUDE.md')
+                adoptedEntries = adoptedEntries.filter(entry => entry.path !== 'CLAUDE.md')
             }
         }
     }
@@ -610,7 +621,7 @@ export async function prepareSurfaces(
     if (unsafeGrant) return refuse('SURFACE_INPUT_INVALID',
         `the directory of sibling ${unsafeGrant.slug} contains *, ?, a quote, a backslash or a control character, which OpenCode would read as part of its access pattern; move the checkout to a plain path`,
         unsafeGrant.slug)
-    return { ...prepared, guardHandler, openCodeGrantRoots, unapprovedMcpServers, mcpApprovals, mcpTransportGaps, mcpServers: mcp.result.servers,
+    return { ...prepared, guardHandler, overlays: digests, openCodeGrantRoots, unapprovedMcpServers, mcpApprovals, mcpTransportGaps, mcpServers: mcp.result.servers,
         surfaces: surfaceEntries, compactSurfacePaths, configuredHarnesses,
         activeSurfaceOverrides: merge.overrides, changedOverrideOriginals: merge.findings,
         surfaceManifest,

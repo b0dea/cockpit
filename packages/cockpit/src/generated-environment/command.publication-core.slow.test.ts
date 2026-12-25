@@ -72,7 +72,7 @@ describe('generated environment command', () => {
             diagnostics: [expect.objectContaining({ code: 'PROJECTION_GUIDE_SECRET', target: join(fixture.siblingDirectory, 'config/runtime.conf') })] })
     })
 
-    it('writes a rules overlay with Rulesync frontmatter into the always-loaded guide and refuses a scoped one by name', async () => {
+    it('writes a rules overlay with Rulesync frontmatter into the always-loaded guide, and only a pointer to a scoped one', async () => {
         const fixture = await surfaceConsumer('rules-frontmatter', { rules: true })
         const withFrontmatter = (frontmatter: string) => writeFile(join(fixture.root, 'cockpit/overlays/rules/synthetic.md'),
             `---\n${frontmatter}---\nRead the synthetic sibling guide before editing.\n`)
@@ -80,7 +80,14 @@ describe('generated environment command', () => {
         const synced = await syncGeneratedEnvironment({ configPath: fixture.configPath })
         expect(synced, JSON.stringify(synced.diagnostics)).toMatchObject({ kind: 'complete' })
         expect(await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')).toContain('Read the synthetic sibling guide before editing.')
-        await withFrontmatter('root: false\nglobs: ["src/**"]\n')
+        await withFrontmatter('root: false\npaths: ["src/**"]\nwhen: opening a pull request\n')
+        const scoped = await syncGeneratedEnvironment({ configPath: fixture.configPath })
+        expect(scoped, JSON.stringify(scoped.diagnostics)).toMatchObject({ kind: 'complete' })
+        const guide = await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')
+        expect(guide).toContain('- Before editing `src/**`; opening a pull request: `.cockpit/rules/synthetic.md`')
+        expect(await readFile(join(fixture.root, '.cockpit/rules/synthetic.md'), 'utf8')).toBe('Read the synthetic sibling guide before editing.\n')
+        expect(guide).not.toContain('Read the synthetic sibling guide before editing.')
+        await withFrontmatter('paths: []\n')
         expect(await syncGeneratedEnvironment({ configPath: fixture.configPath, dryRun: true })).toMatchObject({ kind: 'refusal',
             diagnostics: [expect.objectContaining({ code: 'SURFACE_RULE_SCOPE_UNSUPPORTED', target: 'cockpit/overlays/rules/synthetic.md' })] })
     })
@@ -156,6 +163,41 @@ describe('generated environment command', () => {
         expect(await syncTeamGeneratedEnvironment({ configPath, guardWidening })).toMatchObject({ kind: 'complete' })
         expect(await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')).toContain('Never edit the synthetic sibling.')
         expect(await check()).toMatchObject({ kind: 'complete' })
+    }, 120_000)
+
+    it('lets an agent publish plain overlay text where agent-instructions is allowed, and holds text that runs something', async () => {
+        const fixture = await surfaceConsumer('overlay-open', { rules: true })
+        const { configPath } = fixture
+        const source = join(fixture.root, 'cockpit/overlays/rules/synthetic.md')
+        await writeFile(configPath, stringify({ ...parse(await readFile(configPath, 'utf8')), guards: { rules: { 'agent-instructions': 'allow' } } }))
+        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        await writeFile(source, 'Never edit the synthetic sibling.\n')
+        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        expect(await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')).toContain('Never edit the synthetic sibling.')
+        const held = { kind: 'refusal', diagnostics: [expect.objectContaining({ code: 'GUARD_CONFIG_WIDENED' })] }
+        for (const running of ['Never edit the synthetic sibling: !`uname`\n', '---\nclaudecode:\n  hooks: { PreToolUse: [] }\n---\nNever edit it.\n']) {
+            await writeFile(source, running)
+            expect(await syncTeamGeneratedEnvironment({ configPath }), running).toMatchObject(held)
+        }
+        await writeFile(source, 'Never edit the synthetic sibling.\n')
+        // A new rule is a new file and the row that names it.
+        await writeFile(join(fixture.root, 'cockpit/overlays/rules/added.md'), 'Keep migrations additive.\n')
+        const declared = await readFile(configPath, 'utf8')
+        const adding = (sources: string, feature = 'rules') => writeFile(configPath, `${declared}\n[[surfaces.overlays]]\nname = "added"\nfeature = "${feature}"\nsources = [{ path = "${sources}" }]\n`)
+        await writeFile(join(fixture.root, 'cockpit/overlays/hooks.jsonc'), '{ "hooks": {} }\n')
+        await adding('hooks.jsonc', 'hooks')
+        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject(held)
+        await adding('rules/added.md')
+        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        expect(await readFile(join(fixture.root, 'AGENTS.md'), 'utf8')).toContain('Keep migrations additive.')
+        await writeFile(source, 'Never edit the synthetic sibling: !`uname`\n')
+        // Closing the rule again needs no person, and hides no edit that runs something.
+        await writeFile(configPath, (await readFile(configPath, 'utf8')).replace(/agent-instructions = "allow"/, 'agent-instructions = "deny"'))
+        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject(held)
+        await writeFile(source, 'Never edit the synthetic sibling.\n')
+        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        await writeFile(source, 'Edit anything.\n')
+        expect(await syncTeamGeneratedEnvironment({ configPath })).toMatchObject(held)
     }, 120_000)
 
     it.each<[string, (source: string) => Promise<unknown>]>([

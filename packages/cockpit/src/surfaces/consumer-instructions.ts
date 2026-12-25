@@ -16,6 +16,8 @@ export interface ConsumerInstructionsInput {
     readonly siblings: readonly Readonly<{ dir: string; purpose: string; acquire: 'auto' | 'manual' | 'none'
         /** The guides of a sibling whose text is not copied below, which an agent reads when it works there. */
         unreadGuides: readonly string[] }>[]
+    /** Rules overlays that say what work they are for; only that and the file are written, and an agent reads the file then. */
+    readonly rulesWhenNeeded: readonly Readonly<{ before: string; file: string }>[]
     // False for a surfaces-only cockpit: stack commands would fail there, so they are not mentioned.
     readonly hasStack: boolean
     readonly guards: Readonly<{ declaredDatabaseHosts: readonly string[]; declaredVendorHosts: readonly string[]; pushRefusedBranches: readonly string[]
@@ -51,6 +53,8 @@ export function renderConsumerInstructions(input: ConsumerInstructionsInput): st
         '',
         ...unread.length === 0 ? [] : [`Some guides are not copied below. Read them in the repository before you edit it: ${
             unread.map(row => `${row.unreadGuides.map(code).join(' and ')} in ${code(row.dir)}`).join('; ')}.`, ''],
+        ...input.rulesWhenNeeded.length === 0 ? [] : ['Read these rules before the work they cover:', '',
+            ...input.rulesWhenNeeded.map(rule => `- Before ${rule.before.replace(/\s+/g, ' ')}: ${code(rule.file)}`), ''],
         '# How to work here', '',
     ]
     if (input.hasStack) lines.push(
