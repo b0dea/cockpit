@@ -470,6 +470,35 @@ describe('environment ignore observation', () => {
         })
     })
 
+    it('refuses an instance Git already tracks, whatever its ignore rule says', async () => {
+        const root = await repository()
+        await writeFile(join(root, declaration.instance), 'PUBLIC_NAME=\n')
+        await run('git', ['-C', root, 'add', '--force', declaration.instance])
+        let calls = 0
+        const observe = async () => observeEnvironmentIgnore(await authority(root), () => { calls += 1; return 'authorized' })
+
+        expect(await observe()).toEqual({ kind: 'refusal', code: 'SECRET_FILE_TRACKED', path: declaration.instance })
+        expect(calls).toBe(0)
+
+        await run('git', ['-C', root, 'rm', '--quiet', '--cached', '--', declaration.instance])
+        expect(await observe()).toBe('authorized')
+    })
+
+    it('asks the index for the declared names, not for what they match as patterns', async () => {
+        const root = await repository()
+        const patterns = { template: '.env.exampl[e]', instance: '.gitignor[e]' }
+        await writeFile(join(root, 'cockpit.toml'), configText()
+            .replace('template = ".env.example"', `template = "${patterns.template}"`)
+            .replace('instance = ".env"', `instance = "${patterns.instance}"`))
+        await writeFile(join(root, patterns.template), 'PUBLIC_NAME=\n')
+        await writeFile(join(root, '.gitignore'), '.gitignor\\[e]\n')
+        const observe = async () => observeEnvironmentIgnore({ ...await authority(root), environmentFile: patterns }, () => 'authorized')
+
+        expect(await observe()).toEqual({ kind: 'refusal', code: 'TEMPLATE_NOT_TRACKED', path: patterns.template })
+        await run('git', ['-C', root, '--literal-pathspecs', 'add', '--', patterns.template])
+        expect(await observe()).toBe('authorized')
+    })
+
     it('parses quoted Git path output without weakening the paired decision', async () => {
         const root = await repository()
         const quoted = { template: 'public"name', instance: 'private"name' }

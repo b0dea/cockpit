@@ -194,6 +194,7 @@ export type EnvironmentIgnoreRefusal = Readonly<{
     kind: 'refusal'
     code:
         | typeof ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED
+        | typeof ENVIRONMENT_CODES.SECRET_FILE_TRACKED
         | typeof ENVIRONMENT_CODES.TEMPLATE_NOT_TRACKED
         | typeof ENVIRONMENT_CODES.TEMPLATE_IGNORED
         /** A directory above the instance is a link, or something else; `path` names it. */
@@ -546,15 +547,18 @@ export async function observeEnvironmentIgnore<T>(
         ],
         repositoryChecks,
     ), input.environmentFile.instance, input.environmentFile.template)
-    const templateTracked = await probeBoolean(ignoreProbeStep(
-        'setup:observe:environment-template-tracked',
-        sanitizedInput,
-        ['ls-files', '--error-unmatch', '--', input.environmentFile.template],
-        repositoryChecks,
+    const tracked = (id: string, path: string) => probeBoolean(ignoreProbeStep(
+        id, sanitizedInput, ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', path], repositoryChecks,
     ))
-    if (!ignoreStatus) return undefined
+    const templateTracked = await tracked('setup:observe:environment-template-tracked', input.environmentFile.template)
+    // An ignore rule does nothing for a path already in the index: `git commit -a` still takes what setup writes there.
+    const instanceTracked = await tracked('setup:observe:environment-instance-tracked', input.environmentFile.instance)
+    if (!ignoreStatus || instanceTracked === undefined) return undefined
     if (!ignoreStatus.instanceIgnored) return {
         kind: 'refusal', code: ENVIRONMENT_CODES.INSTANCE_NOT_IGNORED, path: input.environmentFile.instance,
+    }
+    if (instanceTracked) return {
+        kind: 'refusal', code: ENVIRONMENT_CODES.SECRET_FILE_TRACKED, path: input.environmentFile.instance,
     }
     if (templateTracked !== true) return {
         kind: 'refusal', code: ENVIRONMENT_CODES.TEMPLATE_NOT_TRACKED, path: input.environmentFile.template,

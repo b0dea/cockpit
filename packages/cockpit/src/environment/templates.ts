@@ -58,6 +58,7 @@ const KEYS_REMEDY = 'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --
 const FILE_REMEDY = 'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> to create the missing environment instance from its tracked template'
 const DEFAULT_MAX_BYTES = 1024 * 1024
 const ENVIRONMENT_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
+const QUOTE_BYTES: ReadonlySet<number> = new Set(Buffer.from('"\'`'))
 
 type EnvironmentFileSide = 'template' | 'instance'
 type InspectionCode =
@@ -120,6 +121,12 @@ async function projectKeys(root: string, path: string, maxBytes: number): Promis
     let leftHandSide = ''
     let assignment = false
     let ignoredLine = false
+    // A quoted value may span lines, and a line inside it can look like an assignment of its own. A quote that directly
+    // follows a closed one opens again, which also covers triple quotes. A backslash escapes in every style, as the
+    // key reader in env-keys.ts has it.
+    let beforeValue = true
+    let openQuote: number | undefined
+    let escaped = false
 
     function finishLine(): ProjectionFailure | undefined {
         const candidate = leftHandSide.endsWith('\r') ? leftHandSide.slice(0, -1) : leftHandSide
@@ -129,7 +136,7 @@ async function projectKeys(root: string, path: string, maxBytes: number): Promis
         }
         if (assignment) {
             const key = projectAssignment(candidate)
-            if (key === null || keys.has(key)) {
+            if (key === null || keys.has(key) || openQuote !== undefined) {
                 return { kind: 'malformed', code: ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED, line }
             }
             keys.add(key)
@@ -138,6 +145,8 @@ async function projectKeys(root: string, path: string, maxBytes: number): Promis
         leftHandSide = ''
         assignment = false
         ignoredLine = false
+        beforeValue = true
+        escaped = false
         return undefined
     }
 
@@ -190,6 +199,13 @@ async function projectKeys(root: string, path: string, maxBytes: number): Promis
                     else assignment = true
                 } else if (!assignment && !ignoredLine) {
                     leftHandSide += String.fromCharCode(byte)
+                } else if (openQuote !== undefined) {
+                    if (escaped) escaped = false
+                    else if (byte === 0x5c) escaped = true
+                    else if (byte === openQuote) openQuote = undefined
+                } else if (assignment && beforeValue && byte !== 0x20 && byte !== 0x09) {
+                    if (QUOTE_BYTES.has(byte)) openQuote = byte
+                    else beforeValue = false
                 }
             }
         }
@@ -570,10 +586,13 @@ interface TemplateLine { readonly key: string | null; readonly text: string }
 
 /**
  * A template's lines with every generation token in a value replaced by fresh random bytes. The text is read as latin1, one
- * character per byte, so a template without a token comes back byte for byte.
+ * character per byte, so a template without a token comes back byte for byte. A token is shorter than what replaces it, so
+ * a template within the limit can still render an instance that no later read accepts.
  */
 function renderTemplate(bytes: Buffer, path: string): readonly TemplateLine[] | EnvironmentSeedRefusal {
     const rendered: TemplateLine[] = []
+    // One newline fewer than there are lines.
+    let size = -1
     for (const [index, line] of bytes.toString('latin1').split('\n').entries()) {
         const equal = line.indexOf('=')
         const key = equal < 0 ? null : projectAssignment(line.slice(0, equal))
@@ -594,7 +613,10 @@ function renderTemplate(bytes: Buffer, path: string): readonly TemplateLine[] | 
         if (malformed) {
             return { ...refusal(ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED, path), line: index + 1, ...(key === null ? {} : { key }) }
         }
-        rendered.push({ key, text: line.slice(0, valueStart) + value + line.slice(end) })
+        const text = line.slice(0, valueStart) + value + line.slice(end)
+        size += text.length + 1
+        if (size > DEFAULT_MAX_BYTES) return refusal(ENVIRONMENT_CODES.ENVIRONMENT_FILE_TOO_LARGE, path)
+        rendered.push({ key, text })
     }
     return rendered
 }
@@ -703,9 +725,9 @@ export async function planEnvironmentSeed(input: {
         destinationParentIdentity: parent.identity,
         ...(parent.missing.length === 0 ? {} : { missingDirectories: parent.missing }),
     }
-    let destinationState: Awaited<ReturnType<typeof secureIdentity>>
+    let destinationIdentity: FileIdentity | undefined
     try {
-        destinationState = await secureIdentity(destination)
+        const destinationState = await secureIdentity(destination)
         if (destinationState.symbolicLink || !destinationState.file) {
             return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, destination)
         }
@@ -715,14 +737,16 @@ export async function planEnvironmentSeed(input: {
         ) {
             return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, destination)
         }
+        destinationIdentity = destinationState.identity
     } catch (error) {
-        return hasErrorCode(error, 'ENOENT')
-            ? { kind: 'ready', ...authority }
-            : refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, destination)
+        if (!hasErrorCode(error, 'ENOENT')) return refusal(ENVIRONMENT_CODES.TEMPLATE_PATH_OUTSIDE_ROOT, destination)
     }
 
     // The reader health uses decides what is missing, so an instance setup completed is one doctor accepts.
     const inspection = await inspectEnvironmentKeys({ siblingRoot: input.siblingRoot, templatePath: source, instancePath: destination })
+    // Judged before the instance is, so a missing one is never seeded from a template no later read would accept.
+    if (inspection.kind === 'unreadable' && inspection.file === 'template') return refusal(inspection.code, source)
+    if (destinationIdentity === undefined) return { kind: 'ready', ...authority }
     if (inspection.kind === 'unreadable' || inspection.kind === 'malformed') {
         // A template that is not one assignment per line can still seed an instance, but says nothing about one that exists.
         return inspection.file === 'template'
@@ -731,7 +755,7 @@ export async function planEnvironmentSeed(input: {
     }
     return inspection.missingKeys.length === 0
         ? { kind: 'unchanged', siblingRoot: input.siblingRoot, destination }
-        : { kind: 'append', ...authority, destinationIdentity: destinationState.identity, missingKeys: inspection.missingKeys }
+        : { kind: 'append', ...authority, destinationIdentity, missingKeys: inspection.missingKeys }
 }
 
 function revalidatePlan(
@@ -940,8 +964,10 @@ function appendMissingKeys(plan: EnvironmentSeedPlan & { kind: 'append' }): Envi
         const size = Number(opened.size)
         const last = Buffer.alloc(1)
         const continues = size > 0 && readSync(descriptor, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a
+        const addition = Buffer.from(`${continues ? '\n' : ''}${added.map(({ text }) => text).join('\n')}\n`, 'latin1')
+        if (size + addition.length > DEFAULT_MAX_BYTES) return refusal(ENVIRONMENT_CODES.ENVIRONMENT_FILE_TOO_LARGE, plan.destination)
         try {
-            writeAll(descriptor, Buffer.from(`${continues ? '\n' : ''}${added.map(({ text }) => text).join('\n')}\n`, 'latin1'))
+            writeAll(descriptor, addition)
             fsyncSync(descriptor)
         } catch (error) {
             // A value cut short would read as a key that is present.
