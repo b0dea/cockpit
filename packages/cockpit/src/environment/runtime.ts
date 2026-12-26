@@ -144,7 +144,7 @@ export async function readComposeArtifact(root: string, reference: string, expec
 }
 
 // `KEY={fill}`, which a template writes for a value only a person has. A trailing comment and Compose's `${fill}` are not one.
-const UNFILLED_VALUE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(?:(?!\s#).)*(?<!\$)\{fill\}/
+const UNFILLED_VALUE = /^[^=]*=(?:(?!\s#).)*(?<!\$)\{fill\}/
 
 /** An `environment.env_files` entry inside `root`: the names it sets, those still `{fill}`, and its digest. Its values stay in the file. */
 export async function readComposeEnvFile(root: string, reference: string): Promise<
@@ -162,7 +162,12 @@ export async function readComposeEnvFile(root: string, reference: string): Promi
     if (control !== undefined) return { kind: 'unavailable', reason: `it sets ${control}, which ${control.startsWith('COCKPIT_') ? 'cockpit sets for each active profile' : 'would change how Docker Compose itself runs'}` }
     const { keys, unassigned } = parseEnvKeys(artifact.source)
     if (unassigned > 0) return { kind: 'unavailable', reason: 'it holds a line that is not KEY=value' }
-    const unfilled = artifact.source.split('\n').flatMap((line) => UNFILLED_VALUE.exec(line)?.[1] ?? [])
+    // Compose takes the last line that sets a name.
+    const last = new Map(artifact.source.split('\n').flatMap((line) => {
+        const name = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)?.[1]
+        return name === undefined ? [] : [[name, UNFILLED_VALUE.test(line)] as const]
+    }))
+    const unfilled = [...last].flatMap(([name, open]) => open ? [name] : [])
     return { kind: 'complete', unfilled, file: { path: artifact.canonicalPath, sha256: artifact.sha256, names: keys.map(({ name }) => name).sort(),
         empty: keys.filter(({ valueless, quotedEmpty }) => valueless || quotedEmpty).map(({ name }) => name).sort() } }
 }

@@ -116,7 +116,9 @@ function projectAssignment(leftHandSide: string): string | null {
     return ENVIRONMENT_KEY.test(candidate) ? candidate : null
 }
 
-async function projectKeys(root: string, path: string, maxBytes: number): Promise<KeyProjection | ProjectionFailure> {
+// `repeats` accepts a key set twice, as in a file a person adds overrides to: every reader takes the last line. In a
+// template it stays an error, since `setup` could generate two values for one key.
+async function projectKeys(root: string, path: string, maxBytes: number, repeats: boolean): Promise<KeyProjection | ProjectionFailure> {
     const keys = new Set<string>()
     let bytesRead = 0
     let line = 1
@@ -138,7 +140,7 @@ async function projectKeys(root: string, path: string, maxBytes: number): Promis
         }
         if (assignment) {
             const key = projectAssignment(candidate)
-            if (key === null || keys.has(key) || openQuote !== undefined) {
+            if (key === null || !repeats && keys.has(key) || openQuote !== undefined) {
                 return { kind: 'malformed', code: ENVIRONMENT_CODES.ENVIRONMENT_FILE_MALFORMED, line }
             }
             keys.add(key)
@@ -256,7 +258,7 @@ export async function inspectEnvironmentKeys(input: {
         }
     }
 
-    const template = await projectKeys(canonicalRoot, input.templatePath, maxBytes)
+    const template = await projectKeys(canonicalRoot, input.templatePath, maxBytes, false)
     if (template.kind !== 'keys') {
         return template.kind === 'malformed'
             ? {
@@ -269,7 +271,7 @@ export async function inspectEnvironmentKeys(input: {
             : { kind: 'unreadable', file: 'template', path: input.templatePath, code: template.code }
     }
 
-    const instance = await projectKeys(canonicalRoot, input.instancePath, maxBytes)
+    const instance = await projectKeys(canonicalRoot, input.instancePath, maxBytes, true)
     if (instance.kind === 'unreadable' && instance.code === ENVIRONMENT_CODES.ENVIRONMENT_FILE_NOT_FOUND) {
         return {
             kind: 'absent',
@@ -780,7 +782,7 @@ export async function planEnvironmentSeed(input: {
     const main = 'missingKeys' in inspection && inspection.missingKeys.length > 0 ? mainCheckoutInstance(canonicalRoot, destination) : undefined
     if (main !== undefined) {
         const mainInstance = join(main.checkout, main.path)
-        const filled = await projectKeys(main.checkout, mainInstance, DEFAULT_MAX_BYTES)
+        const filled = await projectKeys(main.checkout, mainInstance, DEFAULT_MAX_BYTES, true)
         if (filled.kind === 'keys') authority.mainInstance = mainInstance
         else if (filled.code !== ENVIRONMENT_CODES.ENVIRONMENT_FILE_NOT_FOUND) {
             return { ...refusal(filled.code, mainInstance), ...(filled.kind === 'malformed' ? { line: filled.line } : {}) }
