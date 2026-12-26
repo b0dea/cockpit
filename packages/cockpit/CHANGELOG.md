@@ -13,6 +13,15 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.57
+
+### Patch Changes
+
+- 59f613d: A template can mark a value only a person has with `{fill}`, as in `API_KEY={fill}`. `up` then names the keys still to fill
+  in before it starts anything, instead of starting a service that can never become healthy.
+- 2de3a60: `up` asks for a `{fill}` value only when a service it starts reads it, so a key only an opt-in profile needs does not hold
+  up the others.
+
 ## 0.1.56
 
 ### Patch Changes
