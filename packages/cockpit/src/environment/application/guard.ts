@@ -872,7 +872,7 @@ export async function runGuardEvaluationApplication(
                 const read = resolve(invocation.cwd, path)
                 if (foldGuardSpelling(basename(read)) === 'config' && foldGuardSpelling(basename(dirname(read))) === '.git') askRemotes(dirname(dirname(read)))
             }
-            if (!command || !GUARD_BRANCH_VERBS.has(command.verb) || command.uncertain || !allowed(command.cwd) || branches.has(command.cwd)) continue
+            if (!command || !GUARD_BRANCH_VERBS.has(command.verb) || command.uncertain || branches.has(command.cwd)) continue
             branches.set(command.cwd, null)
             queries.push(async () => { branches.set(command.cwd, await guardBranchFacts(command.cwd, git.value, adapters.execute ?? executeProbe, gitEnvironment, policy.repositoryBranches !== undefined)) })
         }

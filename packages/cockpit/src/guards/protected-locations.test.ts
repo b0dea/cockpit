@@ -378,6 +378,12 @@ describe('guard protected locations', () => {
         run('switch', '-q', 'unmerged')
         expect(await held('unmerged')).toBe(false)
         run('switch', '-q', 'main')
+        // The previous branch by Git's shorthand is that branch; one Git cannot name is no answer.
+        expect(await held('@{-1}')).toBe(false)
+        run('switch', '-q', 'squashed')
+        run('switch', '-q', 'main')
+        expect(await held('@{-1}')).toBe(true)
+        expect(await held('@{-99}')).toBeNull()
         // From another branch, the default branch holds it: origin/HEAD, else the protected branches, else main or master.
         run('switch', '-qc', 'work', 'main~1')
         expect(await held('squashed')).toBe(true)

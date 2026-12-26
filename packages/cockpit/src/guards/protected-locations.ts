@@ -469,17 +469,20 @@ export async function guardBranchFacts(repository: string, git: ResolvedExecutab
 }
 
 /**
- * Whether deleting or overwriting the local branch `branch` loses no work: it does not exist, or a holder other than the
+ * Whether deleting or overwriting the local branch `spelled` loses no work: it does not exist, or a holder other than the
  * branch itself has its tip, or already has every path the branch changed since their merge base as the branch has it, as
  * after a squash or rebase merge whose remote branch was deleted. The holders are HEAD, unless HEAD is that branch, the
  * branch's upstream, and the default branch: origin/HEAD, else each of `defaultCandidates`, the declared protected
  * branches, that resolves locally or as origin/<name>, else main or master, and never the branch itself. Null when Git could not say.
  */
-export async function guardBranchHeld(cwd: string, branch: string, defaultCandidates: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
+export async function guardBranchHeld(cwd: string, spelled: string, defaultCandidates: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
     env: GuardGitEnvironment = {}): Promise<boolean | null> {
     const top = repositoryAbove(cwd)
-    if (top === undefined || branch.startsWith('-')) return null
+    if (top === undefined || spelled.startsWith('-')) return null
     const run = (args: readonly string[]) => gitPaths(git, top, ['--no-optional-locks', ...args], execute, env)
+    // Git deletes the branch `@{-1}` stands for, the one checked out before.
+    const branch = spelled.includes('@{') ? (await run(['check-ref-format', '--branch', spelled]))?.join('').trim() : spelled
+    if (!branch) return null
     // A ref that does not resolve, an absent upstream among them, holds nothing.
     const commit = async (revision: string) => (await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${revision}^{commit}`]))?.join('').trim() || undefined
     const resolvedTip = await run(['rev-parse', '--verify', '--quiet', '--end-of-options', `refs/heads/${branch}^{commit}`])
