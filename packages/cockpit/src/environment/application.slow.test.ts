@@ -681,6 +681,20 @@ describe('guard policy construction', () => {
         // A new worktree outside every write path, and a hooks directory chosen on the command line, stay refused.
         expect(await decide(`git -C ${product} worktree add ../copy`)).toMatchObject({ decision: 'deny' })
         expect(await decide(`git -C ${product} -c core.hooksPath=hooks log`)).toMatchObject({ decision: 'deny' })
+        // A branch is deleted there as it is here: one the default branch holds goes, and one nothing else holds stays.
+        const there = (...args: string[]) => execFileSync('git', ['-C', product, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
+        there('branch', 'merged')
+        there('switch', '-q', '-c', 'unmerged')
+        writeFileSync(join(product, 'notes.md'), 'unmerged notes\n')
+        there('commit', '-q', '-am', 'Unmerged')
+        there('switch', '-q', 'main')
+        expect(await decide(`git -C ${product} branch -D merged`)).toMatchObject({ decision: 'defer' })
+        expect(await decide(`git -C ${product} branch -D unmerged`)).toMatchObject({ decision: 'deny', rule: 'work-loss' })
+        // History is rewritten on a work branch there, never on a protected one.
+        expect(await decide(`git -C ${product} commit --amend --no-edit`)).toMatchObject({ decision: 'deny', reason: expect.stringContaining('protected branch') })
+        there('switch', '-q', 'unmerged')
+        expect(await decide(`git -C ${product} commit --amend --no-edit`)).toMatchObject({ decision: 'defer' })
+        there('switch', '-q', 'main')
         // Inventories that print no file content stay readable beside a tracked secret.
         expect(await decide(`git -C ${leaky} log --oneline`)).toMatchObject({ decision: 'defer' })
     }, 120_000)
