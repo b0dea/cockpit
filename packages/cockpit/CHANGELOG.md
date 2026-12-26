@@ -13,6 +13,22 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.60
+
+### Patch Changes
+
+- 90b14a8: `cockpit approve` in a linked worktree that installs its own cockpit names that worktree's own `sync` when no step was queued,
+  as after a person installs a new release or edits `cockpit.toml` there. It named an approve of the older cockpit the guard is
+  bound to, which cannot sync that worktree or read settings the newer release added.
+- 3d3d010: The guard refuses `pax` archiving or copying a folder that holds an environment file or a secrets directory, as it does `tar`,
+  `ditto` and `rsync`. It judged only the file `pax` wrote.
+- eb82638: The guard reads the branches of a repository outside the cockpit before it judges them. There an agent can now delete a merged
+  branch with `git branch -D`, as after a squash merge, and amend a commit on a work branch; every such call was refused as unpushed
+  work or an unreadable branch. `git branch -D @{-1}` is judged as the branch it stands for, where the guard took it for one that does
+  not exist and let it go.
+- f7b322c: `work status` shows where an open work order stands: how many steps of the checklist in its body are ticked, the next one, and its
+  latest five notes. The work skill keeps that plan, puts evidence and history in the order's own folder, and never reuses an ID.
+
 ## 0.1.59
 
 ### Patch Changes
