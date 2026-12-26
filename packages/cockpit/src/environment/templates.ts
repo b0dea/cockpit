@@ -56,7 +56,7 @@ export async function observeSiblingPresence(input: { readonly stackId: StackId;
         applicability: { state: 'required', posture: 'environment' }, freshness: { state: 'current' }, remedy: 'restore the declared sibling checkout' }
 }
 
-const KEYS_REMEDY = 'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> to add the keys the template gained; a person removes a key the template no longer has'
+const KEYS_REMEDY = 'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> to add the keys the template gained'
 const FILE_REMEDY = 'run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> to create the missing environment instance from its tracked template'
 const DEFAULT_MAX_BYTES = 1024 * 1024
 const ENVIRONMENT_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -298,7 +298,8 @@ export async function inspectEnvironmentKeys(input: {
     const missingKeys = template.keys.filter((key) => !present.has(key))
     const unexpectedKeys = instance.keys.filter((key) => !required.has(key))
     return {
-        kind: missingKeys.length === 0 && unexpectedKeys.length === 0 ? 'fresh' : 'stale',
+        // A key only the instance has is a person's own, such as a tool's token, and nothing here reads it.
+        kind: missingKeys.length === 0 ? 'fresh' : 'stale',
         templatePath: input.templatePath,
         instancePath: input.instancePath,
         requiredKeys: template.keys,
