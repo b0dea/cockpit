@@ -13,6 +13,13 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.58
+
+### Patch Changes
+
+- 067738e: `doctor` and `preflight` no longer fail on a key an environment file holds and its template lacks, such as a token for a
+  person's own tool. They still fail on a key the file is missing, which `setup` adds.
+
 ## 0.1.57
 
 ### Patch Changes
