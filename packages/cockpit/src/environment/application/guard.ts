@@ -825,13 +825,21 @@ export async function runGuardEvaluationApplication(
         }
         // What a hard reset, a forced checkout or a restore of the whole tree overwrites: the changed tracked paths, and with
         // the index the staged ones; and whether HEAD, its upstream or the default branch holds what a deleted branch changed.
+        // The branch is asked about wherever the repository lies; the rest is refused outside the roots without an answer.
         const held = new Map<string, boolean | null>()
         const heldKey = (cwd: string, branch: string) => `${cwd}\0${branch}`
         // What origin itself says of the branch a push deletes, asked only where the answer decides the call.
         const remoteBranches = new Map<string, Awaited<ReturnType<typeof guardRemoteBranch>>>()
         for (const invocation of parsed.invocations) {
             const command = gitInvocation(invocation)
-            if (!command || command.uncertain || !allowed(command.cwd)) continue
+            if (!command || command.uncertain) continue
+            for (const branch of gitBranchLosses(command)) {
+                const key = heldKey(command.cwd, branch)
+                if (held.has(key)) continue
+                held.set(key, null)
+                queries.push(async () => { held.set(key, await guardBranchHeld(command.cwd, branch, ownBranches(command.cwd) ?? policy.protectedBranches, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
+            }
+            if (!allowed(command.cwd)) continue
             const discards = gitDiscards(command)
             for (const tracked of discards ? [true, ...discards.staged ? [{ against: 'HEAD' }] : []] as const : []) {
                 const key = stagedKey(command.cwd, discards!.path, false, tracked)
@@ -855,12 +863,6 @@ export async function runGuardEvaluationApplication(
                 const { SSH_AUTH_SOCK } = process.env
                 queries.push(async () => { remoteBranches.set(heldKey(command.cwd, deletion.branch), await guardRemoteBranch(command.cwd, deletion.branch, git.value, adapters.execute ?? executeProbe,
                     { ...gitEnvironment, ...SSH_AUTH_SOCK === undefined ? {} : { SSH_AUTH_SOCK } })) })
-            }
-            for (const branch of gitBranchLosses(command)) {
-                const key = heldKey(command.cwd, branch)
-                if (held.has(key)) continue
-                held.set(key, null)
-                queries.push(async () => { held.set(key, await guardBranchHeld(command.cwd, branch, ownBranches(command.cwd) ?? policy.protectedBranches, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
             }
         }
         for (const invocation of parsed.invocations) {
