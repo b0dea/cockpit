@@ -8,7 +8,8 @@ across sessions. The `cockpit-work` skill walks an agent through the loop below.
 ## Write a work order
 
 A work order is `workorders/<id>.md`. Its YAML front-matter is the whole contract cockpit accepts,
-checks and grades; the Markdown body is yours, and cockpit never reads it.
+checks and grades. The Markdown body is yours, and no part of the contract: cockpit reads only its
+checklist, which `work status` reports as the order's progress.
 
 ```markdown
 ---
@@ -32,8 +33,16 @@ non_goals:
   - Changing how sessions expire.
 ---
 
-Notes and plan go here.
+## Plan
+
+- [x] Write the failing redirect test
+- [ ] Keep the requested page through sign-in
 ```
+
+While an order is open, `work status` lists its `plan` (the steps ticked, the total and the next one) and its
+latest five `notes`, so a later session sees where the work stands. Long output, screenshots, research and
+history go in a folder named after the order, `workorders/WO-1/`; files there never count as outside an
+order's scope.
 
 | Field | Meaning |
 | --- | --- |
@@ -102,7 +111,7 @@ agent accepts keeps it, or reordering a list in its own contract would undo the 
   `--abandon --note <why>` closes any open order without a passing grade. Every closure first needs
   the record of each [decision](#decisions) the order made to be filled in.
 - <!-- cockpit:ref command=work note --> **note** records a note on the order, such as a question for
-  the person or the cause of a failed grade. It holds nothing up.
+  the person or the cause of a failed grade. `work status` shows the latest five. It holds nothing up.
 
 A command that records something holds the order's lock while it writes. The next command takes over a
 lock a crashed one left once its holder is shown gone from this machine. A holder that cannot be

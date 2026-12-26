@@ -33,7 +33,7 @@ import { runGate, type GateDependencies, type GateRegistry, type GateRequest, ty
 import { readSiblingCheckouts, missingServedCheckout, servedPath, servedSiblings, servedSiblingVariables, siblingLocation, type ServedSibling } from '../environment/sibling-checkouts.js'
 import { staleStackDiagnostics } from '../environment/stack-inputs.js'
 import { splitRepositoryPath } from '../repository-path.js'
-import { parseCriteriaFile, parseWorkOrder, scopeMatcher, WORK_ORDER_ID, type ParsedFile, type WorkOrder, type WorkOrderCheck } from './contract.js'
+import { parseCriteriaFile, parseWorkOrder, planProgress, scopeMatcher, WORK_ORDER_ID, type ParsedFile, type PlanProgress, type WorkOrder, type WorkOrderCheck } from './contract.js'
 import { createWorkStore, outputTail, WORK_RECORD_DIRECTORY, type CheckResult, type WorkStore } from './store.js'
 
 type WorkEnvironmentApplicationConfig = ConsumedWorkEnvironmentConfig
@@ -78,7 +78,8 @@ export interface WorkApplicationComposition {
     /** The [work] and [testing] fields cockpit.toml widens since the guards were generated, and the line a person runs to apply them. */
     readonly unsyncedWork: () => Promise<Readonly<{ fields: readonly string[]; apply: string }>>
     readonly orderIds: () => Promise<readonly string[]>
-    readonly readOrder: (id: string) => Promise<ParsedFile<WorkOrder>>
+    /** The order `workorders/<id>.md` holds, and how far the plan in its body has got. */
+    readonly readOrder: (id: string) => Promise<ParsedFile<WorkOrder> & Readonly<{ plan?: PlanProgress }>>
     readonly readCriteriaFile: (path: string) => Promise<ReturnType<typeof parseCriteriaFile>>
     readonly sourceDigests: (order: Pick<WorkOrder, 'criteria'>) => Promise<Readonly<Record<string, string>>>
     readonly heads: () => Promise<Readonly<Record<string, string>>>
@@ -759,11 +760,12 @@ function createWorkApplicationComposition(config: WorkEnvironmentApplicationConf
         catch (error) { if (hasErrorCode(error, 'ENOENT')) return []; throw error }
         return names.filter(name => name.endsWith('.md') && WORK_ORDER_ID.test(name.slice(0, -3))).map(name => name.slice(0, -3)).sort()
     }
-    const readOrder = async (id: string): Promise<ParsedFile<WorkOrder>> => {
+    const readOrder: WorkApplicationComposition['readOrder'] = async (id) => {
         let bytes: Buffer
         try { bytes = readBounded(root, `workorders/${id}.md`, 65_536) }
         catch (error) { return { ok: false, problems: [`workorders/${id}.md cannot be read: ${errorCause(error)}`] } }
-        return parseWorkOrder(bytes, id)
+        const plan = planProgress(bytes)
+        return { ...parseWorkOrder(bytes, id), ...plan ? { plan } : {} }
     }
     const runCheck = async (criterion: string, check: WorkOrderCheck): Promise<CheckResult> => {
         if (Array.isArray(check)) {

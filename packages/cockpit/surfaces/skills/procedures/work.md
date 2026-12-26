@@ -41,19 +41,20 @@ not the thinking: reuse the planning skills the harness already has.
    accepted orders are open against the cap, and
    `result.grading` how an order earns done (under `off`, skip steps 5 and 6: nothing grades, and step 8
    closes the order without a grade, though a stale contract, a decision record not filled in or an
-   unfinished dependency still holds it). If the order already exists, resume it at the step its
-   state names: draft at step 2, accepted at step 3, checked at step 5, graded at step 8; **stale**
+   unfinished dependency still holds it). If the order already exists, read its file, folder and the `plan` and
+   `notes` that status lists for it, then resume it at the step its state names: draft at step 2, accepted at step 3, checked at step 5, graded at step 8; **stale**
    (its file or a source changed since acceptance) goes back to step 2 to accept the change, and
    **blocked** has used its attempts, which step 7 describes. Done when you can say who
    grades and which step you start at.
-1. **Write the order.** Create `workorders/WO-001.md`, using an ID `work status` does not list in
-   place of `WO-001` here and below, whose YAML front-matter holds `id`, `objective`, `scope`, `depends_on`, `gates`, `criteria`
+1. **Write the order.** Create `workorders/WO-001.md`, using an ID that neither `work status` nor a file or
+   folder under `workorders/` has used in place of `WO-001` here and below, whose YAML front-matter holds `id`, `objective`, `scope`, `depends_on`, `gates`, `criteria`
    and `non_goals`, as the *Write a work order* section of
    `./node_modules/@b00dea/cockpit/docs/work-and-grading.md` shows. Take the criteria from the
    person who sets them; when one is unclear, ask rather than write your own reading. Give each
    criterion a `text` an independent reviewer could not read two ways and, wherever a command can
-   show it, a `check`. The body below the front-matter is free for your notes and plan. Done when
-   the person who set the criteria has seen the front-matter.
+   show it, a `check`. Below the front-matter, keep a `## Plan` whose steps are `- [ ]` items: `work status`
+   counts them and names the next, which is where a later session resumes. Done when the person who set the
+   criteria has seen the front-matter and the plan has its first steps.
 2. **Accept it** with `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work accept --config cockpit.toml --work-order WO-001`.
    Acceptance records the commit each repository stands at, and grading counts every change since
    then against `scope`, so first ask the person what to do with uncommitted changes already in the
@@ -72,7 +73,9 @@ not the thinking: reuse the planning skills the harness already has.
    `WORK_PERSON_REQUIRED`: stop, and ask the person to run `npx --no cockpit approve`. When you
    need a person's input, ask them, and record the question with
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work note --config cockpit.toml --work-order WO-001 --text "<question>"`
-   when a later session must see it. When `work accept` or `work status` lists `relatedDecisions`,
+   when a later session must see it; `work status` shows the latest notes. Tick each plan step as it is done
+   and add the ones you find: neither is an amendment. Long output, screenshots, research and history go in a
+   folder named after the order, `workorders/WO-001/`, linked from its body. When `work accept` or `work status` lists `relatedDecisions`,
    read those decision records before changing the code they name. When the work makes a lasting
    decision (a format, a boundary, a dependency, an option rejected), record it with
    `./node_modules/@b00dea/cockpit/bin/cockpit.mjs work decide --config cockpit.toml --work-order WO-001 --text "<title>" --record`

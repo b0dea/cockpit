@@ -18,6 +18,9 @@ import { acknowledgeRule, gradeCriteriaFile, gradeOrder, orderAttribution, testR
 
 export { captureWorkApplicationRequest, type WorkApplicationOutcome, type WorkApplicationRequest } from './application-context.js'
 
+// Enough for a later session to see where the work stands; the order's record holds them all.
+const NOTES_SHOWN = 5
+
 export async function runWorkApplication(request: WorkApplicationRequest, composition: WorkApplicationComposition): Promise<WorkApplicationOutcome> {
     const captured = captureWorkApplicationRequest(request)
     if (!captured) return refusal('invalid', 'Work application requests require a closed selector-only shape')
@@ -54,6 +57,8 @@ async function work(request: WorkRequest, composition: WorkApplicationCompositio
                         criteria: row.record.grade.criteria, outOfScope: row.record.grade.outOfScope,
                         ...row.record.grade.outOfScopeTotal ? { outOfScopeTotal: row.record.grade.outOfScopeTotal } : {}, ...row.record.grade.evaluator ? { evaluator: row.record.grade.evaluator } : {} } } : {} } : {},
                 ...row.order ? { waitingOn: row.order.depends_on.filter(dependency => !closed.has(dependency)) } : {},
+                ...row.plan && !TERMINAL.has(row.record?.state ?? 'accepted') ? { plan: row.plan } : {},
+                ...row.record?.notes.length && !TERMINAL.has(row.record.state) ? { notes: row.record.notes.slice(-NOTES_SHOWN).map(({ at, by, text }) => ({ at, by, text })) } : {},
                 ...row.record && !TERMINAL.has(row.record.state) ? { openDecisions: await openDecisions(row.record, composition) } : {},
                 ...row.order && !TERMINAL.has(row.record?.state ?? 'accepted') ? await relatedDecisions(context, row.order) : {},
                 ...row.problems.length ? { problems: row.problems } : {},

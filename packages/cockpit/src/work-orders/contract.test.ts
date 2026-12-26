@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contractAmendment, parseCriteriaFile, parseWorkOrder, scopeMatcher, workOrderDigest } from './contract.js'
+import { contractAmendment, parseCriteriaFile, parseWorkOrder, planProgress, scopeMatcher, workOrderDigest } from './contract.js'
 
 const order = (frontMatter: string, body = '\nNotes cockpit never reads.\n') => Buffer.from(`---\n${frontMatter}\n---\n${body}`)
 const valid = [
@@ -16,6 +16,16 @@ describe('work-order file', () => {
             criteria: [expect.objectContaining({ id: 'AC1', check: { gate: 'unit', select: 'test:returns' } }), expect.objectContaining({ id: 'AC2', check: ['npm', 'test'], source: 'docs/redirects.md' })] }) })
         const other = parseWorkOrder(order(valid, '\n## Anything at all\n\nfree text\n'), 'WO-1')
         expect(other.ok && parsed.ok && workOrderDigest(other.value, {}, {}) === workOrderDigest(parsed.value, {}, {})).toBe(true)
+    })
+
+    it('counts the checklist in the body as the plan, and names the first open step', () => {
+        const plan = (body: string) => planProgress(order(valid, body))
+        expect(plan('\n## Plan\n\n- [x] Write the failing test\n- [X] Make it pass\n  - [ ] Cover the   empty case\n* [ ] Update the docs\n'))
+            .toEqual({ done: 2, total: 4, next: 'Cover the empty case' })
+        expect(plan('\n- [x] All of it\n')).toEqual({ done: 1, total: 1 })
+        // An example in a code block is no step, and neither is a link or a plain list.
+        expect(plan('\n```md\n- [ ] an example\n```\n- [a link](x.md)\n- plain\n')).toBeUndefined()
+        expect(planProgress(Buffer.from('- [ ] not an order\n'))).toBeUndefined()
     })
 
     it('names each field it refuses', () => {
