@@ -2659,6 +2659,10 @@ function appliedPatches(git: GitInvocation): readonly string[] | null {
     return files.length ? files : null
 }
 
+// The letters of pax that take no value, and a cluster of them ending in one that takes the next word (pax(1) on macOS and Linux).
+const PAX_FLAGS = '[acdijklnrtuvwzDHLOPXYZ0]'
+const PAX_VALUED = new RegExp(`^-${PAX_FLAGS}*[BEGTUbfopsx]$`)
+
 /**
  * The local source trees an archiver, copier or recursive diff reads, or undefined for any other
  * command, and whether it follows a link below them to read what the link names: diff and scp always
@@ -2676,7 +2680,12 @@ function sourceTrees(invocation: ParsedInvocation): { readonly paths: readonly s
     for (let index = 0; index < invocation.argv.length; index++) {
         const arg = invocation.argv[index]!
         if (options && arg === '--') { options = false; continue }
-        if (options && arg.startsWith('-')) { if (valued.includes(arg)) index++; else flags.push(arg); continue }
+        if (options && arg.startsWith('-')) {
+            if (valued.includes(arg)) { index++; continue }
+            flags.push(arg)
+            if (name === 'pax' && PAX_VALUED.test(arg)) index++
+            continue
+        }
         operands.push(arg)
     }
     if (name === 'tar') return { paths: tarWrites(invocation.argv).sources, followsLinks: false }
@@ -2698,6 +2707,12 @@ function sourceTrees(invocation: ParsedInvocation): { readonly paths: readonly s
     if (name === 'rsync') return { paths: operands.slice(0, -1).filter(local),
         followsLinks: flags.some(flag => /^--copy-(?:links|dirlinks|unsafe-links)$/.test(flag) || /^-[a-zA-Z]*[Lk]/.test(flag)) }
     if (['scp', 'ditto'].includes(name)) return { paths: operands.slice(0, -1).filter(local), followsLinks: name === 'scp' }
+    // pax archives every operand with `-w` and copies all but the last with `-rw`; otherwise it reads an archive. `-d` takes
+    // a folder's own entry without what is below it (pax(1)).
+    if (name === 'pax') {
+        const set = (letter: string) => flags.some(flag => new RegExp(`^-${PAX_FLAGS}*${letter}`).test(flag))
+        return set('w') && !set('d') ? { paths: set('r') ? operands.slice(0, -1) : operands, followsLinks: set('L') } : undefined
+    }
     if (name === 'diff') return { paths: operands, followsLinks: true }
     // cp copies a link below a source as a link unless `-L` says to follow it (cp(1) on GNU and macOS); macOS reads `-r`
     // as `-RL` (its cp(1), COMPATIBILITY), and which cp runs is not known, so `-r` follows too.
