@@ -397,8 +397,8 @@ function seedRefusalDiagnostic(refusal: EnvironmentSeedRefusal, template: string
     if (refusal.line === undefined) return pathRefusalDiagnostic(refusal, message)
     const place = `${refusal.path} line ${refusal.line}${refusal.key === undefined ? '' : `, key ${refusal.key}`}`
     return refusal.path !== template
-        ? ownerDiagnostic(refusal.code, `${message}: ${place} is not a single KEY=value assignment, or repeats a key, so cockpit cannot tell which keys its template added`, refusal.path,
-              'a person writes each key of that file once, on one line, as KEY=value, then runs ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again')
+        ? ownerDiagnostic(refusal.code, `${message}: ${place} is not a single KEY=value assignment, so cockpit cannot tell which keys its template added`, refusal.path,
+              'a person writes each key of that file on one line, as KEY=value, then runs ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again')
         : ownerDiagnostic(refusal.code, `${message}: ${place} holds a {generate:...} token that cockpit cannot fill`, refusal.path,
               'write the token inside a value as {generate:hex:32} or {generate:base64:32}, with a byte count from 16 to 64, then run ./node_modules/@b00dea/cockpit/bin/cockpit.mjs setup --config <your cockpit.toml> again')
 }

@@ -1304,7 +1304,7 @@ fi
             }
             expect(await readComposeEnvFile(realpathSync(directory), 'absent.env')).toMatchObject({ kind: 'missing' })
             // A value the template left to a person is named, and never the rest of its line.
-            writeFileSync(envPath, 'API_KEY="{fill}" # sk_test_...\nexport CLIENT_ID=id_{fill}\nLATER= # {fill}\nREFERENCE=${fill}\n# OFF={fill}\n')
+            writeFileSync(envPath, 'API_KEY="{fill}" # sk_test_...\nexport CLIENT_ID=id_{fill}\nLATER= # {fill}\nTWICE={fill}\nTWICE=set\nREFERENCE=${fill}\n# OFF={fill}\n')
             const unfilled = await readComposeEnvFile(realpathSync(directory), 'stack.env')
             expect(unfilled).toMatchObject({ kind: 'complete', unfilled: ['API_KEY', 'CLIENT_ID'] })
             // Compose reads a quoted empty value as empty, so ${FLAG:-…} falls back for it.

@@ -304,6 +304,9 @@ describe('environment template health', () => {
         expect(await verdicts()).toMatchObject({ ENVIRONMENT_FILE_NOT_FOUND: { value: false } })
         writeFileSync(join(root, '.env.stack'), 'OWN_TOOL_TOKEN=private\n')
         expect(await verdicts()).toMatchObject({ ENVIRONMENT_FILE_NOT_FOUND: { value: true }, ENVIRONMENT_KEYS_STALE: { value: false } })
+        // A person overrides a key by adding it again further down.
+        writeFileSync(join(root, '.env.stack'), 'TOKEN=\nTOKEN=private\n')
+        expect(await verdicts()).toMatchObject({ ENVIRONMENT_KEYS_STALE: { value: true } })
         // A key of the person's own stays theirs: only one the template has and the file lacks is a failure.
         writeFileSync(join(root, '.env.stack'), 'OWN_TOOL_TOKEN=private\nTOKEN=private\n')
         expect(await verdicts()).toMatchObject({ ENVIRONMENT_FILE_NOT_FOUND: { value: true }, ENVIRONMENT_KEYS_STALE: { value: true } })
@@ -417,11 +420,13 @@ describe('environment instance seeding', () => {
 
         // A file setup would not add a key to itself is not one to take values from, and a placeholder would hide that.
         rmSync(join(worktree, '.env'))
-        for (const unclear of ['VENDOR_KEY="one\ntwo"\n', 'VENDOR_KEY=one\nVENDOR_KEY=two\n']) {
-            writeFileSync(join(main, '.env'), unclear)
-            expect(await seed()).toMatchObject({ kind: 'refusal', code: 'ENVIRONMENT_FILE_MALFORMED', path: join(realpathSync(main), '.env') })
-        }
+        writeFileSync(join(main, '.env'), 'VENDOR_KEY="one\ntwo"\n')
+        expect(await seed()).toMatchObject({ kind: 'refusal', code: 'ENVIRONMENT_FILE_MALFORMED', path: join(realpathSync(main), '.env') })
         expect(existsSync(join(worktree, '.env'))).toBe(false)
+
+        writeFileSync(join(main, '.env'), 'VENDOR_KEY=\nVENDOR_KEY=override\n')
+        expect((await seed()).kind).toBe('created')
+        expect(readFileSync(join(worktree, '.env'), 'utf8').split('\n')[0]).toBe('VENDOR_KEY=override')
     })
 
     it('finds the main checkout of a cockpit kept below the top of a worktree, and follows no link out of it', async () => {
@@ -614,8 +619,10 @@ describe('environment instance seeding', () => {
         const destination = join(realpathSync(root), '.env')
         const plan = () => planEnvironmentSeed({ siblingRoot: root, environmentFile: { template: '.env.example', instance: '.env' } })
         writeFileSync(join(root, '.env.example'), 'PRESENT=\nMISSING=\n')
-        writeFileSync(instancePath, 'PRESENT=one\nPRESENT=private-canary\n')
+        writeFileSync(instancePath, 'PRESENT=one\nprivate-canary\n')
         expect(await plan()).toEqual({ kind: 'refusal', code: 'ENVIRONMENT_FILE_MALFORMED', path: destination, line: 2 })
+        writeFileSync(instancePath, 'PRESENT=one\nPRESENT=two\n')
+        expect(await plan()).toMatchObject({ kind: 'append', missingKeys: ['MISSING'] })
 
         writeFileSync(instancePath, 'PRESENT=one\n')
         const stale = await plan()

@@ -182,8 +182,8 @@ DATABASE_URL=postgres://shop:{generate:hex:16}@db/shop
 - When a template gains keys, the next `setup` appends them to the existing instance, generated values
   included, and lists their names under `SETUP_ENVIRONMENT_KEYS_ADDED`. It never changes, reorders or removes
   a line that is there. Delete a line to have its value generated again.
-- `setup` compares key names line by line, so it refuses to append to an instance that repeats a key or
-  spreads a quoted value over several lines. It leaves the instance alone where the template does.
+- `setup` compares key names line by line, so it refuses to append to an instance that spreads a quoted value over
+  several lines. Where an instance sets a key twice, the last line counts, as it does for Compose. `setup` leaves the instance alone where the template does.
 - `setup` writes nothing and names the file when it cannot read the template (`ENVIRONMENT_FILE_UNREADABLE`), or
   when the template, or the instance with its values filled in, is larger than cockpit reads
   (`ENVIRONMENT_FILE_TOO_LARGE`). The limit is in
