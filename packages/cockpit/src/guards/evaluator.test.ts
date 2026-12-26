@@ -1145,6 +1145,14 @@ describe('built-in read-only profile', () => {
             'base64 -di.env', 'base64 -di.secrets/creds.json', 'head -qn5.env', 'xxd -ps.env', 'grep -rf.env notes.md', 'base64 -dddddddddddddddddi.env']) {
             expect(judged(command), command).toBe('deny')
         }
+        // pax archives or copies a whole tree as tar and ditto do; reading an archive back names no source.
+        for (const command of ['pax -w -f build/all.tar local', 'pax -wf build/all.tar local', 'pax -w -x cpio -f build/all.tar src local', 'timeout 5 pax -w local', 'pax -rw local build/copy', 'pax -r -w -L local build/copy', 'pax -wjf build/all.tar local', 'pax -wjG staff local']) {
+            expect(judged(command), command).toBe('deny')
+        }
+        const onlyLocal: PathInspection = request => searches(request.operation) && !`${root}/local/`.startsWith(`${posix.resolve(request.cwd, request.path)}/`) ? inspect(request) : holdsSecret(request)
+        for (const command of ['pax -w -f build/all.tar src', 'pax -wf local src', 'pax -rw src local', 'pax -f build/all.tar local', 'pax -wjG local src', 'pax -wd local', 'pax -rwd local build/copy']) {
+            expect(evaluateGuard(parseGuardInput(shellPayload(command)), policy(), onlyLocal).decision, command).toBe('allow')
+        }
         // Names that only look like a protected one stay allowed.
         // A shell glob reaches a leading dot only where it spells one, so these match no protected name.
         // A pattern glued to an option is a pattern, and a middle folder cannot be a file-only name such as .npmrc.
