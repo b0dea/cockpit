@@ -13,6 +13,16 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.60
+
+### Patch Changes
+
+- 90b14a8: `cockpit approve` in a linked worktree that installs its own cockpit names that worktree's own `sync` when no step was queued,
+  as after a person installs a new release or edits `cockpit.toml` there. It named an approve of the older cockpit the guard is
+  bound to, which cannot sync that worktree or read settings the newer release added.
+- f7b322c: `work status` shows where an open work order stands: how many steps of the checklist in its body are ticked, the next one, and its
+  latest five notes. The work skill keeps that plan, puts evidence and history in the order's own folder, and never reuses an ID.
+
 ## 0.1.59
 
 ### Patch Changes
