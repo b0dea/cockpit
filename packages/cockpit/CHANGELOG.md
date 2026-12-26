@@ -13,6 +13,26 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.59
+
+### Patch Changes
+
+- 1956913: `approve` records an MCP server as `sha256:<hex>` in `[mcp.approved]`, so secret scanners stop taking the checksum beside a
+  server's name for its API key. Approvals recorded as bare hex still count.
+- 1956913: The guard refuses fewer harmless commands beside shell it cannot read: a quoted `grep` or `rg` pattern is text, not commands, and
+  `cat`, `grep` or `ls` may name the installed cockpit. `bash -n <file>` and `[ -f <file> ]` run, and the word `cockpit` after a
+  script of yours is that script's argument, as a folder of that name after `npm --prefix` is only a folder.
+- 1956913: The guard judges a `for` loop over literal words once per word, so `for d in ../api ../web; do git -C "$d" status; done` runs and
+  a word that names a secret, a guard file or a protected branch is refused inside the loop too.
+- 1956913: An agent may run `docs check`, `env keys`, `env siblings`, `env stack`, `ps` and `work status` on another cockpit's configuration, as it
+  already may `check` and `doctor`. Commands that write or start anything there stay a person's.
+- c066215: `setup`, `doctor` and `up` accept an environment file that sets a key twice, as when a person adds an override further down,
+  and take the last line, as Compose does. A key repeated in a template is still refused.
+- 1956913: Where a person set `outside-write = "allow"`, an agent may also stage and commit in a repository outside the cockpit. Every file Git
+  lists for the command is judged by its name, so an environment file or a secrets directory there still stops it.
+- 1956913: `down` and `sleep` stop a container whose service was removed from the Compose files while the stack ran. Before, both failed because it
+  was still running, and `up` refused to replace the stack.
+
 ## 0.1.58
 
 ### Patch Changes
