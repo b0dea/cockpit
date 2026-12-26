@@ -7,7 +7,7 @@ import { errorCause, RefusalError, type EnvironmentDiagnostic } from '../environ
 import type { Approval } from '../operator-confirmation.js'
 import { REPOSITORY_FILE } from '../repository-path.js'
 import { GRADING } from '../schema.js'
-import { retiredSelectors, WORK_ORDER_ID, workOrderDigest, type Decider, type WorkOrder } from './contract.js'
+import { retiredSelectors, WORK_ORDER_ID, workOrderDigest, type Decider, type PlanProgress, type WorkOrder } from './contract.js'
 import { keepCheckHistory, type CheckResult, type WorkRecord, type WorkStore } from './store.js'
 import type { WorkApplicationComposition } from './composition.js'
 
@@ -65,7 +65,7 @@ export const TERMINAL = new Set<WorkRecord['state']>(['done', 'partial', 'abando
 
 // The state a person or agent reads: the record's, unless the file changed since acceptance (stale),
 // the attempt cap holds it (blocked), or no acceptance exists yet (draft).
-export type Observed = Readonly<{ id: string; order?: WorkOrder; problems: readonly string[]; record?: WorkRecord; digest?: string }>
+export type Observed = Readonly<{ id: string; order?: WorkOrder; problems: readonly string[]; record?: WorkRecord; digest?: string; plan?: PlanProgress }>
 export function displayState(row: Observed, attemptCap: number): string {
     if (!row.record) return row.order ? 'draft' : 'invalid'
     if (TERMINAL.has(row.record.state)) return row.record.state
@@ -119,15 +119,16 @@ export function workContext(composition: WorkApplicationComposition, operation: 
     const observe = async (orderId: string): Promise<Observed> => {
         const [parsed, record] = await Promise.all([composition.readOrder(orderId), store.read(orderId)])
         if (!parsed.ok) return { id: orderId, problems: parsed.problems, ...(record ? { record } : {}) }
+        const plan = parsed.plan ? { plan: parsed.plan } : {}
         // A source that cannot be read leaves this order without a digest, and so stale, not the whole listing refused.
         let sources: Readonly<Record<string, string>>
         try { sources = await composition.sourceDigests(parsed.value) }
         catch (error) {
             if (!(error instanceof RefusalError)) throw error
-            return { id: orderId, order: parsed.value, problems: [`a cited source cannot be read: ${error.message}`], ...(record ? { record } : {}) }
+            return { id: orderId, order: parsed.value, problems: [`a cited source cannot be read: ${error.message}`], ...(record ? { record } : {}), ...plan }
         }
         const base = record?.accepted.base ?? await composition.heads()
-        return { id: orderId, order: parsed.value, problems: [], ...(record ? { record } : {}), digest: workOrderDigest(parsed.value, sources, base) }
+        return { id: orderId, order: parsed.value, problems: [], ...(record ? { record } : {}), digest: workOrderDigest(parsed.value, sources, base), ...plan }
     }
     // Only a judged grade spends attempts, so a mode where nothing judges has no cap, and an order an earlier mode capped can still close.
     const attemptCap = GRADING[policy.grading].judged ? ATTEMPT_CAP : Infinity

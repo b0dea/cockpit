@@ -225,6 +225,24 @@ describe('work-order lifecycle', () => {
         expect((await work(root, ['work', 'signoff', '--work-order', 'WO-3'])).result).toMatchObject({ closedAs: 'checks-passed' })
     }, 120_000)
 
+    it('shows a later session where an open order stands: its plan and its latest notes', async () => {
+        const root = await cockpit('[work]\ngrading = "off"')
+        const file = join(root, 'workorders/WO-1.md')
+        writeFileSync(file, `${order('WO-1')}\n## Plan\n\n- [x] Write the failing test\n- [ ] Make it pass\n`)
+        expect((await work(root, ['work', 'status'])).result).toMatchObject({ orders: [{ id: 'WO-1', state: 'draft', plan: { done: 1, total: 2, next: 'Make it pass' } }] })
+        await work(root, ['work', 'accept', '--work-order', 'WO-1'])
+        for (let at = 1; at <= 6; at++) await work(root, ['work', 'note', '--work-order', 'WO-1', '--text', `note ${at}`])
+        // Ticking a step is no amendment: the plan is not part of the contract.
+        writeFileSync(file, readFileSync(file, 'utf8').replace('- [ ] Make', '- [x] Make'))
+        const status = await work(root, ['work', 'status'])
+        expect(status.result).toMatchObject({ orders: [{ id: 'WO-1', state: 'accepted', plan: { done: 2, total: 2 },
+            notes: ['note 2', 'note 3', 'note 4', 'note 5', 'note 6'].map(text => ({ by: 'agent', text })) }] })
+        await work(root, ['work', 'signoff', '--work-order', 'WO-1'])
+        const closed = (await work(root, ['work', 'status'])).result as { orders: readonly object[] }
+        expect(closed.orders[0]).not.toHaveProperty('plan')
+        expect(closed.orders[0]).not.toHaveProperty('notes')
+    }, 120_000)
+
     it('reads the records earlier releases wrote, reports each by what it says, and lets an open one go on', async () => {
         const root = await cockpit('[surfaces]\ntools = ["claudecode"]\n\n[docs]\ndecisions = "docs/adr"')
         const tools = syntheticEvaluator()

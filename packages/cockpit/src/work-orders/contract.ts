@@ -91,6 +91,23 @@ export function parseWorkOrder(bytes: Uint8Array, fileId: string): ParsedFile<Wo
     return { ok: true, value: parsed.data }
 }
 
+/** How far the checklist an order's body keeps has got: the steps ticked, all of them, and the first still open. */
+export type PlanProgress = Readonly<{ done: number; total: number; next?: string }>
+/** The progress of the `- [ ]` items in the body of a work-order file, outside code blocks, or undefined where it keeps none. */
+export function planProgress(bytes: Uint8Array): PlanProgress | undefined {
+    const lines = new TextDecoder().decode(bytes).split(/\r?\n/)
+    const start = lines.indexOf('---', 1)
+    let fenced = false
+    const steps: { done: boolean; text: string }[] = []
+    for (const line of start < 0 ? [] : lines.slice(start + 1)) {
+        if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced
+        const step = fenced ? null : /^\s*[-*+] \[([ xX])\] +(\S.*)$/.exec(line)
+        if (step) steps.push({ done: step[1] !== ' ', text: step[2]!.replace(/\s+/g, ' ').trim() })
+    }
+    const next = steps.find(step => !step.done)?.text
+    return steps.length ? { done: steps.filter(step => step.done).length, total: steps.length, ...next === undefined ? {} : { next: next.slice(0, 200) } } : undefined
+}
+
 /** The quick-path file `cockpit grade --criteria` reads: front-matter with criteria, and optionally scope and gates. */
 const CriteriaFile = z.object({ criteria: Criteria, scope: z.array(repositoryPath).max(WORK_ORDER_LIMITS.scope).default([]),
     gates: z.array(z.string().regex(/^[a-z][a-z0-9-]{0,63}$/)).max(16).default([]), objective: text.optional() }).strict()
