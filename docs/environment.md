@@ -335,9 +335,9 @@ onto disk, for example with `cockpit setup`, before `sync`.
 
 `doctor` and `preflight` inspect every declared environment file in every sibling, and each `env_files`
 entry with a template, and list all failing paths, so one healthy file cannot hide another's missing
-instance or stale key names. Restore the checkout, or run `setup` to
-[create the instance or add the missing keys](#create-environment-files-from-templates); a key the template
-no longer has is a person's to remove. When nothing declares an environment file with a template, these
+instance or missing key names. Restore the checkout, or run `setup` to
+[create the instance or add the missing keys](#create-environment-files-from-templates). A key only
+the instance has, such as a token for a person's own tool, is left alone and is no failure. When nothing declares an environment file with a template, these
 checks pass.
 
 ## Work on a feature in its own worktree

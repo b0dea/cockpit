@@ -302,7 +302,10 @@ describe('environment template health', () => {
         writeFileSync(join(root, 'stack.env.example'), 'TOKEN={generate:hex:32}\n')
 
         expect(await verdicts()).toMatchObject({ ENVIRONMENT_FILE_NOT_FOUND: { value: false } })
-        writeFileSync(join(root, '.env.stack'), 'TOKEN=private\n')
+        writeFileSync(join(root, '.env.stack'), 'OWN_TOOL_TOKEN=private\n')
+        expect(await verdicts()).toMatchObject({ ENVIRONMENT_FILE_NOT_FOUND: { value: true }, ENVIRONMENT_KEYS_STALE: { value: false } })
+        // A key of the person's own stays theirs: only one the template has and the file lacks is a failure.
+        writeFileSync(join(root, '.env.stack'), 'OWN_TOOL_TOKEN=private\nTOKEN=private\n')
         expect(await verdicts()).toMatchObject({ ENVIRONMENT_FILE_NOT_FOUND: { value: true }, ENVIRONMENT_KEYS_STALE: { value: true } })
     })
 })
