@@ -1486,8 +1486,9 @@ async function runApprove(configPath: string, io: CliIo, overrides: CliHandlerOv
     const read = readPendingApprovals(root)
     const recorded = read.kind === 'complete' ? read.items.filter(item => item.config === config).map(item => item.argv[0]) : []
     const upgradeWaits = recorded.includes('upgrade')
-    // Where only a sync waits and the bound cockpit cannot run it, the checkout's own sync is the person's one step.
-    const ownSync = recorded.length && recorded.every(name => name === 'sync') ? ownSyncCommand(config) : undefined
+    // Where nothing but a sync can wait and the bound cockpit cannot run it, the checkout's own sync is the person's one step.
+    // An edit no agent tried to sync has no record, and the bound cockpit could not even load a newer release's cockpit.toml.
+    const ownSync = recorded.every(name => name === 'sync') ? ownSyncCommand(config) : undefined
     const approveCommand = upgradeWaits ? await personApproveCommand(runtime.env ?? process.env, config) : ownSync ?? approveCommandFor(config)
     const approveLine = oneCommandLine([approveCommand], root)
     // A test answers through io.confirm in place of a terminal; it still must not be an agent, CI or JSON run.
