@@ -1,6 +1,6 @@
 /**
  * Owns the text edit `cockpit approve` makes to cockpit.toml when a person approves MCP servers:
- * set one `name = "<sha256>"` line per server in the `[mcp.approved]` table, adding the table when
+ * set one `name = "sha256:<hex>"` line per server in the `[mcp.approved]` table, adding the table when
  * the file has none. Every other byte is left alone. The verified write re-parses the result and
  * refuses anything beyond those approvals; a layout this module cannot locate the table in (an
  * inline or dotted `approved`) is refused by name rather than guessed at.

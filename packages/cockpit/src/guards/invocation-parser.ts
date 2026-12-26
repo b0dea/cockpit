@@ -78,7 +78,8 @@ export type GuardParseResult = {
 const parsedInputs = new WeakSet<object>()
 // The commands that may run inside a call's unread shell, each parsed as a call of its own, and the words it may read.
 // `judged` is the unread text without the bodies of heredocs that are only data, when it leaves any out.
-type UnreadInner = Readonly<{ commands: readonly GuardParseResult[]; reads: readonly GuardParseResult[]; judged?: string }>
+// `readNames` holds each path-like word a command that only prints was given, once per use.
+type UnreadInner = Readonly<{ commands: readonly GuardParseResult[]; reads: readonly GuardParseResult[]; judged?: string; readNames?: readonly string[] }>
 const innerOfInputs = new WeakMap<object, UnreadInner>()
 /** What shell text the parser does not read may run and read, for the evaluator to judge as calls of their own. */
 export function unreadInner(input: object): UnreadInner {
@@ -129,7 +130,7 @@ interface Token {
     /** An expansion that can itself run code: arithmetic on a subscript, a prompt or zsh flag expansion, a zsh glob from a value. */
     evaluates?: boolean
     /** Each plain `$NAME` or `${NAME}` the shell expands in the word, by its place in `value`: quoting is gone from the value. */
-    references?: readonly { readonly at: number; readonly end: number; readonly name: string }[]
+    references?: readonly { readonly at: number; readonly end: number; readonly name: string; readonly quoted: boolean }[]
     /** A heredoc body's offsets in the command, before its terminator line, and whether its delimiter was quoted. */
     span?: readonly [number, number]
     literal?: boolean
@@ -147,7 +148,7 @@ const FETCHERS = new Set(['curl', 'wget', 'fetch', 'http', 'aria2c'])
 // awk runs what it reads through system(), and each of the others runs a script read from standard input.
 const INTERPRETERS = /^(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh|source|python[\d.]*|node|nodejs|bun|deno|perl|ruby|php|osascript|[gmn]?awk|tclsh[\d.]*|lua[\d.]*|rscript)$/
 // Matched against a folded name, so `SH`, `ſh` and `Rscript` all count.
-const namesInterpreter = (word: string) => INTERPRETERS.test(foldGuardSpelling(posix.basename(word)))
+export const namesInterpreter = (word: string) => INTERPRETERS.test(foldGuardSpelling(posix.basename(word)))
 const FETCHED_CODE = 'Refusing to run downloaded text as code: a download feeds a shell or interpreter, so what runs is whatever the server sends. '
     + 'Download the file into the cockpit, read it, then run it by path.'
 // A URL, or a package spelled as a Git source, runs code no registry name or path the guard can read stands for.
@@ -318,7 +319,7 @@ function lex(command: string, options: GuardParseOptions, start = 0, depth = 0):
         let status = false
         let evaluates = false
         const substitutions: string[] = []
-        const references: { at: number; end: number; name: string }[] = []
+        const references: { at: number; end: number; name: string; quoted: boolean }[] = []
         // Open braces by position in `value`, with the unquoted commas directly inside each and whether any of it was quoted.
         const braces: { at: number; commas: number[]; quoted: boolean }[] = []
         let expansion: { at: number; end: number; items: string[] } | undefined
@@ -406,7 +407,7 @@ function lex(command: string, options: GuardParseOptions, start = 0, depth = 0):
                 if (name === 'HOME' && home !== undefined && (quote || plainHome)) value += home
                 else {
                     dynamic = true
-                    if (/^[A-Za-z_]\w*$/.test(name)) references.push({ at: value.length, end: value.length + name.length + 3, name })
+                    if (/^[A-Za-z_]\w*$/.test(name)) references.push({ at: value.length, end: value.length + name.length + 3, name, quoted: quote === '"' })
                     value += `\${${name}}`
                 }
                 index = close + 1
@@ -462,7 +463,7 @@ function lex(command: string, options: GuardParseOptions, start = 0, depth = 0):
             // zsh reads `$~x` and `$=x` as glob and split flags, `$[…]` is arithmetic, and `$x[…]` a subscript evaluated as arithmetic.
             if (quote !== "'" && c === '$' && evaluatingReference(command, index + 1)) evaluates = true
             const referenced = quote !== "'" && c === '$' ? /^[A-Za-z_]\w*/.exec(command.slice(index + 1, index + 257))?.[0] : undefined
-            if (referenced !== undefined) references.push({ at: value.length, end: value.length + referenced.length + 1, name: referenced })
+            if (referenced !== undefined) references.push({ at: value.length, end: value.length + referenced.length + 1, name: referenced, quoted: quote === '"' })
             // A tilde expands only where a word starts, or after `=` or `:` in an assignment; `HEAD~1` stays literal.
             if (quote !== "'" && (c === '$' || !quote && (/[*?]/.test(c) || c === '[' && /^[^\s;&|<>()]*\]/.test(command.slice(index + 1)) || c === '~' && (value === '' && !quoted || /[=:]$/.test(value))))) dynamic = true
             value += c
@@ -645,6 +646,33 @@ function textOutlives(text: string): boolean {
 }
 // Enough runs to cover an eval or a shell's -c beside a few other commands; a call past it is judged by its first ones.
 const INNER_COMMAND_LIMIT = 48
+// Words that may make `grep` another program.
+const REDEFINES_COMMANDS = /(?<![\w-])(?:alias|function|hash|enable|autoload|zmodload)(?![\w-])|(?:^|[\s;&|(])[\w-]+[ \t]*\([ \t]*\)|\b(?:PATH|path|BASH_ENV|ENV|aliases|functions|commands)\+?=/
+/**
+ * `text` with each quoted pattern of a grep or rg written as `x`: its `|`, `(` and `;` are the pattern's own, never commands.
+ * Only a quote outside every other one counts, and text whose quotes may nest, or that may make grep another program, is
+ * kept whole.
+ */
+function patternsLeftOut(text: string): string {
+    if (REDEFINES_COMMANDS.test(text)) return text
+    let kept = ''
+    for (let at = 0; at < text.length;) {
+        const char = text[at]!
+        if (char === '\\') { kept += text.slice(at, at + 2); at += 2; continue }
+        if (char !== "'" && char !== '"') { kept += char; at++; continue }
+        const quoted = (char === "'" ? /'[^']*'/y : /"(?:[^"\\]|\\[^])*"/y)
+        quoted.lastIndex = at
+        const found = quoted.exec(text)?.[0]
+        if (found === undefined || char === '"' && /\$\(|`/.test(found) || kept.endsWith('$')) return text
+        // Text right after the closing quote belongs to the same word, so only a pattern that ends there is left out.
+        const pattern = /(?:^|[;&|(\n])[ \t]*(?:(?:do|then|else)[ \t]+)?(?:[ef]?grep(?:[ \t]+-[cEFGHIhiLlnoPqRrsvwxz]+)*(?:[ \t]+-[cEFGHIhiLlnoPqRrsvwxz]*e)?|rg(?:[ \t]+-[cFHIiLlNnoPqSsUuvwx]+)*)[ \t]+$/.test(kept)
+            && !(char === '"' && found.includes('$'))
+            && /^(?:$|[\s;&|)])/.test(text.slice(at + found.length, at + found.length + 1))
+        kept += pattern ? 'x' : found
+        at += found.length
+    }
+    return kept
+}
 /**
  * The runs of words in shell text the parser does not read that may themselves be commands: each part between
  * separators, quoting removed, from every word that can start a command on. eval, a shell's -c, script, an unknown
@@ -653,12 +681,17 @@ const INNER_COMMAND_LIMIT = 48
 function innerCommands(text: string): { commands: string[]; reads: string[] } {
     const commands = new Set<string>()
     const reads = new Set<string>()
-    for (const part of text.replace(/[$<>]\(|[`"'()]/g, ' ').split(/[;&|\n]+/)) {
-        const words = part.trim().split(/\s+/).filter(Boolean)
+    const redefined = REDEFINES_COMMANDS.test(text)
+    // Where a substitution opened, so a command that holds one is not taken for one that only prints.
+    const opened = '\u0001'
+    for (const marked of patternsLeftOut(text).replace(/\\\n/g, ' ').replace(/[$<>]\(|`/g, ` ${opened} `).replace(/["'()]/g, ' ').split(/[;&|\n]+/)) {
+        const words = marked.trim().split(/\s+/).filter(word => word && word !== opened)
+        // What follows a printing program is what it prints, so only the command itself is judged, not each word as one.
+        const prints = !redefined && PRINTERS.has(words[0] ?? '') && !marked.includes(opened)
         for (let at = 0; at < words.length && commands.size < INNER_COMMAND_LIMIT; at++) {
-            if (/^[\w./~]/.test(words[at]!) && !words[at]!.includes('=')) commands.add(words.slice(at).join(' '))
-            // A path the text names may be one a command reads, as `xargs -a` does its argument file.
-            if (words[at]!.includes('/') && /^[\w./~*?[-]+$/.test(words[at]!) && reads.size < INNER_COMMAND_LIMIT) reads.add(`cat -- ${words[at]}`)
+            if ((at === 0 || !prints) && /^[\w./~]/.test(words[at]!) && !words[at]!.includes('=')) commands.add(words.slice(at).join(' '))
+            // A path the text names may be one a command reads, as `xargs -a` does its argument file; `/` alone is no file.
+            if (words[at]!.includes('/') && words[at] !== '/' && /^[\w./~*?[-]+$/.test(words[at]!) && reads.size < INNER_COMMAND_LIMIT) reads.add(`cat -- ${words[at]}`)
             // xargs -I or find -exec puts each name where `{}` stands, so `dir/{}` may be every file below dir.
             const below = /^([\w./~-]+)\/\{\}$/.exec(words[at]!)
             if (below && reads.size < INNER_COMMAND_LIMIT) reads.add(`grep -r -- x ${below[1]}`)
@@ -723,6 +756,40 @@ function dataHeredocsLeftOut(command: string, options: GuardParseOptions): strin
         }
     }
     return spans.reduceRight((text, [from, to]) => text.slice(0, from) + text.slice(to), command)
+}
+// Programs that print or list what they name and have no option that writes or runs anything else.
+const PRINTERS = new Set(['cat', 'head', 'tail', 'wc', 'ls', 'grep', 'egrep', 'fgrep', 'stat', 'file', 'nl', 'cut', 'tr'])
+/**
+ * The words of unread shell text that only a printing command names: every stage of its pipeline is a printer, and it
+ * writes to no file. Wherever such a command runs, naming a file there changes nothing.
+ */
+function printedNames(text: string, options: GuardParseOptions): string[] {
+    if (REDEFINES_COMMANDS.test(text)) return []
+    let tokens: Token[]
+    try { tokens = lex(text, options).tokens }
+    catch (error) {
+        if (error instanceof RefusalError) return []
+        throw error
+    }
+    const names: string[] = []
+    let pipeline: string[] = []
+    let printing = true
+    let program: string | undefined
+    const close = () => { if (printing) names.push(...pipeline); pipeline = []; printing = true }
+    for (const [at, token] of tokens.entries()) {
+        if (token.kind === 'word') {
+            const before = tokens[at - 1]
+            if (before?.kind === 'op' && redirects.has(before.value)) printing &&= DEVICE_SINKS.has(token.value) || /^\d$/.test(token.value)
+            else if (program === undefined) {
+                program = token.value
+                printing &&= !token.dynamic && PRINTERS.has(program)
+            } else if (token.substitutions || token.evaluates) printing = false
+            else pipeline.push(token.value)
+        } else if (token.kind === 'body') printing = false
+        else if (token.kind === 'op' && !redirects.has(token.value)) { program = undefined; if (token.value !== '|') close() }
+    }
+    close()
+    return names
 }
 // tmux commands that open a session, window or pane running a shell command. Without -c, spawn.c starts one in
 // server_client_get_cwd of the command client, which has no session, so in the invoking shell's directory; respawn-pane
@@ -1100,13 +1167,13 @@ function heldWord(target: Token, context: Context): string | undefined {
     if (!variables || variables.untraceable || target.status || target.braced || target.evaluates || target.substitutions || !target.references) return undefined
     let value = ''
     let from = 0
-    for (const { at, end, name } of [...target.references, { at: target.value.length, end: target.value.length, name: undefined }]) {
+    for (const { at, end, name, quoted } of [...target.references, { at: target.value.length, end: target.value.length, name: undefined, quoted: true }]) {
         // The text between holds no glob, tilde or `$` the shell was given quoted.
         const literal = target.value.slice(from, at)
         if (!/^[\w.@+%,:=/-]*$/.test(literal)) return undefined
         const held = name === undefined ? '' : SHELL_SET.test(name) ? undefined : variables.held.get(name)
         // Unquoted, a value is split on whitespace and globbed, and an empty one drops the word.
-        if (held === undefined || name !== undefined && (!held || !target.quoted && /[\s*?[\]{}~]/.test(held))) return undefined
+        if (held === undefined || name !== undefined && (!held || !quoted && /[\s*?[\]{}~]/.test(held))) return undefined
         value += literal + held
         if (Buffer.byteLength(value) > GUARD_INPUT_LIMITS.wordBytes) return undefined
         from = end
@@ -1394,6 +1461,8 @@ function invocation(written: readonly Token[], cwd: string, context: Context): P
             if (first?.value === '-c') {
                 if (!script || rest.length || script.dynamic || script.status) refuse(`${shown(executable)} -c is parsed only with one literal command string and nothing after it. Write the string in single quotes, or run the command itself.`)
                 nested = inheriting(childShell(script.value, cwd))
+            } else if (first?.value === '-n' && script && !rest.length && !script.dynamic && !script.status && !/^[-+]/.test(script.value)) {
+                // `bash -n FILE` checks the file's syntax and runs nothing in it, so the file is an argument like any other.
             } else if (!first || /^[-+]/.test(first.value) || first.dynamic) {
                 refuse(`${shown(executable)} is parsed only as \`${name} SCRIPT [ARGUMENTS]\` or \`${name} -c '<command>'\` with a literal command string: with no script it runs whatever it reads. Run the command itself.`)
             }
@@ -1577,6 +1646,19 @@ const variableSetters = new Set(['export', 'declare', 'typeset', 'readonly', 'lo
 const NAMES_HOME = /(?<!\$\{?)\bHOME\b/
 const CHANGES_CD = /cdpath|cdable|shopt|setopt/i
 
+// Enough for the few repositories or files a call names, and few enough to leave room for other commands.
+const LOOP_PASS_LIMIT = 8
+/**
+ * The value `$NAME` holds in each pass of a `for` loop whose words are all literal, so its commands are judged on the paths
+ * they reach, or undefined where a word is unseen or the body may set the name itself.
+ */
+function literalPasses(items: readonly Token[], compound: Extract<Compound, { kind: 'for' }>, context: Context): readonly string[] | undefined {
+    if (!context.variables || context.variables.untraceable || SHELL_SET.test(compound.name) || !items.length || items.length > LOOP_PASS_LIMIT) return undefined
+    if (items.some((item) => item.kind !== 'word' || item.dynamic || item.status || item.substitutions || !item.value)) return undefined
+    if (compound.body.some((token) => token.kind === 'word' && (token.value === 'for' || token.value.startsWith(`${compound.name}=`) || token.value.startsWith(`${compound.name}+=`)))) return undefined
+    return items.map((item) => item.value)
+}
+
 /** Whether a command in the list hands a variable-setting builtin a word the guard cannot see. */
 function setsHiddenName(tokens: readonly Token[]): boolean {
     let command: Token[] = []
@@ -1674,11 +1756,19 @@ function parseTokens(tokens: readonly Token[], cwd: string, context: Context, cd
         if (compound.kind === 'while') return [...parseTokens(compound.condition, directory, inside(compound), false), ...parseTokens(compound.body, directory, inside(compound), false), ...redirected]
         const evaluating = compound.items.find((token) => token.evaluates)
         if (evaluating) evaluationRefusal(evaluating)
+        // Written out behind the keyword, since the first word of a command is left as spelled.
+        const passes = literalPasses(writtenOut([{ kind: 'word', value: 'for' }, ...compound.items], context).slice(1), compound, context)
         const header: ParsedInvocation = { executable: null, argv: [], cwd: directory, wrapped: false, redirects: [],
             words: [{ role: 'definition', value: compound.name }, ...compound.items.map((token) => word('argument', token))],
             ...compound.items.some((token) => token.status) ? { expandsStatus: true as const } : {},
             ...compound.items.some((token) => token.dynamic) ? { dynamic: true as const } : {} }
-        return [...substituted(compound.items, directory), header, ...parseTokens(compound.body, directory, inside(compound), false), ...redirected]
+        const loop = compound
+        const body = passes ? passes.flatMap((value) => {
+            const pass = inside(loop)
+            pass.variables!.held.set(loop.name, value)
+            return parseTokens(loop.body, directory, pass, false)
+        }) : parseTokens(loop.body, directory, inside(loop), false)
+        return [...substituted(loop.items, directory), header, ...body, ...redirected]
     }
     const flush = (separator?: string) => {
         // Any word naming an interpreter counts, so a program that runs the rest of its line cannot hide one, and it is
@@ -1978,7 +2068,7 @@ export function parseGuardInput(input: unknown, options: GuardParseOptions = {})
                 if (!(error instanceof RefusalError) || error instanceof ForbiddenConstruct) throw error
                 const judged = dataHeredocsLeftOut(command, options)
                 const runs = innerCommands(judged)
-                innerRuns = { commands: asCalls(runs.commands), reads: asCalls(runs.reads), ...judged === command ? {} : { judged } }
+                innerRuns = { commands: asCalls(runs.commands), reads: asCalls(runs.reads), ...judged === command ? {} : { judged }, readNames: printedNames(judged, options) }
                 unreadable = { text: command, reason: error.message,
                     ...error instanceof OutlivingShell || seen.background || textOutlives(judged) ? { outlives: true as const } : {} }
                 return []

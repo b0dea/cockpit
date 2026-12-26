@@ -1,7 +1,7 @@
 import { posix } from 'node:path'
 import { repositoryIdentity } from '../environment/repository-identity.js'
 import { DOTENV_DOCUMENTATION, errorCause, snapshotJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
-import { foldGuardProgram, foldGuardSpelling, GUARD_INPUT_LIMITS, isParsedGuardInput, setsShellState, shownGuardWord, unreadInner, varlockRun, XARGS_INPUT, type ParsedInvocation } from './invocation-parser.js'
+import { foldGuardProgram, foldGuardSpelling, GUARD_INPUT_LIMITS, isParsedGuardInput, namesInterpreter, setsShellState, shownGuardWord, unreadInner, varlockRun, XARGS_INPUT, type ParsedInvocation } from './invocation-parser.js'
 import { GUARD_HOST_LIMITS, isGuardHost, normalizeGuardHost } from './host.js'
 import { GuardCommandArgv, McpAllowedTools } from '../schema.js'
 import { GUARD_LOCAL_PATHS } from './local-identity.js'
@@ -191,6 +191,8 @@ interface PathInspectionRequest {
      * Evidence for any search may carry it; for one that asked, a null or missing `carried` leaves the copy unknown.
      */
     readonly carries?: true
+    /** For a `stage`, Git named the path as one the command stages, rather than the command itself. */
+    readonly staged?: true
     /** For a `printed`, the Git words that list the files the command prints, as gitPrintedFiles gives them. */
     readonly listing?: readonly string[]
 }
@@ -2311,16 +2313,32 @@ export function cockpitLaunch(invocation: Pick<ParsedInvocation, 'executable' | 
     return ['cockpit', 'cockpit.mjs'].includes(fold(posix.basename(prefix === 0 ? invocation.executable! : invocation.argv[prefix - 1]!))) ? prefix : undefined
 }
 
+const DIRECTORY_OPTION_PROGRAMS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'make', 'git'])
+const DIRECTORY_OPTIONS = new Set(['--prefix', '-C', '--dir', '--cwd', '--directory'])
+/** Whether `argv[0]` is a script of the repository's own, whose later words are its arguments; one from a package may be a launcher. */
+function runsOwnScript({ executable, argv: [script] }: ParsedInvocation): boolean {
+    return executable !== null && namesInterpreter(executable) && script !== undefined && /^[^-].*\.(?:[cm]?[jt]s|py|rb|sh)$/.test(script)
+        && !fold(script).split('/').some(part => part === 'node_modules' || /^(?:npm|npx|pnpm|yarn|bun)/.test(part))
+}
+/** Whether `argv[at]` is the directory `npm --prefix`, `make -C` and the like work in, which is no program. */
+function namesDirectory({ executable, argv }: ParsedInvocation, at: number): boolean {
+    const [option, value] = argv[at]!.split('=', 2)
+    return DIRECTORY_OPTION_PROGRAMS.has(posix.basename(executable ?? ''))
+        && (DIRECTORY_OPTIONS.has(argv[at - 1] ?? '') || value !== undefined && option!.startsWith('--') && DIRECTORY_OPTIONS.has(option!))
+}
 /**
  * Whether an invocation names the cockpit CLI, however it is launched: by name, or by any path that
  * leads into one of `packages`, the installed package's directories, however it is spelled.
  */
 export function cockpitShaped(invocation: ParsedInvocation, packages: readonly string[]): boolean {
     const installed = packages.map(fold)
+    const ownScript = runsOwnScript(invocation)
+    const isProgram = (word: string, at: number) => !word.endsWith('/') && ['cockpit', 'cockpit.mjs'].includes(fold(posix.basename(word)))
+        && !(ownScript && at > 0 && word === 'cockpit') && !(at >= 0 && namesDirectory(invocation, at))
     // Any word: launchers take options before the program (`pnpm --silent exec cockpit`, `node --no-warnings
     // …/cockpit.mjs`), and sync writes `cockpit:*` package scripts that run it by name. A path is resolved and
     // folded, so `@b00dea/./cockpit`, `@B00DEA/cockpit` and `cockpit/dist/cli.js` from `node_modules/@b00dea` count.
-    return [invocation.executable ?? '', ...invocation.argv].some(word => !word.endsWith('/') && ['cockpit', 'cockpit.mjs'].includes(fold(posix.basename(word)))
+    return [invocation.executable ?? '', ...invocation.argv].some((word, index) => isProgram(word, index - 1)
         || word.includes('@b00dea/cockpit') || word.startsWith('cockpit:')
         || [word, word.slice(word.indexOf('=') + 1)].some(path => path.includes('/') && installed.some(directory => within(fold(posix.resolve(invocation.cwd, path)), directory))))
 }
@@ -3033,8 +3051,11 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         return directory !== undefined && fold(below) !== directory ? agentHomeCredential(fold(posix.join(home, below))) : namesCredential(fold(posix.join(home, below)))
     }
     // Every refusal the text spells, in the order they are reported.
-    const textDenials = (text: string, cwd: string, code = false): readonly GuardDecision[] => {
+    const textDenials = (text: string, cwd: string, code = false, readNames: readonly string[] = []): readonly GuardDecision[] => {
         const found: GuardDecision[] = []
+        // How often only a printing command names each word: naming the installed cockpit there changes nothing.
+        const printed = new Map<string, number>()
+        for (const name of readNames) printed.set(name, (printed.get(name) ?? 0) + 1)
         if (holdsLiveKey(text)) found.push(liveKeyDenial)
         if (resolved.hostedDatabaseHosts.some(host => hostUsed(text, host))) found.push(deny('Refusing executable use of a declared hosted database host.', 'prod-hosts'))
         if (resolved.vendorHosts.some(host => hostUsed(text, host))) found.push(deny('Refusing executable use of a declared vendor host.', 'vendor-hosts'))
@@ -3050,7 +3071,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             const secret = secretNameDenial(folded)
             if (secret) found.push(secret)
             const control = controlNameDenial(folded)
-            if (control) found.push(control)
+            const uses = control === unreadInstalledCodeDenial ? printed.get(token) ?? 0 : 0
+            if (uses > 0) printed.set(token, uses - 1)
+            else if (control) found.push(control)
         }
         // Code finds the home directory in more ways than any list of spellings holds (an environment lookup built from
         // pieces, the password database, a saved directory), and a shell cd reaches it through CDPATH, so every bare name
@@ -3092,7 +3115,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const judged = inner.judged ?? input.unreadable.text
         const declared = declaredInText(judged)
         const fragment = EXPANDED_TARGET.some(target => target.test(outsideSingleQuotes(judged))) ? controlFragment(judged) : undefined
-        const candidates = [...textDenials(judged, input.cwd), ...fragment === undefined ? []
+        const candidates = [...textDenials(judged, input.cwd, false, inner.readNames), ...fragment === undefined ? []
             : [deny(`Refusing a shell form the guard does not read (${input.unreadable.reason}) that writes or removes a path: ${expansionTargetReason(fragment)}`, 'guard-integrity')]]
         const refusal = candidates.find(item => actionOf(item) === 'deny')
         approvals.push(...candidates.filter(item => actionOf(item) === 'approve'))
@@ -3539,8 +3562,20 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // what the command names there still meets every rule here.
             if (request.operation === 'cwd') return
             // A named file staged in a repository in a workspace is the agent's own; a directory may hold a secret nobody named.
+            // Where agents may write there, each file Git listed is judged as one named on its own.
+            if (request.staged && writesAnywhere) {
+                outside = true
+                const secret = secretNameDenial(folded)
+                if (secret) hold(secret)
+                else if (guardRuleAction('outside-write', resolved.rules) !== 'allow') hold(deny(`Staging ${shownGuardWord(request.path)} writes to a repository outside the cockpit.`, 'outside-write'))
+                return
+            }
             const landed = staging && agentWorkspaces.length ? externalLanding(request, lexical) : undefined
             if (landed?.links === 1 && !inRoots(landed.landsAt) && agentWorkspaceOf(landed.landsAt)) return
+            if (staging && writesAnywhere) {
+                hold(deny('Refusing to stage outside the cockpit without a list from Git of what it stages, as after an earlier command in the call that writes, in a loop or with `-f`. Run `git -C <repository> add` first in its call.', 'unproven'))
+                return
+            }
             hold(unavailable('Guard path escapes configured roots. A path in this command is outside every root this cockpit manages, which the guard does not judge. Work inside the cockpit.'))
             return
         }
@@ -3591,14 +3626,14 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         try { evidence = snapshotJson(inspect({ path, cwd, operation: 'pathspec', ...literal ? { literal: true } : {}, ...tracked ? { tracked } : {} })) }
         catch (error) { inspectionFailure = errorCause(error) }
         return record(evidence) && evidence.status === 'resolved' && evidence.path === posix.resolve(cwd, path) && strings(evidence.matches)
-            && evidence.matches.every(match => canonical(match) && (inRoots(match) || tracked === 'status' && within(match, cwd))) ? evidence.matches : undefined
+            && evidence.matches.every(match => canonical(match) && (inRoots(match) || tracked === 'status' && within(match, cwd) || writesAnywhere && !inRoots(cwd))) ? evidence.matches : undefined
     }
     const stageListed = (cwd: string, path: string, literal: boolean, tracked: GitStagedListing): boolean => {
         const matches = pathspecMatches(cwd, path, literal, tracked)
         for (const match of matches ?? []) {
             // A file below a declared instance is part of it.
             if (resolved.instances.some(item => within(fold(match), fold(item.path)))) hold(instanceDenial)
-            inspectPath({ path: posix.relative(cwd, match), cwd, operation: 'stage' })
+            inspectPath({ path: posix.relative(cwd, match), cwd, operation: 'stage', staged: true })
         }
         return matches !== undefined
     }
@@ -4214,7 +4249,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (writes.uncertain) holdRefusal(invocation, deny(`Refusing ${named(invocation)}: it uses a form of this writer the guard does not model, so it cannot tell where it writes. `
                 + 'Use one it reads: `tar -xf <archive> -C <dir>`, `tar -czf <archive> <paths>` or `tar -tf <archive>`, `cp -R <src> <dst>` or `rsync -a <src>/ <dst>/` for a recursive copy, '
                 + 'or `cp`, `mv`, `ln` and `install` with plain operands.', 'unproven'))
-        } else if (!access && git?.verb !== 'add' && git?.verb !== 'commit') {
+        } else if (!access && git?.verb !== 'add' && git?.verb !== 'commit' && !['test', '['].includes(executableName)) {
+            // `test` and `[` only ask about a file.
             // Staging writes the index, never the named file, and its operands, and a commit's, are inspected as staged below.
             // A clone made outside the roots only reads its source; one inside them brings the source's guard files there.
             const clonesOut = git?.verb === 'clone' && (writerOperands(invocation, git)?.paths ?? []).some(path => !inRoots(posix.resolve(git.cwd, path)))

@@ -468,6 +468,13 @@ export function commandConfiguration(args: readonly string[], cwd: string): stri
     return typeof values.config === 'string' && values.config !== '' ? resolve(cwd, values.config) : 'unclear'
 }
 
+// Commands that load a configuration, print what they find and write or start nothing.
+const READ_ONLY_COMMANDS: ReadonlySet<string> = new Set(['check', 'ps', 'work status', 'docs check', 'env keys', 'env siblings', 'env stack'])
+/** Whether the cockpit command `args` spell only reads, so it is harmless on any configuration, another cockpit's included. */
+export function commandOnlyReads(args: readonly string[]): boolean {
+    return READ_ONLY_COMMANDS.has(commandSpelling(args).name ?? '')
+}
+
 /**
  * Whether an agent may run the cockpit command `args` spell (the words after the launcher) in `cwd`
  * without a person. `grants` is what cockpit.toml grants an agent; `operatorProfiles` the Compose profiles

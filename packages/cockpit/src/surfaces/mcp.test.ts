@@ -76,6 +76,10 @@ it('deduplicates identical declarations and derives approval exactly once', () =
 it('approves a server only at the declaration whose digest was recorded, the same in every clone', () => {
     // A sibling's declaration file is agent-writable; approving the name alone let a rewritten command start.
     expect(mcpApprovalDigest({ ...declaration, cwd: '/another/clone/service' }, '/another/clone/cockpit')).toBe(approval.synthetic)
+    // An approval names its algorithm, and one recorded as bare hex before it did still counts.
+    expect(approval.synthetic).toMatch(/^sha256:[a-f0-9]{64}$/)
+    expect(collectMcpDeclarations({ cockpitDirectory: '/synthetic/cockpit', declarations: [declaration], approved: { synthetic: approval.synthetic.slice('sha256:'.length) }, targets }))
+        .toMatchObject({ kind: 'complete', result: { servers: [{ name: 'synthetic', enabled: true }] } })
     for (const difference of [{ command: 'sh' }, { args: ['-c', 'other'] }, { cwd: '/synthetic/other' }, { envNames: ['OTHER_TOKEN'] },
         { optionalEnvNames: ['SYNTHETIC_OPTION'] }, { envNames: [], optionalEnvNames: ['SYNTHETIC_TOKEN'] }]) {
         const changed = { ...declaration, ...difference }

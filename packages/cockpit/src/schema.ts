@@ -379,7 +379,7 @@ const Mcp = z
         }).strict()).min(1).max(256).refine((sources) => !hasDuplicate(sources.map((source) => source.path)), 'list each MCP source once').optional()
             .describe('MCP server declaration files the cockpit repository itself keeps; a sibling names its own under derives.mcp_sources.'),
         allowed_tools: McpAllowedTools.default({}).describe('Exact tool names permitted per declared MCP server. An empty list denies every tool; an absent server has no tool restriction. Review the tool implementation: names and read-only annotations do not establish read-only behavior. Unsupported harnesses receive no restricted server.'),
-        approved: z.record(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/).max(128), z.string().regex(/^[a-f0-9]{64}$/, 'an approval is the sha256 cockpit approve records for the server'))
+        approved: z.record(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/).max(128), z.string().regex(/^(?:sha256:)?[a-f0-9]{64}$/, 'an approval is the sha256 cockpit approve records for the server'))
             .refine((approved) => Object.keys(approved).length <= 256, 'at most 256 MCP servers can be approved').default({}).describe('Approved MCP servers, each mapped to the sha256 of the declaration a person approved; cockpit approve writes them when a person answers yes. Others stay disabled.'),
         // A script that runs `cockpit session` inside hides the launch from the declared command, so
         // cockpit cannot see that the server answers only once the stack is up.

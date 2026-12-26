@@ -16,7 +16,7 @@ const RelativePath = z.string().min(1).max(4096).refine(path => !isAbsolute(path
     && path.split('/').every(part => part !== '' && part !== '.' && part !== '..' && !reservedPathSegment(part)))
 const ShellToken = z.string().min(1).max(4096).refine(value => !/[\x00-\x1f\x7f]|\$\(|\$\{|`/.test(value))
 const WorkingDirectory = ShellToken.refine(isAbsolute)
-const Sha256 = z.string().regex(/^[a-f0-9]{64}$/)
+const Sha256 = z.string().regex(/^(?:sha256:)?[a-f0-9]{64}$/)
 const Source = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('core'), path: RelativePath, sha256: Sha256 }).strict(),
     z.object({ kind: z.literal('overlay'), path: RelativePath, sha256: Sha256 }).strict(),
@@ -202,9 +202,16 @@ function identity(declaration: McpIdentity, cockpitDirectory: string): string {
         ...(optionalEnvNames.length > 0 ? { optionalEnvNames } : {}) })
 }
 
-/** The digest `[mcp.approved]` records for a server, so a changed declaration is no longer approved. */
+/**
+ * The digest `[mcp.approved]` records for a server, so a changed declaration is no longer approved. Secret scanners take
+ * bare hex beside a server's name for its API key, so it carries its algorithm.
+ */
 export function mcpApprovalDigest(declaration: McpIdentity, cockpitDirectory: string): string {
-    return sha256Hex(identity(declaration, cockpitDirectory))
+    return `sha256:${sha256Hex(identity(declaration, cockpitDirectory))}`
+}
+/** Whether `approved` records `digest`, as `mcpApprovalDigest` gives it, for the server; older approvals are bare hex. */
+export function mcpApprovalStands(approved: Readonly<Record<string, string>>, name: string, digest: string | undefined): boolean {
+    return digest !== undefined && Object.hasOwn(approved, name) && [digest, digest.slice('sha256:'.length)].includes(approved[name]!)
 }
 
 export function collectMcpDeclarations(input: unknown): McpCollectionOutcome {
@@ -239,7 +246,7 @@ export function collectMcpDeclarations(input: unknown): McpCollectionOutcome {
     const servers = [...collected.values()].map(({ declaration, sources }): McpServer => {
         const shared = {
             ...(Object.hasOwn(allowedTools, declaration.name) ? { allowedTools: [...allowedTools[declaration.name]!].sort() } : {}),
-            enabled: Object.hasOwn(approved, declaration.name) && approved[declaration.name] === digests.get(declaration.name),
+            enabled: mcpApprovalStands(approved, declaration.name, digests.get(declaration.name)),
             sources: sources.sort((left, right) => JSON.stringify(left) < JSON.stringify(right) ? -1 : JSON.stringify(left) > JSON.stringify(right) ? 1 : 0),
         }
         return isHttp(declaration)

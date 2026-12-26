@@ -188,7 +188,7 @@ function previewedApprovals(outcome: OperatorCommandOutcome): readonly McpApprov
     const result = outcome.result as { dryRun?: unknown; mcpApprovals?: unknown } | null
     if (outcome.status !== 0 || result?.dryRun !== true) return undefined
     const rows = result.mcpApprovals ?? []
-    return Array.isArray(rows) && rows.every(row => typeof row?.name === 'string' && typeof row.sha256 === 'string' && /^[a-f0-9]{64}$/.test(row.sha256)
+    return Array.isArray(rows) && rows.every(row => typeof row?.name === 'string' && typeof row.sha256 === 'string' && /^sha256:[a-f0-9]{64}$/.test(row.sha256)
         && typeof row.approved === 'boolean' && typeof row.runs === 'string' && Array.isArray(row.sources)
         && [row.environment, row.headers].every(list => Array.isArray(list) && list.every((item: unknown) => typeof item === 'string'))) ? rows as McpApproval[] : undefined
 }

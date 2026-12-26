@@ -1079,6 +1079,28 @@ fi
         expect(layeredSteps.steps[0]!.timeoutMs).toBe(30_000)
     })
 
+    it('stops a container whose service has left the Compose files, and refuses when it keeps running', async () => {
+        const topology = await topologyEvidence({ services: { api: {} } })
+        if (topology.admitted.kind !== 'complete') throw new Error('topology fixture unavailable')
+        const evidence = topology.admitted.topology
+        const run = async (listings: string[]) => {
+            const argv: (readonly string[])[] = []
+            const outcome = await stopRuntime({ topology: evidence, execute: async (step) => {
+                argv.push(step.argv)
+                return { kind: 'complete', stdout: new TextEncoder().encode(step.argv.includes('ps') ? listings.shift()! : ''), stderr: new Uint8Array() } as never
+            } })
+            return { outcome, argv }
+        }
+        const left = `${JSON.stringify({ ID: '0123456789ab', Service: 'removed' })}\n`
+        const cleared = await run([left, ''])
+        expect(cleared.outcome).toEqual({ kind: 'stopped' })
+        expect(cleared.argv[2]!.slice(1)).toEqual(['stop', '0123456789ab'])
+        expect((await run([left, left])).outcome).toMatchObject({ kind: 'refusal', reason: expect.stringContaining('still lists running') })
+        // Output that names no container stops nothing.
+        const unnamed = await run(['{"Service":"removed"}\n'])
+        expect(unnamed).toMatchObject({ outcome: { kind: 'refusal' }, argv: { length: 2 } })
+    })
+
     it('refuses, naming the step, when compose stop fails', async () => {
         const topology = await topologyEvidence({ services: { api: {} } }, [{ StopExitCode: 9 }])
         if (topology.admitted.kind !== 'complete') throw new Error('topology fixture unavailable')

@@ -607,6 +607,9 @@ gates = [{ id = "quick", tier = "targeted", stages = ["quick"], changes = "Synth
         expect(decision(command), command).toBe('allow')
     }
     expect(decision('npx --no cockpit doctor --config ../cockpit.toml', join(root, 'app'))).toBe('allow')
+    // On another cockpit's configuration a command that only reads runs; one that writes or starts anything is a person's.
+    for (const command of ['check', 'docs check', 'work status', 'ps']) expect(decision(`npx --no cockpit ${command} --config app/cockpit.toml`), command).toBe('allow')
+    for (const command of ['sync', 'up', 'work check --work-order WO-1', 'pull']) expect(decision(`npx --no cockpit ${command} --config app/cockpit.toml`), command).toBe('deny')
     // An agent's sync, and setup's writes into sibling repositories, run unprompted: sync itself refuses a widening.
     // The reset preview deletes nothing, so it runs unprompted too.
     for (const command of ['npx --no cockpit sync --config cockpit.toml', 'npx --no cockpit setup --config cockpit.toml --write-instruction-files',
@@ -673,7 +676,10 @@ it('rolls back the whole guard publication when a staged registration cannot be 
     const initial = await syncGeneratedEnvironment({ configPath })
     if (initial.kind !== 'complete') throw new Error(JSON.stringify(initial))
     const before = await bytes(root, [...initial.result.paths, '.cockpit/generated-environment-ownership.json'])
-    await writeFile(configPath, (await readFile(configPath, 'utf8')).replace(/approved-server = "[a-f0-9]{64}"/, ''))
+    const approving = await readFile(configPath, 'utf8')
+    const withdrawn = approving.replace(/approved-server = "sha256:[a-f0-9]{64}"/, '')
+    expect(withdrawn).not.toBe(approving)
+    await writeFile(configPath, withdrawn)
     let injected = false
     const result = await syncGeneratedEnvironment({ configPath }, { execute: async step => {
         const groups = publicationGroups(step, 'publish')

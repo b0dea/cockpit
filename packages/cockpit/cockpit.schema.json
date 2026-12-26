@@ -562,7 +562,7 @@
           "patternProperties": {
             "^(?=[\\s\\S]{0,128}$)(?:^[a-zA-Z0-9][a-zA-Z0-9_-]*$)": {
               "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+              "pattern": "^(?:sha256:)?[a-f0-9]{64}$"
             }
           }
         },

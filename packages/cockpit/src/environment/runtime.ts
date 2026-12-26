@@ -2952,8 +2952,20 @@ export type RuntimeStopOutcome =
     | { readonly kind: 'stopped' }
     | { readonly kind: 'refusal'; readonly reason: string }
 
+/** The container IDs `compose ps --format json` printed, one object a line, or undefined for output that holds anything else. */
+function runningContainerIds(stdout: Uint8Array): readonly string[] | undefined {
+    try {
+        const ids = new TextDecoder('utf-8', { fatal: true }).decode(stdout).split('\n').filter(Boolean).map((line) => (JSON.parse(line) as { ID?: unknown }).ID)
+        return ids.every((id): id is string => typeof id === 'string' && /^[a-f0-9]{12,64}$/.test(id)) ? ids : undefined
+    } catch {
+        // Output that is not one JSON object a line names no container to stop, which the caller refuses.
+        return undefined
+    }
+}
+
 /**
- * `compose stop`, then a fresh `ps` that must find nothing running. Stopping a stopped stack is a
+ * `compose stop`, then a fresh `ps` that must find nothing running. Compose stops only the services its files declare,
+ * so a container of this project whose service has left them is stopped by its ID. Stopping a stopped stack is a
  * no-op, so a teardown that was interrupted simply stops it again.
  */
 export async function stopRuntime(input: {
@@ -2991,6 +3003,15 @@ export async function stopRuntime(input: {
     if (!observationStep) return { kind: 'refusal', reason: 'the compose ps step could not be built' }
     const observed = await input.execute(observationStep)
     if (observed.kind !== 'complete') return { kind: 'refusal', reason: `docker compose ps failed (${observed.code})` }
-    return observed.stdout.byteLength === 0 ? { kind: 'stopped' }
-        : { kind: 'refusal', reason: 'docker compose ps still lists running services after the stop' }
+    if (observed.stdout.byteLength === 0) return { kind: 'stopped' }
+    const stillRunning = { kind: 'refusal', reason: 'docker compose ps still lists running services after the stop' } as const
+    const leftovers = runningContainerIds(observed.stdout)
+    const leftoverStep = leftovers?.length ? snapshotExecutionPlan({ steps: [{ ...observationStep, id: `runtime:docker:stop-leftovers:${topology.runtime.projectName}`,
+        argv: [observationStep.argv[0], 'stop', ...leftovers], consumedFiles: [], timeoutMs: topology.step.timeoutMs + COMPOSE_STOP_GRACE_MS }] })?.steps[0] : undefined
+    if (!leftoverStep) return stillRunning
+    const leftoverStopped = await input.execute(leftoverStep)
+    if (leftoverStopped.kind !== 'complete') return { kind: 'refusal', reason: `docker stop failed for containers whose service left the Compose files (${leftoverStopped.code})` }
+    const checked = await input.execute(observationStep)
+    if (checked.kind !== 'complete') return { kind: 'refusal', reason: `docker compose ps failed (${checked.code})` }
+    return checked.stdout.byteLength === 0 ? { kind: 'stopped' } : stillRunning
 }
