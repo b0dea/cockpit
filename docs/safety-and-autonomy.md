@@ -55,6 +55,8 @@ the spelling that works, so an agent continues another way instead of waiting fo
   as `build/log.txt` in every later command of the call: in an operand, a redirect, a `cd`, a loop body or the value of
   another variable. The guard stops following a name once the call may have set it another way: in a branch or a loop,
   after `&&` past the end of that list, by a command substitution, or by `read`, `unset`, `eval`, `source` or `declare`.
+  A `for` loop over up to eight literal words is judged once per word, so `for d in ../api ../web; do git -C "$d" status; done`
+  is judged on both directories.
 - **A person is needed only for the cockpit's own controls**: `approve`, widening edits to
   `cockpit.toml`, `upgrade`'s install, deleting data no seed refills and an operator-gated profile
   ([Who decides](#who-decides)).
@@ -1074,7 +1076,7 @@ runs after `--` is judged as a call of its own.
 | `reset` | allowed with `--apply` where `[environment] seed` is declared, otherwise refused, for a person to run | It deletes stack data, which the seed refills. The command itself also refuses while an edit that widens what agents may do waits for a person. |
 | `up --profile <profile>`, and `session --profile <profile>` | allowed for every profile except one that mounts a sibling with `gate = "operator"`, which is refused, for a person to run | An operator-gated sibling touches live data or local hardware. |
 | `session` and `exec` with words before `--` | refused | The CLI runs those words as the command, which the guard judges only after `--`. |
-| any command on a configuration other than this cockpit's own, named with `--config <file>` or `--config=<file>` or, for `init`, by the root it names; resolved as the CLI resolves it, links included | refused | Another configuration has no guard of this one's to judge an edit against, and `sync` would publish guards and settings from a file the agent wrote. A person works in another cockpit from a terminal. |
+| any command but `check`, `doctor`, `docs check`, `env keys`, `env siblings`, `env stack`, `ps` and `work status`, which only read, on a configuration other than this cockpit's own, named with `--config <file>` or `--config=<file>` or, for `init`, by the root it names; resolved as the CLI resolves it, links included | refused | Another configuration has no guard of this one's to judge an edit against, and `sync` would publish guards and settings from a file the agent wrote. A person works in another cockpit from a terminal. |
 | `approve` | refused, for a person to run | It applies what only a person may approve. |
 
 A command counts as cockpit when the program it runs names cockpit: `cockpit`, a path to `cockpit` or

@@ -244,7 +244,7 @@ A server that must reach this checkout's stack reads its port as it starts: decl
 
 A harness starts an MCP server outside the guard, so a server stays disabled until a person approves
 it. `[mcp.approved]` maps each approved server name to the sha256 of the declaration the person
-reviewed:
+reviewed, written `sha256:<hex>` so a secret scanner does not take it for a key:
 its command, arguments, working directory relative to the cockpit, and environment names. The
 declaration lives in a file an agent can edit, so a server whose declaration
 changed is no longer approved. A declared server absent from the list, or whose digest differs, is

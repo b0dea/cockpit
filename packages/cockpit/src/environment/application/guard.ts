@@ -59,7 +59,7 @@ import {
     gitRemoteBranchDeletion,
     guardRootHazard,
 } from '../../guards/evaluator.js'
-import { agentMayRun, commandConfiguration, commandSpelling, type OrdinaryGrant } from '../../command-table.js'
+import { agentMayRun, commandConfiguration, commandOnlyReads, commandSpelling, type OrdinaryGrant } from '../../command-table.js'
 import { GUARD_INPUT_LIMITS, leavesCdpathAlone, parseGuardInput, unreadInner } from '../../guards/invocation-parser.js'
 import { nodeAuthority } from '../../generated-environment/transaction.js'
 import { parseOwnershipManifest } from '../../surfaces/ownership.js'
@@ -805,7 +805,9 @@ export async function runGuardEvaluationApplication(
         const stagedKey = (cwd: string, path: string, literal: boolean, tracked: GitStagedListing) => `${cwd}\0${literal}\0${JSON.stringify(tracked)}\0${path}`
         for (const invocation of parsed.invocations) {
             const command = gitInvocation(invocation)
-            const staging = command && !command.uncertain && allowed(command.cwd) ? gitStagingPathspecs(command, invocation) : undefined
+            // Another repository's changes are listed too where agents may write there, so each file is judged by its name.
+            const staging = command && !command.uncertain && (allowed(command.cwd) || guardRuleAction('outside-write', config.guards.rules) !== 'deny')
+                ? gitStagingPathspecs(command, invocation) : undefined
             if (!staging || staging.force) continue
             const list = (path: string, literal: boolean, tracked = staging.tracked) => {
                 const key = stagedKey(command!.cwd, path, literal, tracked)
@@ -818,7 +820,7 @@ export async function runGuardEvaluationApplication(
                 const path = pathspec.literal ?? pathspec.spelled
                 const literal = pathspec.literal !== undefined
                 const target = resolve(command!.cwd, path)
-                if (!literal && path === ':/' || allowed(target) && (!literal && GIT_GLOB.test(path) || lstatIfPresentSync(target)?.isDirectory())) list(path, literal, pathspec.listing)
+                if (!literal && path === ':/' || !allowed(command!.cwd) || allowed(target) && (!literal && GIT_GLOB.test(path) || lstatIfPresentSync(target)?.isDirectory())) list(path, literal, pathspec.listing)
             }
         }
         // What a hard reset, a forced checkout or a restore of the whole tree overwrites: the changed tracked paths, and with
@@ -1111,17 +1113,21 @@ export async function runGuardEvaluationApplication(
         // A cockpit command acts on the configuration it loads, so an agent's runs only on this guard's own,
         // resolved as the CLI resolves it, links included. Another has no guard of this one's to judge an
         // edit against, and sync would publish guards and settings from a file the agent wrote.
+        const unsettledConfiguration = 'a configuration its words do not settle'
         const foreignConfiguration = (entry: Launched): string | undefined => {
             const target = commandConfiguration(entry.argv.slice(entry.prefix), entry.cwd)
             if (target === undefined) return undefined
-            if (target === 'unclear') return 'a configuration its words do not settle'
+            if (target === 'unclear') return unsettledConfiguration
             let loads = target
             try { loads = realpathSync(target) } catch (error) { if (!hasErrorCode(error, 'ENOENT', 'ENOTDIR')) return target }
             return loads === identity.configPath || ownConfigurations.includes(loads) ? undefined : target
         }
         // A session inside a session would run a command the evaluator never sees.
         const ownCockpit = launched.filter(entry => foreignConfiguration(entry) === undefined && !(entry.nested && innerCommand(entry.argv.slice(entry.prefix))))
-        const cockpitInvocations: GuardInvocationProfile[] = ownCockpit.filter(entry => agentMayRun(entry.argv.slice(entry.prefix), authority))
+        // One that only reads runs on any cockpit: the program and the paths it names are still judged as another's are.
+        const otherReads = launched.filter(entry => !ownCockpit.includes(entry) && !entry.nested && foreignConfiguration(entry) !== unsettledConfiguration
+            && commandOnlyReads(entry.argv.slice(entry.prefix)))
+        const cockpitInvocations: GuardInvocationProfile[] = [...ownCockpit, ...otherReads].filter(entry => agentMayRun(entry.argv.slice(entry.prefix), authority))
             .map(({ executable, cwd, argv }) => ({ executable, cwd, argv }))
         // What only a person runs here, which `[guards.rules] cockpit-person-commands` decides.
         const personInvocations: GuardInvocationProfile[] = ownCockpit.filter(entry => !agentMayRun(entry.argv.slice(entry.prefix), authority))

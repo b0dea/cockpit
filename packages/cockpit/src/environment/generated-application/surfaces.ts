@@ -16,7 +16,7 @@ import {
     CORE_SKILL_ASSETS as SKILL_ASSETS,
     coreSurfaceDeclarations,
 } from '../../surfaces/core-declarations.js'
-import { collectMcpDeclarations, mcpApprovalDigest, parseMcpDeclarationFile, type McpDeclaration } from '../../surfaces/mcp.js'
+import { collectMcpDeclarations, mcpApprovalDigest, mcpApprovalStands, parseMcpDeclarationFile, type McpDeclaration } from '../../surfaces/mcp.js'
 import {
     bindSurfaceOwnershipIdentity,
     type SurfaceDesiredEntry,
@@ -256,7 +256,7 @@ export async function prepareSurfaces(
         // headers a remote one sends, whose values are references to environment variables, never their values.
         const environment = 'url' in row ? [] : [...[...row.envNames].sort(), ...[...row.optionalEnvNames ?? []].sort().map(name => `${name} (optional)`)]
         const headers = 'url' in row ? Object.entries(row.headers).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([header, value]) => `${header}: ${value}`) : []
-        return { name, sha256, approved: config.mcp.approved[name] === sha256, runs, environment, headers,
+        return { name, sha256, approved: mcpApprovalStands(config.mcp.approved, name, sha256), runs, environment, headers,
             sources: rows.map(({ source }) => source.kind === 'sibling' ? `${source.slug}:${source.path}` : source.path) }
     })
     const approved = approveDeclaredMcp ? { ...config.mcp.approved, ...declaredDigests } : config.mcp.approved
