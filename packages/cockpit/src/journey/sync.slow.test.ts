@@ -298,6 +298,11 @@ it('finishes an upgrade in a worktree whose main checkout lags, asking the perso
     upgraded.install('9.9.8')
     const plain = linkedWorktree(shop, 'lagging-main-plain', machine)
     plain.install()
+    // A person who starts with the worktree's own approve is sent to that sync too, though no agent queued a step.
+    const first = plain.cockpit(['approve'], { launcher: own, json: false, answer: 'y' })
+    expect(first.status, first.stdout).toBe(2)
+    expect(first.stdout).toContain('APPROVE_COCKPIT_UNBOUND')
+    expect(first.stdout).toContain(`run ${line(plain)}, which asks you about the cockpit.toml change`)
     for (const worktree of [upgraded, plain]) for (const command of ['sync', 'check']) {
         const refused = worktree.cockpit([command], { launcher: own, ...agent })
         expect(refused.errors, explain(refused)).toContain('GUARD_CONFIG_WIDENED')
