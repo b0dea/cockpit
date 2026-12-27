@@ -399,15 +399,21 @@ async function executeUpRound(
                 ports.projection, undefined, 'recorded') === true
         // Compose would replace a running container whose image tag moved, so the ones already there are only read.
         const kept = new Map<string, RuntimeServiceEvidence>()
-        for (const completed of addsProfiles ? stored.value.completedServices : []) {
+        const recorded = addsProfiles ? stored.value.completedServices : []
+        const unready: { readonly service: string; readonly removed: boolean }[] = []
+        for (const completed of recorded) {
             const running = await revalidateService(runtime.topology, completed, adapters)
-            if (running.kind !== 'complete') return { kind: 'complete' as const, result: lifecycleRefusal(
-                ENVIRONMENT_CODES.LIFECYCLE_EVIDENCE_INVALID,
-                `${completed.service} is no longer running healthy, so no profile was added; run \`${lifecycleSuggestion(context, 'up')}\` without --profile to bring it back first`,
-                completed.service,
-            ) }
-            kept.set(completed.service, running.evidence)
+            if (running.kind === 'complete') kept.set(completed.service, running.evidence)
+            else unready.push({ service: completed.service, removed: running.kind === 'stale' })
         }
+        // `reset` removes every container and keeps the record, so there is none to leave as it is and the whole stack starts.
+        const allRemoved = unready.length === recorded.length && unready.every(({ removed }) => removed)
+        const [first] = unready
+        if (first && !allRemoved) return { kind: 'complete' as const, result: lifecycleRefusal(
+            ENVIRONMENT_CODES.LIFECYCLE_EVIDENCE_INVALID,
+            `${first.service} is no longer running healthy, so no profile was added; run \`${lifecycleSuggestion(context, 'up')}\` without --profile to bring it back first`,
+            first.service,
+        ) }
         // An earlier addition that failed left these running past its progress. One that has stopped since is started again.
         const left = !teardownComplete && !forceReset ? stored?.value.carriedServices ?? [] : []
         for (const completed of left) {

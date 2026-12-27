@@ -1194,6 +1194,24 @@ describe('production lifecycle adapter composition', { timeout: 180_000 }, () =>
             diagnostics: [{ code: 'LIFECYCLE_PROGRESS_INVALID', message: expect.stringContaining('compose.yml') }] })
     })
 
+    it('starts the whole stack with an added profile once reset has removed every container', async () => {
+        const first = await runStackScenario({ synced: true, profiles: ['jobs'], declaredProfiles: ['jobs', 'mail'] })
+        expect(first.result, JSON.stringify(first.result)).toMatchObject({ kind: 'complete', status: 0 })
+        const starts: string[] = []
+        const added = await runUp({ configPath: first.candidate.configPath }, createLifecycleCommandAdapters({
+            configPath: first.candidate.configPath, env: { PATH: `${first.candidate.root}:/usr/bin:/bin`, HOME: first.candidate.home },
+            sessionId: 'stack-production', timeoutMs: 5_000, activeProfiles: ['mail'],
+        }, async (step) => {
+            const result = await executeProbe(step)
+            if (step.argv.includes('--detach')) starts.push(step.argv.at(-1)!)
+            // Compose lists no container for the service until this up starts it.
+            return starts.length === 0 && step.argv.includes('ps') && result.kind === 'complete' ? { ...result, stdout: Buffer.alloc(0) } : result
+        }))
+
+        expect(added, JSON.stringify(added)).toMatchObject({ kind: 'complete', status: 0 })
+        expect(starts).toEqual(['app'])
+    })
+
     it('keeps what already ran when an added profile fails, and resumes the addition without starting it again', async () => {
         const first = await runStackScenario({ joining: true })
         expect(first.result, JSON.stringify(first.result)).toMatchObject({ kind: 'complete', status: 0 })
