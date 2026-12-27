@@ -13,6 +13,12 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.61
+
+### Patch Changes
+
+- 6a66de8: `up --profile <name>` starts the whole stack after `reset`. It refused before, saying a service was no longer running healthy, although `reset` had removed every container.
+
 ## 0.1.60
 
 ### Patch Changes
