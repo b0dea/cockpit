@@ -430,9 +430,10 @@ runs instead. The same holds for the main checkout, where a linked worktree uses
 
 A checkout with modified tracked files, a diverged branch, a missing upstream or a failed fetch is left
 as it was and reported with `PULL_SKIPPED` and the command that resolves it; a detached HEAD or a branch
-tracking nothing is listed and skipped without a warning. Its Git reads only each repository's own
-configuration, so a credential helper set only globally is not used, and a repository whose attributes
-name a filter defined only there, such as Git LFS, is skipped rather than checked out as placeholder
+tracking nothing is listed and skipped without a warning. The fetch, like the clone `setup` makes, signs in
+with your own Git configuration, such as the credential helper `gh auth setup-git` adds, and never prompts.
+Everything else reads only each repository's own configuration, so a repository whose attributes
+name a filter defined only globally, such as Git LFS, is skipped rather than checked out as placeholder
 files; run `git fetch` in it, then `git merge --ff-only '@{upstream}'` in a call of its own.
 
 ### Check fetched commits before they land

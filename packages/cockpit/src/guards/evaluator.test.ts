@@ -1882,7 +1882,9 @@ git status -s | rg -v "^\?\?"`
 
     it('reads a pathspec of a Git verb that only prints or lists as a selection, and keeps judging one that writes', () => {
         for (const command of ["git grep -n -- '--interactive' -- ':!workorders/evidence' ':!.cockpit'", "git grep -n x -- ':^.cockpit'", "git log --oneline -- ':(exclude).cockpit'",
-            "git diff --stat -- '.cockpit/*'", "git ls-files -- '.cockpit/*'", "git status -- ':/.cockpit'"]) {
+            "git diff --stat -- '.cockpit/*'", "git ls-files -- '.cockpit/*'", "git status -- ':/.cockpit'",
+            // An exclusion beside the whole tree narrows it.
+            "git grep -n x -- . ':!workorders'", "git grep -ln x -- . ':(exclude)workorders'", "git diff --stat -- . ':!package-lock.json'", "git log --oneline -- . ':^workorders'"]) {
             expect(run(command).decision, command).toBe('allow')
         }
         // `git grep -O` and GIT_EXTERNAL_DIFF run a program the agent names on what the pathspec selects, so it still reaches a control.

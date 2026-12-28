@@ -3802,8 +3802,11 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // protected file leaves every recursive search unproven: either may reach it unnamed.
             if (kind !== 'listing' && !secretFiles || kind === 'tree' && resolved.protectedFilesLinked) safe = false
             const globbed = kind === 'tree' ? globComponents(spelled) : []
-            const evidence = resolvedEvidence({ path, cwd: access.cwd, operation: kind === 'tree' ? access.skipsIgnored ? 'unignored-search' : 'search' : kind === 'listing' ? 'list' : 'read',
+            let evidence = resolvedEvidence({ path, cwd: access.cwd, operation: kind === 'tree' ? access.skipsIgnored ? 'unignored-search' : 'search' : kind === 'listing' ? 'list' : 'read',
                 ...access.skipsIgnored && globbed.length ? { glob: globbed.join('/') } : {}, ...access.hiddenHere && spelled === '.' ? { hiddenHere: true as const } : {}, ...kind === 'tree' && access.followsLinks ? { followsLinks: true as const } : {}, ...kind === 'tree' && access.carries ? { carries: true as const } : {} })
+            // The inspector reads only files outside the roots. A folder a Git command names there limits what it prints of the
+            // repository, which is judged as it is with no folder named, so the folder is inspected as a listing.
+            if (!evidence && external && kind === 'read' && access.revisionOperands && !inspectedLink) evidence = resolvedEvidence({ path, cwd: access.cwd, operation: 'list' })
             // A read outside the roots is the agent tool's to permit, so a link out of them, as an installed package's into a
             // store elsewhere is, matters only for where it leads, which is judged as named: a secret refuses it, the roots
             // judge it, and elsewhere it is left to the agent tool too. A link the inspector cannot resolve, or one left
