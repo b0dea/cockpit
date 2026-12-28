@@ -352,6 +352,13 @@ counts as outside an order's `scope`, under every grading mode; a criteria file 
 record still exists and names its order, but does not compare bodies, because superseding
 legitimately edits an older record.
 
+If a merge requires renumbering a closed order's decision, keep the filename after the number
+and update the number in the first line, `# NNNN. Decision title`. When the original path is
+missing, `work verify` accepts a single numbered record with that filename in the same declared
+directory. The order must have cited only one distinct path with that suffix. The full title
+and work order must match and the record must be filled in.
+Open orders still require the recorded path.
+
 `work accept` and `work status` list, under `relatedDecisions`, the records whose text names a path
 inside the order's `scope`, so earlier decisions about that code are in front of the agent.
 
