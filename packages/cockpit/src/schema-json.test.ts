@@ -119,6 +119,9 @@ describe('the published cockpit schema', () => {
             [{ deny: [{ prefix: ['clusterctl'], contains_any: ['delete', 'apply'], reason: 'Changes need a person.' }] }, true],
             [{ deny: [{ prefix: ['clusterctl'], contains_any: [], reason: 'Refuses nothing.' }] }, false],
             [{ deny: [{ contains: ['delete'], contains_any: ['apply'], reason: 'Names no program.' }] }, false],
+            [{ deny: [{ variable: 'APP_OPEN', reason: 'It switches sign-in off.', fix: 'Sign in.' }] }, true],
+            [{ deny: [{ variable: 'APP_OPEN=1', reason: 'Names a value.' }] }, false],
+            [{ deny: [{ variable: 'APP_OPEN', prefix: ['make'], reason: 'Ambiguous.' }] }, false],
             [{ write_paths: [{ path: '../outside', reason: 'Escapes.' }] }, false],
         ] as Array<[Record<string, unknown>, boolean]>) {
             const config = { ...validConfig, guards }

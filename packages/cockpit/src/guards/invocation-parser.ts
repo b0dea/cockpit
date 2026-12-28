@@ -49,6 +49,8 @@ export interface ParsedInvocation {
     readonly capturedAs?: string
     /** A wrapper starts it with an empty environment: `env -i`, `env -`, `exec -c` or `arch -c`. */
     readonly clearsEnvironment?: true
+    /** On a launcher such as `pnpm exec`, how many of `argv`'s words are its own: the rest are the command that follows as its own invocation. */
+    readonly ownWords?: number
 }
 /** The new text a file tool call carries, as the payload spells it, kept so the guard can judge the text an instruction file would hold. */
 export type GuardFileContent =
@@ -166,7 +168,7 @@ function startsFetcher(tokens: readonly Token[]): boolean {
         const token = tokens[i]!
         if (token.kind === 'op') { start = separators.has(token.value); continue }
         if (token.kind !== 'word' || !start) continue
-        if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token.value)) continue
+        if (ASSIGNMENT.test(token.value)) continue
         const name = posix.basename(token.value)
         if (FETCHERS.has(name) || name === 'gh' && tokens[i + 1]?.value === 'api') return true
         start = false
@@ -1264,8 +1266,12 @@ function keepsDirectories({ executable, argv, wrapped }: ParsedInvocation): bool
 
 // What the whole command does beside its invocations: a job in the background, or a loop.
 interface Seen { background: boolean; loop: boolean; /** A command so far may remove or replace a directory. */ directories?: true; fetchedValue?: true; cdByName?: true }
-// A word that sets a variable before the command it precedes, as `NAME=value cmd`.
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+// A word that sets a variable before the command it precedes, as `NAME=value cmd`, `NAME+=value cmd` or `NAME[0]=value cmd`.
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*(?:\[.*?\])?\+?=/s
+// env takes every word holding `=` as one, whatever the name.
+const ENV_ASSIGNMENT = /^[^=]+=/
+/** The variable an assignment sets, without the `+` or index before its `=`. */
+export const assignedName = (assignment: string): string => /^[A-Za-z_]\w*(?=(?:\[.*?\])?\+?=)/s.exec(assignment)?.[0] ?? assignment.slice(0, assignment.indexOf('='))
 /**
  * The plain variables of the shell the commands run in whose value the text shows: each was last set by `NAME=value` on
  * its own, with a value that is literal or built from other held ones. `untraceable` once a command may set a variable
@@ -1364,7 +1370,7 @@ function forgetAssigned(tokens: readonly Token[], variables: Variables): void {
         const end = tokens.findIndex((item, index) => index > at && item.kind !== 'word')
         const rest = tokens.slice(at + 1, end < 0 ? undefined : end)
         if (ASSIGNMENT.test(token.value)) {
-            variables.held.delete(token.value.slice(0, token.value.indexOf('=')))
+            variables.held.delete(assignedName(token.value))
             // How an unquoted value splits changes with IFS; `IFS= read` sets it for `read` alone.
             if (token.value.startsWith('IFS=') && start && rest.every(item => ASSIGNMENT.test(item.value))) variables.untraceable = true
         } else if (start && token.value === 'for') { variables.held.delete(rest[0]?.value ?? ''); start = false }
@@ -1395,7 +1401,7 @@ function recordVariables(variables: Variables, current: readonly Token[] | Compo
         || /^\w+(?:\[.*\])?\+=|^\w+\[.*\]=/s.test(token.value)))) { variables.untraceable = true; return }
     if ('kind' in current) { forgetCompound(current, variables); return }
     // `time NAME=value` assigns in this shell too, so a word of that shape is never taken as harmless.
-    const forget = () => current.forEach((token) => { if (token.kind === 'word' && ASSIGNMENT.test(token.value)) variables.held.delete(token.value.slice(0, token.value.indexOf('='))) })
+    const forget = () => current.forEach((token) => { if (token.kind === 'word' && ASSIGNMENT.test(token.value)) variables.held.delete(assignedName(token.value)) })
     const words = current.filter(token => token.kind !== 'comment')
     const exported = words[0]?.value === 'export' && words.length > 1
     const assigning = exported ? words.slice(1) : words
@@ -1465,17 +1471,22 @@ function invocation(written: readonly Token[], cwd: string, context: Context): P
     const evaluating = args.find((token) => token.evaluates)
     if (evaluating) evaluationRefusal(evaluating)
     let cursor = 0
-    // The program a launcher runs inherits these.
+    // The program a launcher runs inherits these, the second as words because only env takes such a name.
     const assigned: Token[] = []
-    const assignments = () => {
-        while (ASSIGNMENT.test(args[cursor]?.value ?? '')) {
+    const named: InvocationWord[] = []
+    const assignments = (form = ASSIGNMENT) => {
+        while (form.test(args[cursor]?.value ?? '')) {
             const token = args[cursor++]
             // Bash and zsh do not brace-expand an assignment, so the expanded words misstate it.
             if (token.braced) refuse(`Unsupported brace expansion in the assignment ${shown(token.value)}. Write the value out.`)
             const at = token.value.indexOf('=')
             const expanded = assignmentWord(token, options)
-            assigned.push(expanded)
-            words.push({ ...word('environment-assignment-value', { ...expanded, value: expanded.value.slice(at + 1) }), name: token.value.slice(0, at) })
+            // env takes `NAME+` and `NAME[0]` for the name itself, as a shell does not.
+            const name = form === ENV_ASSIGNMENT ? token.value.slice(0, at) : assignedName(token.value)
+            const setting = { ...word('environment-assignment-value', { ...expanded, value: expanded.value.slice(at + 1) }), name }
+            words.push(setting)
+            if (assignedName(token.value) === name && /^\w+$/.test(name) && !/^\d/.test(name)) assigned.push(expanded)
+            else named.push(setting)
         }
     }
     assignments()
@@ -1562,7 +1573,7 @@ function invocation(written: readonly Token[], cwd: string, context: Context): P
         if (wrapper === 'timeout' && !/^\d+(?:\.\d+)?[smhd]?$/.test(take().value)) refuse('Invalid timeout duration.')
         // The time reserved word (bash, zsh) and zsh's nocorrect read assignments before the command as env does;
         // measured: every other wrapper here runs `X=1` as the program.
-        if (wrapper === 'env' || wrapper === 'time' || wrapper === 'nocorrect') assignments()
+        if (wrapper === 'env' || wrapper === 'time' || wrapper === 'nocorrect') assignments(wrapper === 'env' ? ENV_ASSIGNMENT : ASSIGNMENT)
         if (cursor >= args.length) {
             if (wrapper === 'env') forbid('env without a command prints the whole environment, which can hold credentials. Print one named variable that holds no secret instead, such as printenv PATH.')
             refuse(`Missing ${wrapper} executable.`)
@@ -1583,7 +1594,8 @@ function invocation(written: readonly Token[], cwd: string, context: Context): P
         const [program, ...rest] = invocation([...assigned, { ...first!, value: launched.program ?? first!.value }, ...operands],
             launched.directory === undefined ? cwd : path(posix.resolve(cwd, launched.directory)), context)
         const launcherWords = args.slice(cursor + 1, launched.index).map((token) => ({ role: 'wrapper-option-value' as const, value: token.value }))
-        nested = [{ ...program!, wrapped: true, words: [...launcherWords, ...program!.words] }, ...rest]
+        nested = [{ ...program!, wrapped: true, words: [...launcherWords, ...named, ...program!.words],
+            ...named.some(({ dynamic }) => dynamic) ? { dynamic: true as const } : {} }, ...rest]
     }
     if (executable !== null) {
         if (executableToken!.dynamic) refuse(`${shown(executable)} chooses the program to run through an expansion the guard cannot see. Write the program name out.`)
@@ -1639,11 +1651,12 @@ function invocation(written: readonly Token[], cwd: string, context: Context): P
         cursor++
     }
     const operands = args.slice(cursor)
+    const ownWords = launched === undefined ? undefined : launched.index - cursor
     words.push(...operands.map((token) => word('argument', token)))
     return [{ executable, argv: operands.map(({ value }) => value), cwd, wrapped, words, redirects: redirectPaths,
         ...args.some((token) => token.status) ? { expandsStatus: true as const } : {},
         ...words.some((item) => item.dynamic) ? { dynamic: true as const } : {}, ...detached ? { background: true as const } : {},
-        ...clearsEnvironment ? { clearsEnvironment: true as const } : {} },
+        ...clearsEnvironment ? { clearsEnvironment: true as const } : {}, ...ownWords === undefined ? {} : { ownWords } },
     ...detached ? nested.map((item) => ({ ...item, background: true as const })) : nested]
 }
 

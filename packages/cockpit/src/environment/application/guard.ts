@@ -1496,8 +1496,8 @@ export async function prepareGuardEvaluationPolicy(
                 hostedDatabaseHosts: [...config.guards.hosted_db_hosts],
                 vendorHosts: [...config.guards.vendor_endpoint_hosts],
                 declaredDenies: config.guards.deny.map(rule => ({
-                    match: 'prefix' in rule ? 'prefix' as const : 'contains' as const,
-                    argv: [...('prefix' in rule ? rule.prefix : rule.contains)], reason: rule.reason,
+                    match: 'prefix' in rule ? 'prefix' as const : 'contains' in rule ? 'contains' as const : 'variable' as const,
+                    argv: 'prefix' in rule ? [...rule.prefix] : 'contains' in rule ? [...rule.contains] : [rule.variable], reason: rule.reason,
                     ...('prefix' in rule && rule.contains_any ? { containsAny: [...rule.contains_any] } : {}),
                     ...(rule.fix === undefined ? {} : { fix: rule.fix }),
                 })),

@@ -87,6 +87,8 @@ const CommandArgv = z.array(z.string().min(1)).min(1)
 
 // Unicode mode counts scalar values, excluding lone surrogate code units before UTF-8 encoding.
 const GUARD_COMMAND_WORD_PATTERN = '^[^\\x00-\\x1f\\x7f-\\x9f\\uD800-\\uDFFF]{1,128}(?![\\s\\S])'
+/** The name of one environment variable. */
+export const GUARD_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 export const GuardCommandArgv = z.array(z.string().regex(new RegExp(GUARD_COMMAND_WORD_PATTERN, 'u'))).min(1).max(32)
 
 export const InstallPolicy = z
@@ -330,6 +332,7 @@ const GuardDeny = z.union([
     z.object({ prefix: GuardCommandArgv.describe('Command prefix, as an argument list, that is refused.'),
         contains_any: GuardCommandArgv.optional().describe('Refuse the prefix only when one of these words follows it, wherever options put the word.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
     z.object({ contains: GuardCommandArgv.describe('Argument sequence that is refused wherever it appears in a command.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
+    z.object({ variable: z.string().regex(GUARD_VARIABLE).describe('Environment variable no command may set, to any value.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
 ])
 
 // Unknown names are refused with the list of known ones, and a rule set to an action it does not take is refused.

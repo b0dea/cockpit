@@ -650,6 +650,17 @@ reason = "A person changes the cluster."
 
 Each word matches as a whole, so `--field=delete` does not match `delete`.
 
+`variable` refuses a command that sets an environment variable, to any value: before a command, with
+`export` or `env`, or handed to a program, as in `make dev APP_OPEN=1` and `docker run -e APP_OPEN=1`.
+Reading, unsetting and searching for the name stay allowed. A script that sets it is not read.
+
+```toml
+[[guards.deny]]
+variable = "APP_OPEN"
+reason = "It switches sign-in off."
+fix = "Sign in as a test user."
+```
+
 Malformed or oversized input, incomplete policy, escaped or symlinked path evidence, inspection
 failure and exceeded limits produce `unavailable`. The
 [invocation parser](../packages/cockpit/src/guards/invocation-parser.ts) captures bounded input
