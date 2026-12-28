@@ -642,13 +642,16 @@ describe('guard policy construction', () => {
             scratch.push(path)
             const run = (...args: string[]) => execFileSync('git', ['-C', path, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args])
             run('init', '-q', '-b', 'main')
-            for (const [file, text] of Object.entries(files)) writeFileSync(join(path, file), text)
+            for (const [file, text] of Object.entries(files)) {
+                mkdirSync(dirname(join(path, file)), { recursive: true })
+                writeFileSync(join(path, file), text)
+            }
             run('add', '.')
             run('commit', '-q', '-m', 'Synthetic history')
             return path
         }
-        const product = repository('cockpit-related-checkout-', { 'notes.md': 'synthetic notes\n' })
-        const leaky = repository('cockpit-related-secrets-', { 'notes.md': 'synthetic notes\n', '.env': 'SYNTHETIC_KEY=synthetic\n' })
+        const product = repository('cockpit-related-checkout-', { 'notes.md': 'synthetic notes\n', 'docs/guide.md': 'synthetic guide\n' })
+        const leaky = repository('cockpit-related-secrets-', { 'notes.md': 'synthetic notes\n', '.env': 'SYNTHETIC_KEY=synthetic\n', 'config/.env': 'SYNTHETIC_KEY=synthetic\n' })
         writeFileSync(join(leaky, '.env'), 'SYNTHETIC_KEY=changed\n')
         const plain = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-not-a-repository-')))
         scratch.push(plain)
@@ -663,10 +666,12 @@ describe('guard policy construction', () => {
         const inventory = `git -C ${product} worktree list --porcelain`
         // A command there that prints a secret is refused in any call, never left to the agent tool.
         const leaks = [`git -C ${leaky} show HEAD`, `git -C ${leaky} cat-file -p HEAD:.env`, `git -C ${leaky} diff main`, `git -C ${leaky} log -p`,
-            `git -C ${leaky} show HEAD | head -n 5`]
+            `git -C ${leaky} show HEAD | head -n 5`, `git -C ${leaky} grep SYNTHETIC -- config`, `git -C ${leaky} log -p -- config`, `git -C ${leaky} show HEAD -- config`]
         for (const command of leaks) expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('.env') })
         for (const command of [inventory, `git -C ${product} status --short`, `git -C ${product} log --oneline -5`, `git -C ${product} show HEAD`,
-            `git -C ${product} diff main --stat`, `git -C ${product} branch -l`, `git -C ${product} ls-files -z`, `git -C ${product} cat-file -p HEAD`]) {
+            `git -C ${product} diff main --stat`, `git -C ${product} branch -l`, `git -C ${product} ls-files -z`, `git -C ${product} cat-file -p HEAD`,
+            // Naming a folder there reads less than the whole repository does.
+            `git -C ${product} grep guide -- docs`, `git -C ${product} log --oneline -- docs`, `git -C ${product} diff main -- docs notes.md`]) {
             const decision = await decide(command)
             expect(decision, `${command}: ${decision.reason}`).toMatchObject({ decision: 'defer' })
         }

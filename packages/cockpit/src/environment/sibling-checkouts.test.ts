@@ -324,6 +324,30 @@ describe('pull', () => {
             ['PULL_SKIPPED', join(root, 'assets')], ['PULL_SKIPPED', join(root, 'proxied')]])
     })
 
+    it('reaches a remote through the person\'s own Git configuration, which decides nothing else about the fetch', async () => {
+        const { root, configPath } = await estate()
+        const app = join(root, 'app')
+        const to = await publish(root, 'app', 'CHANGES.md', 'upstream\n')
+        // The remote answers only through the global configuration, as a private one does through a credential helper set there.
+        git(app, 'remote', 'set-url', 'origin', 'https://example.invalid/my-org/app.git')
+        const home = join(root, 'home')
+        const hook = join(home, 'hooks', 'reference-transaction')
+        await mkdir(join(hook, '..'), { recursive: true })
+        await writeFile(hook, `#!/bin/sh\ntouch ${join(root, 'hook-ran')}\n`)
+        await chmod(hook, 0o755)
+        // Neither a tag kept only here nor a second remote that does not answer is this fetch's business.
+        git(app, 'tag', 'only-here')
+        git(app, 'remote', 'add', 'fork', join(root, 'absent.git'))
+        await writeFile(join(home, '.gitconfig'), `[url "${join(root, 'app.git')}"]\n\tinsteadOf = https://example.invalid/my-org/app.git\n[core]\n\thooksPath = ${join(hook, '..')}\n[fetch]\n\tall = true\n\tpruneTags = true\n`)
+
+        const pulled = await runPull({ configPath, env: { ...env, HOME: home } }, deps)
+
+        expect(pulled.diagnostics).toEqual([])
+        expect(git(app, 'rev-parse', 'HEAD')).toBe(to)
+        expect(git(app, 'tag', '--list')).toBe('only-here')
+        expect(await exists(join(root, 'hook-ran'))).toBe(false)
+    })
+
     it('fast-forwards the cockpit itself only where that replaces no guard file or agent setting', async () => {
         const { root, cockpit, configPath } = await estate()
         git(root, 'init', '--quiet', '--bare', 'cockpit.git')

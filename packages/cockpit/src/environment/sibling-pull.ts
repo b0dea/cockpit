@@ -86,10 +86,10 @@ export async function prepareFastForward(git: GitRunner, path: string, { guardFi
             ? `${shell('rev-parse', '--verify', '@{upstream}^{commit}')} for the id of the commit it fetched, and with that id as <commit> run ${
                 check.line(path, before.revision, '<commit>')}, and only if it exits 0 ${shell('merge', '--ff-only', '<commit>')}`
             : shell('merge', '--ff-only', '@{upstream}')} in a call of its own`)
-    const fetched = await git.run(path, 'pull:fetch', ['fetch', '--quiet', '--prune'], { timeoutMs: 120_000 })
+    const fetched = await git.run(path, 'pull:fetch', ['fetch', '--quiet', '--prune'], { timeoutMs: 120_000, remote: true })
     if (fetched.kind !== 'complete') {
         return skipped(`fetching ${before.upstream} failed (${fetched.detail})`,
-            `run ${shell('fetch')} yourself to see why; cockpit fetches without the global Git configuration, so a credential helper set only there is not used`)
+            `run ${shell('fetch')} yourself to see why; cockpit signs in with your own Git configuration but never prompts, so a remote that asks for a password needs a credential helper, for example gh auth setup-git`)
     }
     const after = await branchStatus(git, path)
     if ('reason' in after) return skipped(`it could not be read after fetching: ${after.reason}`, `inspect it with ${shell('status')}`)

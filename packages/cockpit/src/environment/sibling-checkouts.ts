@@ -23,7 +23,7 @@ import { ENVIRONMENT_CODES, errorCause, hasErrorCode, RefusalError, tryParseJson
 import { GIT_CHILD_CONFIG, resolveGitExecutable, type ResolvedExecutable } from './executable.js'
 import { checkoutRepositoryIdentity, repositoryIdentity, type RepositoryIdentity } from './repository-identity.js'
 import { redactSensitiveMessage } from './sensitive.js'
-import { gitEnvironment } from './setup.js'
+import { gitEnvironment, GIT_REMOTE_CONFIG, gitRemoteEnvironment } from './setup.js'
 
 const FORMAT = 'cockpit-sibling-checkouts/v1'
 const RECORD_NAME = 'sibling-checkouts'
@@ -199,9 +199,10 @@ type GitRun = Readonly<{ kind: 'complete'; stdout: string }>
 
 /**
  * `stdoutLimitBytes` replaces the default bound, which keeps only the tail of longer output, with a
- * hard one: output past it fails with EXECUTION_STDOUT_LIMIT instead of arriving in part.
+ * hard one: output past it fails with EXECUTION_STDOUT_LIMIT instead of arriving in part. `remote` marks a command
+ * that reaches a remote, which signs in as the person does.
  */
-type GitRunOptions = Readonly<{ timeoutMs?: number; stdoutLimitBytes?: number }>
+type GitRunOptions = Readonly<{ timeoutMs?: number; stdoutLimitBytes?: number; remote?: boolean }>
 
 /** Runs one Git command in a checkout through the authenticated executor and returns its text. */
 export interface GitRunner {
@@ -209,8 +210,8 @@ export interface GitRunner {
     run(cwd: string, id: string, args: readonly string[], options?: GitRunOptions): Promise<GitRun>
 }
 
-// Global and system configuration can carry aliases, credential helpers and fsmonitor commands that
-// run code; cockpit's Git children read only the repository's own configuration, as setup's clone does.
+// Global and system configuration can carry aliases and fsmonitor commands that run code, so cockpit's
+// Git children read only the repository's own configuration, except the ones that must sign in to a remote.
 export async function createGitRunner(
     env: Readonly<Record<string, string | undefined>>,
     execute: (step: ExecutionStep) => Promise<ExecuteProbeOutcome>,
@@ -219,12 +220,13 @@ export async function createGitRunner(
     if (git.state !== 'available') return { unavailable: git.reason }
     const executable = git.value
     const environment = gitEnvironment(env)
+    const remoteEnvironment = gitRemoteEnvironment(env)
     return {
         executable,
-        async run(cwd, id, args, { timeoutMs = 30_000, stdoutLimitBytes } = {}) {
+        async run(cwd, id, args, { timeoutMs = 30_000, stdoutLimitBytes, remote = false } = {}) {
             const step: ExecutionStep = {
-                id, argv: [executable.canonicalPath, '-C', cwd, ...GIT_CHILD_CONFIG, ...args], argv0: executable.invocationPath,
-                cwd, env: environment, timeoutMs, stdoutLimitBytes: stdoutLimitBytes ?? 65_536, stderrLimitBytes: 65_536,
+                id, argv: [executable.canonicalPath, '-C', cwd, ...GIT_CHILD_CONFIG, ...remote ? GIT_REMOTE_CONFIG : [], ...args], argv0: executable.invocationPath,
+                cwd, env: remote ? remoteEnvironment : environment, timeoutMs, stdoutLimitBytes: stdoutLimitBytes ?? 65_536, stderrLimitBytes: 65_536,
                 ...stdoutLimitBytes === undefined ? { outputOverflow: 'retain-tail' as const } : {},
                 paths: [], ports: [], labels: { purpose: id }, expected: [],
                 consumedFiles: [{ path: executable.canonicalPath, sha256: executable.sha256, maxBytes: 536_870_912,

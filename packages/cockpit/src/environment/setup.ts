@@ -8,7 +8,7 @@ import {
     forwardedRefusal,
 } from './contract.js'
 import type { Sibling } from '../schema.js'
-import { resolvedGitExecutable, type ResolvedExecutable } from './executable.js'
+import { GIT_CHILD_CONFIG, resolvedGitExecutable, type ResolvedExecutable } from './executable.js'
 import { checkoutRepositoryIdentity, repositoryIdentity } from './repository-identity.js'
 
 type ObservedPathKind = 'absent' | 'directory' | 'repository' | 'symlink'
@@ -50,7 +50,7 @@ function refusal(code: RefusalCode, message: string, target: string): Environmen
 }
 
 const APPROVED_GIT_ENVIRONMENT = [
-    'PATH', 'HOME', 'SSH_AUTH_SOCK', 'TMPDIR', 'LANG', 'LC_ALL',
+    'PATH', 'HOME', 'XDG_CONFIG_HOME', 'SSH_AUTH_SOCK', 'TMPDIR', 'LANG', 'LC_ALL',
 ] as const
 
 const NONE_POSTURE = {
@@ -73,6 +73,22 @@ export function gitEnvironment(ambient: Readonly<Record<string, string | undefin
         ...approved,
     }
 }
+
+/**
+ * The environment of the two commands that reach a remote, `clone` and `fetch`. They read the person's own global and
+ * system configuration, as the same command typed by hand does, because that is where `gh auth login` and the system
+ * keychain put the sign-in a private repository needs. Every other Git child stays on `gitEnvironment`.
+ */
+export function gitRemoteEnvironment(ambient: Readonly<Record<string, string | undefined>>): Readonly<Record<string, string>> {
+    return Object.fromEntries(Object.entries(gitEnvironment(ambient)).filter(([name]) => !name.startsWith('GIT_CONFIG_')))
+}
+
+/**
+ * What that configuration may not decide for them: which remotes and tags a fetch touches, and whether a credential
+ * helper or password program opens a prompt nobody is there to answer.
+ */
+export const GIT_REMOTE_CONFIG = ['-c', 'fetch.all=false', '-c', 'fetch.pruneTags=false', '-c', 'fetch.recurseSubmodules=on-demand',
+    '-c', 'core.askPass=', '-c', 'credential.interactive=false'] as const
 
 // Git stores a cloned local path as an absolute path, so a relative declaration is resolved against
 // the siblings root (the directory clone runs in) before it is cloned and before it is compared with
@@ -244,9 +260,9 @@ export async function planSetup(input: PlanSetupInput): Promise<EnvironmentComma
             result('clone', true),
             step(
                 `setup:${input.sibling.slug}:clone`,
-                [gitExecutable.canonicalPath, 'clone', ...branch, '--', remote, target],
+                [gitExecutable.canonicalPath, ...GIT_CHILD_CONFIG, ...GIT_REMOTE_CONFIG, 'clone', '--origin', 'origin', ...branch, '--', remote, target],
                 siblingsRoot,
-                resolvedGitEnvironment,
+                gitRemoteEnvironment(input.env),
                 target,
                 checks,
                 gitExecutable,

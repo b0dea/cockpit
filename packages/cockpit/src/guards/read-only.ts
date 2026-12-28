@@ -518,7 +518,10 @@ function git(argv: readonly string[], cwd: string): ReadOnlyAccess | undefined {
         else if (option !== '--no-pager') return undefined
     }
     const verb = argv[index++]
-    const args = argv.slice(index)
+    const given = argv.slice(index)
+    // An exclusion only leaves out what the rest of the command would print, so the command is judged without it.
+    const end = given.indexOf('--')
+    const args = end < 0 ? given : given.filter((arg, at) => at <= end || !/^:(?:[!^]|\(exclude\))/.test(arg))
     const requires = ['.git']
     if (verb === 'worktree') return args[0] === 'list' && args.slice(1).every(arg => ['--porcelain', '-z', '-v', '--verbose'].includes(arg))
         ? { cwd: directory, reads: [], trees: [], listings: [], requires } : undefined

@@ -7,7 +7,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import type { Sibling } from '../schema.js'
 import { executePlan } from '../environment-exec/execute.js'
 import { observeSetupPath } from './setup-observation.js'
-import { gitEnvironment, planSetup as planSetupRaw, type PlanSetupInput, type SetupObservation, type SetupPathEvidence } from './setup.js'
+import { gitEnvironment, GIT_REMOTE_CONFIG, planSetup as planSetupRaw, type PlanSetupInput, type SetupObservation, type SetupPathEvidence } from './setup.js'
 
 const scratch: string[] = []
 const env = { PATH: process.env.PATH ?? '' }
@@ -78,7 +78,8 @@ describe('setup planner', () => {
         if (outcome.kind !== 'preview') return
         expect(outcome.plan.steps).toHaveLength(1)
         expect(outcome.plan.steps[0].argv).toEqual([
-            gitCanonicalPath, 'clone', '--branch', 'main', '--', 'ssh://example.invalid/api.git', join(siblingsRoot, 'api'),
+            gitCanonicalPath, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...GIT_REMOTE_CONFIG,
+            'clone', '--origin', 'origin', '--branch', 'main', '--', 'ssh://example.invalid/api.git', join(siblingsRoot, 'api'),
         ])
         expect(outcome.plan.steps[0]).toEqual(expect.objectContaining({
             argv0: gitInvocationPath,
@@ -378,10 +379,8 @@ describe('setup planner', () => {
 
         expect(outcome.kind).toBe('preview')
         if (outcome.kind !== 'preview') return
+        // The clone signs in with the person's own configuration, found below HOME, and with nothing the environment injects.
         expect(outcome.plan.steps[0].env).toEqual({
-            GIT_CONFIG_GLOBAL: '/dev/null',
-            GIT_CONFIG_NOSYSTEM: '1',
-            GIT_CONFIG_SYSTEM: '/dev/null',
             GIT_TERMINAL_PROMPT: '0',
             HOME: '/tmp/synthetic-home',
             PATH: process.env.PATH ?? '',
