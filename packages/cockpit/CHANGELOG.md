@@ -13,6 +13,12 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.66
+
+### Patch Changes
+
+- 39f5d93: A cockpit command that only reads, such as `check`, can start in a directory outside the cockpit's repositories. The guard refused every such call with "Guard policy is incomplete or malformed."
+
 ## 0.1.65
 
 ### Patch Changes
