@@ -850,7 +850,7 @@ function sshUses(command: string, cwd: string, options: GuardParseOptions): { re
     // Where a text spells a key's own name, whatever its case: in the key's folder, or in one the text does not name, such as
     // `./`, a variable's or a pattern's. The same name in another folder is another file. A `.pem` counts without a folder too.
     const mentions = (path: string, text: string): readonly (readonly [number, number])[] => {
-        const spelled = new RegExp(`(?<![\\w.@-])([^\\s"'=]*/)${path.endsWith('.pem') ? '?' : ''}${posix.basename(path).replace(/[.]/g, '\\.')}(?![\\w.@-])`, 'giu')
+        const spelled = new RegExp(`(?<![\\w.@-])([^\\s"'=]*/)${path.endsWith('.pem') ? '?' : ''}${posix.basename(path).replace(/[\\^$.|+*?()[\]{}]/g, '\\$&')}(?![\\w.@-])`, 'giu')
         return [...text.matchAll(spelled)].flatMap(match => {
             const folder = /^(?:[\w.@~/-]*\/)?(?!\.{1,2}\/)([\w.@-]+)\/$/.exec(match[1] ?? '')?.[1]
             return folder !== undefined && folder.toLowerCase() !== posix.basename(posix.dirname(path)).toLowerCase() ? [] : [[match.index, match.index + match[0].length] as const]
