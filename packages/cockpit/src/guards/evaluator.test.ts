@@ -1673,6 +1673,16 @@ describe('allow by default', () => {
         for (const command of ['eval "grep -rn sk_ docs/"', '[[ -d src ]] && ls src']) expect(verdict(run(command)), command).toBe('deferred')
     })
 
+    // `ls -A` names `.env` where `ls` does not, and xargs hands the reader each name.
+    it('refuses to hand a reader the hidden names of a directory that holds a secret', () => {
+        const judged = (command: string, sourceSecret = true) => run(command, open(), onBranch('refs/heads/topic', undefined, { sourceSecret })).decision
+        for (const command of ['cd src && ls -A | xargs cat', 'cd src && ls -1a | xargs -n 1 head', 'cd src && ls --almost-all | xargs grep sk_', 'cd src && ls -f | xargs wc -l']) {
+            expect(judged(command), command).toBe('deny')
+        }
+        for (const command of ['cd src && ls | xargs cat', 'cd src && ls -lA']) expect(judged(command), command).toBe('allow')
+        expect(judged('cd src && ls -A | xargs cat', false)).toBe('allow')
+    })
+
     it('refuses text only for a name that reaches a secret: not a word of prose, an SQL star, a sed script or a glob over a tree with none', () => {
         const paths = { ...open(), secretPaths: [`${root}/.sessions`], protectedIdentities: protectedIdentities([{ path: instance }, { path: `${root}/.sessions` }]) }
         // Trees by their directory, each holding what the walk found there.
