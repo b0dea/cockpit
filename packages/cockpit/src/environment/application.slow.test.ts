@@ -1519,6 +1519,7 @@ describe('guard policy construction', () => {
         const { root, configPath, request, adapters } = await installedGuardRequest()
         const launcher = `${root}/node_modules/@b00dea/cockpit/bin/cockpit.mjs`
         const decide = async (command: string) => (await runGuardEvaluationApplication({ ...request, searchPath: '/usr/bin:/bin', payload: shellPayload(command, root) }, adapters)).decision
+        const recorded = readFileSync(configPath)
         mkdirSync(join(root, 'sub'), { recursive: true })
         writeFileSync(join(root, 'sub/cockpit.toml'), readFileSync(configPath))
         symlinkSync(configPath, join(root, 'alias.toml'))
@@ -1550,7 +1551,13 @@ describe('guard policy construction', () => {
                 const { decision } = await runGuardEvaluationApplication({ ...resynced, payload: shellPayload(`cd ${elsewhere} && ${launcher} ${command}`, root) }, adapters)
                 expect(decision, command).toMatchObject({ decision: 'deny' })
             }
-        } finally { rmSync(join(root, 'sub'), { recursive: true, force: true }); rmSync(join(root, 'alias.toml'), { force: true }) }
+        } finally {
+            rmSync(join(root, 'sub'), { recursive: true, force: true })
+            rmSync(join(root, 'alias.toml'), { force: true })
+            // Later tests share this installation, so it goes back to the configuration it was installed with.
+            writeFileSync(configPath, recorded)
+            await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })
+        }
     }, 120_000)
 
     it('judges every call under the configuration last synced whatever state cockpit.toml is in, until it loads again', async () => {
