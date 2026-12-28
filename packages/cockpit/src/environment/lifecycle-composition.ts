@@ -713,6 +713,7 @@ export function createLifecycleCommandAdapters(
             }
             if (topology.undefinedProfiles) return refuse?.(undefinedProfileDiagnostics(topology.undefinedProfiles,
                 currentBinding.config, input.activeProfiles ?? [], context.source.path))
+            if (topology.unreadable) return refuse?.(ownerDiagnostics(ENVIRONMENT_CODES.CONFIG_SCHEMA_INVALID, topology.unreadable, 'environment.compose_files'))
             const mismatch = topology.mounts
             if (!mismatch) return undefined
             if (purpose === 'teardown' && !resolvedMounts) {
