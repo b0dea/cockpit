@@ -2059,7 +2059,7 @@ function readsFetchFile(invocation: ParsedInvocation): boolean {
 }
 // A descriptor names no file in a tree: `<(…)` hands its command a pipe whose commands are judged on their own, and any
 // other descriptor was opened by a redirect, judged as a read or a write.
-const descriptor = (path: string) => /^\/dev\/fd\/\d+$/.test(path)
+const descriptor = (path: string) => /^\/dev\/(?:null|fd\/\d+)$/.test(path)
 /**
  * Where a download that names its own file writes: `curl -O` and a `wget` without `-O` use the URL's
  * last path segment in the working directory, curl's `--output-dir` or wget's `-P`. `paths` are those
@@ -3268,7 +3268,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const listing = gitStagingPathspecs(git, invocation)
         const staging = listing && GIT_STAGING_VERBS.has(git.verb) ? listing : undefined
         const index = invocations.indexOf(invocation)
-        const listable = listing !== undefined && !listing.force && !git.uncertain && !invocation.dynamic && !invocation.background && !input.loop
+        // In another repository, where agents may write, Git's list as things stand is enough: each file is judged by its name.
+        const elsewhere = writesAnywhere && !inRoots(git.cwd) && !input.loop && !invocation.dynamic && !git.uncertain && listing !== undefined && !listing.force
+        const listable = elsewhere || listing !== undefined && !listing.force && !git.uncertain && !invocation.dynamic && !invocation.background && !input.loop
             && invocation.words.every(word => word.role !== 'environment-assignment-value' || word.name === 'GIT_LITERAL_PATHSPECS')
             && !invocation.piped && !invocations[index + 1]?.piped
             && invocations.slice(0, index).every(earlier => readOnly.has(earlier) || staging !== undefined && gitInvocation(earlier)?.verb === 'add'
@@ -3595,6 +3597,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             return
         }
         const evidence = resolvedEvidence(request)
+        // Removing a link takes its name away and leaves what it leads to; a trailing slash names that instead.
+        if (!evidence && removing && inspectedLink && !/(?:^|\/)\.{0,2}$/.test(request.path)
+            && resolvedEvidence({ ...request, path: posix.dirname(lexical) })) return
         if (!evidence) {
             hold(unavailable(request.operation === 'cwd' && inspectedLink
                 // A relative path or `..` from such a directory resolves where the link leads, not where it is spelled.
@@ -3656,7 +3661,11 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         pathCount++
         const path = pathspec.literal ?? pathspec.spelled
         const glob = pathspec.literal === undefined && (path.startsWith(':') || GIT_GLOB.test(path))
-        if (listable && stageListed(cwd, path, pathspec.literal !== undefined, tracked)) return
+        if (listable && stageListed(cwd, path, pathspec.literal !== undefined, tracked)) {
+            // An earlier command in the call may have made the file since Git listed the repository, so its own name counts too.
+            if (!glob && !inRoots(cwd)) inspectPath({ path, cwd, operation: 'stage', staged: true })
+            return
+        }
         if (glob) hold(unavailable(GUARD_UNPROVEN_PATHSPEC))
         else inspectStage(invocation, path, cwd)
     }

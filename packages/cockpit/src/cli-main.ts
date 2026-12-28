@@ -1206,10 +1206,10 @@ async function decodeRequest(
             ...(checkout === undefined ? {} : { checkout: resolve(checkout) }) } }
     }
 
-    const values = parsed.values as { config?: string }
+    const values = parsed.values as { config?: string; worktrees?: boolean }
     if (parsed.positionals.length > 0) return usageOutcome('CLI_USAGE_INVALID', 'pull accepts named inputs only')
     if (!values.config) return missingConfig()
-    return { handler, input: { configPath: values.config } }
+    return { handler, input: { configPath: values.config, ...values.worktrees ? { worktrees: true } : {} } }
 }
 
 type InvocationOptions = { readonly interactive: boolean; readonly apply?: boolean; readonly json: boolean; readonly ci: string | undefined;

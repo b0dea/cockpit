@@ -179,6 +179,14 @@ function versionOrder(left: string, right: string): number | undefined {
     return undefined
 }
 
+/** Whether `cd` to the directory succeeds as things stand. */
+function entersDirectory(path: string): boolean {
+    try {
+        accessSync(path, constants.X_OK)
+        return statSync(path).isDirectory()
+    } catch { return false } // whatever stops the look would stop the cd, whose failure the parse then allows for
+}
+
 /** The hold for guards a different cockpit version generated, naming the direction and the command that fixes it. */
 function versionDrift(identity: GuardHandlerIdentity, generated: string | undefined): string {
     const installed = installedPackageMetadata.version
@@ -456,9 +464,9 @@ export async function runGuardEvaluationApplication(
         // any other call is read with CDPATH unknown, from its first command.
         let checkouts: readonly string[] = []
         const parseCall = (payload: unknown) => {
-            const parsed = parseGuardInput(payload, { home: homedir(), checkouts, ...knownEmpty ? { cdpath: '' } : {} })
+            const parsed = parseGuardInput(payload, { home: homedir(), checkouts, enters: entersDirectory, ...knownEmpty ? { cdpath: '' } : {} })
             return knownEmpty && parsed.status === 'parsed' && (parsed.unreadable || !parsed.invocations.every(leavesCdpathAlone))
-                ? parseGuardInput(payload, { home: homedir(), checkouts }) : parsed
+                ? parseGuardInput(payload, { home: homedir(), checkouts, enters: entersDirectory }) : parsed
         }
         const captured = ownDataValues(snapshotJson(data.identity), GUARD_IDENTITY_KEYS)
         if (!captured
@@ -726,6 +734,8 @@ export async function runGuardEvaluationApplication(
             ? guardAgentAreas(harness, agentSession as GuardAgentSession, { home: realpathSync(homedir()), uid: process.getuid?.() ?? -1, env: agentEnvironment as GuardAgentEnvironment }, policy.allowedRoots)
             : undefined
         const agentRoots = agentAreas ? [...agentAreas.agentHomes.map(home => home.path), ...agentAreas.agentWorkspaces.map(area => area.path), ...agentAreas.agentReadAreas] : []
+        // The agent's own notes, which it may search as it reads them one by one.
+        const notes = agentAreas ? agentAreas.agentHomes.filter(home => home.tool === 'claude').flatMap(home => agentAreas.agentMemoryKeys.map(key => join(home.path, 'projects', key, 'memory'))) : []
         const instancePaths = policy.instances.map(item => item.path)
         // What Git is asked to list beside environment and secrets names: every declared instance and secret path.
         const watchedPaths = [...instancePaths, ...policy.secretPaths ?? []]
@@ -771,10 +781,10 @@ export async function runGuardEvaluationApplication(
         const treeKey = (cwd: string, target: GitTreeTarget) => `${cwd}\0${JSON.stringify([target.revision, target.from ?? null, target.paths ?? null, target.fallback ?? null, target.remote ?? null, target.optional ?? null, target.keepsLocal ?? null])}`
         for (const [at, invocation] of parsed.invocations.entries()) {
             const command = gitInvocation(invocation)
-            const asked = command && !command.uncertain && allowed(command.cwd)
-            const written = asked ? gitTreeTargets(command, stashedBefore(parsed.invocations, at, command.cwd)) : undefined
+            // Asked wherever the repository lies: a fast-forward in another one is judged by what it brings too.
+            const written = command && !command.uncertain ? gitTreeTargets(command, stashedBefore(parsed.invocations, at, command.cwd)) : undefined
             // What `git worktree add` checks out into its new directory is asked as a tree too.
-            const added = asked ? worktreeAddTarget(command) : undefined
+            const added = command && !command.uncertain && allowed(command.cwd) ? worktreeAddTarget(command) : undefined
             for (const target of [...written && 'targets' in written ? written.targets : [], ...added ? [added] : []]) {
                 const key = treeKey(command!.cwd, target)
                 if (trees.has(key)) continue
@@ -1011,7 +1021,7 @@ export async function runGuardEvaluationApplication(
             const reading = ['read', 'list', 'search', 'unignored-search'].includes(request.operation)
             // The agent's own files are read from the area that holds them, through the spelling that leads there,
             // such as /tmp; the evaluator decides which of them may be read.
-            const agentRoot = !managedRoot && reading ? agentRoots.filter(root => confinedPath(root, path)).sort((a, b) => b.length - a.length)[0] : undefined
+            const agentRoot = !managedRoot && reading ? agentRoots.filter(root => confinedPath(root, path) && present(root)).sort((a, b) => b.length - a.length)[0] : undefined
             // The agent tool's own permission decides a read outside the roots.
             const externalRead = !managedRoot && reading || request.operation === 'cwd' && approvedDirectories.has(path)
             const root = managedRoot ?? agentRoot ?? (externalRead ? '/' : undefined)
@@ -1062,7 +1072,7 @@ export async function runGuardEvaluationApplication(
             // Outside the managed roots the walk recognises only `.env*` and `.secrets` names, not other
             // credential files, so a read or search there names a regular file, never a tree.
             if (!managedRoot && request.operation !== 'cwd' && !approvedRequirements.has(path) && exists && !inspected.get(path)!.isFile()
-                && !(request.operation === 'list' && inspected.get(path)!.isDirectory())) return { status: 'unavailable', path, symlink: false }
+                && !(inspected.get(path)!.isDirectory() && (request.operation === 'list' || reading && notes.some(area => confinedPath(area, path))))) return { status: 'unavailable', path, symlink: false }
             const search = request.operation === 'search' || request.operation === 'unignored-search'
             return { status: 'resolved', path, symlink: false, identity: exists ? chain.at(-1)! : null, ancestors: exists ? chain.slice(0, -1) : chain,
                 ...(search ? { sensitive: exists ? searched(path, request.operation === 'unignored-search', request.followsLinks === true, request.glob ?? '', request.hiddenHere === true) : [] } : {}),
