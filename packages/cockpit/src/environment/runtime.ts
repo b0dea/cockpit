@@ -1087,7 +1087,9 @@ export interface RuntimeTopologyEvidence {
 
 type RuntimeTopologyObservation =
     | { readonly kind: 'complete'; readonly step: ExecutionStep; readonly topology: RuntimeTopologyEvidence; readonly observations: readonly EnvironmentObservation[] }
-    | { readonly kind: 'unavailable'; readonly reason: string; readonly mounts?: RuntimeMountMismatch; readonly undefinedProfiles?: readonly string[] }
+    | { readonly kind: 'unavailable'; readonly reason: string; readonly mounts?: RuntimeMountMismatch; readonly undefinedProfiles?: readonly string[]
+        /** What about one service keeps it from being read, for the person who wrote it. */
+        readonly unreadable?: string }
 
 interface TopologyPlanContract {
     readonly runtimePlan: ExecutionPlan
@@ -1267,7 +1269,8 @@ function healthcheckEnabled(value: unknown): boolean | undefined {
     return healthcheck.disable !== true && !(Array.isArray(healthcheck.test) && healthcheck.test[0] === 'NONE')
 }
 
-function dependencyNames(value: unknown): readonly string[] | undefined {
+/** The services one waits for. As Compose does, an optional one (`required: false`) that is not in `started` is left out. */
+function dependencyNames(value: unknown, started: ReadonlySet<string>): readonly string[] | undefined {
     if (value === undefined) return []
     if (Array.isArray(value)) {
         if (value.some((item) => typeof item !== 'string' || !SERVICE_ID.test(item))) return undefined
@@ -1276,7 +1279,7 @@ function dependencyNames(value: unknown): readonly string[] | undefined {
     if (value === null || typeof value !== 'object') return undefined
     const names = Object.keys(value)
     if (names.some((name) => !SERVICE_ID.test(name))) return undefined
-    return [...new Set(names)].sort()
+    return names.filter((name) => started.has(name) || (value as Record<string, { required?: unknown } | null>)[name]?.required !== false).sort()
 }
 
 function profileNames(value: unknown): readonly string[] | undefined {
@@ -1368,6 +1371,9 @@ function runtimeVolumeNames(value: unknown): ReadonlyMap<string, string> | undef
     return names
 }
 
+const hasUnnamedVolume = (volumes: unknown) => Array.isArray(volumes)
+    && volumes.some((item) => item !== null && typeof item === 'object' && (item as Record<string, unknown>).type === 'volume' && (item as Record<string, unknown>).source === undefined)
+
 function namedVolumeMounts(
     value: unknown,
     volumeNames: ReadonlyMap<string, string>,
@@ -1409,7 +1415,7 @@ function parseTopology(stdout: Buffer, stackId: StackId, configSha256: string, a
     readonly order: readonly string[]
     readonly byId: ReadonlyMap<string, RuntimeTopologyService>
     readonly runtimeHealth: ReadonlyMap<string, RuntimeHealthServiceExpectation>
-} | { readonly undefinedProfiles: readonly string[] } | undefined {
+} | { readonly undefinedProfiles: readonly string[] } | { readonly unreadable: string } | undefined {
     try {
         const source = new TextDecoder('utf-8', { fatal: true }).decode(stdout)
         const parsed: unknown = JSON.parse(source)
@@ -1449,14 +1455,17 @@ function parseTopology(stdout: Buffer, stackId: StackId, configSha256: string, a
             const raw = (rawServices as Record<string, unknown>)[id]
             if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return undefined
             const service = raw as Record<string, unknown>
-            const dependsOn = dependencyNames(service.depends_on)
+            const dependsOn = dependencyNames(service.depends_on, known)
             const mounts = bindMountSources(service.volumes)
             const exactBindMounts = bindMounts(service.volumes)
             const namedMounts = namedVolumeMounts(service.volumes, volumeNames)
             const publishedPorts = composePublishedPorts(service.ports)
             const healthcheck = healthcheckEnabled(service.healthcheck)
             const labels = composeLabels(service.labels)
-            if (!dependsOn || !mounts || !exactBindMounts || !namedMounts || !publishedPorts || healthcheck === undefined || dependsOn.includes(id) || dependsOn.some((name) => !known.has(name))
+            const missing = dependsOn?.find((name) => !known.has(name))
+            if (missing !== undefined) return { unreadable: `service ${id} depends on ${missing}, which no active profile starts; give both a profile that starts together, or set \`required: false\` on the dependency` }
+            if (hasUnnamedVolume(service.volumes)) return { unreadable: `service ${id} mounts an unnamed volume; give it a name under \`volumes:\`, so that down and reset know it` }
+            if (!dependsOn || !mounts || !exactBindMounts || !namedMounts || !publishedPorts || healthcheck === undefined || dependsOn.includes(id)
                 || labels === null || typeof labels !== 'object' || Array.isArray(labels)
                 || (labels as Record<string, unknown>)['dev.b0dea.cockpit.stack-id'] !== stackId
                 || (labels as Record<string, unknown>)['dev.b0dea.cockpit.config-sha256'] !== configSha256) return undefined
@@ -1516,6 +1525,7 @@ function admitRuntimeTopology(contract: TopologyPlanContract, step: ExecutionSte
         || now < windowStart || now > windowEnd) return unavailable()
     const projected = parseTopology(outcome.stdout, contract.stackId, contract.configSha256, contract.runtime.activeProfiles)
     if (!projected) return unavailable()
+    if ('unreadable' in projected) return { ...unavailableTopology(projected.unreadable), unreadable: projected.unreadable }
     if ('undefinedProfiles' in projected) return {
         kind: 'unavailable' as const,
         reason: `no Compose service declares profile ${projected.undefinedProfiles.join(', ')}`,

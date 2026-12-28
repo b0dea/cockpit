@@ -1709,6 +1709,19 @@ fi
         expect(await serviceRun(admitted.topology, { service: 'dormant' })).toMatchObject({ outcome: { kind: 'failure' }, steps: [] })
     })
 
+    it('leaves out an optional dependency on a service no active profile starts, as Compose does', async () => {
+        const services = (required: boolean) => ({ api: { depends_on: { db: {}, probe: { condition: 'service_started', required } } }, db: {}, probe: { profiles: ['runtime_probe'] } })
+        const { admitted } = await topologyEvidence({ services: services(false) })
+        expect(admitted.kind).toBe('complete')
+        if (admitted.kind === 'complete') expect(admitted.topology.services.find(({ id }) => id === 'api')?.dependsOn).toEqual(['db'])
+        expect((await topologyEvidence({ services: services(true) })).admitted).toMatchObject({ kind: 'unavailable', unreadable: expect.stringContaining('service api depends on probe') })
+    })
+
+    it('names the service and what about it cannot be read', async () => {
+        const { admitted } = await topologyEvidence({ services: { api: {}, web: { volumes: [{ type: 'volume', target: '/cache' }] } } })
+        expect(admitted).toMatchObject({ kind: 'unavailable', unreadable: expect.stringMatching(/service web .*unnamed volume/) })
+    })
+
     it('includes services selected by an authenticated active Compose profile', async () => {
         const containers = [
             { ID: containerId, Project: 'synthetic', Service: 'api', State: 'running', Health: '', ExitCode: 0 },
