@@ -21,11 +21,39 @@ export function decisions(record: WorkRecord): readonly Readonly<{ title: string
     })
 }
 // Why a cited record no longer stands for its decision; `filled` also requires that the template's placeholders are gone.
-export function recordProblem(text: string | undefined, reference: string, orderId: string, filled: boolean): string | undefined {
+function recordProblem(text: string | undefined, reference: string, orderId: string, filled: boolean): string | undefined {
     if (text === undefined) return `its record ${reference} does not exist`
     if (!citedOrders(text).includes(orderId)) return `its record ${reference} does not cite ${orderId}; add the line "Work order: ${orderId}"`
     return filled && holdsPlaceholders(text) ? `its record ${reference} still holds the template's placeholders; replace each "<!-- cockpit: replace this ... -->" comment` : undefined
 }
+// Closed orders retain their original notes when a merge forces a record to take a new number.
+// The slug can be truncated, so the complete heading must identify the same decision too.
+export async function verifyDecision(context: WorkContext, record: WorkRecord, title: string, reference: string): Promise<string | undefined> {
+    const text = await context.composition.readDocsFile(reference)
+    const problem = recordProblem(text, reference, record.id, false)
+    const directory = context.composition.docs?.decisions
+    if (text !== undefined || !TERMINAL.has(record.state) || !directory || !reference.startsWith(`${directory}/`)) return problem
+    const name = reference.slice(directory.length + 1)
+    const number = recordNumber(name)
+    if (!number || !/^-[-a-z0-9]+\.md$/.test(name.slice(number.length))) return problem
+    const sameName = (path: string) => {
+        if (!path.startsWith(`${directory}/`)) return false
+        const candidate = path.slice(directory.length + 1)
+        const next = recordNumber(candidate)
+        return next && candidate.slice(next.length) === name.slice(number.length)
+    }
+    if (decisions(record).some(row => row.reference && row.reference !== reference && sameName(row.reference))) {
+        return `${problem} and the order cited distinct records with this name. Restore the original records.`
+    }
+    const matches = [...await context.decisionRecords()].filter(([path]) => sameName(path))
+    if (matches.length > 1) return `${problem} and several records share its name: ${matches.map(([path]) => path).join(', ')}`
+    if (!matches.length) return problem
+    const [path, body] = matches[0]!
+    const next = recordNumber(path.slice(directory.length + 1))
+    if (body.split(/\r?\n/, 1)[0] !== `# ${next}. ${title}`) return `${problem} and ${path} has a different heading`
+    return recordProblem(body, path, record.id, true)
+}
+
 /** What still keeps each recorded decision open: its record is missing, no longer cites the order or is not filled in. */
 export async function openDecisions(record: WorkRecord, composition: WorkApplicationComposition): Promise<readonly string[]> {
     const rows = await Promise.all(decisions(record).map(async ({ title, reference }) => {

@@ -4,7 +4,7 @@ import { RefusalError } from '../environment/contract.js'
 import { GRADING, isGradeMode, isRetiredGradeMode, RETIRED_GRADE_MODES, type WorkGrading } from '../schema.js'
 import type { WorkRecord } from './store.js'
 import { complete, now, refusal, TERMINAL, unsatisfied, type WorkApplicationOutcome, type WorkContext, type WorkRequest } from './application-context.js'
-import { decisions, openDecisions, recordProblem } from './application-decisions.js'
+import { decisions, openDecisions, verifyDecision } from './application-decisions.js'
 
 type RecordedMode = NonNullable<WorkRecord['grade']>['mode']
 // The agent being graded answered under the modes an earlier release had, so each ranks below every mode that grades now.
@@ -66,7 +66,7 @@ export async function signoff(request: Extract<WorkRequest, { operation: 'work-s
 }
 
 export async function verify(context: WorkContext): Promise<WorkApplicationOutcome> {
-    const { composition, operation, policy, store, observe } = context
+    const { operation, policy, store, observe } = context
     const problems: string[] = []
     for (const record of await store.list()) {
         const row = await observe(record.id)
@@ -78,7 +78,7 @@ export async function verify(context: WorkContext): Promise<WorkApplicationOutco
             problems.push(`${record.id} is done on a ${record.grade.mode} grade, weaker than the current [work] grading = "${policy.grading}"`)
         }
         for (const row of decisions(record)) {
-            const problem = row.reference && recordProblem(await composition.readDocsFile(row.reference), row.reference, record.id, false)
+            const problem = row.reference && await verifyDecision(context, record, row.title, row.reference)
             if (problem) problems.push(`${record.id} decision "${row.title}": ${problem}`)
         }
     }

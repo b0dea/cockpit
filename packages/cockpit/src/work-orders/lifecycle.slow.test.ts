@@ -377,6 +377,55 @@ describe('work-order lifecycle', () => {
         expect((await work(root, ['work', 'status'])).result).toMatchObject({ grading: 'checks' })
     }, 120_000)
 
+    it('never counts one surviving or renumbered record for two distinct citations on a closed order', async () => {
+        const root = await cockpit('[work]\ngrading = "off"\n\n[docs]\ndecisions = "docs/adr"')
+        writeFileSync(join(root, 'workorders/WO-6.md'), order('WO-6'))
+        mkdirSync(join(root, 'docs/adr'), { recursive: true })
+        const file = (number: string) => join(root, 'docs/adr', number + '-keep-addition-pure.md')
+        const body = (number: string) => '# ' + number + '. Keep addition pure\n\nStatus: accepted\nWork order: WO-6\n'
+        expect((await work(root, ['work', 'accept', '--work-order', 'WO-6'])).status).toBe(0)
+        for (const number of ['0001', '0002']) {
+            expect((await work(root, ['work', 'decide', '--work-order', 'WO-6', '--text', 'Keep addition pure', '--record'])).status).toBe(0)
+            writeFileSync(file(number), body(number))
+        }
+        expect((await work(root, ['work', 'signoff', '--work-order', 'WO-6'])).status).toBe(0)
+        expect((await work(root, ['work', 'verify'])).status).toBe(0)
+        unlinkSync(file('0001'))
+        expect((await work(root, ['work', 'verify'])).status).toBe(2)
+        unlinkSync(file('0002'))
+        writeFileSync(file('0003'), body('0003'))
+        expect((await work(root, ['work', 'verify'])).status).toBe(2)
+    }, 120_000)
+
+    it('verifies a closed decision after only its number changed, requiring a unique record with the full title and order', async () => {
+        const root = await cockpit('[work]\ngrading = "off"\n\n[docs]\ndecisions = "docs/adr"')
+        writeFileSync(join(root, 'workorders/WO-6.md'), order('WO-6'))
+        mkdirSync(join(root, 'docs/adr'), { recursive: true })
+        const title = 'Keep addition pure'
+        const file = (number: string) => join(root, 'docs/adr', number + '-keep-addition-pure.md')
+        const body = (number: string) => '# ' + number + '. ' + title + '\n\nStatus: accepted\nWork order: WO-6\n'
+        const verify = () => work(root, ['work', 'verify'])
+        expect((await work(root, ['work', 'accept', '--work-order', 'WO-6'])).status).toBe(0)
+        expect((await work(root, ['work', 'decide', '--work-order', 'WO-6', '--text', title, '--record'])).status).toBe(0)
+        writeFileSync(file('0001'), body('0001'))
+        expect((await work(root, ['work', 'signoff', '--work-order', 'WO-6'])).status).toBe(0)
+        unlinkSync(file('0001'))
+        expect((await verify()).status).toBe(2)
+        writeFileSync(file('0002'), body('0002').replace('WO-6', 'WO-60'))
+        expect((await verify()).status).toBe(2)
+        writeFileSync(file('0002'), body('0002').replace(title, title + ' in tests'))
+        expect((await verify()).status).toBe(2)
+        writeFileSync(file('0002'), body('0002') + '<!-- cockpit: replace this with what was decided. -->\n')
+        expect((await verify()).status).toBe(2)
+        writeFileSync(file('0002'), body('0002'))
+        expect(await verify()).toMatchObject({ status: 0, result: { problems: [] } })
+        writeFileSync(file('0001'), body('0001').replace('WO-6', 'WO-60'))
+        expect((await verify()).status).toBe(2)
+        unlinkSync(file('0001'))
+        writeFileSync(file('0003'), body('0003'))
+        expect((await verify()).status).toBe(2)
+    }, 120_000)
+
     it('holds an order with a recorded decision open until its record is filled in, and verifies the record still cites it', async () => {
         const root = await cockpit('[surfaces]\ntools = ["claudecode"]\n\n[docs]\ndecisions = "docs/adr"')
         const tools = syntheticEvaluator()
