@@ -419,7 +419,8 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
             || !['prefix', 'contains'].includes(String(item.match)) || !ruleArgv(item.argv) || !scalar(item.reason)
             || item.fix !== undefined && !scalar(item.fix))
         || [p.cockpitInvocations, ...p.personInvocations === undefined ? [] : [p.personInvocations]].some(list => !Array.isArray(list) || list.some((item) => !record(item) || !keys(item, ['executable', 'cwd', 'argv'])
-            || !scalar(item.executable) || item.executable.includes('*') || !confined(item.cwd) || !argv(item.argv)))
+            // A command that only reads may start outside the roots, where the rest of the call is judged as any other there.
+            || !scalar(item.executable) || item.executable.includes('*') || !canonical(item.cwd) || !argv(item.argv)))
         || p.protectedIdentities.some((item) => !record(item) || !keys(item, ['path', 'identity', 'ancestors']) || !confined(item.path)
             || item.identity !== null && !identity(item.identity) || !Array.isArray(item.ancestors) || !item.ancestors.every(identity))) return undefined
     // A policy that omits an identity would silently fall back to spellings, so coverage is exact.

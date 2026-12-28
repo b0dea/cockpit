@@ -1519,6 +1519,7 @@ describe('guard policy construction', () => {
         const { root, configPath, request, adapters } = await installedGuardRequest()
         const launcher = `${root}/node_modules/@b00dea/cockpit/bin/cockpit.mjs`
         const decide = async (command: string) => (await runGuardEvaluationApplication({ ...request, searchPath: '/usr/bin:/bin', payload: shellPayload(command, root) }, adapters)).decision
+        const recorded = readFileSync(configPath)
         mkdirSync(join(root, 'sub'), { recursive: true })
         writeFileSync(join(root, 'sub/cockpit.toml'), readFileSync(configPath))
         symlinkSync(configPath, join(root, 'alias.toml'))
@@ -1534,7 +1535,29 @@ describe('guard policy construction', () => {
                 `${launcher} reset --apply --config sub/other.toml`, `${launcher} init sub --target codexcli`, `${launcher} init sub --target codexcli --answers answers.toml`]) {
                 expect((await decide(command)).decision, command).not.toBe('allow')
             }
-        } finally { rmSync(join(root, 'sub'), { recursive: true, force: true }); rmSync(join(root, 'alias.toml'), { force: true }) }
+            // Started outside the roots, a command that only reads is left to the agent tool, and one that publishes is refused.
+            const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-elsewhere-')))
+            scratch.push(elsewhere)
+            writeFileSync(join(elsewhere, 'cockpit.toml'), readFileSync(configPath))
+            for (const config of ['cockpit.toml', configPath]) {
+                expect(await decide(`cd ${elsewhere} && ${launcher} check --config ${config}`), config).toMatchObject({ decision: 'defer' })
+            }
+            const settings = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
+            settings.guards.rules = { ...settings.guards.rules, 'cockpit-person-commands': 'allow' }
+            writeFileSync(configPath, stringify(settings))
+            expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+            const resynced = { ...request, searchPath: '/usr/bin:/bin', identity: parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))! }
+            for (const command of ['sync --config cockpit.toml', 'approve', 'approve --config cockpit.toml']) {
+                const { decision } = await runGuardEvaluationApplication({ ...resynced, payload: shellPayload(`cd ${elsewhere} && ${launcher} ${command}`, root) }, adapters)
+                expect(decision, command).toMatchObject({ decision: 'deny' })
+            }
+        } finally {
+            rmSync(join(root, 'sub'), { recursive: true, force: true })
+            rmSync(join(root, 'alias.toml'), { force: true })
+            // Later tests share this installation, so it goes back to the configuration it was installed with.
+            writeFileSync(configPath, recorded)
+            await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })
+        }
     }, 120_000)
 
     it('judges every call under the configuration last synced whatever state cockpit.toml is in, until it loads again', async () => {
