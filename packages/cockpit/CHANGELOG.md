@@ -13,6 +13,19 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.63
+
+### Patch Changes
+
+- 19c2372: The guard reads what follows `cd repo;` as running in that directory when it is there and nothing earlier in the call may have removed it. It also judged the command where the shell had been, so `cd app; git switch develop` was refused for a branch the cockpit itself does not have.
+- 19c2372: The guard judges a merge, checkout or reset in a repository outside the cockpit and its siblings by what it would write there, as it does inside them. It refused every one of them, a plain `git merge --ff-only origin/main` included.
+- 19c2372: Agents can write their own notes where several Claude Code accounts share one `projects` directory through a link. The guard knew only the account's own home, and refused the memory directory as an agent tool's configuration.
+- 19c2372: The guard lets a command read `/dev/null`, remove a symbolic link, whose target it leaves alone, and search the agent's own notes, which it could already read one by one.
+- 19c2372: `cockpit pull --worktrees` fast-forwards every linked worktree of the cockpit and its siblings too, each to the upstream of its own branch, under the same checks as the checkouts themselves. A repository is fetched once however many worktrees it has.
+- 19c2372: A session whose own temporary directory is gone, as after a restart, no longer has reads near it refused as leading through a link.
+- 19c2372: With `outside-write = "allow"`, the guard stages files in another repository after any earlier step of the call, judging each file Git lists and each name given. `R=../other; cd $R && git add notes.md` was refused where `cd ../other && git add notes.md` was not.
+- 19c2372: The guard reads `${name% *}`, `${name/ /_}` and `${name+set}`, whose text it can see runs nothing. A call that held one was judged as a form it could not read, which refused `curl -o /dev/null` and other harmless parts of it.
+
 ## 0.1.62
 
 ### Patch Changes
