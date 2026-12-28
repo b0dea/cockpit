@@ -1141,8 +1141,9 @@ export async function runGuardEvaluationApplication(
             && commandOnlyReads(entry.argv.slice(entry.prefix)))
         const cockpitInvocations: GuardInvocationProfile[] = [...ownCockpit, ...otherReads].filter(entry => agentMayRun(entry.argv.slice(entry.prefix), authority))
             .map(({ executable, cwd, argv }) => ({ executable, cwd, argv }))
-        // What only a person runs here, which `[guards.rules] cockpit-person-commands` decides.
-        const personInvocations: GuardInvocationProfile[] = ownCockpit.filter(entry => !agentMayRun(entry.argv.slice(entry.prefix), authority))
+        // What only a person runs here, which `[guards.rules] cockpit-person-commands` decides. Started outside the roots,
+        // `approve` without --config takes the cockpit.toml there, so none of them is this cockpit's.
+        const personInvocations: GuardInvocationProfile[] = ownCockpit.filter(entry => allowed(entry.cwd) && !agentMayRun(entry.argv.slice(entry.prefix), authority))
             .map(({ executable, cwd, argv }) => ({ executable, cwd, argv }))
         if (cockpitInvocations.length > GUARD_INPUT_LIMITS.invocations) return unavailable('Guard candidates exceed the invocation bound.')
         // The Node the hook runs is guard code wherever it lies: inside the roots too, where a sync older than its refusal may have bound it.
