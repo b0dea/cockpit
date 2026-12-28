@@ -5,7 +5,7 @@ import { foldGuardProgram, foldGuardSpelling, GUARD_INPUT_LIMITS, isParsedGuardI
 import { GUARD_HOST_LIMITS, isGuardHost, normalizeGuardHost } from './host.js'
 import { GuardCommandArgv, McpAllowedTools } from '../schema.js'
 import { GUARD_LOCAL_PATHS } from './local-identity.js'
-import { installedSyncLine } from '../fix-catalogue.js'
+import { formatShellCommand, installedSyncLine } from '../fix-catalogue.js'
 import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, gitPrintedFiles, gitRelativePrefix, type ReadOnlyAccess, type SearchGlobs } from './read-only.js'
 import { SURFACE_EXECUTION_CONTROL_PATHS } from '../surfaces/harness-registry.js'
 import { AGENT_HOME_TOOLS, classifyAgentHomeEntry, type AgentHomeTool } from './agent-homes.js'
@@ -4721,8 +4721,11 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // Alone in its call, so nothing beside it changes what the guard asked.
             const refusal = deletion !== undefined && invocations.length === 1 && !globals.keys.length ? remoteDeletionRefusal(git.cwd, deletion.branch, deletion.expected) : remoteDeletion
             const decision = pick(pushDecisions(git.args, protectedForPush(invocation, git), branchFacts(git.cwd), globals.keys.length > 0 || git.uncertain || git.verb !== 'push').map(found => found === remoteDeletion ? refusal : found))
+            // The command one of these refusals fills in acts in the repository this one names, not in the one the call starts in.
+            const there = (found: GuardDecision): GuardDecision => (found.rule === 'remote-branch-delete' || found.rule === 'force-push') && git.directories.length
+                ? { ...found, reason: found.reason.replaceAll('`git push ', () => `\`git -C ${formatShellCommand([git.cwd])} push `) } : found
             if (decision === uncertainPush) holdRefusal(invocation, decision)
-            else if (decision) hold(decision)
+            else if (decision) hold(there(decision))
         }
         // New commits only append; these rewrite the current branch's history, or move a branch outright.
         const positional = git.args.filter(arg => !arg.startsWith('-'))
