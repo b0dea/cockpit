@@ -527,8 +527,9 @@ function installsFromRegistry(invocation: ParsedInvocation): boolean {
         && packages.every(word => { const name = /^(?:@[a-z0-9][a-z0-9_-]*\/)?[a-z0-9][a-z0-9._-]*/i.exec(word!)?.[0]; return name !== undefined && !ARCHIVE_NAME.test(word!) && fold(name) !== '@b00dea/cockpit' && (word === name || installer[1].test(word!.slice(name.length))) })
 }
 
-// `NAME=`, `NAME+=`, `NAME[0]=`, `${NAME:=…}` or code's `env.NAME = `, but neither `$NAME=`, a comparison nor a URL's query.
-const variableSet = (name: string) => new RegExp(`(?<![\\w$?&])${name}(?:\\[[^\\]]*\\])?\\s*(?::{1,2}|\\+)?=(?![=~])`)
+// Text the guard does not read as commands: `NAME=`, `NAME+=`, `${NAME:=…}`, `env.NAME = ` or `environ['NAME'] = `, but neither
+// `$NAME=`, a comparison nor a URL's query.
+const variableSetInText = (name: string) => new RegExp(`(?<![\\w$?&])${name}(?:['"]\\]|\\[[^\\]]*\\])?\\s*(?::{1,2}|\\+)?=(?![=~])`)
 // Programs that print, search or record the text they are handed, so an assignment among their words sets nothing.
 const HANDLES_TEXT = /^(?:echo|printf|[ef]?grep|rg|ag|ack|sed|awk|git|gh)$/
 
@@ -538,10 +539,18 @@ const HANDLES_TEXT = /^(?:echo|printf|[ef]?grep|rg|ag|ack|sed|awk|git|gh)$/
  */
 function setsVariable(invocation: ParsedInvocation, name: string): boolean {
     const program = posix.basename(invocation.executable ?? '')
-    if (program === 'unset') return false
+    // `declare -p NAME` prints it.
+    const reads = program === 'unset' || ['declare', 'typeset', 'local', 'export', 'readonly'].includes(program) && invocation.argv.some(arg => /^-[A-Za-z]*p/.test(arg))
+    if (reads) return false
     if (invocation.words.some(word => word.role === 'environment-assignment-value' && word.name === name
         || word.dynamic && new RegExp(`\\$\\{${name}:{0,2}=`).test(word.value))) return true
-    return assignsVariable(invocation, name) || !HANDLES_TEXT.test(program) && invocation.argv.some(word => variableSet(name).test(word))
+    if (assignsVariable(invocation, name)) return true
+    // What a launcher or `find -exec` starts is judged as the program it is; a shell's `-c` text is read as commands of its own.
+    const started = program === 'find' ? invocation.argv[invocation.argv.findIndex(arg => /^-(?:exec|ok)(?:dir)?$/.test(arg)) + 1] ?? '' : program
+    if (HANDLES_TEXT.test(posix.basename(started))) return false
+    const own = invocation.argv.slice(0, invocation.ownWords)
+    const operand = new RegExp(`^(?:-[A-Za-z]|--?[\\w-]+=)?${name}(?:\\[.*?\\])?\\+?=`, 's')
+    return own.some(word => operand.test(word)) || namesInterpreter(program) && !/sh$/.test(program) && own.some(word => variableSetInText(name).test(word))
 }
 
 function ruleMatches(invocation: ParsedInvocation, rule: GuardDeclaredDeny): boolean {
@@ -3181,7 +3190,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const declaredInText = (text: string) => {
         const words = (part: string) => part.split(/[\s;&|()<>`"'{}]+/).filter(Boolean)
         const whole = [words(text)], commands = text.replace(/\\\n/g, ' ').split(/[\n;&|()`{}]+/).map(words)
-        return resolved.declaredDenies.find(rule => rule.match === 'variable' ? variableSet(rule.argv[0]!).test(text) : (rule.containsAny ? commands : whole).some(run => run.some((_, at) => ruleMatchesAt(run, at, rule))))
+        return resolved.declaredDenies.find(rule => rule.match === 'variable' ? variableSetInText(rule.argv[0]!).test(text) : (rule.containsAny ? commands : whole).some(run => run.some((_, at) => ruleMatchesAt(run, at, rule))))
     }
     // Shell the parser does not read is judged by the words its text spells: a refused name, host or push, or a person's
     // declared deny, and by the commands inside it the guard can read. Nothing else about it is known, so the rest is

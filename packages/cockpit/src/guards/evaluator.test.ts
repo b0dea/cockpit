@@ -173,14 +173,17 @@ describe('resolved guard evaluation', () => {
         for (const command of ['APP_OPEN=1 npm run dev', 'APP_OPEN=1', 'export APP_OPEN=1 && npm run dev', 'export APP_OPEN', 'env APP_OPEN=true npm run dev',
             'timeout 30 env -i APP_OPEN=1 npm run dev', 'declare -x APP_OPEN=1', 'printf -v APP_OPEN 1', 'read APP_OPEN', ': "${APP_OPEN:=1}"', 'APP_OPEN+=1 npm run dev',
             // A program handed the assignment sets it for what it starts.
-            'make dev APP_OPEN=1', 'docker run -e APP_OPEN=1 app', 'docker run --env=APP_OPEN=1 app', "bash -c 'APP_OPEN=1 npm run dev'", 'f() { APP_OPEN=1 npm run dev; }; f',
+            'make dev APP_OPEN=1', 'docker run -e APP_OPEN=1 app', 'docker run --env=APP_OPEN=1 app', 'docker run -eAPP_OPEN=1 app', 'docker run -e APP_OPEN==x app', 'make dev APP_OPEN=~x',
+            'pnpm exec env APP_OPEN=1 vite', 'APP_OPEN=1 pnpm exec vite', "bash -c 'APP_OPEN=1 npm run dev'", 'f() { APP_OPEN=1 npm run dev; }; f',
             // Shell and code the guard does not read are judged by what they spell.
-            'select x in a; do APP_OPEN=1 npm run dev; done', `node -e "process.env.APP_OPEN = '1'; require('./dev.js')"`]) {
+            'select x in a; do APP_OPEN=1 npm run dev; done', `node -e "process.env.APP_OPEN = '1'; require('./dev.js')"`, `python3 -c "import os; os.environ['APP_OPEN']='1'"`]) {
             expect(decide(command, configured), command).toEqual({ decision: 'deny', reason: 'It switches sign-in off. Fix: Sign in as a test user.' })
         }
         // Reading, clearing or searching for the name sets nothing, and another name that holds it is another variable.
         for (const command of ['echo "$APP_OPEN"', 'test "$APP_OPEN" = 1', 'unset APP_OPEN', 'rg APP_OPEN=1 src', 'grep -rn "APP_OPEN=" src', 'echo APP_OPEN=1',
-            'git commit -m "APP_OPEN=1 is refused"', 'APP_OPENED=1 npm run dev', 'MY_APP_OPEN=1 npm run dev', 'select x in a; do echo "$APP_OPEN"; done']) {
+            'git commit -m "APP_OPEN=1 is refused"', 'APP_OPENED=1 npm run dev', 'MY_APP_OPEN=1 npm run dev', 'env APP_OPEN+=1 ls',
+            "bash -c 'rg APP_OPEN=1 src'", 'pnpm exec rg APP_OPEN=1 src', 'find src -exec grep APP_OPEN=1 {} +', 'declare -p APP_OPEN', 'typeset -p APP_OPEN', 'export -p',
+            `node -e "if (process.env.APP_OPEN === '1') process.exit(1)"`, 'select x in a; do echo "$APP_OPEN"; done']) {
             expect(decide(command, configured).reason ?? '', command).not.toContain('switches sign-in off')
         }
         configured.declaredDenies.push({ match: 'variable', argv: ['APP-OPEN'], reason: 'Names no variable.' })
@@ -194,6 +197,8 @@ describe('resolved guard evaluation', () => {
                 expect(decide(`${assignment} ${command}`), `${assignment} ${command}`).toMatchObject({ decision: 'deny', reason: decide(`A=1 ${command}`).reason })
             }
             expect(decide(`${assignment} git status`).decision, assignment).toBe('allow')
+            // A package runner hands the program it starts the same assignments.
+            expect(decide(`${assignment} pnpm exec cat .env`), assignment).toMatchObject({ decision: 'deny', reason: decide('A=1 pnpm exec cat .env').reason })
         }
     })
 

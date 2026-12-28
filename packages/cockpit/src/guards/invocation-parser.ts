@@ -49,6 +49,8 @@ export interface ParsedInvocation {
     readonly capturedAs?: string
     /** A wrapper starts it with an empty environment: `env -i`, `env -`, `exec -c` or `arch -c`. */
     readonly clearsEnvironment?: true
+    /** On a launcher such as `pnpm exec`, how many of `argv`'s words are its own: the rest are the command that follows as its own invocation. */
+    readonly ownWords?: number
 }
 /** The new text a file tool call carries, as the payload spells it, kept so the guard can judge the text an instruction file would hold. */
 export type GuardFileContent =
@@ -1469,8 +1471,9 @@ function invocation(written: readonly Token[], cwd: string, context: Context): P
     const evaluating = args.find((token) => token.evaluates)
     if (evaluating) evaluationRefusal(evaluating)
     let cursor = 0
-    // The program a launcher runs inherits these.
+    // The program a launcher runs inherits these, the second as words because only env takes such a name.
     const assigned: Token[] = []
+    const named: InvocationWord[] = []
     const assignments = (form = ASSIGNMENT) => {
         while (form.test(args[cursor]?.value ?? '')) {
             const token = args[cursor++]
@@ -1478,8 +1481,12 @@ function invocation(written: readonly Token[], cwd: string, context: Context): P
             if (token.braced) refuse(`Unsupported brace expansion in the assignment ${shown(token.value)}. Write the value out.`)
             const at = token.value.indexOf('=')
             const expanded = assignmentWord(token, options)
-            assigned.push(expanded)
-            words.push({ ...word('environment-assignment-value', { ...expanded, value: expanded.value.slice(at + 1) }), name: assignedName(token.value) })
+            // env takes `NAME+` and `NAME[0]` for the name itself, as a shell does not.
+            const name = form === ENV_ASSIGNMENT ? token.value.slice(0, at) : assignedName(token.value)
+            const setting = { ...word('environment-assignment-value', { ...expanded, value: expanded.value.slice(at + 1) }), name }
+            words.push(setting)
+            if (assignedName(token.value) === name && /^\w+$/.test(name) && !/^\d/.test(name)) assigned.push(expanded)
+            else named.push(setting)
         }
     }
     assignments()
@@ -1587,7 +1594,8 @@ function invocation(written: readonly Token[], cwd: string, context: Context): P
         const [program, ...rest] = invocation([...assigned, { ...first!, value: launched.program ?? first!.value }, ...operands],
             launched.directory === undefined ? cwd : path(posix.resolve(cwd, launched.directory)), context)
         const launcherWords = args.slice(cursor + 1, launched.index).map((token) => ({ role: 'wrapper-option-value' as const, value: token.value }))
-        nested = [{ ...program!, wrapped: true, words: [...launcherWords, ...program!.words] }, ...rest]
+        nested = [{ ...program!, wrapped: true, words: [...launcherWords, ...named, ...program!.words],
+            ...named.some(({ dynamic }) => dynamic) ? { dynamic: true as const } : {} }, ...rest]
     }
     if (executable !== null) {
         if (executableToken!.dynamic) refuse(`${shown(executable)} chooses the program to run through an expansion the guard cannot see. Write the program name out.`)
@@ -1643,11 +1651,12 @@ function invocation(written: readonly Token[], cwd: string, context: Context): P
         cursor++
     }
     const operands = args.slice(cursor)
+    const ownWords = launched === undefined ? undefined : launched.index - cursor
     words.push(...operands.map((token) => word('argument', token)))
     return [{ executable, argv: operands.map(({ value }) => value), cwd, wrapped, words, redirects: redirectPaths,
         ...args.some((token) => token.status) ? { expandsStatus: true as const } : {},
         ...words.some((item) => item.dynamic) ? { dynamic: true as const } : {}, ...detached ? { background: true as const } : {},
-        ...clearsEnvironment ? { clearsEnvironment: true as const } : {} },
+        ...clearsEnvironment ? { clearsEnvironment: true as const } : {}, ...ownWords === undefined ? {} : { ownWords } },
     ...detached ? nested.map((item) => ({ ...item, background: true as const })) : nested]
 }
 
