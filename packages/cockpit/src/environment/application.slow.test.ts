@@ -1795,7 +1795,8 @@ describe('guard policy construction', () => {
         writeFileSync(join(root, 'notes.md'), 'unmerged notes\n')
         git('commit', '-q', '-am', 'Unmerged')
         git('switch', '-q', 'trunk')
-        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
+        const execute = vi.fn(executeProbe)
+        const adapters = { execute, loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
             resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
         const decide = async (command: string) => {
             const identity = parseGuardLocalIdentity(readFileSync(join(root, '.cockpit/local/guard-identity'), 'utf8'))!
@@ -1815,6 +1816,13 @@ describe('guard policy construction', () => {
         git('push', '-q', 'origin', 'trunk')
         expect(await decide('git push origin --delete topic')).toMatchObject({ decision: 'deny', reason: expect.stringContaining(`\`${exact('topic')}\``) })
         expect(await decide(exact('topic'))).toMatchObject({ decision: 'allow' })
+        // A repository outside the roots is asked the same way: a deletion that loses nothing is left to the agent tool.
+        const outside = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-deletion-outside-')))
+        scratch.push(outside)
+        execFileSync('git', ['clone', '-q', remote, outside])
+        const there = (branch: string) => exact(branch).replace('git push', `git -C ${outside} push`)
+        expect(await decide(there('topic'))).toMatchObject({ decision: 'defer' })
+        expect(await decide(there('unmerged'))).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete', reason: expect.stringContaining('trunk does not hold') })
         git('update-ref', 'refs/remotes/origin/trunk', 'refs/remotes/origin/unmerged')
         for (const branch of ['unmerged', 'trunk']) expect(await decide(exact(branch)), branch).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete' })
         git('update-ref', 'refs/remotes/origin/trunk', 'trunk')
@@ -1829,6 +1837,14 @@ describe('guard policy construction', () => {
         }
         git('reset', '-q', '--hard')
         for (const command of ['git restore -SW .', 'git reset --hard']) expect(await decide(command), command).toMatchObject({ decision: 'allow' })
+        // Where calls may not reach outside the roots, the guard does not contact that repository's origin either.
+        const config = CockpitConfig.parse(parse(readFileSync(configPath, 'utf8')))
+        config.guards.rules = { ...config.guards.rules, 'outside-reach': 'deny' }
+        writeFileSync(configPath, stringify(config))
+        expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        execute.mockClear()
+        expect(await decide(there('topic'))).toMatchObject({ decision: 'deny' })
+        expect(execute.mock.calls.filter(([step]) => step.argv.includes('ls-remote'))).toEqual([])
     }, 120_000)
 
     it('finds the repository a Git command acts on through its worktrees, links, clones and the checkout use recorded, and protects its own branches there', async () => {

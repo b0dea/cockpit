@@ -835,7 +835,7 @@ export async function runGuardEvaluationApplication(
         }
         // What a hard reset, a forced checkout or a restore of the whole tree overwrites: the changed tracked paths, and with
         // the index the staged ones; and whether HEAD, its upstream or the default branch holds what a deleted branch changed.
-        // The branch is asked about wherever the repository lies; the rest is refused outside the roots without an answer.
+        // Branches, here and on origin, are asked about wherever the repository lies; the rest is refused outside the roots without an answer.
         const held = new Map<string, boolean | null>()
         const heldKey = (cwd: string, branch: string) => `${cwd}\0${branch}`
         // What origin itself says of the branch a push deletes, asked only where the answer decides the call.
@@ -848,6 +848,12 @@ export async function runGuardEvaluationApplication(
                 if (held.has(key)) continue
                 held.set(key, null)
                 queries.push(async () => { held.set(key, await guardBranchHeld(command.cwd, branch, ownBranches(command.cwd) ?? policy.protectedBranches, git.value, adapters.execute ?? executeProbe, gitEnvironment)) })
+            }
+            const deletion = parsed.invocations.length === 1 && guardRuleAction('remote-branch-delete', config.guards.rules) !== 'allow' ? gitRemoteBranchDeletion(command) : undefined
+            if (deletion && (allowed(command.cwd) || guardRuleAction('outside-reach', config.guards.rules) !== 'deny') && !(ownBranches(command.cwd) ?? policy.protectedBranches).some(name => name.toLowerCase() === deletion.branch.toLowerCase())) {
+                const { SSH_AUTH_SOCK } = process.env
+                queries.push(async () => { remoteBranches.set(heldKey(command.cwd, deletion.branch), await guardRemoteBranch(command.cwd, deletion.branch, git.value, adapters.execute ?? executeProbe,
+                    { ...gitEnvironment, ...SSH_AUTH_SOCK === undefined ? {} : { SSH_AUTH_SOCK } })) })
             }
             if (!allowed(command.cwd)) continue
             const discards = gitDiscards(command)
@@ -867,12 +873,6 @@ export async function runGuardEvaluationApplication(
                     staged.set(key, undefined)
                     queries.push(async () => { staged.set(key, await guardStagedPaths(worktree, ':/', false, git.value, adapters.execute ?? executeProbe, 'status')) })
                 }
-            }
-            const deletion = parsed.invocations.length === 1 && guardRuleAction('remote-branch-delete', config.guards.rules) !== 'allow' ? gitRemoteBranchDeletion(command) : undefined
-            if (deletion && !(ownBranches(command.cwd) ?? policy.protectedBranches).some(name => name.toLowerCase() === deletion.branch.toLowerCase())) {
-                const { SSH_AUTH_SOCK } = process.env
-                queries.push(async () => { remoteBranches.set(heldKey(command.cwd, deletion.branch), await guardRemoteBranch(command.cwd, deletion.branch, git.value, adapters.execute ?? executeProbe,
-                    { ...gitEnvironment, ...SSH_AUTH_SOCK === undefined ? {} : { SSH_AUTH_SOCK } })) })
             }
         }
         for (const invocation of parsed.invocations) {

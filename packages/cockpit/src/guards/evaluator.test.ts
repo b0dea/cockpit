@@ -2963,6 +2963,8 @@ git status -s | rg -v "^\?\?"`
             `git push --force-with-lease=topic:${'b'.repeat(40)} origin :topic`, `git push --force-with-lease=topic:${tip.slice(0, 7)} origin :topic`, `git push -q --force-with-lease=topic:${tip} origin :topic`]) {
             expect(run(command, open(), merged), command).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete', reason: expect.stringContaining(`\`${exact}\``) })
         }
+        expect(run('git -C /workspace/elsewhere/repo push origin --delete topic', open(), merged)).toMatchObject({ decision: 'deny', reason: expect.stringContaining(`\`git -C /workspace/elsewhere/repo push --force-with-lease=topic:${tip} origin :topic\``) })
+        expect(run('git -C /workspace/elsewhere/repo push --force origin topic', open(), merged)).toMatchObject({ rule: 'force-push', reason: expect.stringContaining('`git -C /workspace/elsewhere/repo push --force-with-lease --force-if-includes origin topic:topic`') })
         const unmerged = answering({ tip, why: 'its default branch does not hold what it changed. Merge it first' })
         expect(run(exact, open(), unmerged)).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete', reason: expect.stringContaining('Merge it first') })
         expect(run(exact)).toMatchObject({ decision: 'deny', rule: 'remote-branch-delete' })
