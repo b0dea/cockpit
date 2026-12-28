@@ -1181,7 +1181,7 @@ function changedValue(value: string, { operator, text }: PlainChange): string | 
     const replacement = rest.join('/')
     // `/#` and `/%` anchor, bash expands `&` in a replacement, and many wildcards cost more than a path is worth.
     if (!pattern || operator.startsWith('/') && (/^[#%]/.test(pattern) || replacement.includes('&')) || pattern.split('*').length > 3) return undefined
-    const source = pattern.replace(/[.+^|]/g, '\\$&').replace(/\*/g, '[^]*').replace(/\?/g, '[^]')
+    const source = pattern.replace(/[\\^$.|+()[\]{}]/g, '\\$&').replace(/\*/g, '[^]*').replace(/\?/g, '[^]')
     if (operator.startsWith('/')) return value.replace(new RegExp(source, operator === '//' ? 'g' : ''), () => replacement)
     const whole = new RegExp(`^(?:${source})$`)
     const front = operator.startsWith('#')
