@@ -15,6 +15,8 @@ export interface ReadOnlyAccess {
     readonly trees: readonly string[]
     /** Paths whose names or metadata the command reports, never their content. */
     readonly listings: readonly string[]
+    /** The `listings` report hidden names too, an environment file's among them. */
+    readonly hiddenNames?: true
     /** Paths that must exist, relative to `cwd`, for the command to be read-only. */
     readonly requires?: readonly string[]
     /** The `trees` are searched as ripgrep searches by default: what Git ignores below them is not read. */
@@ -729,7 +731,9 @@ function classify(invocation: ParsedInvocation, environment: { readonly ripgrepC
         case 'pwd': return argv.length === 0 || argv.length === 1 && ['-L', '-P'].includes(argv[0]!) ? shape({ reads: [], trees: [], listings: [] }) : undefined
         case 'ls': {
             const parsed = parseOptions(argv, LS)
-            return parsed && shape({ reads: [], trees: [], listings: parsed.positionals.length ? parsed.positionals : ['.'] })
+            // BSD `ls -f` turns on `-a`.
+            return parsed && shape({ reads: [], trees: [], listings: parsed.positionals.length ? parsed.positionals : ['.'],
+                ...['-a', '-A', '-f', '--all', '--almost-all'].some(flag => parsed.present.has(flag)) ? { hiddenNames: true as const } : {} })
         }
         case 'cat': return shape(files(argv, CAT))
         case 'head': return shape(files(argv, HEAD_TAIL))

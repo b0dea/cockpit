@@ -3895,7 +3895,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         }
         for (const path of access.reads) visit(path, 'read')
         for (const path of access.trees) visit(path, 'tree')
-        for (const path of access.listings) visit(path, 'listing')
+        // Hidden names xargs hands a reader include an environment file's, so the directory is searched for one.
+        for (const path of access.listings) visit(path, access.hiddenNames && feedsXargs ? 'tree' : 'listing')
         return safe
     }
     // A shell option or variable that makes `*` match a leading dot, set anywhere in the call.
