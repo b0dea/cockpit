@@ -36,6 +36,7 @@ import {
     type GitStagedListing,
     GIT_GLOB,
     globComponents,
+    fileGlobMayMatch,
     globDirectory,
     GUARD_BRANCH_VERBS,
     printsRemoteUrl,
@@ -759,7 +760,7 @@ export async function runGuardEvaluationApplication(
         }
         // Each entry starts as the answer for Git not answering and is replaced by Git's.
         const unignored = new Map<string, readonly string[] | null | undefined>()
-        const searchKey = (path: string, glob: string, hiddenHere: boolean) => `${path}\0${glob}\0${hiddenHere}`
+        const searchKey = (path: string, glob: string, hiddenHere: boolean, entering: readonly string[] | undefined) => `${path}\0${glob}\0${hiddenHere}\0${JSON.stringify(entering ?? null)}`
         const printed = new Map<string, readonly string[] | null>()
         const printedKey = (cwd: string, listing: readonly string[]) => JSON.stringify([cwd, listing])
         const queries: Array<() => Promise<void>> = []
@@ -904,10 +905,12 @@ export async function runGuardEvaluationApplication(
                 const path = resolve(search!.cwd, globDirectory(tree))
                 const glob = globComponents(tree)
                 const hiddenHere = search!.hiddenHere === true && tree === '.'
-                const key = searchKey(path, glob.join('/'), hiddenHere)
+                const entering = search!.skipsHidden ? search!.globs?.including ?? [] : undefined
+                const key = searchKey(path, glob.join('/'), hiddenHere, entering)
                 if (!allowed(path) || unignored.has(key) || !present(path) || realpathSync(path) !== path) continue
                 unignored.set(key, undefined)
-                queries.push(async () => { unignored.set(key, await guardUnignoredSensitivePaths(path, watchedPaths, git.value, adapters.execute ?? executeProbe, glob, hiddenHere)) })
+                queries.push(async () => { unignored.set(key, await guardUnignoredSensitivePaths(path, watchedPaths, git.value, adapters.execute ?? executeProbe, glob, hiddenHere,
+                    below => entering === undefined || entering.some(item => fileGlobMayMatch(item, below)))) })
             }
         }
         // A query starts up to four Git processes, so a command naming many trees is asked about a few
@@ -917,8 +920,8 @@ export async function runGuardEvaluationApplication(
         }
         await Promise.all([worker(), worker(), worker(), worker()])
         const walks = new Map<string, readonly string[] | null>()
-        const searched = (path: string, unignoredOnly: boolean, followsLinks: boolean, glob: string, hiddenHere: boolean): readonly string[] | null => {
-            const listed = unignoredOnly ? unignored.get(searchKey(path, glob, hiddenHere)) : undefined
+        const searched = (path: string, unignoredOnly: boolean, followsLinks: boolean, glob: string, hiddenHere: boolean, entering: readonly string[] | undefined): readonly string[] | null => {
+            const listed = unignoredOnly ? unignored.get(searchKey(path, glob, hiddenHere, entering)) : undefined
             if (listed !== undefined) return listed
             const key = `${followsLinks}\0${path}`
             let walked = walks.get(key)
@@ -1075,7 +1078,7 @@ export async function runGuardEvaluationApplication(
                 && !(inspected.get(path)!.isDirectory() && (request.operation === 'list' || reading && notes.some(area => confinedPath(area, path))))) return { status: 'unavailable', path, symlink: false }
             const search = request.operation === 'search' || request.operation === 'unignored-search'
             return { status: 'resolved', path, symlink: false, identity: exists ? chain.at(-1)! : null, ancestors: exists ? chain.slice(0, -1) : chain,
-                ...(search ? { sensitive: exists ? searched(path, request.operation === 'unignored-search', request.followsLinks === true, request.glob ?? '', request.hiddenHere === true) : [] } : {}),
+                ...(search ? { sensitive: exists ? searched(path, request.operation === 'unignored-search', request.followsLinks === true, request.glob ?? '', request.hiddenHere === true, request.entering) : [] } : {}),
                 ...(search && request.carries ? { carried: exists ? guardCarriedPathsBelow(path, undefined, request.followsLinks === true) : [] } : {}),
                 ...(request.operation === 'write' && exists && inspected.get(path)!.isFile() ? { links: inspected.get(path)!.nlink } : {}) }
         }
@@ -1230,9 +1233,9 @@ type SiblingRoot = Readonly<{ sibling: CockpitConfig['sibling'][number]; root: s
 
 /**
  * Every checkout the guard grants for a sibling: each declared directory, which in a linked worktree without the
- * sibling is the one its main checkout's guard grants too, then each checkout `use` recorded, which is where the
- * agent works on that sibling. A recorded checkout that is gone grants nothing. Allowed roots and instance
- * protection both come from this one list.
+ * sibling is the one its main checkout's guard grants too, then each checkout `use` recorded and every other checkout of
+ * the same repository, which is where the agent works on that sibling. A recorded checkout that is gone grants nothing.
+ * Allowed roots and instance protection both come from this one list.
  */
 function siblingRoots(config: CockpitConfig, cockpitRoot: string, directory: (path: string) => string, served: ReadonlyMap<string, ServedSibling>, rootable: (path: string, trusted: readonly string[]) => boolean): readonly SiblingRoot[] {
     const declared = config.sibling.map(sibling => {
@@ -1246,7 +1249,13 @@ function siblingRoots(config: CockpitConfig, cockpitRoot: string, directory: (pa
         if (!lstatIfPresentSync(entry.served)?.isDirectory() || !rootable(entry.served, declared.map(row => row.root))) return []
         return [{ sibling, root: entry.served }]
     })
-    return [...declared, ...recorded]
+    const known = new Set([...declared, ...recorded].map(row => row.root))
+    // A sibling that is a folder of a larger repository has no checkout of its own.
+    const worktrees = declared.filter(({ root }) => lstatIfPresentSync(join(root, '.git'))).flatMap(({ sibling, root }) => otherCheckoutsOfRepository(root)
+        .filter(top => !known.has(top) && !confinedPath(top, cockpitRoot) && rootable(top, declared.map(row => row.root))).map(top => { known.add(top); return { sibling, root: top } }))
+        // Past this many, the rest stay outside paths: the guard refuses a policy of more than 256 roots.
+        .slice(0, 128)
+    return [...declared, ...recorded, ...worktrees]
 }
 
 // A path the call names that cannot be inspected says nothing about the installed guard, so the hold

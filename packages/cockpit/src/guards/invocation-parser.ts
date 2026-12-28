@@ -73,6 +73,8 @@ export type GuardParseResult = {
      * was captured from it: the evaluator judges the text by the names it spells.
      */
     readonly unreadable?: Readonly<{ text: string; reason: string; outlives?: true }>
+    /** Key files, by absolute path, the call names only as the identity ssh, scp or sftp signs in with. */
+    readonly sshKeys?: readonly string[]
     /** The shell text of a call that changes directory by a name without `./`, judged as text after that cd. */
     readonly cdByName?: string
 } | { readonly status: 'unavailable'; readonly reason: string }
@@ -133,7 +135,7 @@ interface Token {
     evaluates?: boolean
     /** Each plain `$NAME` or `${NAME}` the shell expands in the word, by its place in `value`: quoting is gone from the value. */
     references?: readonly { readonly at: number; readonly end: number; readonly name: string; readonly quoted: boolean; readonly change?: PlainChange }[]
-    /** A heredoc body's offsets in the command, before its terminator line, and whether its delimiter was quoted. */
+    /** A word's offsets in the text lexed, quotes included; or a heredoc body's, before its terminator line, and whether its delimiter was quoted. */
     span?: readonly [number, number]
     literal?: boolean
 }
@@ -483,7 +485,7 @@ function lex(command: string, options: GuardParseOptions, start = 0, depth = 0):
         if (expansion && values.some((item) => !item)) refuse(`Unsupported brace expansion in ${shown(value)}: it leaves an empty word. Write each word out.`)
         for (const [i, item] of values.entries()) {
             if (++words > GUARD_INPUT_LIMITS.words || Buffer.byteLength(item) > GUARD_INPUT_LIMITS.wordBytes) forbid('Guard word limit exceeded.')
-            tokens.push({ kind: 'word', value: item, quoted, dynamic, status, ...evaluates ? { evaluates } : {},
+            tokens.push({ kind: 'word', value: item, quoted, dynamic, status, span: [wordStart, index], ...evaluates ? { evaluates } : {},
                 ...substitutions.length && !i ? { substitutions } : {}, ...expansion ? { braced: true } : {}, ...references.length ? { references } : {} })
         }
         if (awaitingDocument !== undefined) {
@@ -653,13 +655,23 @@ function textOutlives(text: string): boolean {
 const INNER_COMMAND_LIMIT = 48
 // Words that may make `grep` another program.
 const REDEFINES_COMMANDS = /(?<![\w-])(?:alias|function|hash|enable|autoload|zmodload)(?![\w-])|(?:^|[\s;&|(])[\w-]+[ \t]*\([ \t]*\)|\b(?:PATH|path|BASH_ENV|ENV|aliases|functions|commands)\+?=/
+// A quoted sed script of substitutions and printed or deleted lines only: no `e` that runs what it made, and no file it writes.
+const SED_TEXT = /^'\s*(?:(?:s([|/#,:@!])(?:(?!\1)[^\\\n]|\\.)*\1(?:(?!\1)[^\\\n]|\\.)*\1[gpI\d]*|(?:\$|\d+)(?:,(?:\$|\d+))?[pdq])\s*(?:;\s*|(?=')))+'$/
 /**
- * `text` with each quoted pattern of a grep or rg written as `x`: its `|`, `(` and `;` are the pattern's own, never commands.
+ * Whether the text may make one of `programs`, a pattern, another program: a changed search path, any alias, or a function whose
+ * name is one of them or is written with quotes, a backslash or a variable, so it cannot be told.
+ */
+const redefines = (text: string, programs: string) => /(?<![\w-])(?:alias|hash|enable|autoload|zmodload)(?![\w-])|\b(?:PATH|path|BASH_ENV|ENV|aliases|functions|commands)\+?=|["'\\$}][\w-]*[ \t]*\([ \t]*\)/.test(text)
+    || new RegExp(`(?<![\\w-])(?:function[ \\t](?:[^;&|(){}\\n]*(?:["'\\\\$]|[ \\t]))?(?:${programs})(?![\\w-])|(?:${programs})[ \\t]*\\([ \\t]*\\))`).test(text)
+    || /(?<![\w-])function[ \t][^;&|(){}\n]*["'\\$]/.test(text)
+/**
+ * `text` with each quoted pattern of a grep or rg, and each quoted sed script that only edits text, written as `x`: its `|`,
+ * `(` and `;` are the pattern's own, never commands.
  * Only a quote outside every other one counts, and text whose quotes may nest, or that may make grep another program, is
  * kept whole.
  */
 function patternsLeftOut(text: string): string {
-    if (REDEFINES_COMMANDS.test(text)) return text
+    if (redefines(text, '[ef]?grep|rg|sed')) return text
     let kept = ''
     for (let at = 0; at < text.length;) {
         const char = text[at]!
@@ -673,7 +685,8 @@ function patternsLeftOut(text: string): string {
         const pattern = /(?:^|[;&|(\n])[ \t]*(?:(?:do|then|else)[ \t]+)?(?:[ef]?grep(?:[ \t]+-[cEFGHIhiLlnoPqRrsvwxz]+)*(?:[ \t]+-[cEFGHIhiLlnoPqRrsvwxz]*e)?|rg(?:[ \t]+-[cFHIiLlNnoPqSsUuvwx]+)*)[ \t]+$/.test(kept)
             && !(char === '"' && found.includes('$'))
             && /^(?:$|[\s;&|)])/.test(text.slice(at + found.length, at + found.length + 1))
-        kept += pattern ? 'x' : found
+        const script = SED_TEXT.test(found) && /(?:^|[;&|(\n])[ \t]*(?:(?:do|then|else)[ \t]+)?sed(?:[ \t]+-[Enr]+)*(?:[ \t]+-[Enr]*e)?[ \t]+$/.test(kept)
+        kept += pattern || script ? 'x' : found
         at += found.length
     }
     return kept
@@ -690,9 +703,11 @@ function innerCommands(text: string): { commands: string[]; reads: string[] } {
     // Where a substitution opened, so a command that holds one is not taken for one that only prints.
     const opened = '\u0001'
     for (const marked of patternsLeftOut(text).replace(/\\\n/g, ' ').replace(/[$<>]\(|`/g, ` ${opened} `).replace(/["'()]/g, ' ').split(/[;&|\n]+/)) {
-        const words = marked.trim().split(/\s+/).filter(word => word && word !== opened)
+        // A `//` on its own is a comment or jq's alternative operator once the quotes are gone, never the root directory.
+        const words = marked.trim().split(/\s+/).filter(word => word && word !== opened && !/^\/{2,}$/.test(word))
         // What follows a printing program is what it prints, so only the command itself is judged, not each word as one.
-        const prints = !redefined && PRINTERS.has(words[0] ?? '') && !marked.includes(opened)
+        // ripgrep only prints too, unless an option names a program for it to run.
+        const prints = !redefined && (PRINTERS.has(words[0] ?? '') || words[0] === 'rg' && !words.some(word => /^--(?:pre|hostname-bin)/.test(word))) && !marked.includes(opened)
         for (let at = 0; at < words.length && commands.size < INNER_COMMAND_LIMIT; at++) {
             if ((at === 0 || !prints) && /^[\w./~]/.test(words[at]!) && !words[at]!.includes('=')) commands.add(words.slice(at).join(' '))
             // A path the text names may be one a command reads, as `xargs -a` does its argument file; `/` alone is no file.
@@ -761,6 +776,100 @@ function dataHeredocsLeftOut(command: string, options: GuardParseOptions): strin
         }
     }
     return spans.reduceRight((text, [from, to]) => text.slice(0, from) + text.slice(to), command)
+}
+// The words that may stand before a command's own name without changing which program runs, a duration `timeout` takes among them.
+const BEFORE_PROGRAM = /^(?:if|then|else|elif|do|while|until|time|!|\{|\(|exec|command|nohup|timeout|--?[a-z-]+(?:=\S*)?|\d+[smhd]?)$/
+// What ssh keeps beside its keys: configuration, host lists and a socket, none of them an identity.
+const NOT_AN_IDENTITY = /^(?:config|known_hosts|authorized_keys|environment|rc|agent)/i
+/**
+ * What the ssh, scp and sftp commands of a call name, read from its words: the key files that are only ever the identity one
+ * of them signs in with, and `local`, the text without those names and without the command each ssh hands to another machine. A key counts only
+ * where every mention of it in the text is such an identity or a test for the file, or sets a variable whose every use is one, so a key the call
+ * also reads, copies or prints is no identity. A substitution in a remote command runs here before ssh does, so a word
+ * holding one stays, as does every word for this machine itself. Text that does not lex, or that may make ssh another
+ * program, names no key and is kept whole.
+ */
+function sshUses(command: string, cwd: string, options: GuardParseOptions): { readonly keys: readonly string[]; readonly local: string } {
+    const none = { keys: [], local: command }
+    if (!/\b(?:ssh|scp|sftp)\b/.test(command) || redefines(command, 'ssh|scp|sftp')) return none
+    const identities: string[] = []
+    const variables: string[] = []
+    const remote: (readonly [number, number])[] = []
+    const assigned = new Map<string, string[]>()
+    const read = (text: string, offset: number, depth: number): void => {
+        const tokens = lex(text, options).tokens
+        let start = 0
+        for (let end = 0; end <= tokens.length; end++) {
+            const closing = tokens[end]
+            if (closing && !(closing.kind === 'op' && !redirects.has(closing.value))) continue
+            const words = tokens.slice(start, end).filter((token, at, all) => token.kind === 'word' && !(all[at - 1]?.kind === 'op'))
+            start = end + 1
+            let at = 0
+            for (; at < words.length && (ASSIGNMENT.test(words[at]!.value) || BEFORE_PROGRAM.test(words[at]!.value)); at++) {
+                const [name, value] = [words[at]!.value.slice(0, words[at]!.value.indexOf('=')), words[at]!.value.slice(words[at]!.value.indexOf('=') + 1)]
+                if (ASSIGNMENT.test(words[at]!.value) && !words[at]!.dynamic) assigned.set(name, [...assigned.get(name) ?? [], value])
+            }
+            const name = words[at] && !words[at]!.dynamic ? words[at]!.value : ''
+            const values = Object.hasOwn(SSH_VALUES, name) ? SSH_VALUES[name]! : undefined
+            const identity = (token: Token | undefined, value: string) => {
+                const reference = /^\$\{?([A-Za-z_]\w*)\}?$/.exec(value)?.[1]
+                if (token && reference) variables.push(reference)
+                // `IdentityFile=~/…` counts as an expansion too, since a shell expands a tilde there only in an assignment; ssh expands it itself.
+                else if (token && !token.references && !token.substitutions && !token.evaluates) identities.push(posix.resolve(cwd, value))
+            }
+            // `[ -f "$KEY" ]` only asks about the file.
+            if (['[', '[[', 'test'].includes(words[at]?.value ?? '')) {
+                const asked = words[at + 1]?.value === '!' ? at + 2 : at + 1
+                if (/^-[efnrsz]$/.test(words[asked]?.value ?? '')) identity(words[asked + 1], words[asked + 1]?.value ?? '')
+            }
+            let destination: string | undefined
+            for (at++; values && at < words.length; at++) {
+                const word = words[at]!
+                if (destination !== undefined) {
+                    if (name === 'ssh' && !/^(?:.*@)?(?:localhost|127\.[\d.]+|::1|0\.0\.0\.0)$/i.test(destination) && !word.substitutions && !word.evaluates && word.span) remote.push([word.span[0] + offset, word.span[1] + offset])
+                    continue
+                }
+                if (!word.value.startsWith('-') || word.value === '-') { destination = word.value; continue }
+                const taking = [...word.value.slice(1)].findIndex(letter => values.has(`-${letter}`))
+                if (taking < 0) continue
+                const attached = taking + 2 < word.value.length
+                const token = attached ? word : words[++at]
+                const value = attached ? word.value.slice(taking + 2) : token?.value ?? ''
+                if (word.value[taking + 1] === 'i') identity(token, value)
+                const option = word.value[taking + 1] === 'o' ? /^identityfile[\s=]+([\s\S]+)$/i.exec(value)?.[1] : undefined
+                if (option !== undefined) identity(token, option.startsWith('~/') && options.home !== undefined ? options.home + option.slice(1) : option)
+            }
+            for (const word of depth < 3 ? words : []) for (const inner of word.substitutions ?? []) {
+                const found = word.span ? text.indexOf(inner, word.span[0]) : -1
+                if (found >= 0) read(inner, offset + found, depth + 1)
+            }
+        }
+    }
+    try { read(command, 0, 0) }
+    catch (error) { if (error instanceof RefusalError) return none; throw error }
+    // Where a text spells a key's own name, whatever its case: in the key's folder, or in one the text does not name, such as
+    // `./`, a variable's or a pattern's. The same name in another folder is another file. A `.pem` counts without a folder too.
+    const mentions = (path: string, text: string): readonly (readonly [number, number])[] => {
+        const spelled = new RegExp(`(?<![\\w.@-])([^\\s"'=]*/)${path.endsWith('.pem') ? '?' : ''}${posix.basename(path).replace(/[.]/g, '\\.')}(?![\\w.@-])`, 'giu')
+        return [...text.matchAll(spelled)].flatMap(match => {
+            const folder = /^(?:[\w.@~/-]*\/)?(?!\.{1,2}\/)([\w.@-]+)\/$/.exec(match[1] ?? '')?.[1]
+            return folder !== undefined && folder.toLowerCase() !== posix.basename(posix.dirname(path)).toLowerCase() ? [] : [[match.index, match.index + match[0].length] as const]
+        })
+    }
+    // The shell joins what quotes and backslashes split.
+    const joined = command.replace(/["'\\]/g, '')
+    // Each variable that holds a key is used only as an identity: every `$NAME` in the text is one of those read above.
+    const held = [...new Set(variables)].filter(name => assigned.has(name)
+        && [...command.matchAll(new RegExp(`\\$\\{?${name}(?!\\w)`, 'g'))].length === variables.filter(used => used === name).length)
+    const uses = [...identities, ...held.flatMap(name => assigned.get(name)!)]
+    const keys = [...new Set(uses)].filter(path => {
+        const below = options.home !== undefined && path.startsWith(`${options.home}/.ssh/`) ? path.slice(options.home.length + 6) : undefined
+        const key = /^[\w./@-]+$/.test(path) && (below !== undefined ? !below.split('/').some(name => NOT_AN_IDENTITY.test(name)) && !below.endsWith('.pub') : path.endsWith('.pem'))
+        const used = uses.filter(use => use === path).length
+        return key && mentions(path, command).length === used && mentions(path, joined).length === used
+    })
+    const here = remote.sort((a, b) => b[0] - a[0]).reduce((text, [from, to]) => `${text.slice(0, from)} ${text.slice(to)}`, command)
+    return { keys, local: keys.reduce((text, path) => mentions(path, text).reduceRight((rest, [from, to]) => `${rest.slice(0, from)}identity${rest.slice(to)}`, text), here) }
 }
 // Programs that print or list what they name and have no option that writes or runs anything else.
 const PRINTERS = new Set(['cat', 'head', 'tail', 'wc', 'ls', 'grep', 'egrep', 'fgrep', 'stat', 'file', 'nl', 'cut', 'tr'])
@@ -2071,6 +2180,7 @@ export function parseGuardInput(input: unknown, options: GuardParseOptions = {})
         const seen: Seen = { background: false, loop: false }
         let unreadable: { text: string; reason: string; outlives?: true } | undefined
         let innerRuns: UnreadInner | undefined
+        let sshKeys: readonly string[] = []
         const frozen = (items: ParsedInvocation[]) => {
             for (const item of items) {
                 Object.freeze(item.argv)
@@ -2096,6 +2206,8 @@ export function parseGuardInput(input: unknown, options: GuardParseOptions = {})
             }
         })
         const shell = (command: string): ParsedInvocation[] => {
+            const uses = sshUses(command, cwd, options)
+            sshKeys = uses.keys
             try {
                 const parsed = parseShell(command, cwd, { options, definitions: new Set(), depth: 0, seen })
                 if (seen.fetchedValue && parsed.some((item) => interprets(item) && !itemBringsItsProgram(item) || item.words.some((word) => word.role === 'executable' && word.dynamic))) forbid(FETCHED_CODE)
@@ -2104,7 +2216,8 @@ export function parseGuardInput(input: unknown, options: GuardParseOptions = {})
             catch (error) {
                 if (!(error instanceof RefusalError) || error instanceof ForbiddenConstruct) throw error
                 const judged = dataHeredocsLeftOut(command, options)
-                const runs = innerCommands(judged)
+                // What ssh runs on another machine names no path here, so it is left out of the commands judged as run here.
+                const runs = innerCommands(uses.local === command ? judged : dataHeredocsLeftOut(uses.local, options))
                 innerRuns = { commands: asCalls(runs.commands), reads: asCalls(runs.reads), ...judged === command ? {} : { judged }, readNames: printedNames(judged, options) }
                 unreadable = { text: command, reason: error.message,
                     ...error instanceof OutlivingShell || seen.background || textOutlives(judged) ? { outlives: true as const } : {} }
@@ -2166,7 +2279,7 @@ export function parseGuardInput(input: unknown, options: GuardParseOptions = {})
             Object.freeze(item)
         }
         const result: GuardParseResult = { status: 'parsed', tool, cwd, paths, removed, invocations,
-            ...content ? { content } : {}, ...seen.cdByName && typeof fields.command === 'string' ? { cdByName: fields.command } : {}, ...seen.background ? { background: true as const } : {}, ...seen.loop ? { loop: true as const } : {}, ...unreadable ? { unreadable } : {} }
+            ...content ? { content } : {}, ...sshKeys.length ? { sshKeys } : {}, ...seen.cdByName && typeof fields.command === 'string' ? { cdByName: fields.command } : {}, ...seen.background ? { background: true as const } : {}, ...seen.loop ? { loop: true as const } : {}, ...unreadable ? { unreadable } : {} }
         parsedInputs.add(result)
         if (innerRuns) innerOfInputs.set(result, innerRuns)
         return result

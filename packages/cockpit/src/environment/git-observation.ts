@@ -4,7 +4,7 @@ import type { ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { authenticatedExecutionOutcome } from '../environment-exec/execute.js'
 import { formatShellCommand } from '../fix-catalogue.js'
 import {
-    DOTENV_DOCUMENTATION,
+    documentsDotenv,
     hasErrorCode,
     RefusalError,
     ENVIRONMENT_CODES,
@@ -599,7 +599,7 @@ function secretShaped(path: string, templates: ReadonlySet<string>): boolean {
     // The generated ignore block leaves a secrets directory's own ignore file trackable: it holds
     // patterns, and telling someone to rotate credentials over it would be noise.
     if (segments.slice(0, -1).includes('.secrets')) return name !== '.gitignore'
-    return SECRET_FILE.test(name) && !DOTENV_DOCUMENTATION.has(name) && !templates.has(path)
+    return SECRET_FILE.test(name) && !documentsDotenv(name.toLowerCase()) && !templates.has(path)
 }
 const TRACKED_SECRET_LIMIT = 65_536
 
