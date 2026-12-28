@@ -98,7 +98,12 @@ export function guardAgentAreas(
     const memoryKeys = new Set<string>()
     if (harness === 'claudecode') {
         // CLAUDE_CONFIG_DIR moves every ~/.claude path, `.claude.json` included.
-        home('claude', absolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : join(personal, '.claude'))
+        const configured = absolute(env.CLAUDE_CONFIG_DIR) ? env.CLAUDE_CONFIG_DIR : join(personal, '.claude')
+        home('claude', configured)
+        // Accounts that share their projects link that directory to one of them, and Claude Code names a session's memory
+        // where the link leads, so the directory holding it is the tool's home too.
+        const projects = located(() => landing(join(configured, 'projects')))
+        if (projects && basename(projects) === 'projects' && dirname(projects) !== homes[0]?.path) home('claude', dirname(projects))
         for (const root of roots) {
             const main = located(() => mainCheckout(root))
             if (main) memoryKeys.add(claudeProjectKey(main))
@@ -113,7 +118,7 @@ export function guardAgentAreas(
                 ? located(() => join(landing(absolute(env.CLAUDE_CODE_TMPDIR) ? env.CLAUDE_CODE_TMPDIR : '/tmp'), `claude-${uid}`, project, session.sessionId!, 'scratchpad')) : undefined
         // The session's own project, which a worktree or subdirectory session names apart from the memory key.
         const claudeHome = homes.find(item => item.tool === 'claude')?.path
-        if (claudeHome && project && /^[A-Za-z0-9-]{1,255}$/.test(project)) readAreas.push(join(claudeHome, 'projects', project))
+        if (projects && project && /^[A-Za-z0-9-]{1,255}$/.test(project)) readAreas.push(join(projects, project))
         // The session's own checkpoints, which hold what it edited.
         if (claudeHome && /^[A-Za-z0-9-]{1,128}$/.test(session.sessionId ?? '')) readAreas.push(join(claudeHome, 'file-history', session.sessionId!))
         if (scratchpad) {

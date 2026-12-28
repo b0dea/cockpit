@@ -324,6 +324,44 @@ describe('pull', () => {
             ['PULL_SKIPPED', join(root, 'assets')], ['PULL_SKIPPED', join(root, 'proxied')]])
     })
 
+    it('brings every worktree of each checkout along when asked, fetching a repository once', async () => {
+        const { root, configPath } = await estate()
+        const app = join(root, 'app')
+        for (const branch of ['clean', 'edited', 'gone']) {
+            git(app, 'push', '--quiet', 'origin', `main:${branch}`)
+            git(app, 'fetch', '--quiet')
+            git(app, 'worktree', 'add', '--quiet', join(root, `app-${branch}`), branch)
+        }
+        git(app, 'worktree', 'add', '--quiet', '--detach', join(root, 'app-detached'))
+        const clone = join(root, 'app-upstream')
+        await publish(root, 'app', 'CHANGES.md', 'upstream\n')
+        for (const branch of ['clean', 'edited', 'gone']) git(clone, 'push', '--quiet', 'origin', `main:${branch}`)
+        await writeFile(join(root, 'app-edited', 'README.md'), 'local edit\n')
+        await rm(join(root, 'app-gone'), { recursive: true })
+        // Git still lists a worktree whose directory now holds another repository, as long as a `.git` is there.
+        git(app, 'worktree', 'add', '--quiet', '--detach', join(root, 'app-reused'))
+        await rm(join(root, 'app-reused'), { recursive: true })
+        git(root, 'clone', '--quiet', git(app, 'remote', 'get-url', 'origin'), join(root, 'app-reused'))
+        git(join(root, 'app-reused'), 'reset', '--quiet', '--hard', 'HEAD~1')
+        const reused = git(join(root, 'app-reused'), 'rev-parse', 'HEAD')
+        const fetches: string[] = []
+        const counting: typeof deps = { execute: async (...step) => { if (step[0].id === 'pull:fetch') fetches.push(step[0].cwd); return executeProbe(...step) } }
+        const states = (outcome: Awaited<ReturnType<typeof runPull>>) => Object.fromEntries((outcome.result as { repositories: { label: string; state: string }[] }).repositories.map(row => [row.label, row.state]))
+
+        // Without the flag a pull moves the declared checkout alone.
+        expect(states(await runPull({ configPath, env }, counting))).toEqual({ cockpit: 'skipped', app: 'advanced' })
+        fetches.length = 0
+        const pulled = await runPull({ configPath, env, worktrees: true }, counting)
+
+        expect(states(pulled)).toEqual({ cockpit: 'skipped', app: 'current', 'app worktree app-clean': 'advanced', 'app worktree app-edited': 'skipped', 'app worktree app-detached': 'skipped' })
+        expect(fetches).toHaveLength(1)
+        expect(git(join(root, 'app-clean'), 'rev-parse', 'HEAD')).toBe(git(clone, 'rev-parse', 'HEAD'))
+        expect(await readFile(join(root, 'app-edited', 'README.md'), 'utf8')).toBe('local edit\n')
+        expect(git(join(root, 'app-reused'), 'rev-parse', 'HEAD')).toBe(reused)
+        // A worktree with work in it is reported; a detached one follows nothing, and one whose directory is gone is no checkout.
+        expect(pulled.diagnostics.map(({ code, target }) => [code, target])).toEqual([['PULL_SKIPPED', join(root, 'app-edited')]])
+    })
+
     it('reaches a remote through the person\'s own Git configuration, which decides nothing else about the fetch', async () => {
         const { root, configPath } = await estate()
         const app = join(root, 'app')

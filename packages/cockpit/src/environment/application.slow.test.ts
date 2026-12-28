@@ -11,6 +11,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import * as generatedCurrentnessOwner from './generated-application/sync.js'
 import { executeProbe } from '../environment-exec/execute.js'
 import { fileFingerprint } from '../environment-exec/verified-digest.js'
+import { claudeProjectKey } from '../guards/agent-homes.js'
 import { evaluateGuard, GUARD_ROOT_PROTECTIONS, guardIdentity } from '../guards/evaluator.js'
 import { parseGuardInput } from '../guards/invocation-parser.js'
 import { encodeGuardLocalIdentity, GUARD_LOCAL_PATHS, parseGuardLocalIdentity, type GuardHandlerIdentity } from '../guards/local-identity.js'
@@ -635,6 +636,58 @@ describe('guard policy construction', () => {
         }
     }, 120_000)
 
+    it('judges the chains agents write as the shell runs them, each still refused where it reaches a secret or a control', async () => {
+        const { root, configPath } = await observedPolicy()
+        const declared = parse(readFileSync(configPath, 'utf8')) as { guards: object }
+        writeFileSync(configPath, stringify({ ...declared, guards: { ...declared.guards, rules: { 'outside-write': 'allow' } } }))
+        const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
+        const outside = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-chains-')))
+        scratch.push(outside)
+        const repository = (path: string) => {
+            mkdirSync(join(path, 'docs'), { recursive: true })
+            if (!existsSync(join(path, '.git'))) run(path, 'init', '-q', '-b', 'main')
+            writeFileSync(join(path, 'docs/guide.md'), 'synthetic guide\n')
+            run(path, 'add', 'docs')
+            run(path, 'commit', '-q', '-m', 'Synthetic history')
+            run(path, 'branch', 'only-here')
+            writeFileSync(join(path, 'docs/guide.md'), 'changed\n')
+            writeFileSync(join(path, 'docs/new.md'), 'new\n')
+        }
+        const other = join(outside, 'other')
+        for (const path of [join(root, 'app'), other]) repository(path)
+        symlinkSync(join(other, 'docs/guide.md'), join(root, 'guide-link.md'))
+        const account = join(outside, 'account')
+        const notes = join(account, 'projects', claudeProjectKey(root), 'memory')
+        mkdirSync(notes, { recursive: true })
+        writeFileSync(join(notes, 'MEMORY.md'), 'synthetic note\n')
+        expect(await generatedCurrentnessOwner.syncGeneratedEnvironment({ configPath })).toMatchObject({ kind: 'complete' })
+        const adapters = { loadConfig: loadCockpitConfig, observeCheckout: observeSetupCheckoutFromFiles,
+            resolveGit: async () => ({ state: 'available' as const, value: gitExecutable }) }
+        const decide = async (command: string) => {
+            const identity = parseGuardLocalIdentity(readFileSync(join(root, GUARD_LOCAL_PATHS.identity), 'utf8'))!
+            return (await runGuardEvaluationApplication({ identity, guardRoot: root, harness: 'claudecode', cwd: root, cdpath: '', agentEnvironment: { CLAUDE_CONFIG_DIR: account },
+                payload: shellPayload(command, root), searchPath: '/usr/bin:/bin' }, adapters)).decision
+        }
+        for (const command of [
+            // A cd into a directory that is there succeeds, so what follows a `;` runs there and nowhere else.
+            'cd app; git switch -q only-here', 'cd app; git status -s; git merge -q --ff-only only-here',
+            // Named files, a directory and the tracked changes of another repository, after any other step.
+            `cd ${other} && git add docs/guide.md && git commit -q -m x`, `R=${other}; cd $R && git add docs/new.md && git commit -q -m x`,
+            `echo note > ${outside}/note.txt; git -C ${other} add docs`, `python3 - <<'E'\nprint(1)\nE\ngit -C ${other} add -u`,
+            // The null device holds nothing, a link is removed as a name, and the agent searches its own notes.
+            'grep -n x /dev/null', 'w(){ git -C "$1" status > /dev/null 2>&1; }; w app', 'rm guide-link.md', `rg -n note ${notes}`, `grep -rn note ${notes}`]) {
+            const decision = await decide(command)
+            expect(['allow', 'defer'], `${command}: ${decision.reason}`).toContain(decision.decision)
+        }
+        writeFileSync(join(other, 'docs/.env'), 'SYNTHETIC_KEY=synthetic\n')
+        symlinkSync(join(root, '.cockpit'), join(root, 'state-link'))
+        for (const command of [`echo note > ${outside}/note.txt; git -C ${other} add docs`, `cp a ${other}/.env.local; git -C ${other} add .env.local`, `git -C ${other} add -f docs`,
+            // The directory may be gone by then, so the command may run here.
+            'rm -rf app; cd app; rm -rf .cockpit', 'cd absent; rm -rf .cockpit', 'rm -rf state-link/guards', 'rm -rf state-link/']) {
+            expect((await decide(command)).decision, command).not.toMatch(/allow|defer/)
+        }
+    }, 120_000)
+
     it('leaves Git in another repository to native permissions, and refuses its secrets', async () => {
         const { root, configPath } = await observedPolicy()
         const repository = (name: string, files: Record<string, string>) => {
@@ -700,6 +753,20 @@ describe('guard policy construction', () => {
         there('switch', '-q', 'unmerged')
         expect(await decide(`git -C ${product} commit --amend --no-edit`)).toMatchObject({ decision: 'defer' })
         there('switch', '-q', 'main')
+        // A fast-forward there is judged by what it brings, as one here is.
+        const upstream = repository('cockpit-related-upstream-', { 'notes.md': 'synthetic notes\n' })
+        const behind = join(plain, 'behind')
+        execFileSync('git', ['clone', '-q', upstream, behind], { stdio: 'pipe' })
+        const publish = (file: string) => {
+            mkdirSync(dirname(join(upstream, file)), { recursive: true })
+            writeFileSync(join(upstream, file), '{}\n')
+            for (const args of [['add', '.'], ['commit', '-q', '-m', `Add ${file}`]]) execFileSync('git', ['-C', upstream, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
+            execFileSync('git', ['-C', behind, 'fetch', '-q'], { stdio: 'pipe' })
+        }
+        publish('later.md')
+        expect(await decide(`git -C ${behind} merge --ff-only origin/main`)).toMatchObject({ decision: 'defer' })
+        publish('.claude/settings.json')
+        expect(await decide(`git -C ${behind} merge --ff-only origin/main`)).toMatchObject({ decision: 'deny', reason: expect.stringContaining('.claude/settings.json') })
         // Inventories that print no file content stay readable beside a tracked secret.
         expect(await decide(`git -C ${leaky} log --oneline`)).toMatchObject({ decision: 'defer' })
     }, 120_000)

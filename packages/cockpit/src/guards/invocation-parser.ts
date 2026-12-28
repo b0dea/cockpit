@@ -23,6 +23,8 @@ export interface GuardParseOptions {
     readonly cdpath?: string
     /** The agent's own checkouts: a `cd` that enters one is read, whatever its name starts with. */
     readonly checkouts?: readonly string[]
+    /** Whether a `cd` to the directory succeeds as things stand; without it, what follows a `cd` may also run where the shell was. */
+    readonly enters?: (directory: string) => boolean
 }
 export interface ParsedInvocation {
     readonly executable: string | null
@@ -130,7 +132,7 @@ interface Token {
     /** An expansion that can itself run code: arithmetic on a subscript, a prompt or zsh flag expansion, a zsh glob from a value. */
     evaluates?: boolean
     /** Each plain `$NAME` or `${NAME}` the shell expands in the word, by its place in `value`: quoting is gone from the value. */
-    references?: readonly { readonly at: number; readonly end: number; readonly name: string; readonly quoted: boolean }[]
+    references?: readonly { readonly at: number; readonly end: number; readonly name: string; readonly quoted: boolean; readonly change?: PlainChange }[]
     /** A heredoc body's offsets in the command, before its terminator line, and whether its delimiter was quoted. */
     span?: readonly [number, number]
     literal?: boolean
@@ -319,7 +321,7 @@ function lex(command: string, options: GuardParseOptions, start = 0, depth = 0):
         let status = false
         let evaluates = false
         const substitutions: string[] = []
-        const references: { at: number; end: number; name: string; quoted: boolean }[] = []
+        const references: { at: number; end: number; name: string; quoted: boolean; change?: PlainChange }[] = []
         // Open braces by position in `value`, with the unquoted commas directly inside each and whether any of it was quoted.
         const braces: { at: number; commas: number[]; quoted: boolean }[] = []
         let expansion: { at: number; end: number; items: string[] } | undefined
@@ -399,15 +401,18 @@ function lex(command: string, options: GuardParseOptions, start = 0, depth = 0):
             if (quote !== "'" && c === '$' && command[index + 1] === '{') {
                 const close = command.indexOf('}', index)
                 const name = close < 0 ? '' : command.slice(index + 2, close)
+                // `${x% *}`, `${x/ /_}` and `${x+set}` trim, replace or test with text that nothing here expands, spaces included.
+                const plainText = /^([A-Za-z_][A-Za-z0-9_]*)(##?|%%?|\/\/?|:?\+)([^{$`'"\\\n()[\]<>]*)$/.exec(name)
                 // A default or replacement can hold a command substitution; only a plain parameter reference is read.
-                if (!name || /[{$`'"\\\s]/.test(name)) refuse(`Unsupported parameter expansion in ${shown(command.slice(index, close < 0 ? undefined : close + 1))}. Write the value out.`)
+                if (!name || !plainText && /[{$`'"\\\s]/.test(name)) refuse(`Unsupported parameter expansion in ${shown(command.slice(index, close < 0 ? undefined : close + 1))}. Write the value out.`)
                 // Anything but a plain reference can evaluate: `${x:y}`, `${a[i]}` and `${!y}` do arithmetic, `${x@P}` and zsh `${(e)x}` substitute commands.
                 // A literal index or `@`, as in `${PIPESTATUS[0]}`, is no arithmetic that can run anything.
-                if (!/^(?:[A-Za-z_][A-Za-z0-9_]*(?:\[(?:\d+|[@*])\])?|\d+|[@*#?$!-]|[A-Za-z_][A-Za-z0-9_]*:?[-=][^[\]]*)$/.test(name)) evaluates = true
+                if (!/^(?:[A-Za-z_][A-Za-z0-9_]*(?:\[(?:\d+|[@*])\])?|\d+|[@*#?$!-]|[A-Za-z_][A-Za-z0-9_]*:?[-=][^[\]]*)$/.test(name) && !plainText) evaluates = true
                 if (name === 'HOME' && home !== undefined && (quote || plainHome)) value += home
                 else {
                     dynamic = true
-                    if (/^[A-Za-z_]\w*$/.test(name)) references.push({ at: value.length, end: value.length + name.length + 3, name, quoted: quote === '"' })
+                    if (plainText || /^[A-Za-z_]\w*$/.test(name)) references.push({ at: value.length, end: value.length + name.length + 3, name: plainText?.[1] ?? name, quoted: quote === '"',
+                        ...plainText ? { change: { operator: plainText[2]!, text: plainText[3]! } } : {} })
                     value += `\${${name}}`
                 }
                 index = close + 1
@@ -1139,8 +1144,17 @@ function gitShellRefusal(argv: readonly string[]): string | undefined {
     return undefined
 }
 
+/** Whether a command leaves every directory where it is, so a `cd` after it finds what is there now. */
+function keepsDirectories({ executable, argv, wrapped }: ParsedInvocation): boolean {
+    if (executable === null) return true
+    if (wrapped) return false
+    if (executable !== 'git') return ['echo', 'printf', 'pwd', 'date', 'sleep', 'true', 'test', '[', 'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'cut', 'sort', 'uniq'].includes(executable)
+    const verb = argv.find((word, at) => !word.startsWith('-') && argv[at - 1] !== '-C')
+    return verb !== undefined && ['status', 'log', 'show', 'diff', 'fetch', 'rev-parse', 'ls-files', 'add', 'commit'].includes(verb)
+}
+
 // What the whole command does beside its invocations: a job in the background, or a loop.
-interface Seen { background: boolean; loop: boolean; fetchedValue?: true; cdByName?: true }
+interface Seen { background: boolean; loop: boolean; /** A command so far may remove or replace a directory. */ directories?: true; fetchedValue?: true; cdByName?: true }
 // A word that sets a variable before the command it precedes, as `NAME=value cmd`.
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 /**
@@ -1158,8 +1172,27 @@ interface Context { readonly options: GuardParseOptions; readonly definitions: S
 // They include zsh's names tied to another, as `path` is to PATH, and the ones it reads as numbers.
 const SHELL_SET = /^(?:_|REPLY|OPTARG|OPTIND|MAPFILE|BASH_\w*|PWD|OLDPWD|IFS|HOME|RANDOM|SECONDS|LINENO|COLUMNS|LINES|SHLVL|E?[UG]ID|reply|match|MATCH|path|cdpath|fpath|mailpath|manpath|module_path|psvar|watch|argv|status|pipestatus)$/
 
+/** What `${NAME% *}` and its like do to a value: the operator, and the text after it, which holds no expansion. */
+interface PlainChange { readonly operator: string; readonly text: string }
+/** `value` as bash and zsh both change it, or undefined for a form they may read differently. */
+function changedValue(value: string, { operator, text }: PlainChange): string | undefined {
+    if (operator.endsWith('+')) return text
+    const [pattern, ...rest] = operator.startsWith('/') ? text.split('/') : [text]
+    const replacement = rest.join('/')
+    // `/#` and `/%` anchor, bash expands `&` in a replacement, and many wildcards cost more than a path is worth.
+    if (!pattern || operator.startsWith('/') && (/^[#%]/.test(pattern) || replacement.includes('&')) || pattern.split('*').length > 3) return undefined
+    const source = pattern.replace(/[.+^|]/g, '\\$&').replace(/\*/g, '[^]*').replace(/\?/g, '[^]')
+    if (operator.startsWith('/')) return value.replace(new RegExp(source, operator === '//' ? 'g' : ''), () => replacement)
+    const whole = new RegExp(`^(?:${source})$`)
+    const front = operator.startsWith('#')
+    // One sign takes the shortest match off, two the longest.
+    const lengths = Array.from({ length: value.length + 1 }, (_, length) => operator.length === 1 ? length : value.length - length)
+    const matched = lengths.find(length => whole.test(front ? value.slice(0, length) : value.slice(value.length - length)))
+    return matched === undefined ? value : front ? value.slice(matched) : value.slice(0, value.length - matched)
+}
+
 /**
- * The word `target` stands for where every expansion in it is a plain `$NAME` or `${NAME}` whose value the call shows:
+ * The word `target` stands for where every expansion in it is a plain `$NAME` or `${NAME}`, or trims one, whose value the call shows:
  * the path is then judged as if it were written out. Undefined where the word would pass the limit one word may reach.
  */
 function heldWord(target: Token, context: Context): string | undefined {
@@ -1167,11 +1200,12 @@ function heldWord(target: Token, context: Context): string | undefined {
     if (!variables || variables.untraceable || target.status || target.braced || target.evaluates || target.substitutions || !target.references) return undefined
     let value = ''
     let from = 0
-    for (const { at, end, name, quoted } of [...target.references, { at: target.value.length, end: target.value.length, name: undefined, quoted: true }]) {
+    for (const { at, end, name, quoted, change } of [...target.references, { at: target.value.length, end: target.value.length, name: undefined, quoted: true, change: undefined }]) {
         // The text between holds no glob, tilde or `$` the shell was given quoted.
         const literal = target.value.slice(from, at)
         if (!/^[\w.@+%,:=/-]*$/.test(literal)) return undefined
-        const held = name === undefined ? '' : SHELL_SET.test(name) ? undefined : variables.held.get(name)
+        const set = name === undefined ? '' : SHELL_SET.test(name) ? undefined : variables.held.get(name)
+        const held = set && change ? changedValue(set, change) : set
         // Unquoted, a value is split on whitespace and globbed, and an empty one drops the word.
         if (held === undefined || name !== undefined && (!held || !quoted && /[\s*?[\]{}~]/.test(held))) return undefined
         value += literal + held
@@ -1729,6 +1763,7 @@ function parseTokens(tokens: readonly Token[], cwd: string, context: Context, cd
     let fetched = false
     const append = (item: ParsedInvocation) => {
         if (result.length === GUARD_INPUT_LIMITS.invocations) forbid('Guard invocation limit exceeded.')
+        if (!keepsDirectories(item)) context.seen.directories = true
         result.push(item)
     }
     // A substitution runs before its command, in the same directory. A download's text that becomes the command, or a
@@ -1796,7 +1831,9 @@ function parseTokens(tokens: readonly Token[], cwd: string, context: Context, cd
                 const moved = [...new Set(ran.map((directory) => path(posix.resolve(directory, target))))]
                 // The directory itself is inspected as each later command's working directory is.
                 for (const directory of moved) emit({ executable: null, argv: [], cwd: directory, wrapped: false, words: [{ role: 'directory', value: target }], redirects: [] })
-                next.push(...ran.map((directory) => ({ directory, ok: false })), ...moved.map((directory) => ({ directory, ok: true })))
+                // A directory that is there is entered, unless an earlier command may have taken it away.
+                const sure = !context.seen.directories && !context.seen.background && moved.every((directory) => context.options.enters?.(directory))
+                next.push(...sure ? [] : ran.map((directory) => ({ directory, ok: false })), ...moved.map((directory) => ({ directory, ok: true })))
             } else {
                 for (const directory of ran) emit(...stage(directory))
                 next.push(...ran.flatMap((directory) => [{ directory, ok: true }, { directory, ok: false }]))

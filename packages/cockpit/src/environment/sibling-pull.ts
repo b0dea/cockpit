@@ -10,7 +10,7 @@
 import { formatShellCommand } from '../fix-catalogue.js'
 import { parseGitBranchStatus, type GitBranchStatus } from './git-observation.js'
 import type { DeclaredPullCheck, PullCheckRefusal } from './pull-check.js'
-import type { GitRunner } from './sibling-checkouts.js'
+import type { GitRun, GitRunner } from './sibling-checkouts.js'
 
 export type PullRow =
     | Readonly<{ state: 'advanced'; path: string; branch: string; upstream: string; from: string; to: string; commits: number }>
@@ -63,14 +63,45 @@ async function unconfiguredFilters(git: GitRunner, path: string, commit: string)
 }
 
 /**
+ * The linked worktrees of the repository at `path`, the main checkout among them, whose directory is still there; none
+ * where there is no repository.
+ */
+export async function worktreesOf(git: GitRunner, path: string): Promise<readonly string[]> {
+    const listed = await git.run(path, 'pull:worktrees', ['worktree', 'list', '--porcelain', '-z'], { stdoutLimitBytes: 1_048_576 })
+    if (listed.kind !== 'complete') return []
+    return listed.stdout.split('\0\0').map(entry => entry.split('\0').filter(Boolean))
+        .filter(fields => !fields.some(field => field === 'bare' || /^prunable(?: |$)/.test(field)))
+        .flatMap(fields => fields[0]?.startsWith('worktree ') ? [fields[0].slice('worktree '.length)] : [])
+}
+
+/** Fetches for one pull: checkouts that share an object store and a remote share the fetch, and one store runs one at a time. */
+export function sharedFetches(git: GitRunner, storeOf: (path: string) => string): (path: string, branch: string) => Promise<GitRun> {
+    const fetched = new Map<string, Promise<GitRun>>()
+    const last = new Map<string, Promise<unknown>>()
+    return async (path, branch) => {
+        const remote = await git.run(path, 'pull:remote', ['config', '--get', `branch.${branch}.remote`])
+        const store = storeOf(path)
+        const key = JSON.stringify([store, remote.kind === 'complete' ? remote.stdout : path])
+        if (!fetched.has(key)) {
+            const run = () => git.run(path, 'pull:fetch', ['fetch', '--quiet', '--prune'], { timeoutMs: 120_000, remote: true })
+            const next = (last.get(store) ?? Promise.resolve()).then(run, run)
+            last.set(store, next)
+            fetched.set(key, next)
+        }
+        return fetched.get(key)!
+    }
+}
+
+/**
  * Fetches the checkout at `path` and decides whether it may fast-forward, moving nothing. `guardFiles` lists the guard files
  * and agent settings a commit would change there, or says why it could not; a fast-forward that changes any is left to a
  * person, as the guard leaves the same `git merge`. `check` is the project's own judgement of the commit, asked last.
  */
-export async function prepareFastForward(git: GitRunner, path: string, { guardFiles, check }: Readonly<{
+export async function prepareFastForward(git: GitRunner, path: string, { fetch, guardFiles, check }: Readonly<{
+    fetch: (path: string, branch: string) => Promise<GitRun>
     guardFiles?: ((commit: string) => Promise<readonly string[] | Readonly<{ reason: string }>>) | undefined
     check?: DeclaredPullCheck | undefined
-}> = {}): Promise<PullRow | PendingMove> {
+}>): Promise<PullRow | PendingMove> {
     const shell = (...args: string[]) => formatShellCommand(['git', '-C', path, ...args])
     const skipped = (reason: string, fix: string, blocked = true): PullRow => ({ state: 'skipped', path, reason, fix, blocked })
     const before = await branchStatus(git, path)
@@ -86,7 +117,7 @@ export async function prepareFastForward(git: GitRunner, path: string, { guardFi
             ? `${shell('rev-parse', '--verify', '@{upstream}^{commit}')} for the id of the commit it fetched, and with that id as <commit> run ${
                 check.line(path, before.revision, '<commit>')}, and only if it exits 0 ${shell('merge', '--ff-only', '<commit>')}`
             : shell('merge', '--ff-only', '@{upstream}')} in a call of its own`)
-    const fetched = await git.run(path, 'pull:fetch', ['fetch', '--quiet', '--prune'], { timeoutMs: 120_000, remote: true })
+    const fetched = await fetch(path, before.branch)
     if (fetched.kind !== 'complete') {
         return skipped(`fetching ${before.upstream} failed (${fetched.detail})`,
             `run ${shell('fetch')} yourself to see why; cockpit signs in with your own Git configuration but never prompts, so a remote that asks for a password needs a credential helper, for example gh auth setup-git`)

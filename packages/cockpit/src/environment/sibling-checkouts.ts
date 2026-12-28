@@ -194,7 +194,7 @@ export function servedSiblingVariables(config: Readonly<{ sibling: readonly Read
 
 // `stderr` is Git's own text, kept for classifying the failure; it may carry a remote URL's
 // credentials, so callers print `detail` and never `stderr`.
-type GitRun = Readonly<{ kind: 'complete'; stdout: string }>
+export type GitRun = Readonly<{ kind: 'complete'; stdout: string }>
     | Readonly<{ kind: 'failed'; exitCode: number; code: string; detail: string; stderr: string }>
 
 /**

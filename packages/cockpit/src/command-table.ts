@@ -123,6 +123,7 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
     var: 'Environment variable mapping for the sibling',
     with: 'With --scaffold-compose: backing services to add, from postgres and redis, separated by commas',
     'work-order': 'Work-order identifier',
+    worktrees: 'Fast-forward every linked worktree of each checkout too',
     'write-instruction-files': 'Write the reviewed AGENTS.md and CLAUDE.md changes that let every agent tool load a sibling\'s instructions',
 })
 
@@ -219,7 +220,7 @@ const sources = [
         summary: 'Fast-forward the cockpit and its siblings to their upstreams',
         handler: 'pull',
         visibility: 'public',
-        flags: configured,
+        flags: { ...configured, worktrees: bool() },
     },
     {
         name: 'sibling',

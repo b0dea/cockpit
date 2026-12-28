@@ -75,6 +75,7 @@ Reads `cockpit.toml` from `--config`.
 | --- | --- | --- |
 | `--config` | string | unset |
 | `--json` | boolean | `false` |
+| `--worktrees` | boolean | `false` |
 
 | Exit | Meaning |
 | --- | --- |

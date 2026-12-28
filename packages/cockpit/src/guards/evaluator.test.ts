@@ -1880,6 +1880,18 @@ git status -s | rg -v "^\?\?"`
         }
     })
 
+    it('reads an expansion that trims, replaces or tests a variable with plain text', () => {
+        for (const command of ['p="one two"; echo "${p% *}" "${p#* }"', 'for p in "one two" "three four"; do r=${p%% *}; n=${p##* }; echo "$r $n"; done', 'echo "${PATH//:/ }"',
+            '[ -n "${CI+x}" ] && echo set', 'p="one two"; curl -s -o /dev/null "https://example.test/${p% *}"']) {
+            expect(run(command).decision, `${command}: ${run(command).reason}`).not.toBe('deny')
+        }
+        // One that can run a command, or that names a path nobody can read before it runs, is judged as before.
+        for (const command of ['echo "${p%$(cat .env.local)}"', 'echo "${p%`cat .env.local`}"', 'p=".cockpit x"; rm -rf "${p% *}/guards"', 'p=".claude x"; cp a "${p% *}/settings.json"',
+            'p="x .claude"; cp a "${p##* }/settings.json"', 'p=.claudeX; cp a "${p/X/}/settings.json"', 'p=1; cp a "${p:+.claude}/settings.json"']) {
+            expect(run(command).decision, command).toBe('deny')
+        }
+    })
+
     it('reads a pathspec of a Git verb that only prints or lists as a selection, and keeps judging one that writes', () => {
         for (const command of ["git grep -n -- '--interactive' -- ':!workorders/evidence' ':!.cockpit'", "git grep -n x -- ':^.cockpit'", "git log --oneline -- ':(exclude).cockpit'",
             "git diff --stat -- '.cockpit/*'", "git ls-files -- '.cockpit/*'", "git status -- ':/.cockpit'",

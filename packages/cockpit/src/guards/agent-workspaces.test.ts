@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -48,6 +48,14 @@ describe('agent workspaces', () => {
                 { home, uid, env: { CLAUDE_CONFIG_DIR: join(base, 'config') } }, [plain])
             expect(moved.agentHomes).toEqual([{ tool: 'claude', path: join(base, 'config') }])
             expect(moved.agentWorkspaces).toContainEqual({ kind: 'scratchpad', path: join(base, 'pad/scratchpad') })
+            // Accounts that share one projects directory link to it, and Claude Code names memory where the link leads.
+            mkdirSync(join(home, '.claude/projects'), { recursive: true })
+            mkdirSync(join(base, 'account'))
+            symlinkSync(join(home, '.claude/projects'), join(base, 'account/projects'))
+            const shared = guardAgentAreas('claudecode', { transcriptPath: join(base, 'account/projects/-synthetic-project/session-one.jsonl'), sessionId: 'session-one' },
+                { home, uid, env: { CLAUDE_CONFIG_DIR: join(base, 'account') } }, [plain])
+            expect(shared.agentHomes).toEqual([{ tool: 'claude', path: join(base, 'account') }, { tool: 'claude', path: join(home, '.claude') }])
+            expect(shared.agentReadAreas).toContain(join(home, '.claude/projects/-synthetic-project'))
             expect(guardAgentAreas('codexcli', {}, { home, uid, env: {} }, [plain]).agentWorkspaces).toEqual(apart)
             // Codex's home is CODEX_HOME, else where its rollout transcript lives, else ~/.codex.
             const rollout = join(base, 'codex-home/sessions/2026/11/13/rollout-2026-11-13T08-00-00-synthetic.jsonl')

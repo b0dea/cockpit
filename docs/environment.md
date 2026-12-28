@@ -428,6 +428,9 @@ the cockpit's own checkout, where the guard refuses `git pull`. It leaves that c
 update would change a guard file, an agent setting or a declared secret path, and says what a person
 runs instead. The same holds for the main checkout, where a linked worktree uses a sibling kept in it.
 
+`--worktrees` brings every linked worktree of each checkout along, each to the upstream of its own branch, and fetches
+a repository once however many it has. A worktree whose directory is gone is left out.
+
 A checkout with modified tracked files, a diverged branch, a missing upstream or a failed fetch is left
 as it was and reported with `PULL_SKIPPED` and the command that resolves it; a detached HEAD or a branch
 tracking nothing is listed and skipped without a warning. The fetch, like the clone `setup` makes, signs in

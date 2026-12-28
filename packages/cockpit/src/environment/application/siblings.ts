@@ -22,7 +22,7 @@ import {
     readSiblingCheckouts, SIBLING_CHECKOUTS_PATH, servedSiblings, vanishedServedCheckouts, writeSiblingCheckouts, type GitRunner,
 } from '../sibling-checkouts.js'
 import { declaredPullCheck } from '../pull-check.js'
-import { prepareFastForward, type PullRow } from '../sibling-pull.js'
+import { prepareFastForward, sharedFetches, worktreesOf, type PullRow } from '../sibling-pull.js'
 import { mapLimit } from '../map-limit.js'
 import { applyAgentGrants, inside, planAgentGrants } from '../served-checkout-grants.js'
 import { observeSetupCheckout } from '../setup-observation.js'
@@ -147,6 +147,8 @@ function recordUnwritable(configPath: string, root: string, reason: string): Sib
 
 export interface PullCommandInput {
     readonly configPath: string
+    /** Brings every linked worktree of each checkout along. */
+    readonly worktrees?: boolean
     readonly env: Readonly<Record<string, string | undefined>>
 }
 
@@ -186,6 +188,13 @@ export async function runPull(input: PullCommandInput, dependencies: Readonly<{ 
         targets.push({ label: sibling.slug, path: entry.declared, expected: sibling.acquire !== 'none' })
         if (entry.overridden) targets.push({ label: `${sibling.slug} (served)`, path: entry.served, expected: true })
     }
+    if (input.worktrees) {
+        // Git keeps listing a removed worktree whose directory another repository has taken since.
+        const linked = await mapLimit([...targets], PULL_CONCURRENCY, async ({ label, path }) =>
+            (await worktreesOf(git, path)).filter(worktree => repositoryOf(worktree)?.directory === repositoryOf(path)?.directory)
+                .map(worktree => ({ label: `${label} worktree ${basename(worktree)}`, path: worktree, expected: true })))
+        targets.push(...linked.flat())
+    }
     // Where Git puts each target's repository: a string, nothing when there is no checkout there, or
     // why a toplevel Git named could not be resolved, which is reported against the target's label.
     const located = await Promise.all(targets.map(async (target): Promise<string | undefined | Readonly<{ unresolved: string }>> => {
@@ -216,8 +225,9 @@ export async function runPull(input: PullCommandInput, dependencies: Readonly<{ 
     const check = config.pull && declaredPullCheck(config.pull.check, root, input.env, dependencies.execute)
     // Every checkout is judged before the first one moves: the check runs from the work tree, so an update of the cockpit,
     // or of the sibling that holds the script, would otherwise replace the judge of the checkouts after it.
+    const fetch = sharedFetches(git, path => repositoryOf(path)?.directory ?? path)
     const prepared = await mapLimit([...distinct], PULL_CONCURRENCY, async ([toplevel, target]) =>
-        [toplevel, target.label, await prepareFastForward(git, toplevel, { guardFiles: holdsGuard(toplevel) ? guardFiles(toplevel) : undefined, check })] as const)
+        [toplevel, target.label, await prepareFastForward(git, toplevel, { fetch, guardFiles: holdsGuard(toplevel) ? guardFiles(toplevel) : undefined, check })] as const)
     const pulled = new Map(await mapLimit(prepared, PULL_CONCURRENCY, async ([toplevel, label, outcome]) =>
         [toplevel, { label, ...outcome.state === 'pending' ? await outcome.fastForward() : outcome }] as const))
     const rows: (PullRow & { readonly label: string })[] = []
