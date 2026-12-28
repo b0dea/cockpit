@@ -13,6 +13,12 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.64
+
+### Patch Changes
+
+- a8210f6: The guard refuses `ls -A | xargs cat` where the directory holds an environment file or a secrets directory. `ls -A` names hidden files, and it let the reader open each one. A plain `ls | xargs cat`, which names none, stays allowed.
+
 ## 0.1.63
 
 ### Patch Changes
