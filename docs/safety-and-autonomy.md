@@ -48,7 +48,8 @@ the spelling that works, so an agent continues another way instead of waiting fo
   `-o LocalCommand=…` is judged as `sh -c` text is. `launchctl asuser`, `bsexec` and `submit`,
   `sandbox-exec`, `ssh` given a remote command, and `ssh`, `scp` or `sftp` given a configuration file
   (`-F`), an option built from an expansion or a local command holding a `%` token (`%h`, `%p`) are shell
-  it does not read. Rules that need a command's shape, such as environment
+  it does not read. The command `ssh` runs on another machine names no path here, so it is judged only by the
+  names it spells: a secret, a declared host, a push, `sudo` or a `[[guards.deny]]` command. Rules that need a command's shape, such as environment
   dumps and removals or writes outside the roots, apply only to shell the guard reads: write plain
   commands joined with `&&`, or put the logic in a script file.
 - **A plain variable is read as its value.** After `S=build` or `export S=build` on its own, `$S/log.txt` is judged
@@ -270,8 +271,8 @@ that contains either, and staging a containing directory that could include eith
 Every `.env` and `.env.*` file at any depth is treated as holding secrets, declared or not: a guarded
 tool call that names one to read, write, remove, stage or link it is a hard denial. The guard judges
 the names it can see; a program that opens the file itself is not seen. The
-documentation names `.env.example`, `.env.sample`, `.env.template` and `.env.schema` are exempt from
-the guard, and so is every declared environment `template`; native permissions may still refuse them
+documentation names `.env.example`, `.env.sample`, `.env.template` and `.env.schema`, and the same for one
+variant, such as `.env.test.example`, are exempt from the guard, and so is every declared environment `template`; native permissions may still refuse them
 ([Reading secrets and instances](#reading-secrets-and-instances)), and `cockpit env keys` and
 `cockpit env schema` are the supported route to them. Another name that starts with `.env`, such as
 `.envrc`, is not denied by name, but a program that reads it as configuration is the agent tool's to permit.
@@ -567,7 +568,9 @@ A glob or directory pathspec of `git add` or `git commit` is judged by what Git 
 the call runs: every changed, deleted or untracked path it matches, with only `.gitignore` files
 applied, each judged as if named on its own, so a guard script among them is refused as above. A
 bracket is a glob: `src/[slug]/page.tsx` also matches `src/s/page.tsx`, and a backslash escape is one
-too. `--literal-pathspecs` and `GIT_LITERAL_PATHSPECS=1` on the command, unless a wrapper such as
+too. After another command in the call, when Git's list no longer counts, a name wholly in brackets
+is judged by each path it can match, unless `-f` is given; any other glob is refused.
+`--literal-pathspecs` and `GIT_LITERAL_PATHSPECS=1` on the command, unless a wrapper such as
 `env -u` drops it, make each pathspec name one path, as `:(literal)<path>` does for one.
 `git commit --pathspec-from-file` is refused: name the paths. `-A` and `-u` stage only
 below the pathspecs they are given, and the whole tree without one: `git add -A` and `-u` without a
@@ -678,6 +681,7 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 | --- | --- | --- | --- |
 | `secrets` | deny | `.env` files, `.secrets` directories, declared instances and `secret_paths`, read, written, staged, searched or named, and live keys written into a command | fixed: deny |
 | `credential-stores` | deny | credential stores and key files, credentials in remote URLs or Git configuration, a recursive search of the home directory | allow, approve, deny |
+| `ssh-keys` | approve | a key below `~/.ssh` or a `.pem` file named only as the identity `ssh`, `scp` or `sftp` signs in with (`-i`, `IdentityFile`, or a variable used for nothing else); reading, copying or printing it stays with `credential-stores` | allow, approve, deny |
 | `env-dump` | deny | printing the environment or a variable named as a secret | allow, approve, deny |
 | `prod-hosts` | deny | any spelled use of a `hosted_db_hosts` name | allow, approve, deny |
 | `vendor-hosts` | deny | any spelled use of a `vendor_endpoint_hosts` name | allow, approve, deny |

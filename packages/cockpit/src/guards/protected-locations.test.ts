@@ -222,8 +222,23 @@ describe('guard protected locations', () => {
         execFileSync('git', ['init', '-q', join(root, 'vendor/nested')])
         expect(await unignored('.')).toBeUndefined()
         expect(await unignored('src')).toEqual([])
-        // A boundary inside a directory Git ignores whole is never reached.
+        // A nested repository in a hidden folder, as an agent's own worktree is, is one a search that skips hidden entries never enters.
         rmSync(join(root, 'vendor'), { recursive: true })
+        execFileSync('git', ['init', '-q', join(root, '.agent/worktrees/topic')])
+        write('.agent/worktrees/topic/.secrets/token')
+        const visible = (enters: (path: string) => boolean) => guardUnignoredSensitivePaths(root, [instance], git, executeProbe, [], false, enters)
+        expect(await unignored('.')).toBeUndefined()
+        expect(await visible(() => true)).toBeUndefined()
+        expect(await visible(() => false)).toEqual([join(root, '.env.local'), instance, join(root, 'pkg/.secrets')])
+        expect(await visible(path => path === '.agent')).toBeUndefined()
+        // An ignore file's `!` pattern makes ripgrep enter the hidden entry it names.
+        write('.gitignore', '.env\nnode_modules\n!.agent\n')
+        expect(await visible(() => false)).toBeUndefined()
+        write('.gitignore', '.env\nnode_modules\n!.env.example\n')
+        expect(await visible(() => false)).toEqual([join(root, '.env.local'), instance, join(root, 'pkg/.secrets')])
+        write('.gitignore', '.env\nnode_modules\n')
+        rmSync(join(root, '.agent'), { recursive: true })
+        // A boundary inside a directory Git ignores whole is never reached.
         mkdirSync(join(root, 'node_modules/nested/.jj'), { recursive: true })
         write('node_modules/nested/.env.local')
         expect(await unignored('.')).toEqual([join(root, '.env.local'), instance, join(root, 'pkg/.secrets')])

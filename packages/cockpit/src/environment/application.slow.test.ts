@@ -1750,6 +1750,26 @@ describe('guard policy construction', () => {
         // A recorded checkout that is gone grants nothing.
         rmSync(worktree, { recursive: true })
         expect((await policy()).allowedRoots).toEqual([root, join(root, 'app')])
+        // Another checkout of the sibling's repository is a root too, with the same instances, though no `use` recorded it.
+        const product = (...args: string[]) => execFileSync('git', ['-C', join(root, 'app'), '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
+        product('init', '-q')
+        product('commit', '-q', '--allow-empty', '-m', 'Synthetic history')
+        const beside = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-sibling-checkouts-')))
+        scratch.push(beside)
+        product('worktree', 'add', '-q', '-b', 'topic', join(beside, 'topic'))
+        const wider = await policy()
+        expect(wider.allowedRoots).toEqual([root, join(root, 'app'), join(beside, 'topic')])
+        expect(wider.instances.map(item => item.path)).toContain(join(beside, 'topic/.env'))
+        product('worktree', 'remove', '--force', join(beside, 'topic'))
+        // A sibling that is only a folder of the cockpit's own repository has no checkouts of its own.
+        rmSync(join(root, 'app/.git'), { recursive: true })
+        const cockpit = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.test', ...args], { stdio: 'pipe' })
+        cockpit('init', '-q')
+        cockpit('commit', '-q', '--allow-empty', '-m', 'Synthetic history')
+        cockpit('worktree', 'add', '-q', '-b', 'other', join(beside, 'other'))
+        expect((await policy()).instances.map(item => item.path)).not.toContain(join(beside, 'other/config/runtime.env'))
+        cockpit('worktree', 'remove', '--force', join(beside, 'other'))
+        expect((await policy()).allowedRoots).toEqual([root, join(root, 'app')])
     })
 
     it('roots every other checkout of the repository with each sibling secret protected there, and no checkout that would hand over home', async () => {

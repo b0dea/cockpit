@@ -10,7 +10,7 @@ import { readBoundedFile } from '../bounded-read.js'
 import { parse as parseYaml } from 'yaml'
 import { basename, dirname, join, posix, relative, resolve } from 'node:path'
 
-import { DOTENV_DOCUMENTATION, ENVIRONMENT_CODES, snapshotExecutionStep, type ExecutionStep, RefusalError } from '../environment/contract.js'
+import { documentsDotenv, ENVIRONMENT_CODES, snapshotExecutionStep, type ExecutionStep, RefusalError } from '../environment/contract.js'
 import { GIT_CHILD_CONFIG, GUARD_EXECUTABLE_SEARCH_PATH, type ResolvedExecutable } from '../environment/executable.js'
 import { authenticatedExecutionOutcome, type ExecuteProbeOutcome } from '../environment-exec/execute.js'
 import { instructionRisk } from './instruction-frontmatter.js'
@@ -243,9 +243,11 @@ function repositoryAbove(directory: string): string | undefined {
  * components of a shell glob below `path`, can name an ignored entry, which ripgrep reads as a path it is given.
  * `hiddenHere` says the search is `rg --hidden <pattern> .` from `path`: ripgrep 14.1.1 then reads a hidden entry
  * directly in it that only an ignore file above it ignores, so such an entry that may hold a secret is undefined too.
+ * `entersHidden` says whether the search enters the hidden directory at a path below `path`: one that skips them reads no
+ * repository nested in it, as an agent's own worktree is, unless an ignore file's `!` pattern names that directory.
  */
 export async function guardUnignoredSensitivePaths(path: string, watched: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
-    glob: readonly string[] = [], hiddenHere = false): Promise<readonly string[] | null | undefined> {
+    glob: readonly string[] = [], hiddenHere = false, entersHidden: (path: string) => boolean = () => true): Promise<readonly string[] | null | undefined> {
     // ripgrep reads a path it is named whatever ignores it, and one such name already decides.
     if (sensitiveName(basename(path))) return [path]
     const status = lstatSync(path)
@@ -313,9 +315,17 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
         if (tab < 0 || line.startsWith('160000 ')) return undefined
         listed.push(line.slice(tab + 1))
     }
+    // The hidden directories a nested repository was left out for.
+    const skipped = new Set<string>()
     for (const entry of others) {
         // Git names an untracked nested repository as a directory and lists nothing inside it.
-        if (entry.endsWith('/')) return undefined
+        if (entry.endsWith('/')) {
+            const names = relative(path, join(repository, entry)).split('/')
+            const at = names.findIndex((name, index) => name.startsWith('.') && !entersHidden(names.slice(0, index + 1).join('/')))
+            if (at < 0) return undefined
+            skipped.add(names[at]!)
+            continue
+        }
         listed.push(entry)
     }
     // Git reads the `.gitignore` in each directory it enters: those from the repository down to the
@@ -343,6 +353,7 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
             throw error
         }
         if (text.split('\n').some(divergentIgnoreLine)) return undefined
+        if (skipped.size && text.split('\n').some(line => line.startsWith('!') && line.slice(1).trimEnd().split('/').some(part => part && [...skipped].some(name => new RegExp(`^${globSource(part)}$`).test(name))))) return undefined
     }
     const found = new Set<string>()
     for (const entry of listed) {
@@ -418,7 +429,7 @@ export async function guardPrintedSensitivePaths(cwd: string, listing: readonly 
     let printed: readonly string[] | null = null
     for (const tree of EMPTY_TREES) printed ??= await gitPaths(git, top, ['--no-optional-locks', '-C', cwd, ...listing], execute, { ...env, GIT_ATTR_SOURCE: tree })
     const folded = watched.map(foldGuardSpelling)
-    const protects = (path: string) => path.split('/').some(sensitiveName) && !DOTENV_DOCUMENTATION.has(foldGuardSpelling(basename(path)))
+    const protects = (path: string) => path.split('/').some(sensitiveName) && !documentsDotenv(foldGuardSpelling(basename(path)))
         || folded.some(item => { const spelled = foldGuardSpelling(join(top, path)); return spelled === item || spelled.startsWith(`${item}/`) })
     // A field may hold more than one name where a commit's own text precedes it, and `git grep` puts the revision it searched before the path.
     const found = [...new Set((printed ?? []).flatMap(field => field.split('\n')).flatMap(line => (listing[0] === 'grep'
@@ -575,7 +586,7 @@ const LINKED_AGENT_DIRECTORY = /(?:^|\/)(?:\.(?:claude|codex|opencode|cursor|gro
 // than a documentation name, and an `.npmrc`, whose settings npm applies to the cockpit launcher. Folded names.
 const writeRefusedName = (folded: string) => {
     const name = basename(folded)
-    return (name === '.env' || name.startsWith('.env.')) && !DOTENV_DOCUMENTATION.has(name) || name === '.npmrc'
+    return (name === '.env' || name.startsWith('.env.')) && !documentsDotenv(name) || name === '.npmrc'
 }
 
 /**

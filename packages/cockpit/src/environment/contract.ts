@@ -460,7 +460,9 @@ export function hasErrorCode(error: unknown, ...codes: readonly string[]): boole
 
 // Environment files conventionally named for the variables they document, never their values. The
 // guard and the tracked-secret check share this so they cannot disagree about a file.
-export const DOTENV_DOCUMENTATION: ReadonlySet<string> = new Set(['.env.example', '.env.sample', '.env.template', '.env.schema'])
+const DOTENV_DOCUMENTATION = /^\.env(?:\.[a-z0-9_-]+)?\.(?:example|sample|template|schema)$/
+/** Whether the case-folded file name names documentation of an environment file, for one variant of it too, as `.env.test.example` does. */
+export function documentsDotenv(name: string): boolean { return DOTENV_DOCUMENTATION.test(name) }
 
 export function isMissing(error: unknown): boolean {
     return hasErrorCode(error, 'ENOENT', 'ENOTDIR')

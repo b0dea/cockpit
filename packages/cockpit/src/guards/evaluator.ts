@@ -1,6 +1,6 @@
 import { posix } from 'node:path'
 import { repositoryIdentity } from '../environment/repository-identity.js'
-import { DOTENV_DOCUMENTATION, errorCause, snapshotJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
+import { documentsDotenv, errorCause, snapshotJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
 import { foldGuardProgram, foldGuardSpelling, GUARD_INPUT_LIMITS, isParsedGuardInput, namesInterpreter, setsShellState, shownGuardWord, unreadInner, varlockRun, XARGS_INPUT, type ParsedInvocation } from './invocation-parser.js'
 import { GUARD_HOST_LIMITS, isGuardHost, normalizeGuardHost } from './host.js'
 import { GuardCommandArgv, McpAllowedTools } from '../schema.js'
@@ -183,6 +183,8 @@ interface PathInspectionRequest {
     readonly glob?: string
     /** For an `unignored-search`, it is `rg --hidden <pattern> .` from the path, which reads hidden entries there that only an ignore file above ignores. */
     readonly hiddenHere?: true
+    /** For an `unignored-search` that skips hidden entries, the including globs that can still make it enter one. */
+    readonly entering?: readonly string[]
     /** For a `search`, the reading tool follows links, so a link below the path leaves its `sensitive` unknown (null). */
     readonly followsLinks?: true
     /**
@@ -1093,6 +1095,9 @@ function transferOperands(command: 'cp' | 'install' | 'mv' | 'ln', args: readonl
 // Git verbs that write files from a revision or a patch into a work tree, where a symbolic link can arrive.
 // Git verbs that can change which branch is checked out, which a later push or rewrite rests on.
 const BRANCH_SWITCHERS = new Set(['checkout', 'switch', 'rebase', 'bisect', 'pull', 'symbolic-ref', 'update-ref', 'worktree'])
+/** Whether a Git command can move HEAD or a branch; removing, pruning, locking or listing worktrees leaves every branch where it is. */
+const movesBranches = (git: GitInvocation | undefined) => git !== undefined && ['branch', 'fetch', 'remote', ...BRANCH_SWITCHERS].includes(git.verb)
+    && !(git.verb === 'worktree' && ['remove', 'prune', 'list', 'lock', 'unlock'].includes(gitOperands(git.args, [])[0] ?? ''))
 /** Whether an invocation can put a repository, or a link to one, where a later command of the call then runs. */
 const placesRepository = (invocation: ParsedInvocation) => ['mv', 'ln', 'cp', 'rsync', 'ditto', 'tar', 'unzip', 'gh'].includes(posix.basename(invocation.executable ?? ''))
     || ['clone', 'init', 'worktree', 'submodule'].includes(gitInvocation(invocation)?.verb ?? '')
@@ -1211,7 +1216,7 @@ export function globReaches(components: readonly string[], below: readonly strin
 }
 
 /** Whether a file glob of `rg -g` or `grep --include` may match `path`, given from the search's directory; any form not read here may. */
-function fileGlobMayMatch(glob: string, path: string): boolean {
+export function fileGlobMayMatch(glob: string, path: string): boolean {
     if (/[[\]\\]|\.\./.test(glob) || !/^[^{}]*(?:\{[^{}]*\}[^{}]*)*$/.test(glob)) return true
     const source = fold(glob).replace(/^\/|\/$/g, '').split(/(\{[^}]*\})/).map((part, at) => at % 2
         ? `(?:${part.slice(1, -1).split(',').map(globSource).join('|')})` : globSource(part)).join('')
@@ -1885,7 +1890,7 @@ function externalWriteHazard(spelled: string, home: string | undefined, searchDi
     return HOME_RUN_CONFIGURATION.find(item => within(below, item.path) || within(item.path, below))?.what
 }
 /** A folded name an environment file has: `.env` or `.env.*`, except the documentation names, which hold no value. */
-const dotenvName = (name: string) => (name === '.env' || name.startsWith('.env.')) && !DOTENV_DOCUMENTATION.has(name)
+const dotenvName = (name: string) => (name === '.env' || name.startsWith('.env.')) && !documentsDotenv(name)
 
 /**
  * Why a checkout may not become an allowed root, or undefined when it may. Every file below a root is the agent's to write,
@@ -2106,11 +2111,13 @@ function downloadWrites(invocation: ParsedInvocation): { readonly paths: readonl
  * A shell glob as regular-expression source: `*` spans any run, `?` one character, `[…]` is a class, and a `**`
  * directory may be no directory at all, as ripgrep, Git's `:(glob)` and zsh read it. A `[` without its `]` is a
  * literal, as in the shell, and a backslash in a class stays one; either once made an invalid expression of a word
- * such as `a[k]["x"],b[` that held every call.
+ * such as `a[k]["x"],b[` that held every call. A class no expression can hold, as the `n-i` in `[[...sign-in]]` runs
+ * backwards, stands for any one character, so a name it may match still counts.
  */
 export function globSource(pattern: string): string {
+    const classed = (part: string) => { try { new RegExp(part); return part } catch { return '.' } }
     return pattern.split(/((?<![^/])(?:\*{2,}\/)+|\*+|\?|\[[^\]]*\])/).map((part, at) => at % 2
-        ? part.endsWith('/') ? '(?:.*/)?' : part.startsWith('*') ? '.*' : part === '?' ? '.' : part.replace(/\\/g, '\\\\')
+        ? part.endsWith('/') ? '(?:.*/)?' : part.startsWith('*') ? '.*' : part === '?' ? '.' : classed(part.replace(/\\/g, '\\\\'))
         : part.replace(/[.+^${}()|[\]\\]/g, '\\$&')).join('')
 }
 
@@ -2168,6 +2175,31 @@ const GIT_PATHSPEC_LISTERS = new Set(['status', 'ls-files', 'ls-tree', 'shortlog
 // What makes Git match a pathspec as a glob: a backslash escapes the next character, so `guard\s` matches `guards`.
 export const GUARD_UNPROVEN_PATHSPEC = 'Unproven Git staging pathspec grammar. Git did not list what the pattern matches. To name one file whose path holds brackets, put `:(literal)` in front of it inside the quotes; otherwise name the files, or stage them in their own call.'
 export const GIT_GLOB = /[*?[\\]/
+/**
+ * Every path a pathspec can match whose only pattern is a whole name in brackets, as a route's `[id]` or `[[...slug]]` is: the
+ * path as spelled, which Git tries first, and one for each character of the brackets. Undefined for any other pattern, a
+ * negated or named class among them, and past the bound.
+ */
+function bracketedPaths(spelled: string): readonly string[] | undefined {
+    let paths = ['']
+    for (const [at, name] of spelled.split('/').entries()) {
+        const names = [name]
+        if (GIT_GLOB.test(name)) {
+            const [, double, inside] = /^(?:\[(\[))?(?:(?<!\[)\[)?([^[\]*?\\!^:]+)\]\]?$/.exec(name) ?? []
+            if (inside === undefined || name !== (double ? `[[${inside}]]` : `[${inside}]`)) return undefined
+            // Git reads `a-c` as a range, so its ends are joined by everything between them.
+            const characters = new Set(inside)
+            for (const range of inside.matchAll(/(?=(.)-(.))/gsu)) {
+                for (let code = range[1]!.codePointAt(0)!; code <= range[2]!.codePointAt(0)! && characters.size <= 64; code++) characters.add(String.fromCodePoint(code))
+            }
+            // Git lists no entry named `.`, so the one character is never a dot alone.
+            names.push(...[...characters].map(character => double ? `${character}]` : character).filter(item => item !== '.'))
+        }
+        paths = paths.flatMap(path => names.map(item => at ? `${path}/${item}` : item))
+        if (paths.length > 64) return undefined
+    }
+    return paths
+}
 // `git add` and `git commit <paths>` stage what their pathspecs name.
 const GIT_STAGING_VERBS: ReadonlySet<string> = new Set(['add', 'commit'])
 // The `git add` options the guard judges: the whole-tree forms, force, and ones that only report.
@@ -2531,8 +2563,8 @@ function dumpsEnvironment(invocation: ParsedInvocation): boolean {
     // A jq filter reads the environment through `env` and `$ENV`, as gh's does with the token in it.
     if (['jq', 'gojq', 'jaq'].includes(program)) return argv.some(readsJqEnvironment)
     // `docker inspect` prints a container's or image's environment unless a format names other fields.
-    // A volume or a network has none.
-    if (program === 'docker' && argv.includes('inspect') && !['volume', 'network'].includes(argv[argv.indexOf('inspect') - 1] ?? '')) {
+    // A volume, a network and a registry's manifest of an image have none.
+    if (program === 'docker' && argv.includes('inspect') && !['volume', 'network', 'manifest', 'imagetools'].includes(argv[argv.indexOf('inspect') - 1] ?? '')) {
         const format = argv.find((arg, at) => ['-f', '--format'].includes(argv[at - 1] ?? '') || /^--format=/.test(arg))
         return format === undefined || /env|\{\{\s*(?:json\s+)?\.\s*\}\}|"config"|\.(?:container)?config\s*\}\}/i.test(format)
     }
@@ -2571,8 +2603,12 @@ function writerOperands(invocation: ParsedInvocation, git: GitInvocation | undef
     }
     if (invocation.executable === null || !OUTSIDE_WRITERS.has(posix.basename(invocation.executable))) return undefined
     const remote = ['rsync', 'scp'].includes(posix.basename(invocation.executable))
-    const paths = invocation.argv.filter(word => !word.startsWith('-') && !(remote && (/^[a-z][a-z0-9+.-]*:\/\//i.test(word) || /^[^/]*:/.test(word))))
-    return { cwd: invocation.cwd, paths, destinations: writerDestinations(posix.basename(invocation.executable), invocation.argv, paths) }
+    const elsewhere = (word: string) => remote && (/^[a-z][a-z0-9+.-]*:\/\//i.test(word) || /^[^/]*:/.test(word))
+    // scp's options for the connection take a value that is no file it copies.
+    const connects = (at: number) => posix.basename(invocation.executable!) === 'scp' && /^-[346ABCOpqRrsTv]*[cDiJloPX]$/.test(invocation.argv[at - 1] ?? '')
+    const paths = invocation.argv.filter((word, at) => !word.startsWith('-') && !elsewhere(word) && !connects(at))
+    // A copy to another machine only reads what it names here.
+    return { cwd: invocation.cwd, paths, destinations: elsewhere(invocation.argv.at(-1) ?? '') ? [] : writerDestinations(posix.basename(invocation.executable), invocation.argv, paths) }
 }
 
 /**
@@ -2682,7 +2718,7 @@ function sourceTrees(invocation: ParsedInvocation): { readonly paths: readonly s
         const arg = invocation.argv[index]!
         if (options && arg === '--') { options = false; continue }
         if (options && arg.startsWith('-')) {
-            if (valued.includes(arg)) { index++; continue }
+            if (valued.includes(arg) || name === 'scp' && /^-[346ABCOpqRrsTv]+[cDFiJloPSX]$/.test(arg)) { index++; continue }
             flags.push(arg)
             if (name === 'pax' && PAX_VALUED.test(arg)) index++
             continue
@@ -2941,7 +2977,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const aliasDenial = (path: string) => deny(`Refusing ${shownGuardWord(path)}: it names the cockpit or a write path through /System/Volumes/Data or /Volumes, a second spelling the guard does not judge. Name the path from /, as the cockpit does.`, 'guard-integrity')
     const templates = new Set(resolved.templates.map(fold))
     // Documentation by its name or by the configuration; the guard checks spellings it was given, folded.
-    const documentation = (folded: string) => templates.has(folded) || DOTENV_DOCUMENTATION.has(posix.basename(folded))
+    const documentation = (folded: string) => templates.has(folded) || documentsDotenv(posix.basename(folded))
     // An undeclared `.env` or `.env.*` file is where a product keeps the values its schema names, so
     // no tool reads or writes one by default: the guard only asked for `cat .env` and allowed an edit.
     const dotenvSecret = (folded: string) => dotenvName(posix.basename(folded)) && !templates.has(folded)
@@ -3011,9 +3047,14 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         return credentialStore(folded, resolved.homeDirectory) || !inRoots(folded) && otherUserCredential(folded, resolved.homeDirectory)
     }
     const credentialDenial = deny('Refusing to read, print or send a credential store: SSH and cloud keys, token files such as ~/.npmrc, ~/.netrc or ~/.codex/auth.json, agent tool and deployment CLI logins, shell histories, and .pem, .p12 or id_* key files hold credentials. Use the tool that owns the credential instead.', 'credential-stores')
+    const sshKeyDenial = deny('Refusing an SSH key as the identity of ssh, scp or sftp: a person set [guards.rules] ssh-keys to deny. Use a host the SSH configuration already gives a key.', 'ssh-keys')
+    // The keys this call names only as such an identity: ssh reads and prints none of them, so they are judged by that rule alone.
+    const sshKeys = new Set((input.sshKeys ?? []).map(fold))
+    // One of those keys as split text spells it: `~/.ssh/id_rsa`, or what is left of `$HOME/.ssh/id_rsa` and `${HOME}/.ssh/id_rsa`.
+    const namesIdentity = (token: string) => resolved.homeDirectory !== undefined && sshKeys.has(fold(posix.resolve(resolved.homeDirectory, token.replace(/^(?:~|HOME)?\/(?=\.)/, ''))))
     // A directory at or above the home directory, such as `/` in a regular expression or a URL path, names no store itself.
     const home = resolved.homeDirectory === undefined ? undefined : fold(resolved.homeDirectory)
-    const namesCredential = (folded: string) => !(home !== undefined && within(home, folded)) && credential(folded)
+    const namesCredential = (folded: string) => !(home !== undefined && within(home, folded)) && !sshKeys.has(folded) && credential(folded)
     // A name no agent reads, whichever program names it: an environment file, a secrets directory or declared
     // instance, a declared secret path, or a credential store or key file.
     const secretNameDenial = (folded: string): GuardDecision | undefined => dotenvSecret(folded) ? dotenvDenial
@@ -3080,10 +3121,11 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             // In shell text the guard does not read, a bare `.key` or `.pem` is a jq field or a file extension, as in
             // `jq '.[] | .key'`, far more often than a file, so only a named key file refuses it.
             if (!code && /^\.(?:pem|p12|pfx|key)$/i.test(token)) continue
+            if (namesIdentity(token)) continue
             const lexical = posix.resolve(cwd, token.startsWith('~/') && home !== undefined ? home + token.slice(1) : token)
             const folded = fold(lexical)
             // A path the text reaches outside the roots is the agent tool's to permit, so the call gets no allow answer.
-            if (token.includes('/') && !inRoots(lexical)) outside = true
+            if (token.includes('/') && !inRoots(lexical) && !sshKeys.has(folded)) outside = true
             const secret = secretNameDenial(folded)
             if (secret) found.push(secret)
             const control = controlNameDenial(folded)
@@ -3098,7 +3140,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         if (home !== undefined) {
             const runs = [...new Set([...tokens, ...text.replace(/['"\\]/g, '').split(/[^\w./@~+-]+/)])]
                 .filter(token => token !== '' && (code || !/^\.(?:pem|p12|pfx|key)$/i.test(token)))
-                .map(token => /^\/\.[^./]/.test(token) ? token.slice(1) : token).filter(token => !/^[/~.]\./.test(token) && !token.startsWith('/'))
+                .map(token => /^\/\.[^./]/.test(token) ? token.slice(1) : token).filter(token => !/^[/~.]\./.test(token) && !token.startsWith('/') && !namesIdentity(token))
             // `.aws/`, as `glob('.aws/*')` leaves it, names the directory `.aws` does. A word with no dot or slash is prose, as
             // `library` is, unless it is a key file's name, though a store lies below a directory of that name.
             if (runs.some(run => { const folded = fold(posix.resolve(home, run)); return /[./]/.test(run) ? namesCredential(folded) : credentialName(folded, resolved.homeDirectory) })) found.push(credentialDenial)
@@ -3132,7 +3174,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const declared = declaredInText(judged)
         const fragment = EXPANDED_TARGET.some(target => target.test(outsideSingleQuotes(judged))) ? controlFragment(judged) : undefined
         const candidates = [...textDenials(judged, input.cwd, false, inner.readNames), ...fragment === undefined ? []
-            : [deny(`Refusing a shell form the guard does not read (${input.unreadable.reason}) that writes or removes a path: ${expansionTargetReason(fragment)}`, 'guard-integrity')]]
+            : [deny(`Refusing a shell form the guard does not read (${input.unreadable.reason}) that writes or removes a path: ${expansionTargetReason(fragment)}`, 'guard-integrity')],
+            ...sshKeys.size ? [sshKeyDenial] : []]
         const refusal = candidates.find(item => actionOf(item) === 'deny')
         approvals.push(...candidates.filter(item => actionOf(item) === 'approve'))
         // A refusal a person moved to approve leaves the call to the agent tool; one that still denies is returned.
@@ -3145,9 +3188,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // script or xargs names nothing the text check finds. Only a refusal counts, since a run may be prose, such as a
         // heredoc's body, and a path outside the roots is read every day.
         // A run may be prose no command would hold, so a run the guard fails to judge is refused naming its words.
-        const judgeRun = (call: (typeof inner.commands)[number]): GuardDecision => {
+        const judgeRun = (call: (typeof inner.commands)[number], inspector = inspect): GuardDecision => {
             try {
-                return evaluateGuard(call, policy, inspect)
+                return evaluateGuard(call, policy, inspector)
             } catch (error) {
                 const first = call.status === 'parsed' ? call.invocations[0] : undefined
                 return unavailable(`the guard could not judge ${first ? named(first) : 'a command'} in it (${error instanceof Error ? error.message : String(error)})`)
@@ -3167,9 +3210,15 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (judged.decision === 'deny' || judged.decision === 'unavailable') held = judged
             else if (judged.decision === 'defer') deferred ??= judged
         }
+        // A path the text only mentions may be a folder, which holds no text to read: outside the roots, where the inspector
+        // answers a read for files alone, one is judged as the listing it can be.
+        const mentioned: PathInspection = request => {
+            const evidence = inspect(request)
+            return request.operation === 'read' && (evidence as { status?: unknown }).status === 'unavailable' ? inspect({ ...request, operation: 'list' }) : evidence
+        }
         for (const call of inner.reads) {
             if (held) break
-            const judged = judgeRun(call)
+            const judged = judgeRun(call, mentioned)
             if (judged.decision === 'deny') held = judged
         }
         if (held?.decision === 'deny') return { decision: 'deny', reason: `${held.reason} It is inside a shell form the guard does not read (${input.unreadable.reason})`, ...held.rule ? { rule: held.rule } : {} }
@@ -3658,7 +3707,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         }
         return matches !== undefined
     }
-    const stagePathspec = (invocation: ParsedInvocation, cwd: string, pathspec: GitStagingPathspec, listable: boolean, tracked: GitStagedListing) => {
+    const stagePathspec = (invocation: ParsedInvocation, cwd: string, pathspec: GitStagingPathspec, listable: boolean, tracked: GitStagedListing, force: boolean) => {
         pathCount++
         const path = pathspec.literal ?? pathspec.spelled
         const glob = pathspec.literal === undefined && (path.startsWith(':') || GIT_GLOB.test(path))
@@ -3667,8 +3716,10 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (!glob && !inRoots(cwd)) inspectPath({ path, cwd, operation: 'stage', staged: true })
             return
         }
-        if (glob) hold(unavailable(GUARD_UNPROVEN_PATHSPEC))
-        else inspectStage(invocation, path, cwd)
+        // `-f` adds ignored files, which are where secrets lie, so a pattern there is never read for its few matches.
+        const paths = !glob ? [path] : force || path.startsWith(':') ? undefined : bracketedPaths(path)
+        if (paths) for (const each of paths) inspectStage(invocation, each, cwd)
+        else hold(unavailable(GUARD_UNPROVEN_PATHSPEC))
     }
     // Removing a control, anything below a control directory, or a directory containing one can
     // disable the guard before its next invocation. Missing evidence never softens a spelling denial.
@@ -3813,7 +3864,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (kind !== 'listing' && !secretFiles || kind === 'tree' && resolved.protectedFilesLinked) safe = false
             const globbed = kind === 'tree' ? globComponents(spelled) : []
             let evidence = resolvedEvidence({ path, cwd: access.cwd, operation: kind === 'tree' ? access.skipsIgnored ? 'unignored-search' : 'search' : kind === 'listing' ? 'list' : 'read',
-                ...access.skipsIgnored && globbed.length ? { glob: globbed.join('/') } : {}, ...access.hiddenHere && spelled === '.' ? { hiddenHere: true as const } : {}, ...kind === 'tree' && access.followsLinks ? { followsLinks: true as const } : {}, ...kind === 'tree' && access.carries ? { carries: true as const } : {} })
+                ...access.skipsIgnored && globbed.length ? { glob: globbed.join('/') } : {}, ...access.hiddenHere && spelled === '.' ? { hiddenHere: true as const } : {}, ...kind === 'tree' && access.skipsIgnored && access.skipsHidden ? { entering: access.globs?.including ?? [] } : {}, ...kind === 'tree' && access.followsLinks ? { followsLinks: true as const } : {}, ...kind === 'tree' && access.carries ? { carries: true as const } : {} })
             // The inspector reads only files outside the roots. A folder a Git command names there limits what it prints of the
             // repository, which is judged as it is with no folder named, so the folder is inspected as a listing.
             if (!evidence && external && kind === 'read' && access.revisionOperands && !inspectedLink) evidence = resolvedEvidence({ path, cwd: access.cwd, operation: 'list' })
@@ -4597,7 +4648,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
                     || candidate === spelled && harmlessGlobs.has(spelled) ? undefined : wordSecret(folded)
                 // A writer's own refusal of the same name says more, so it stands.
                 if (secret && !hardDeny) hold(secret)
-                if (!unclassified) continue
+                if (!unclassified || sshKeys.has(folded)) continue
                 // Every spelling counts here, `@file` and attached values included, so an allow answer never covers an outside
                 // path. Git resolves its operands from its own directory, which the Git checks above inspect.
                 if (position < nestedFrom && position !== scriptAt && !gitInvocation(invocation) && !URL_OPERAND.test(word) && !launcherPath(lexical) && (posix.isAbsolute(candidate) || candidate.split('/').includes('..')) && !lexical.startsWith('/dev/') && !inRoots(lexical)) outside = true
@@ -4876,8 +4927,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const losses = gitBranchLosses(git)
         // Git answered for HEAD, the upstream and the default branch before the call runs; a command before this one in it can
         // move any of them, as `git switch main && git branch -D topic` loses topic's work.
-        if (losses.length && invocations.slice(0, index).some(earlier => !readOnly.has(earlier) && ['branch', 'fetch', 'remote', ...BRANCH_SWITCHERS].includes(gitInvocation(earlier)?.verb ?? ''))) {
-            holdRefusal(invocation, deny(`Refusing ${named(invocation)} after a command that can move HEAD or the branches that hold its work, which the guard reads before the call runs. Run it in its own call.`, 'work-loss'))
+        if (losses.length && invocations.slice(0, index).some(earlier => !readOnly.has(earlier) && movesBranches(gitInvocation(earlier)))) {
+            holdRefusal(invocation, deny(`Refusing ${named(invocation)} after a command that can move HEAD or the branches that hold its work, which the guard reads before the call runs. Run it in its own call, naming every branch in one \`git branch -D <branch> <branch>\`.`, 'work-loss'))
         }
         for (const branch of losses) {
             let evidence: JsonSnapshot | undefined
@@ -4981,7 +5032,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             inspectPossibleControlOperand(invocation, relative, git.cwd, false)
         }
         if (staging) {
-            for (const pathspec of staging.pathspecs) stagePathspec(invocation, git.cwd, pathspec, listable, staging.tracked)
+            for (const pathspec of staging.pathspecs) stagePathspec(invocation, git.cwd, pathspec, listable, staging.tracked, staging.force)
             // `git add -A` or `-u`, and `git commit -a`, without a pathspec stage the whole tree from any directory, so Git
             // lists it from the top. Where it cannot, as after a command that writes, each is refused and walked for what it
             // can stage.
@@ -4995,6 +5046,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     if (pathCount > GUARD_INPUT_LIMITS.paths) hold(unavailable('Guard path limit exceeded.'))
     // Named as a person pastes it after `!`, which Claude Code runs without the hook.
     if (hardDeny === stagedControlDenial) return deny(`Refusing to stage guard files that differ from what the last cockpit sync recorded. Review them; they are staged from a terminal: ! git add -- ${stagedControls.map(shellWord).join(' ')}`, 'guard-integrity')
+    if (sshKeys.size && !hardDeny) hold(sshKeyDenial)
     if (hardDeny) return hardDeny
     for (const invocation of [...input.invocations, ...invocations]) {
         const declared = resolved.declaredDenies.find(rule => ruleMatches(invocation, rule))

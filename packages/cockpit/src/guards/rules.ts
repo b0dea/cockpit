@@ -20,6 +20,7 @@ const FIXED = ['deny'] as const
 const DEFINITIONS = {
     'secrets': { default: 'deny', actions: FIXED, covers: 'reading, writing, staging, searching or naming an .env file, a .secrets directory, a declared instance or a [guards] secret_paths entry, and a live secret key written into a command' },
     'credential-stores': { default: 'deny', covers: 'reading, printing or sending a credential store or key file, a remote URL or Git configuration that carries a credential, and a recursive search of the home directory' },
+    'ssh-keys': { default: 'approve', covers: 'a key below ~/.ssh or a .pem file named only as the identity ssh, scp or sftp signs in with; reading, copying or printing it stays with credential-stores' },
     'env-dump': { default: 'deny', covers: 'printing the environment or a variable named as a secret' },
     'prod-hosts': { default: 'deny', covers: 'any spelled use of a [guards] hosted_db_hosts name' },
     'vendor-hosts': { default: 'deny', covers: 'any spelled use of a [guards] vendor_endpoint_hosts name' },

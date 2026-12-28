@@ -653,6 +653,7 @@ describe('tracked secret files', () => {
                 writeFile(join(repository, 'config', '.env.production'), `API_TOKEN=${value}\n`),
                 writeFile(join(repository, '.env.example'), 'API_TOKEN=\n'),
                 writeFile(join(repository, '.env.schema'), 'API_TOKEN=\n'),
+                writeFile(join(repository, '.env.QA.Example'), 'API_TOKEN=\n'),
                 writeFile(join(repository, '.env.dist'), `API_TOKEN=${value}\n`),
                 writeFile(join(repository, '.env.declared'), 'API_TOKEN=\n'),
                 writeFile(join(repository, '.environment-notes'), 'not a secret file\n'),
@@ -660,7 +661,7 @@ describe('tracked secret files', () => {
                 writeFile(join(repository, 'deploy', '.secrets', '.gitignore'), '*\n'),
             ])
             execFileSync('git', ['init', '--quiet', repository])
-            execFileSync('git', ['-C', repository, 'add', '--force', '.env', '.env.dist', 'config/.env.production', '.env.example', '.env.schema', '.env.declared',
+            execFileSync('git', ['-C', repository, 'add', '--force', '.env', '.env.dist', 'config/.env.production', '.env.example', '.env.QA.Example', '.env.schema', '.env.declared',
                 '.environment-notes', 'deploy/.secrets/resolver', 'deploy/.secrets/.gitignore'])
             await writeFile(join(repository, '.env.local'), `API_TOKEN=${value}\n`)
             const git = await resolveGitExecutable(process.env)
