@@ -13,6 +13,12 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.65
+
+### Patch Changes
+
+- a036ef6: The guard no longer refuses the command it names for deleting a merged remote branch when the repository lies outside the cockpit: it asks that repository's origin, then leaves the call to the agent tool. A refused deletion or force push run with `git -C <directory>` now names that directory in the command it suggests.
+
 ## 0.1.64
 
 ### Patch Changes
