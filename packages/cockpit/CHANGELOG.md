@@ -13,6 +13,14 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.62
+
+### Patch Changes
+
+- 7b6d27a: The guard lets a read-only Git command search the whole checkout with something left out, as in `git grep word -- . ':!docs'`. It refused the `.` because an exclusion beside it was not read.
+- 7b6d27a: The guard lets a read-only Git command name a folder in another repository, as in `git -C ../other grep word -- docs` or `git -C ../other log -- src`. It refused the folder while allowing the same command over the whole repository. One that would print a tracked secret stays refused.
+- 7b6d27a: `pull` and `setup` sign in to private HTTPS repositories with your own Git configuration, such as the credential helper `gh auth setup-git` adds. Before, they ignored it, so `pull` skipped every such checkout with "could not read Username" and `setup` could not clone one. They still never prompt and never run Git hooks.
+
 ## 0.1.61
 
 ### Patch Changes
