@@ -40,7 +40,7 @@ function policy() {
     return {
         canonicalRoot: root, configPath: `${root}/cockpit.toml`, allowedRoots: [root, other], instances: [{ name: 'active', path: instance }], templates: [] as string[], protectedIdentities: protectedIdentities([{ path: instance }]),
         protectedBranches: ['main', 'release/stable'], hostedDatabaseHosts: ['db.example.test', '*.database.example.test'], vendorHosts: ['api.vendor.example.test'],
-        declaredDenies: [] as Array<{ match: 'prefix' | 'contains'; argv: string[]; containsAny?: string[]; reason: string; fix?: string }>,
+        declaredDenies: [] as Array<{ match: 'prefix' | 'contains' | 'variable'; argv: string[]; containsAny?: string[]; reason: string; fix?: string }>,
         ripgrepConfigActive: false,
         // The installed package, as the application lists it from the running cockpit.
         executionDirectories: [`${root}/node_modules/@b00dea/cockpit`],
@@ -165,6 +165,36 @@ describe('resolved guard evaluation', () => {
         }
         configured.declaredDenies.push({ match: 'contains', argv: ['--shared'], containsAny: ['delete'], reason: 'Names no program.' })
         expect(decide('ls', configured).decision).toBe('unavailable')
+    })
+
+    it('refuses a command that sets a declared variable, however it sets it', () => {
+        const configured = policy()
+        configured.declaredDenies.push({ match: 'variable', argv: ['APP_OPEN'], reason: 'It switches sign-in off.', fix: 'Sign in as a test user.' })
+        for (const command of ['APP_OPEN=1 npm run dev', 'APP_OPEN=1', 'export APP_OPEN=1 && npm run dev', 'export APP_OPEN', 'env APP_OPEN=true npm run dev',
+            'timeout 30 env -i APP_OPEN=1 npm run dev', 'declare -x APP_OPEN=1', 'printf -v APP_OPEN 1', 'read APP_OPEN', ': "${APP_OPEN:=1}"', 'APP_OPEN+=1 npm run dev',
+            // A program handed the assignment sets it for what it starts.
+            'make dev APP_OPEN=1', 'docker run -e APP_OPEN=1 app', 'docker run --env=APP_OPEN=1 app', "bash -c 'APP_OPEN=1 npm run dev'", 'f() { APP_OPEN=1 npm run dev; }; f',
+            // Shell and code the guard does not read are judged by what they spell.
+            'select x in a; do APP_OPEN=1 npm run dev; done', `node -e "process.env.APP_OPEN = '1'; require('./dev.js')"`]) {
+            expect(decide(command, configured), command).toEqual({ decision: 'deny', reason: 'It switches sign-in off. Fix: Sign in as a test user.' })
+        }
+        // Reading, clearing or searching for the name sets nothing, and another name that holds it is another variable.
+        for (const command of ['echo "$APP_OPEN"', 'test "$APP_OPEN" = 1', 'unset APP_OPEN', 'rg APP_OPEN=1 src', 'grep -rn "APP_OPEN=" src', 'echo APP_OPEN=1',
+            'git commit -m "APP_OPEN=1 is refused"', 'APP_OPENED=1 npm run dev', 'MY_APP_OPEN=1 npm run dev', 'select x in a; do echo "$APP_OPEN"; done']) {
+            expect(decide(command, configured).reason ?? '', command).not.toContain('switches sign-in off')
+        }
+        configured.declaredDenies.push({ match: 'variable', argv: ['APP-OPEN'], reason: 'Names no variable.' })
+        expect(decide('ls', configured).decision).toBe('unavailable')
+    })
+
+    it('reads the command behind an assignment that appends or sets one element', () => {
+        // env takes any word holding `=` as an assignment, whatever its name.
+        for (const assignment of ['A=1', 'A+=1', 'A[0]=1', 'A[0]+=1', 'time A+=1', 'env A+=1', 'env a.b=1', 'env 1=2']) {
+            for (const command of ['rm -rf .cockpit', 'cat .env', 'git push origin main']) {
+                expect(decide(`${assignment} ${command}`), `${assignment} ${command}`).toMatchObject({ decision: 'deny', reason: decide(`A=1 ${command}`).reason })
+            }
+            expect(decide(`${assignment} git status`).decision, assignment).toBe('allow')
+        }
     })
 
     it('judges a program under any spelling of its name, as a case-insensitive volume runs GIT as git', () => {

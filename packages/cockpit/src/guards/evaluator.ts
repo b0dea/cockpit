@@ -1,9 +1,9 @@
 import { posix } from 'node:path'
 import { repositoryIdentity } from '../environment/repository-identity.js'
 import { documentsDotenv, errorCause, snapshotJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
-import { foldGuardProgram, foldGuardSpelling, GUARD_INPUT_LIMITS, isParsedGuardInput, namesInterpreter, setsShellState, shownGuardWord, unreadInner, varlockRun, XARGS_INPUT, type ParsedInvocation } from './invocation-parser.js'
+import { assignedName, foldGuardProgram, foldGuardSpelling, GUARD_INPUT_LIMITS, isParsedGuardInput, namesInterpreter, setsShellState, shownGuardWord, unreadInner, varlockRun, XARGS_INPUT, type ParsedInvocation } from './invocation-parser.js'
 import { GUARD_HOST_LIMITS, isGuardHost, normalizeGuardHost } from './host.js'
-import { GuardCommandArgv, McpAllowedTools } from '../schema.js'
+import { GUARD_VARIABLE, GuardCommandArgv, McpAllowedTools } from '../schema.js'
 import { GUARD_LOCAL_PATHS } from './local-identity.js'
 import { formatShellCommand, installedSyncLine } from '../fix-catalogue.js'
 import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, gitPrintedFiles, gitRelativePrefix, type ReadOnlyAccess, type SearchGlobs } from './read-only.js'
@@ -43,7 +43,8 @@ export interface GuardProtectedIdentity {
     readonly ancestors: readonly string[]
 }
 interface GuardDeclaredDeny {
-    readonly match: 'prefix' | 'contains'
+    readonly match: 'prefix' | 'contains' | 'variable'
+    /** The words the rule looks for, or for `variable` the one name. */
     readonly argv: readonly string[]
     /** Where given, the rule holds only for a command with one of these words after `argv`. */
     readonly containsAny?: readonly string[]
@@ -418,7 +419,8 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
         || p.declaredDenies.length > 64 || p.declaredDenies.some((item) => !record(item)
             || !keys(item, ['match', 'argv', 'reason', ...['containsAny', 'fix'].filter(key => item[key] !== undefined)])
             || item.containsAny !== undefined && (item.match !== 'prefix' || !ruleArgv(item.containsAny))
-            || !['prefix', 'contains'].includes(String(item.match)) || !ruleArgv(item.argv) || !scalar(item.reason)
+            || !['prefix', 'contains', 'variable'].includes(String(item.match)) || !ruleArgv(item.argv)
+            || item.match === 'variable' && (item.argv.length !== 1 || !GUARD_VARIABLE.test(item.argv[0]!)) || !scalar(item.reason)
             || item.fix !== undefined && !scalar(item.fix))
         || [p.cockpitInvocations, ...p.personInvocations === undefined ? [] : [p.personInvocations]].some(list => !Array.isArray(list) || list.some((item) => !record(item) || !keys(item, ['executable', 'cwd', 'argv'])
             // A command that only reads may start outside the roots, where the rest of the call is judged as any other there.
@@ -525,7 +527,25 @@ function installsFromRegistry(invocation: ParsedInvocation): boolean {
         && packages.every(word => { const name = /^(?:@[a-z0-9][a-z0-9_-]*\/)?[a-z0-9][a-z0-9._-]*/i.exec(word!)?.[0]; return name !== undefined && !ARCHIVE_NAME.test(word!) && fold(name) !== '@b00dea/cockpit' && (word === name || installer[1].test(word!.slice(name.length))) })
 }
 
+// `NAME=`, `NAME+=`, `NAME[0]=`, `${NAME:=…}` or code's `env.NAME = `, but neither `$NAME=`, a comparison nor a URL's query.
+const variableSet = (name: string) => new RegExp(`(?<![\\w$?&])${name}(?:\\[[^\\]]*\\])?\\s*(?::{1,2}|\\+)?=(?![=~])`)
+// Programs that print, search or record the text they are handed, so an assignment among their words sets nothing.
+const HANDLES_TEXT = /^(?:echo|printf|[ef]?grep|rg|ag|ack|sed|awk|git|gh)$/
+
+/**
+ * Whether an invocation sets the variable a `variable` rule names: before the command, through a wrapper such as `env`, with a
+ * shell builtin or expansion, or handed to a program as an assignment (`make NAME=1`, `docker run -e NAME=1`, `node -e` code).
+ */
+function setsVariable(invocation: ParsedInvocation, name: string): boolean {
+    const program = posix.basename(invocation.executable ?? '')
+    if (program === 'unset') return false
+    if (invocation.words.some(word => word.role === 'environment-assignment-value' && word.name === name
+        || word.dynamic && new RegExp(`\\$\\{${name}:{0,2}=`).test(word.value))) return true
+    return assignsVariable(invocation, name) || !HANDLES_TEXT.test(program) && invocation.argv.some(word => variableSet(name).test(word))
+}
+
 function ruleMatches(invocation: ParsedInvocation, rule: GuardDeclaredDeny): boolean {
+    if (rule.match === 'variable') return setsVariable(invocation, rule.argv[0]!)
     if (invocation.executable === null) return false
     const words = [invocation.executable, ...invocation.argv]
     return rule.match === 'prefix' ? ruleMatchesAt(words, 0, rule) : words.some((_, start) => ruleMatchesAt(words, start, rule))
@@ -3161,7 +3181,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const declaredInText = (text: string) => {
         const words = (part: string) => part.split(/[\s;&|()<>`"'{}]+/).filter(Boolean)
         const whole = [words(text)], commands = text.replace(/\\\n/g, ' ').split(/[\n;&|()`{}]+/).map(words)
-        return resolved.declaredDenies.find(rule => (rule.containsAny ? commands : whole).some(run => run.some((_, at) => ruleMatchesAt(run, at, rule))))
+        return resolved.declaredDenies.find(rule => rule.match === 'variable' ? variableSet(rule.argv[0]!).test(text) : (rule.containsAny ? commands : whole).some(run => run.some((_, at) => ruleMatchesAt(run, at, rule))))
     }
     // Shell the parser does not read is judged by the words its text spells: a refused name, host or push, or a person's
     // declared deny, and by the commands inside it the guard can read. Nothing else about it is known, so the rest is
@@ -4501,8 +4521,8 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         // Exported variables reach every later command in the call, so they steer it as a prefix assignment does.
         const program = posix.basename(invocation.executable ?? '')
         const assigned = [...invocation.words.filter((word) => word.role === 'environment-assignment-value') as ReadonlyArray<{ readonly value: string; readonly name?: string }>,
-            ...['export', 'declare', 'typeset', 'readonly', 'local'].includes(program) ? invocation.argv.filter(arg => /^[A-Za-z_][A-Za-z0-9_]*=/.test(arg))
-                .map(arg => ({ name: arg.slice(0, arg.indexOf('=')), value: arg.slice(arg.indexOf('=') + 1) })) : []]
+            ...['export', 'declare', 'typeset', 'readonly', 'local'].includes(program) ? invocation.argv.filter(arg => /^[A-Za-z_][A-Za-z0-9_]*(?:\[.*?\])?\+?=/s.test(arg))
+                .map(arg => ({ name: assignedName(arg), value: arg.slice(arg.indexOf('=') + 1) })) : []]
         // A trace variable holding a path appends Git's trace to that file, on the git command it prefixes or every later one.
         for (const { name, value } of assigned) if (/^GIT_TRACE/.test(name ?? '') && /[/$`]/.test(value)) {
             // A name an earlier assignment in the call holds literally stands for that value.
