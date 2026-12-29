@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { instanceName } from '../registry-derivation.js'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, constants, copyFileSync, cpSync, existsSync, renameSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs'
@@ -2097,7 +2097,7 @@ describe('guard policy construction', () => {
         const saved: string[] = []
         // What a test run saving its sign-ins does. Each file has a second name outside, the newest one's.
         const save = () => {
-            const secret = join(secrets, `${randomUUID()}.json`)
+            const secret = join(secrets, `session-${saved.length}.json`)
             saved.push(secret)
             writeFileSync(secret, '')
             rmSync(alias, { force: true })
