@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile, realpath } from 'node:fs/promises'
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stringify } from 'smol-toml'
@@ -384,11 +384,70 @@ describe('restriction expansion', () => {
         expect(call('glob', { pattern: '**/*.env', path: join(directory, 'env') })).toMatchObject({ status: 0, stderr: '' })
         expect(call('grep', { pattern: "it's", path: join(directory, 'env/service.env.example') })).toMatchObject({ status: 0, stderr: '' })
         expect(call('read', {})).toMatchObject({ status: 1, stderr: expect.stringContaining('malformed applicable payload') })
+        // OpenCode 1 takes `~` for a folder of the project, so the guard judges the path as written.
+        expect(call('read', { filePath: '~/../env/service.env' })).toMatchObject({ status: 1, stderr: expect.stringContaining("is checked as: cat -- '~/../env/service.env'") })
         // OpenCode runs a command in the `workdir` it names, so its relative paths are judged from there.
         expect(call('bash', { command: 'cat app/local.vars', workdir: 'env/.secrets' })).toMatchObject({ status: 1, stderr: refused })
         expect(call('bash', { command: 'cat service.env', workdir: join(directory, 'env') })).toMatchObject({ status: 1, stderr: refused })
         expect(call('bash', { command: 'cat service.env.example', workdir: 'env' })).toMatchObject({ status: 0, stderr: '' })
     }, 60_000)
+
+    it('refuses the same calls through the plugin entry OpenCode 2 loads', async () => {
+        // OpenCode 2 runs none of a version 1 plugin's hooks. It loads the default export, names the shell and
+        // patch tools anew, and resolves `~` and a `local:` prefix in the paths its file tools take.
+        const directory = await isolatedProjectRoot('cockpit-opencode-two-')
+        const result = complete(expandRestrictions(await input({ canonicalProjectRoot: directory })))
+        await mkdir(join(directory, 'env/.secrets/app'), { recursive: true })
+        await writeFile(join(directory, 'env/.secrets/app/local.vars'), 'synthetic\n')
+        await writeFile(join(directory, 'env/service.env.example'), 'TEMPLATE=1\n')
+        const plugin = pathToFileURL(join(directory, target(result, 'opencode').files[0]!.path)).href
+        const call = (tool: string, args: unknown, cwd = directory) => spawnSync(process.execPath, ['--input-type=module', '--eval',
+            `const { default: plugin } = await import(${JSON.stringify(plugin)}); const hooks = {}; await plugin.setup({ location: { directory: ${JSON.stringify(directory)} }, tool: { hook: async (name, run) => { hooks[name] = run } } }); await hooks['execute.before']({ tool: process.argv[1], input: JSON.parse(process.argv[2]) })`,
+            tool, JSON.stringify(args)], { cwd, env: process.env, encoding: 'utf8' })
+        const secret = 'env/.secrets/app/local.vars'
+        const home = (path: string) => `~/${relative(realpathSync(homedir()), join(directory, path))}`
+        const refused = { status: 1, stderr: expect.stringContaining('Refusing to read a declared environment instance or secrets directory') }
+        for (const path of [secret, join(directory, secret), home(secret)]) expect(call('read', { path }), path).toMatchObject(refused)
+        // Version 2 ignores version 1's argument name, so a harmless path in it proves nothing.
+        expect(call('read', { filePath: 'env/service.env.example', path: secret })).toMatchObject(refused)
+        // `local:` names this machine only while a flag is on, and a folder otherwise, so neither reading can be judged.
+        const prefixed = { status: 1, stderr: expect.stringContaining('without the local: prefix') }
+        for (const path of [`local:${join(directory, secret)}`, `local:/../${secret}`]) expect(call('read', { path }), path).toMatchObject(prefixed)
+        expect(call('patch', { patchText: `*** Begin Patch\n*** Delete File: local:/../${secret}\n*** End Patch` })).toMatchObject(prefixed)
+        expect(call('grep', { pattern: 'TOKEN', path: home('env/.secrets') })).toMatchObject(refused)
+        expect(call('shell', { command: `cat ${secret}` })).toMatchObject(refused)
+        expect(call('shell', { command: 'cat app/local.vars', workdir: home('env/.secrets') })).toMatchObject(refused)
+        for (const path of [secret, home(secret)]) {
+            expect(call('patch', { patchText: `*** Begin Patch\n*** Update File: ${path}\n@@\n-synthetic\n+other\n*** End Patch` }), path).toMatchObject({ status: 1, stderr: expect.stringContaining('Refusing') })
+            for (const tool of ['write', 'edit']) expect(call(tool, { path, content: 'other', oldString: 'synthetic', newString: 'other' }), `${tool} ${path}`).toMatchObject({ status: 1, stderr: expect.stringContaining('Refusing') })
+        }
+        // The plugin is told the project's directory, never the one `cd` moved to, so later relative paths would be judged from the wrong place.
+        expect(call('cd', { path: 'env/.secrets' })).toMatchObject({ status: 1, stderr: expect.stringContaining('workdir') })
+        expect(call('shell', { cmd: 'pwd' })).toMatchObject({ status: 1, stderr: expect.stringContaining('malformed applicable payload') })
+        expect(call('read', { path: 'env/service.env.example' })).toMatchObject({ status: 0, stderr: '' })
+        expect(call('shell', { command: 'cat service.env.example', workdir: 'env' })).toMatchObject({ status: 0, stderr: '' })
+        expect(call('patch', { patchText: '*** Begin Patch\n*** Add File: notes.md\n+note\n*** End Patch' })).toMatchObject({ status: 0, stderr: '' })
+        // A tool the guard does not judge keeps its own arguments, whatever they look like.
+        expect(call('webfetch', { url: 'https://example.test', path: 'local:/demo' })).toMatchObject({ status: 0, stderr: '' })
+        // An indented line inside an update is the file's own text, not a header.
+        expect(call('patch', { patchText: '*** Begin Patch\n*** Update File: notes.md\n@@\n *** Add File: local:/demo\n+more\n*** End Patch' })).toMatchObject({ status: 0, stderr: '' })
+        // OpenCode 2 can serve a project from a process started anywhere.
+        const elsewhere = dirname(directory)
+        expect(call('read', { path: secret }, elsewhere)).toMatchObject(refused)
+        expect(call('shell', { command: 'cat service.env', workdir: 'env' }, elsewhere)).toMatchObject(refused)
+        expect(call('shell', { command: 'cat env/.secrets/app/*' }, join(directory, 'env'))).toMatchObject({ status: 1 })
+        expect(call('read', { path: 'env/service.env.example' }, elsewhere)).toMatchObject({ status: 0, stderr: '' })
+    }, 60_000)
+
+    it('gives OpenCode 1 the same hooks from the default export it reads first', async () => {
+        const directory = await isolatedProjectRoot('cockpit-opencode-default-')
+        const result = complete(expandRestrictions(await input({ canonicalProjectRoot: directory })))
+        const loaded = await import(pathToFileURL(join(directory, target(result, 'opencode').files[0]!.path)).href) as {
+            default: { id: string; server: (project: unknown) => Promise<Record<string, unknown>> }
+        }
+        expect(loaded.default.id).toBe('cockpit.restrictions')
+        expect(Object.keys(await loaded.default.server({ directory }))).toEqual(['tool.execute.before'])
+    })
 
     it('runs the generated Codex hook from a cockpit directory inside a larger Git repository', async () => {
         const directory = await isolatedProjectRoot('cockpit-hook-subdirectory-')

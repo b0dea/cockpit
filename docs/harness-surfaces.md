@@ -121,12 +121,15 @@ machine (a Codex home exists); before that, no Codex session can skip the hook.
 
 ### OpenCode version
 
-Use OpenCode 1. The guard is a version 1 plugin, and OpenCode 2
-[does not run those](https://opencode.ai/docs/build/plugins/migrate-v1). Both install a command named
-`opencode`, so an update can replace one with the other while the generated plugin stays in place.
-`cockpit doctor` and `cockpit check` ask the `opencode` on `PATH` for its version and report
-`OPENCODE_GUARD_UNSUPPORTED` for any other major version, or when it does not answer. Without OpenCode
+OpenCode 2 [changed how a plugin is written](https://opencode.ai/docs/build/plugins/migrate-v1), and the
+generated file serves it and later releases of OpenCode 1. `cockpit doctor` and `cockpit check` ask the
+`opencode` on `PATH` for its version. They report [`OPENCODE_GUARD_UNSUPPORTED`](troubleshooting.md), with
+the versions to use, for one the guard does not support, or when it does not answer. Without OpenCode
 installed they say nothing.
+
+In OpenCode 2 the guard refuses the `cd` tool, which exists only with the `machines` flag on: the plugin
+is told the project's directory, not the one a session moved to. Name a directory in `workdir` instead.
+OpenCode grades work orders only in version 1, whose `--pure` flag the grader needs.
 
 ### Session-start drift check
 

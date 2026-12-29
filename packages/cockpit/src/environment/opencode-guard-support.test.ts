@@ -20,13 +20,13 @@ async function inspect(script?: string) {
 }
 
 describe('OpenCode guard support', () => {
-    it('warns, naming the version, when the installed OpenCode does not run the guard plugin', async () => {
-        expect(await inspect('echo 2.6.7')).toEqual([expect.objectContaining({ severity: 'warning', code: 'OPENCODE_GUARD_UNSUPPORTED',
-            target: '.opencode/plugin/cockpit-guards.js', message: expect.stringContaining('OpenCode 2.6.7') })])
+    it.each([['echo 3.0.0', '3.0.0'], ['echo opencode v3.1.4', '3.1.4'], ['echo 1.18.28', '1.18.28']])('warns, naming the version, when the guard plugin does not support the installed OpenCode (%s)', async (script, version) => {
+        expect(await inspect(script)).toEqual([expect.objectContaining({ severity: 'warning', code: 'OPENCODE_GUARD_UNSUPPORTED',
+            target: '.opencode/plugin/cockpit-guards.js', message: expect.stringContaining(`OpenCode ${version},`) })])
     })
 
-    it('says nothing for the major version the guard was measured on, or when OpenCode is not installed', async () => {
-        expect(await inspect('echo 1.19.6')).toEqual([])
+    it('says nothing for a version the guard plugin supports, or when OpenCode is not installed', async () => {
+        for (const version of ['1.19.6', '1.18.29', '2.6.7', 'opencode v2.6.7']) expect(await inspect(`echo ${version}`), version).toEqual([])
         expect(await inspect()).toEqual([])
     })
 

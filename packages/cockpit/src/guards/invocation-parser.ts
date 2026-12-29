@@ -2,6 +2,7 @@ import { posix } from 'node:path'
 import { isProxy, isUint8Array } from 'node:util/types'
 import { hasErrorCode, RefusalError, snapshotJson, type JsonSnapshot, type JsonSnapshotObject } from '../environment/contract.js'
 import { exactKeys } from '../exact-keys.js'
+import { patchHeader } from './patch-header.js'
 
 export const GUARD_INPUT_LIMITS = Object.freeze({ inputBytes: 65_536, invocations: 256, words: 4_096, wordBytes: 4_096, paths: 256, pathBytes: 4_096 })
 
@@ -2125,15 +2126,15 @@ function patchPaths(command: string): { paths: string[]; removed: string[] } {
     if (lines.shift() !== '*** Begin Patch' || lines.pop() !== '*** End Patch') refuse('Malformed patch envelope.')
     const paths: string[] = []
     const removed: string[] = []
-    let update = false
+    let previous: string | undefined
     for (const line of lines) {
-        const header = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/.exec(line)
+        const header = patchHeader(line, previous === 'Update File' || previous === 'Move to')
         if (header) {
-            if (header[1] === 'Move to' && !update) refuse('Patch move lacks an update source.')
-            if (header[1] === 'Move to') removed.push(paths.at(-1)!)
-            if (header[1] === 'Delete File') removed.push(path(header[2]))
-            paths.push(path(header[2]))
-            update = header[1] === 'Update File'
+            if (header.kind === 'Move to' && previous !== 'Update File') refuse('Patch move lacks an update source.')
+            if (header.kind === 'Move to') removed.push(paths.at(-1)!)
+            if (header.kind === 'Delete File') removed.push(path(header.path))
+            paths.push(path(header.path))
+            previous = header.kind
         } else if (!paths.length || !(line.startsWith('+') || line.startsWith('-') || line.startsWith(' ') || line.startsWith('@@') || line === '*** End of File' || line === '')) {
             refuse('Unsupported patch structure.')
         }

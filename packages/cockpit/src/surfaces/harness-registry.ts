@@ -21,8 +21,8 @@ const codexFiring = Object.freeze({
     provenance: 'only after a person trusts the hook: untrusted, Codex skipped it and git push ran; trusted (forced with --dangerously-bypass-hook-trust), it refused the push. Trust is per machine and cockpit doctor warns until it is given. Answers (2026-11-14, 0.168.0, codex exec with the hook trusted by flag): a hook answering permissionDecision deny on exit 0 refused its command and Codex quoted the reason, while one answering allow left its command to run as an unanswered one did and a hook under a misspelled event never ran; the binary names allow and ask answers as unsupported, so the guard answers allow with nothing here. Timeout (2026-12-25, 0.180.0, codex exec with synthetic hooks trusted by flag): a hook that outlived its timeout left its command to run, the same hook with onFailure "block" refused it, and a control hook exiting 2 refused its command',
 })
 const openCodeFiring = Object.freeze({
-    state: 'enforced' as const, evidence: 'not_applicable' as const, measuredOn: '2026-11-01', measuredVersion: '1.19.4',
-    provenance: 'the plugin refused git push and a native read of a secrets file while an unprotected read stayed allowed; before read was routed through the guard, the same read returned the file',
+    state: 'enforced' as const, evidence: 'not_applicable' as const, measuredOn: '2026-12-29', measuredVersion: '2.6.7',
+    provenance: 'opencode run against a scripted model, with a guard that refuses one directory: the plugin refused a read, shell command, write, edit, patch, grep and glob naming it, and a shell command nested in the execute tool, while an unprotected read and shell command ran. The control, the plugin written for version 1 alone, was never called, and the same calls read and changed the protected file. 2.0.0 refused the same direct calls, and 1.18.29 and 1.19.5 theirs of read, bash, write and grep',
 })
 // The session-start drift check is guidance: the tool runs `cockpit check` as a session starts and
 // shows its report to the agent, which nothing makes act on it. Each run below put a marker line from

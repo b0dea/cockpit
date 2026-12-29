@@ -33,6 +33,8 @@ describe('instruction frontmatter', () => {
             [edit(skill, 'absent text', 'hooks: {}'), 'allow'],
             [patch(skill, `*** Begin Patch\n*** Update File: ${skill}\n@@\n-Body.\n+Another body.\n*** End Patch\n`), 'allow'],
             [patch(skill, `*** Begin Patch\n*** Update File: ${skill}\n@@\n name: probe\n+hooks: {}\n*** End Patch\n`), 'deny'],
+            // Codex and OpenCode ignore spaces around a header.
+            [patch(skill, `*** Begin Patch\n*** Add File: notes.md\n+note\n *** Add File:  ${skill} \n+---\n+hooks: {}\n+---\n*** End Patch\n`), 'deny'],
             // Any other file, and any other tool, is not this check's.
             [write(`${root}/docs/hooks.md`, '---\nhooks: {}\n---\n'), 'allow'],
             [{ ...write(skill, current), tool: 'Bash' }, 'allow'],
