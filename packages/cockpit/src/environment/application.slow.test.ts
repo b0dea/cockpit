@@ -2088,6 +2088,84 @@ describe('guard policy construction', () => {
         expect(turns).toBeGreaterThan(2)
     }, 120_000)
 
+    it('judges a call when a secret file appears while the policy is built, and refuses while they keep appearing', async () => {
+        const { root, configPath, request, adapters } = await installedGuardRequest()
+        const secrets = join(root, 'env/.secrets')
+        const alias = join(root, 'notes.txt')
+        const had = existsSync(secrets)
+        mkdirSync(secrets, { recursive: true })
+        const saved: string[] = []
+        // What a test run saving its sign-ins does. Each file has a second name outside, the newest one's.
+        const save = () => {
+            const secret = join(secrets, `session-${saved.length}.json`)
+            saved.push(secret)
+            writeFileSync(secret, '')
+            rmSync(alias, { force: true })
+            linkSync(secret, alias)
+        }
+        let policies = 0
+        const judge = async (times: number, input: GuardEvaluationApplicationInput) => {
+            policies = 0
+            const observeCheckout: typeof adapters.observeCheckout = async (...given) => {
+                const observed = await adapters.observeCheckout(...given)
+                policies += 1
+                if (policies <= times) policyConstruction.during = save
+                return observed
+            }
+            try { return (await runGuardEvaluationApplication(input, { ...adapters, observeCheckout })).decision }
+            finally { policyConstruction.during = undefined }
+        }
+        const refused = { decision: 'unavailable', reason: expect.stringContaining('identity changed during policy construction') }
+        try {
+            const twice = await judge(2, request)
+            expect(twice, twice.reason).toMatchObject({ decision: 'allow' })
+            // The policy judged by is the one that knows the new file, whatever name reaches it.
+            const read = await judge(1, { ...request, payload: shellPayload('cat notes.txt', root) })
+            expect(read, read.reason).toMatchObject({ decision: 'deny' })
+            expect(await judge(Infinity, request)).toMatchObject(refused)
+            expect(policies).toBe(3)
+            // An edit since sync is not judged by the older configuration for it, which would settle on the next try.
+            copyFileSync(configPath, join(root, '.cockpit/local/guard-config'))
+            writeFileSync(configPath, `${readFileSync(configPath, 'utf8')}\n# edited\n`)
+            expect(await judge(3, request)).toMatchObject(refused)
+            expect(policies).toBe(3)
+        } finally {
+            for (const path of [alias, ...saved]) rmSync(path, { force: true })
+            if (!had) rmSync(secrets, { recursive: true, force: true })
+        }
+    }, 120_000)
+
+    it('reads which checkout a sibling is served from again with the policy', async () => {
+        const { root, request, adapters } = await installedGuardRequest()
+        const secrets = join(root, 'env/.secrets')
+        const had = existsSync(secrets)
+        mkdirSync(secrets, { recursive: true })
+        const record = join(root, '.cockpit/local/sibling-checkouts')
+        const before = existsSync(record) ? readFileSync(record) : undefined
+        let policies = 0
+        const observeCheckout: typeof adapters.observeCheckout = async (...given) => {
+            const observed = await adapters.observeCheckout(...given)
+            policies += 1
+            // The record is unreadable by the time the policy is built again, so using the first read of it would allow.
+            if (policies === 1) policyConstruction.during = () => {
+                writeFileSync(join(secrets, 'session.json'), '')
+                writeFileSync(record, 'not a record')
+            }
+            return observed
+        }
+        try {
+            const { decision } = await runGuardEvaluationApplication(request, { ...adapters, observeCheckout })
+            expect(policies).toBe(2)
+            expect(decision, decision.reason).toMatchObject({ decision: 'unavailable' })
+        } finally {
+            policyConstruction.during = undefined
+            if (before) writeFileSync(record, before)
+            else rmSync(record, { force: true })
+            rmSync(join(secrets, 'session.json'), { force: true })
+            if (!had) rmSync(secrets, { recursive: true, force: true })
+        }
+    }, 120_000)
+
     it('refuses a root or protected path replaced, or one that appears, while the policy is built', async () => {
         const changes: Readonly<Record<string, (root: string) => void>> = {
             'a root replaced': root => { renameSync(join(root, 'app'), join(root, 'app-before')); cpSync(join(root, 'app-before'), join(root, 'app'), { recursive: true }) },

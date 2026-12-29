@@ -632,16 +632,29 @@ export async function runGuardEvaluationApplication(
         const { publication, manifestRead, published } = authenticated
         const git = await adapters.resolveGit()
         if (git.state !== 'available') return unavailable('Guard checkout observation requires an authenticated Git executable.')
-        const build = async (from: LoadedConfigProjection) => {
+        const buildOnce = async (from: LoadedConfigProjection, siblings?: Promise<SiblingCheckoutRecordRead>) => {
             const observed = await adapters.observeCheckout({ source: from.source, cockpitName: from.config.cockpit.name,
                 observedAt: new Date().toISOString(), env: {}, gitExecutable: git.value })
             return { checkout: observed, config: from.config, source: { path: from.source.path, sha256: from.source.sha256 },
-                prepared: await prepareGuardEvaluationPolicy({ configuration: from, checkout: observed, configPath: identity.configPath }, checkoutsPending.then(unwrap)) }
+                prepared: await prepareGuardEvaluationPolicy({ configuration: from, checkout: observed, configPath: identity.configPath }, siblings) }
+        }
+        // Work beside the call changes what the policy was built from, as a test run saving a sign-in below env/.secrets
+        // does. That says nothing about the call, so the policy is built again from the start, from the same configuration;
+        // files that change every time leave the call refused.
+        const build = async (from: LoadedConfigProjection) => {
+            let built = await buildOnce(from, checkoutsPending.then(unwrap))
+            for (let again = 0; again < 2 && evidenceChanged(built.prepared); again += 1) {
+                const reloaded = await adapters.loadConfig(from.source.path)
+                if (reloaded.kind !== 'complete' || reloaded.result.source.path !== from.source.path || reloaded.result.source.sha256 !== from.source.sha256) break
+                built = await buildOnce(reloaded.result)
+            }
+            return built
         }
         let built = await build(declared)
         // An edit that widens nothing but whose policy cannot be built, such as a sibling that escapes its
         // root, leaves the configuration last synced to judge by, as an edit that does not load does.
-        if (built.prepared.kind !== 'complete' && declared === loaded.result && loaded.result.source.sha256 !== identity.configSha256) {
+        // Files that keep changing are not the edit's doing, and the configuration last synced may lack a rule it adds.
+        if (built.prepared.kind !== 'complete' && !evidenceChanged(built.prepared) && declared === loaded.result && loaded.result.source.sha256 !== identity.configSha256) {
             // Only a record that builds is a way out: a failure it shares, such as an unreadable checkout, has
             // nothing to do with the edit and is reported as it is.
             const recorded = await lastSynced()
@@ -1305,8 +1318,14 @@ interface GuardEvaluationPolicyInput {
     readonly configPath?: string
 }
 
+const GUARD_EVIDENCE_CHANGED = 'guard root or instance identity changed during policy construction'
+
 function guardPolicyRefusal(message: string): EnvironmentCommandOutcome<PreparedGuardEvaluationPolicy> {
     return lifecycleRefusal(ENVIRONMENT_CODES.LIFECYCLE_EVIDENCE_INVALID, message, 'guard-policy')
+}
+
+function evidenceChanged(prepared: EnvironmentCommandOutcome<PreparedGuardEvaluationPolicy>): boolean {
+    return prepared.kind !== 'complete' && prepared.diagnostics[0]?.message === GUARD_EVIDENCE_CHANGED
 }
 
 /**
@@ -1466,7 +1485,7 @@ export async function prepareGuardEvaluationPolicy(
             const cockpitPackageDirectories = installed.filter(path => realpathSync(path) === realpathSync(packageRoot))
             secretFiles = guardSecretFiles(canonicalRoot)
             const protectedFilesLinked = secretFiles.linked || instances.some(item => (identities.get(item.path)?.nlink ?? 1) > 1)
-            if (!evidenceHolds()) throw new RefusalError('guard policy root or instance identity changed during construction')
+            if (!evidenceHolds()) return guardPolicyRefusal(GUARD_EVIDENCE_CHANGED)
             // Each repository's checkouts among the roots, as Git records them: a secret copied to the same place in another
             // lands where the same denials keep it.
             const checkoutGroups = [...new Map([...allowedRoots].flatMap(top => {
@@ -1523,7 +1542,7 @@ export async function prepareGuardEvaluationPolicy(
         const current = await loadCockpitConfig(loaded.source.path)
         const revalidated = current.kind === 'complete' ? consumeLoadedConfigProjection(current.result) : undefined
         if (!revalidated || !sameSource(revalidated.source, loaded.source)) return guardPolicyRefusal('guard configuration source changed during policy construction')
-        if (!evidenceHolds()) return guardPolicyRefusal('guard root or instance identity changed during policy construction')
+        if (!evidenceHolds()) return guardPolicyRefusal(GUARD_EVIDENCE_CHANGED)
         return { kind: 'complete', status: 0, diagnostics: [], result: { policy: result.result.policy } }
     } catch (error) {
         return guardPolicyRefusal(`guard policy construction failed: ${errorCause(error)}`)
