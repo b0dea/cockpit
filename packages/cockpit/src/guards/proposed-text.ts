@@ -1,6 +1,7 @@
 // Owns how the guard applies an edit, write or patch to a file's current text, so it can judge the
 // text the call would leave there.
 import type { GuardFileContent } from './invocation-parser.js'
+import { patchHeader } from './patch-header.js'
 
 /** Applies one `*** Update File` section of a patch to `text`, or undefined when a hunk does not match exactly once. */
 function applyPatchSection(text: string, lines: readonly string[]): string | undefined {
@@ -43,17 +44,19 @@ export function proposedText(content: GuardFileContent, isTarget: (path: string)
         next = applied
         return true
     }
+    let inUpdate = false
     for (const line of lines) {
-        const header = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/.exec(line)
+        const header = patchHeader(line, inUpdate)
         if (!header) { section?.push(line); continue }
+        inUpdate = header.kind === 'Update File' || header.kind === 'Move to'
         if (!flush()) return undefined
         section = undefined; target = undefined
-        if (!isTarget(header[2]!)) continue
+        if (!isTarget(header.path)) continue
         touched = true
         // Deleting or moving the file leaves no text to judge.
-        if (header[1] === 'Delete File' || header[1] === 'Move to') return undefined
+        if (header.kind === 'Delete File' || header.kind === 'Move to') return undefined
         section = []
-        target = header[1] === 'Add File' ? 'add' : 'update'
+        target = header.kind === 'Add File' ? 'add' : 'update'
     }
     if (!flush()) return undefined
     return touched ? next : 'untouched'

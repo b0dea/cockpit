@@ -228,6 +228,21 @@ describe('guard invocation capture', () => {
         expect(parseGuardInput({ ...patch(1), tool_input: { command: '*** Begin Patch\n*** Update File: old\n*** Move to: new\n@@\n-a\n+b\n*** End Patch' } })).toMatchObject({ status: 'parsed', paths: ['old', 'new'], removed: ['old'] })
     })
 
+    it('reads a patch header with the spaces Codex and OpenCode ignore', () => {
+        // Codex 0.180.0 and OpenCode 2.6.7 trim a header line, so each of these names `secret` to them.
+        const targets = (...lines: string[]) => parseGuardInput({ hook_event_name: 'PreToolUse', tool_name: 'apply_patch', cwd: '/workspace/project',
+            tool_input: { command: ['*** Begin Patch', '*** Add File: a', '+ok', ...lines, '*** End Patch'].join('\n') } })
+        for (const header of ['*** Delete File: secret ', ' *** Delete File: secret', '\t*** Delete File: secret', '*** Delete File:  secret']) {
+            expect(targets(header), header).toMatchObject({ status: 'parsed', paths: ['a', 'secret'], removed: ['secret'] })
+        }
+        expect(targets(' *** Update File: b', '*** Move to: secret ', '@@', '-x', '+y')).toMatchObject({ status: 'parsed', paths: ['a', 'b', 'secret'], removed: ['b'] })
+        // A separator JavaScript's `.` skips does not hide the header.
+        expect(targets(' *** Delete File: a\u2028b')).toMatchObject({ status: 'parsed', removed: ['a\u2028b'] })
+        // Added text that looks like a header stays text, and so does an indented line of the file an update changes.
+        expect(targets('*** Update File: b', '@@', ' *** Delete File: secret', '-x')).toMatchObject({ status: 'parsed', paths: ['a', 'b'], removed: [] })
+        expect(targets('+*** Delete File: secret')).toMatchObject({ status: 'parsed', paths: ['a'] })
+    })
+
     it('marks a word whose expansion it cannot see, and refuses one that chooses what runs or where', () => {
         const mark = {}
         const command = 'git add src/*.ts "$FILE" lib; echo "$(git rev-parse HEAD)"'

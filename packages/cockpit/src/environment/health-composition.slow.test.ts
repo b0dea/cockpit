@@ -624,8 +624,8 @@ describe('production health adapter composition', { timeout: 180_000 }, () => {
             { matcher: 'Bash', hooks: [{ type: 'command', command: 'exit 0' }] }] } }))
         // Codex has run as this user, so it has a home, but has recorded no trust.
         await mkdir(join(candidate.home, '.codex'))
-        // Beside it, an OpenCode the guard plugin does not run on.
-        await writeFile(join(candidate.root, 'opencode'), '#!/bin/sh\necho 2.6.7\n', { mode: 0o755 })
+        // Beside it, an OpenCode the guard plugin does not support.
+        await writeFile(join(candidate.root, 'opencode'), '#!/bin/sh\necho 3.0.0\n', { mode: 0o755 })
         const adapters = createHealthCommandAdapters({
             configPath: candidate.configPath,
             env: { PATH: `${candidate.root}:${process.env.PATH}`, HOME: candidate.home },

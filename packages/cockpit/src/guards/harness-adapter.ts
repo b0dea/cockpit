@@ -66,7 +66,7 @@ export function adaptGuardDecision(harness: unknown, input: unknown, call: Reado
 export function normalizeOpenCodeInput(input: unknown): JsonSnapshotObject | undefined {
     const value = snapshotJson(input)
     if (!record(value) || !exactKeys(value, ['tool', 'args', 'cwd']) || typeof value.tool !== 'string' || !record(value.args) || !absolute(value.cwd)) return undefined
-    const tools: Record<string, string> = { bash: 'Bash', edit: 'Edit', write: 'Write', apply_patch: 'apply_patch' }
+    const tools: Record<string, string> = { bash: 'Bash', shell: 'Bash', edit: 'Edit', write: 'Write', apply_patch: 'apply_patch', patch: 'apply_patch' }
     const tool = Object.hasOwn(tools, value.tool) ? tools[value.tool] : undefined
     if (!tool) return undefined
     const field = tool === 'Bash' ? value.args.command : tool === 'apply_patch' ? value.args.patchText : value.args.filePath ?? value.args.path ?? value.args.file

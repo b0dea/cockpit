@@ -114,6 +114,9 @@ describe('OpenCode input', () => {
         expect(parseGuardInput(normalized)).toMatchObject({ status: 'parsed', unreadable: { text: 'eval "echo 1"' } })
         expect(normalizeOpenCodeInput({ tool: 'apply_patch', args: { patchText: 'raw patch' }, cwd })).toEqual({ hook_event_name: 'PreToolUse', tool_name: 'apply_patch', tool_input: { command: 'raw patch' }, cwd })
         expect(normalizeOpenCodeInput({ tool: 'write', args: { filePath: 'src/a.ts', content: 'text' }, cwd })).toEqual({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: 'src/a.ts' }, cwd })
+        // OpenCode 2 names the same tools shell and patch.
+        expect(normalizeOpenCodeInput({ ...raw, tool: 'shell' })).toEqual(normalized)
+        expect(normalizeOpenCodeInput({ tool: 'patch', args: { patchText: 'raw patch' }, cwd })).toMatchObject({ tool_name: 'apply_patch', tool_input: { command: 'raw patch' } })
         expect(normalizeOpenCodeInput({ tool: 'bash', args: {}, cwd })).toBeUndefined()
     })
 })
