@@ -13,6 +13,13 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.68
+
+### Patch Changes
+
+- 6f4d09e: The guard runs in OpenCode 2. The generated plugin was written for OpenCode 1, which version 2 does not load, so its tool calls went unjudged; one file now serves version 2 and 1.18.29 or newer. `cockpit doctor` also reads a version printed as `opencode v2.6.7`.
+- 6f4d09e: The guard reads a patch header with spaces around the line or its path, as Codex and OpenCode do. It took ` *** Delete File: .env` after an added file for that file's text, and a trailing space for part of the name, so the patch reached a file the guard refuses.
+
 ## 0.1.67
 
 ### Patch Changes
