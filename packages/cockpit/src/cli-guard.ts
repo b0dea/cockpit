@@ -62,6 +62,7 @@ export async function runGuardCommand(
 ): Promise<number> {
     let harness: SurfaceTarget | undefined
     let leavesSandbox = false
+    let bypassesPermissions = false
     type Response = Awaited<ReturnType<typeof runGuardEvaluationApplication>>
     const evaluate = async (): Promise<Response> => {
         try {
@@ -80,6 +81,7 @@ export async function runGuardCommand(
             const raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, bytes))
             const native = JSON.parse(raw)
             leavesSandbox = native?.tool_input?.dangerouslyDisableSandbox === true
+            bypassesPermissions = native?.permission_mode === 'bypassPermissions'
             const mcp = harness === 'claudecode' && typeof native?.tool_name === 'string' && native.tool_name.startsWith('mcp__')
             const textFields = typeof native?.tool_name === 'string' && Object.hasOwn(CALL_TEXT_FIELDS, native.tool_name) ? CALL_TEXT_FIELDS[native.tool_name] : undefined
             const withoutText = !mcp && textFields !== undefined && bytes > GUARD_INPUT_LIMITS.inputBytes
@@ -139,7 +141,7 @@ export async function runGuardCommand(
     })
     // Project once at the publication boundary; adapters only spell the closed decision.
     const projected = JSON.parse(renderJsonResponse({ result: response.decision, diagnostics: response.diagnostics }, response.fixContext)) as { result: typeof response.decision }
-    const output = adaptGuardDecision(harness, projected.result, { leavesSandbox })
+    const output = adaptGuardDecision(harness, projected.result, { leavesSandbox, bypassesPermissions })
     io.stdout.write(output.stdout)
     io.stderr.write(output.stderr)
     const status: number = output.exitCode

@@ -9,7 +9,7 @@ import { formatShellCommand, installedSyncLine } from '../fix-catalogue.js'
 import { classifyReadOnlyInvocation, cockpitLauncherPrefix, findPrintsOnlyMetadata, gitContentOperands, gitGrepReadsIgnored, gitPrintedFiles, gitRelativePrefix, type ReadOnlyAccess, type SearchGlobs } from './read-only.js'
 import { SURFACE_EXECUTION_CONTROL_PATHS } from '../surfaces/harness-registry.js'
 import { AGENT_HOME_TOOLS, classifyAgentHomeEntry, type AgentHomeTool } from './agent-homes.js'
-import { GUARD_RULES, guardRuleAction, guardRuleActions, isGuardRuleName, type GuardRuleName, type GuardRuleOverrides } from './rules.js'
+import { GUARD_RULES, guardRuleAction, guardRuleActions, isGuardRuleName, type GuardRuleAction, type GuardRuleName, type GuardRuleOverrides } from './rules.js'
 
 /**
  * The cockpit commands that run the words after their `--` as a command of their own, and where it
@@ -50,6 +50,8 @@ interface GuardDeclaredDeny {
     readonly containsAny?: readonly string[]
     readonly reason: string
     readonly fix?: string
+    /** A `[[guards.ask]]` entry: the person is asked instead of the call being refused. */
+    readonly ask?: true
 }
 export interface GuardEvaluationPolicy {
     readonly canonicalRoot: string
@@ -184,8 +186,10 @@ interface PathInspectionRequest {
     readonly glob?: string
     /** For an `unignored-search`, it is `rg --hidden <pattern> .` from the path, which reads hidden entries there that only an ignore file above ignores. */
     readonly hiddenHere?: true
-    /** For an `unignored-search` that skips hidden entries, the including globs that can still make it enter one. */
+    /** For an `unignored-search` that skips hidden entries, the including globs that can still make it read one. */
     readonly entering?: readonly string[]
+    /** For an `unignored-search` with `entering`, a file type it names may still make it read a hidden file. */
+    readonly typed?: true
     /** For a `search`, the reading tool follows links, so a link below the path leaves its `sensitive` unknown (null). */
     readonly followsLinks?: true
     /**
@@ -204,10 +208,11 @@ export type PathInspection = (request: PathInspectionRequest) => unknown
 /**
  * `defer` leaves the call to the agent tool's own permissions: no hook answer, so the tool asks the person.
  * Every `deny` and `defer` a built-in rule produced names it, so `[guards.rules]` can move it; a person's
- * own `[[guards.deny]]` or MCP tool list names none.
+ * own `[[guards.deny]]` or MCP tool list names none. `ask` has the agent tool put the call to the person whatever its
+ * own permissions say, as `[guards.rules]` or `[[guards.ask]]` states.
  */
 export interface GuardDecision {
-    readonly decision: 'allow' | 'defer' | 'deny' | 'unavailable'
+    readonly decision: 'allow' | 'defer' | 'ask' | 'deny' | 'unavailable'
     readonly reason: string
     readonly rule?: GuardRuleName
 }
@@ -280,8 +285,8 @@ const shellWord = (word: string) => /^[\w./@%+=:,-]+$/.test(word) ? word : `'${w
 // The guard refuses only what crosses a boundary it keeps; a form it cannot read runs, as a project script it cannot read
 // runs, unless that form is how the boundary would be crossed unseen.
 const deny = (reason: string, rule: GuardRuleName): GuardDecision => ({ decision: 'deny', reason, rule })
-// A refusal a person declared in cockpit.toml, which no rule moves.
-const declaredDenial = (rule: GuardDeclaredDeny): GuardDecision => ({ decision: 'deny', reason: `${rule.reason}${rule.fix ? ` Fix: ${rule.fix}` : ''}` })
+// What a person declared in cockpit.toml about a command, which no rule moves.
+const declaredDecision = (rule: GuardDeclaredDeny): GuardDecision => ({ decision: rule.ask ? 'ask' : 'deny', reason: `${rule.reason}${rule.fix ? ` Fix: ${rule.fix}` : ''}` })
 // A refusal names the command it judged, so an agent can tell which part of a chain was refused.
 const named = (invocation: ParsedInvocation) => {
     const words = invocation.executable === null ? [] : [invocation.executable, ...invocation.argv]
@@ -305,7 +310,7 @@ const adminMergeDeferred = '`gh pr merge --admin` bypasses branch protection, so
 const apiMergeDeferred = 'A `gh api` call that merges a pull request or enables auto-merge, or a GraphQL query the guard does not read, can merge past what `gh pr merge` shows, so the call is left to the agent tool\'s own permissions, where a person approves it.'
 
 /**
- * A rule's decision under the person's `[guards.rules]`: a denial or deferral moved to deny, to approve (a
+ * A rule's decision under the person's `[guards.rules]`: a denial or deferral moved to deny, to ask, to approve (a
  * deferral) or to allow (undefined, so evaluation goes on as if the rule had not fired). Anything without a
  * rule, a person's own declaration or a check the guard could not complete, stands as it is.
  */
@@ -315,6 +320,8 @@ export function settleGuardDecision(decision: GuardDecision, rules: GuardRuleOve
     if (action === 'allow') return undefined
     if (action === 'deny') return decision.decision === 'deny' ? decision : { decision: 'deny', rule: decision.rule,
         reason: `Refusing ${GUARD_RULES[decision.rule].covers}: [guards.rules] ${decision.rule} is "deny" in ${posix.basename(configPath)}.` }
+    if (action === 'ask') return { decision: 'ask', rule: decision.rule,
+        reason: `[guards.rules] ${decision.rule} is "ask" in ${posix.basename(configPath)}, so a person decides: ${decision.reason}` }
     return decision.decision === 'defer' ? decision : { decision: 'defer', rule: decision.rule,
         reason: `[guards.rules] ${decision.rule} is "approve" in ${posix.basename(configPath)}, so the agent tool asks: ${decision.reason}` }
 }
@@ -416,8 +423,9 @@ function capturePolicy(value: unknown): GuardEvaluationPolicy | undefined {
         || p.checkoutGroups !== undefined && (!Array.isArray(p.checkoutGroups) || p.checkoutGroups.length > 256
             || p.checkoutGroups.some(group => !strings(group) || group.length < 2 || new Set(group).size !== group.length || !group.every(top => canonical(top) && roots.includes(top))))
         || !p.templates.every(confined)
-        || p.declaredDenies.length > 64 || p.declaredDenies.some((item) => !record(item)
-            || !keys(item, ['match', 'argv', 'reason', ...['containsAny', 'fix'].filter(key => item[key] !== undefined)])
+        || p.declaredDenies.length > 128 || p.declaredDenies.some((item) => !record(item)
+            || !keys(item, ['match', 'argv', 'reason', ...['containsAny', 'fix', 'ask'].filter(key => item[key] !== undefined)])
+            || item.ask !== undefined && item.ask !== true
             || item.containsAny !== undefined && (item.match !== 'prefix' || !ruleArgv(item.containsAny))
             || !['prefix', 'contains', 'variable'].includes(String(item.match)) || !ruleArgv(item.argv)
             || item.match === 'variable' && (item.argv.length !== 1 || !GUARD_VARIABLE.test(item.argv[0]!)) || !scalar(item.reason)
@@ -3038,19 +3046,23 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const secretFile = (evidence: JsonSnapshotObject) => evidence.identity !== null && secretFiles?.has(evidence.identity as string) === true
     let authorityUnavailable: GuardDecision | undefined
     let hardDeny: GuardDecision | undefined
-    // Denials a person moved to approve: the call is left to the agent tool unless something still refuses it.
+    // Denials a person moved to approve or ask, and calls `[[guards.ask]]` names: the call is left to the agent tool, or
+    // put to the person, unless something still refuses it.
     const approvals: GuardDecision[] = []
+    const opens = (action: GuardRuleAction) => action === 'approve' || action === 'ask'
+    // Asking the person outranks leaving the call to the tool, which may run it unprompted.
+    const settledApproval = () => { const rows = approvals.flatMap(item => settled(item) ?? []); return rows.find(item => item.decision === 'ask') ?? rows[0] }
     // The action a denial takes under the person's rules; one a person declared, or without a rule, denies.
     const actionOf = (decision: GuardDecision) => decision.rule === undefined ? 'deny' : guardRuleAction(decision.rule, resolved.rules)
-    // The first denial that still refuses, else the first a person moved to approve: a rule moved to allow
+    // The first denial that still refuses, else the first a person is asked about, else the first moved to approve: a rule moved to allow
     // never hides another the same words break.
     const pick = (decisions: readonly (GuardDecision | undefined)[]) => decisions.find(item => item && actionOf(item) === 'deny')
-        ?? decisions.find(item => item && actionOf(item) === 'approve')
+        ?? decisions.find(item => item && actionOf(item) === 'ask') ?? decisions.find(item => item && actionOf(item) === 'approve')
     const hold = (decision: GuardDecision) => {
         if (decision.decision === 'deny') {
             const action = actionOf(decision)
             if (action === 'deny') hardDeny = decision
-            else if (action === 'approve') approvals.push(decision)
+            else if (opens(action)) approvals.push(decision)
         }
         else if (decision.decision === 'unavailable' && !authorityUnavailable) authorityUnavailable = decision
     }
@@ -3061,7 +3073,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const stops = (decision: GuardDecision) => { hold(decision); return actionOf(decision) === 'deny' }
     const holdRefusal = (invocation: ParsedInvocation, decision: GuardDecision) => {
         const action = actionOf(decision)
-        if (action === 'approve') approvals.push(decision)
+        if (opens(action)) approvals.push(decision)
         else if (action === 'deny' && !refusals.has(invocation)) refusals.set(invocation, decision)
     }
     // In the agent tool's own directories only the credential entries and key-file names are credentials; the
@@ -3190,7 +3202,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const declaredInText = (text: string) => {
         const words = (part: string) => part.split(/[\s;&|()<>`"'{}]+/).filter(Boolean)
         const whole = [words(text)], commands = text.replace(/\\\n/g, ' ').split(/[\n;&|()`{}]+/).map(words)
-        return resolved.declaredDenies.find(rule => rule.match === 'variable' ? variableSetInText(rule.argv[0]!).test(text) : (rule.containsAny ? commands : whole).some(run => run.some((_, at) => ruleMatchesAt(run, at, rule))))
+        return resolved.declaredDenies.filter(rule => rule.match === 'variable' ? variableSetInText(rule.argv[0]!).test(text) : (rule.containsAny ? commands : whole).some(run => run.some((_, at) => ruleMatchesAt(run, at, rule))))
     }
     // Shell the parser does not read is judged by the words its text spells: a refused name, host or push, or a person's
     // declared deny, and by the commands inside it the guard can read. Nothing else about it is known, so the rest is
@@ -3201,18 +3213,19 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const inner = unreadInner(input)
         const judged = inner.judged ?? input.unreadable.text
         const declared = declaredInText(judged)
+        const denied = declared.find(rule => !rule.ask)
         const fragment = EXPANDED_TARGET.some(target => target.test(outsideSingleQuotes(judged))) ? controlFragment(judged) : undefined
         const candidates = [...textDenials(judged, input.cwd, false, inner.readNames), ...fragment === undefined ? []
             : [deny(`Refusing a shell form the guard does not read (${input.unreadable.reason}) that writes or removes a path: ${expansionTargetReason(fragment)}`, 'guard-integrity')],
             ...sshKeys.size ? [sshKeyDenial] : []]
         const refusal = candidates.find(item => actionOf(item) === 'deny')
-        approvals.push(...candidates.filter(item => actionOf(item) === 'approve'))
+        approvals.push(...candidates.filter(item => opens(actionOf(item))), ...declared.filter(rule => rule.ask).map(declaredDecision))
         // A refusal a person moved to approve leaves the call to the agent tool; one that still denies is returned.
         const refuse = (decision: GuardDecision) => { if (actionOf(decision) === 'deny') return decision; approvals.push(decision); return undefined }
         // Running cockpit beside a form the guard cannot read is refused for the form; name it, so the fix is plain.
         if (refusal === unreadInstalledCodeDenial) return deny(`${refusal.reason} Here it is a form the guard does not read: ${input.unreadable.reason}`, 'guard-integrity')
         if (refusal) return refusal
-        if (declared) return declaredDenial(declared)
+        if (denied) return declaredDecision(denied)
         // A command the text runs is judged as written: a secret or the root read or archived through eval, a shell's -c,
         // script or xargs names nothing the text check finds. Only a refusal counts, since a run may be prose, such as a
         // heredoc's body, and a path outside the roots is read every day.
@@ -3237,6 +3250,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (held) break
             const judged = judgeRun(call)
             if (judged.decision === 'deny' || judged.decision === 'unavailable') held = judged
+            else if (judged.decision === 'ask') approvals.push(judged)
             else if (judged.decision === 'defer') deferred ??= judged
         }
         // A path the text only mentions may be a folder, which holds no text to read: outside the roots, where the inspector
@@ -3261,8 +3275,10 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         const dumped = dump ? refuse(dump) : undefined
         if (dumped) return dumped
         const unread = settled({ decision: 'defer', reason: unreadDeferred, rule: 'unread-shell' })
+        const approval = settledApproval()
+        if (unread?.decision !== 'deny' && approval?.decision === 'ask') return approval
         if (unread) return unread
-        if (approvals.length) return settled(approvals[0]!)!
+        if (approval) return approval
         if (deferred) return deferred
         const reaching = outside ? settled({ decision: 'defer', reason: outsideDeferred, rule: 'outside-reach' }) : undefined
         return reaching ?? ruleAllowed('unread-shell', 'The guard does not read this shell form and its words name nothing it refuses')
@@ -3893,7 +3909,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
             if (kind !== 'listing' && !secretFiles || kind === 'tree' && resolved.protectedFilesLinked) safe = false
             const globbed = kind === 'tree' ? globComponents(spelled) : []
             let evidence = resolvedEvidence({ path, cwd: access.cwd, operation: kind === 'tree' ? access.skipsIgnored ? 'unignored-search' : 'search' : kind === 'listing' ? 'list' : 'read',
-                ...access.skipsIgnored && globbed.length ? { glob: globbed.join('/') } : {}, ...access.hiddenHere && spelled === '.' ? { hiddenHere: true as const } : {}, ...kind === 'tree' && access.skipsIgnored && access.skipsHidden ? { entering: access.globs?.including ?? [] } : {}, ...kind === 'tree' && access.followsLinks ? { followsLinks: true as const } : {}, ...kind === 'tree' && access.carries ? { carries: true as const } : {} })
+                ...access.skipsIgnored && globbed.length ? { glob: globbed.join('/') } : {}, ...access.hiddenHere && spelled === '.' ? { hiddenHere: true as const } : {}, ...kind === 'tree' && access.skipsIgnored && access.skipsHidden ? { entering: access.globs?.including ?? [], ...access.skipsHidden === 'directories' ? { typed: true as const } : {} } : {}, ...kind === 'tree' && access.followsLinks ? { followsLinks: true as const } : {}, ...kind === 'tree' && access.carries ? { carries: true as const } : {} })
             // The inspector reads only files outside the roots. A folder a Git command names there limits what it prints of the
             // repository, which is judged as it is with no folder named, so the folder is inspected as a listing.
             if (!evidence && external && kind === 'read' && access.revisionOperands && !inspectedLink) evidence = resolvedEvidence({ path, cwd: access.cwd, operation: 'list' })
@@ -5078,8 +5094,10 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     if (sshKeys.size && !hardDeny) hold(sshKeyDenial)
     if (hardDeny) return hardDeny
     for (const invocation of [...input.invocations, ...invocations]) {
-        const declared = resolved.declaredDenies.find(rule => ruleMatches(invocation, rule))
-        if (declared) return declaredDenial(declared)
+        const declared = resolved.declaredDenies.filter(rule => ruleMatches(invocation, rule))
+        const denied = declared.find(rule => !rule.ask)
+        if (denied) return declaredDecision(denied)
+        approvals.push(...declared.map(declaredDecision))
     }
     if (authorityUnavailable) return authorityUnavailable
     for (const invocation of invocations) { const refusal = refusals.get(invocation); if (refusal) return refusal }
@@ -5089,7 +5107,9 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
         outside ? settled({ decision: 'defer', reason: outsideDeferred, rule: 'outside-reach' }) : undefined]
     const refused = leftToTool.find(item => item?.decision === 'deny')
     if (refused) return refused
-    if (approvals.length) return settled(approvals[0]!)!
+    const approval = settledApproval()
+    const asked = approval?.decision === 'ask' ? approval : leftToTool.find(item => item?.decision === 'ask')
+    if (asked ?? approval) return asked ?? approval!
     const deferred = leftToTool.find(item => item?.decision === 'defer')
     if (deferred) return deferred
     if (mergeDeferred) return ruleAllowed('gh-merge-admin', 'The call merges past branch protection')

@@ -29,6 +29,7 @@ const declared: Declared = {
     guards: {
         hosted_db_hosts: ['db.example.test'], vendor_endpoint_hosts: ['api.vendor.example.test'],
         deny: [{ prefix: ['make', 'deploy'], reason: 'Deploys are a person\'s.' }],
+        ask: [{ prefix: ['make', 'dump'], reason: 'It copies real data.' }],
         rules: { 'outside-reach': 'deny' },
         secret_paths: ['var/sessions'],
     },
@@ -64,6 +65,9 @@ describe('policyChange', () => {
         ['an emptied sibling list', config => { config.sibling[0].protected_branches = [] }, ['sibling.web.protected_branches']],
         ['a removed sibling list that named more than the cockpit protects', config => { delete config.sibling[0].protected_branches }, ['sibling.web.protected_branches']],
         ['a removed deny rule', config => { config.guards.deny = [] }, ['guards.deny']],
+        ['a command a person is no longer asked about', config => { config.guards.ask = [] }, ['guards.ask']],
+        ['a deny rule turned into a question', config => { config.guards.ask.push(config.guards.deny.pop()) }, ['guards.deny']],
+        ['a guard rule moved from deny to ask', config => { config.guards.rules['work-loss'] = 'ask' }, ['guards.rules.work-loss']],
         ['a deny rule narrowed to some words', config => { config.guards.deny = config.guards.deny.map((rule: object) => ({ ...rule, contains_any: ['--force'] })) }, ['guards.deny']],
         // Unsetting a rule returns it to its default, which widens where the setting was stricter.
         ['guard rules moved toward allow', config => { config.guards.rules = { 'force-push': 'approve' } }, ['guards.rules.force-push', 'guards.rules.outside-reach']],
@@ -123,6 +127,10 @@ describe('policyChange', () => {
             config.guards.vendor_endpoint_hosts.push('second.vendor.example.test')
             config.guards.protected_branches = ['main', 'master', 'release']
             config.guards.rules = { 'outside-reach': 'deny', 'unread-shell': 'deny', 'gh-merge-admin': 'approve' }
+        }],
+        ['another command a person is asked about, and a rule moved from approve to ask', config => {
+            config.guards.ask.push({ prefix: ['clusterctl'], contains_any: ['delete'], reason: 'It changes a live cluster.' })
+            config.guards.rules['gh-merge-admin'] = 'ask'
         }],
         ['a sibling list that keeps every branch the cockpit protects, and a longer one', config => {
             config.sibling[1].protected_branches = ['master', 'main']

@@ -433,7 +433,7 @@ export async function runGuardEvaluationApplication(
         return { decision: { decision: 'unavailable', reason }, diagnostics: [{ severity: 'error', code: 'GUARD_AUTHORITY_UNAVAILABLE', message: reason, target: 'guard' }] }
     }
     const refused = (decision: GuardDecision): GuardEvaluationApplicationResult => {
-        if (decision.decision === 'allow' || decision.decision === 'defer') return { decision, diagnostics: [] }
+        if (decision.decision === 'allow' || decision.decision === 'defer' || decision.decision === 'ask') return { decision, diagnostics: [] }
         const reason = decision.reason + notice
         return { decision: { ...decision, reason }, diagnostics: [{ severity: 'error', code: 'GUARD_REFUSED', message: reason, target: 'guard' }] }
     }
@@ -773,7 +773,7 @@ export async function runGuardEvaluationApplication(
         }
         // Each entry starts as the answer for Git not answering and is replaced by Git's.
         const unignored = new Map<string, readonly string[] | null | undefined>()
-        const searchKey = (path: string, glob: string, hiddenHere: boolean, entering: readonly string[] | undefined) => `${path}\0${glob}\0${hiddenHere}\0${JSON.stringify(entering ?? null)}`
+        const searchKey = (path: string, glob: string, hiddenHere: boolean, entering: readonly string[] | undefined, typed: boolean) => `${path}\0${glob}\0${hiddenHere}\0${typed}\0${JSON.stringify(entering ?? null)}`
         const printed = new Map<string, readonly string[] | null>()
         const printedKey = (cwd: string, listing: readonly string[]) => JSON.stringify([cwd, listing])
         const queries: Array<() => Promise<void>> = []
@@ -919,11 +919,12 @@ export async function runGuardEvaluationApplication(
                 const glob = globComponents(tree)
                 const hiddenHere = search!.hiddenHere === true && tree === '.'
                 const entering = search!.skipsHidden ? search!.globs?.including ?? [] : undefined
-                const key = searchKey(path, glob.join('/'), hiddenHere, entering)
+                const typed = search!.skipsHidden === 'directories'
+                const key = searchKey(path, glob.join('/'), hiddenHere, entering, typed)
                 if (!allowed(path) || unignored.has(key) || !present(path) || realpathSync(path) !== path) continue
                 unignored.set(key, undefined)
                 queries.push(async () => { unignored.set(key, await guardUnignoredSensitivePaths(path, watchedPaths, git.value, adapters.execute ?? executeProbe, glob, hiddenHere,
-                    below => entering === undefined || entering.some(item => fileGlobMayMatch(item, below)))) })
+                    (below, directory) => entering === undefined || typed && !directory || entering.some(item => fileGlobMayMatch(item, below)), gitEnvironment)) })
             }
         }
         // A query starts up to four Git processes, so a command naming many trees is asked about a few
@@ -933,8 +934,8 @@ export async function runGuardEvaluationApplication(
         }
         await Promise.all([worker(), worker(), worker(), worker()])
         const walks = new Map<string, readonly string[] | null>()
-        const searched = (path: string, unignoredOnly: boolean, followsLinks: boolean, glob: string, hiddenHere: boolean, entering: readonly string[] | undefined): readonly string[] | null => {
-            const listed = unignoredOnly ? unignored.get(searchKey(path, glob, hiddenHere, entering)) : undefined
+        const searched = (path: string, unignoredOnly: boolean, followsLinks: boolean, glob: string, hiddenHere: boolean, entering: readonly string[] | undefined, typed: boolean): readonly string[] | null => {
+            const listed = unignoredOnly ? unignored.get(searchKey(path, glob, hiddenHere, entering, typed)) : undefined
             if (listed !== undefined) return listed
             const key = `${followsLinks}\0${path}`
             let walked = walks.get(key)
@@ -1091,7 +1092,7 @@ export async function runGuardEvaluationApplication(
                 && !(inspected.get(path)!.isDirectory() && (request.operation === 'list' || reading && notes.some(area => confinedPath(area, path))))) return { status: 'unavailable', path, symlink: false }
             const search = request.operation === 'search' || request.operation === 'unignored-search'
             return { status: 'resolved', path, symlink: false, identity: exists ? chain.at(-1)! : null, ancestors: exists ? chain.slice(0, -1) : chain,
-                ...(search ? { sensitive: exists ? searched(path, request.operation === 'unignored-search', request.followsLinks === true, request.glob ?? '', request.hiddenHere === true, request.entering) : [] } : {}),
+                ...(search ? { sensitive: exists ? searched(path, request.operation === 'unignored-search', request.followsLinks === true, request.glob ?? '', request.hiddenHere === true, request.entering, request.typed === true) : [] } : {}),
                 ...(search && request.carries ? { carried: exists ? guardCarriedPathsBelow(path, undefined, request.followsLinks === true) : [] } : {}),
                 ...(request.operation === 'write' && exists && inspected.get(path)!.isFile() ? { links: inspected.get(path)!.nlink } : {}) }
         }
@@ -1178,7 +1179,7 @@ export async function runGuardEvaluationApplication(
             ripgrepConfigActive: data.ripgrepConfigActive === true }, inspect)
         // A Write or Edit of a skill, command or agent file is judged by the frontmatter it leaves; a file
         // too large to read leaves no text an edit can be proven against.
-        const instruction = decision.decision === 'allow' || decision.decision === 'defer' ? instructionFrontmatterDenial(parsed, path => {
+        const instruction = decision.decision !== 'deny' && decision.decision !== 'unavailable' ? instructionFrontmatterDenial(parsed, path => {
             try { const read = readBoundedFile(path, 1_048_576); return read.kind === 'complete' ? read.bytes.toString('utf8') : undefined }
             catch (error) { if (hasErrorCode(error, 'ENOENT')) return undefined; throw new CallPathUnreadable(path, error) }
         }) : undefined
@@ -1195,7 +1196,8 @@ export async function runGuardEvaluationApplication(
         }
         if ((await readModule()).sha256 !== identity.moduleSha256) return unavailable('Guard handler changed during evaluation.')
         const judged = instruction ? settleGuardDecision(instruction, config.guards.rules, identity.configPath) ?? decision : decision
-        return refused(judged)
+        // A call a person is asked about anyway stays one unless its frontmatter is refused.
+        return refused(decision.decision === 'ask' && judged.decision !== 'deny' ? decision : judged)
     } catch (error) {
         if (error instanceof CallPathUnreadable) return unavailable(error.message)
         return unavailable(`Guard authority could not be read or revalidated: ${errorCause(error)}`)
@@ -1514,11 +1516,12 @@ export async function prepareGuardEvaluationPolicy(
                 ...repositoryBranches.size + unlocated.length ? { repositoryBranches: [...repositoryBranches.values(), ...unlocated] } : {},
                 hostedDatabaseHosts: [...config.guards.hosted_db_hosts],
                 vendorHosts: [...config.guards.vendor_endpoint_hosts],
-                declaredDenies: config.guards.deny.map(rule => ({
+                declaredDenies: [...config.guards.deny.map(rule => ({ rule, ask: false })), ...config.guards.ask.map(rule => ({ rule, ask: true }))].map(({ rule, ask }) => ({
                     match: 'prefix' in rule ? 'prefix' as const : 'contains' in rule ? 'contains' as const : 'variable' as const,
                     argv: 'prefix' in rule ? [...rule.prefix] : 'contains' in rule ? [...rule.contains] : [rule.variable], reason: rule.reason,
                     ...('prefix' in rule && rule.contains_any ? { containsAny: [...rule.contains_any] } : {}),
                     ...(rule.fix === undefined ? {} : { fix: rule.fix }),
+                    ...(ask ? { ask: true as const } : {}),
                 })),
                 rules: { ...config.guards.rules },
                 ripgrepConfigActive: false,

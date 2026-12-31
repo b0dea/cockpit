@@ -618,6 +618,7 @@ function buildAttributions(
         // non-local host exists, and doctor stops warning GUARD_HOSTS_UNDECLARED.
         ['guards.protected_branches', defaults.guards.protected_branches, 'protected branches'],
         ['guards.deny', defaults.guards.deny, 'denied commands'],
+        ['guards.ask', defaults.guards.ask, 'commands a person is asked about'],
         ['mcp.approved', defaults.mcp.approved, 'approved MCP servers'],
     ] as const) {
         attributions.push({ target, value, from: 'default', because: defaultReason(field) })

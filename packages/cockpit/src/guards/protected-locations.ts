@@ -238,16 +238,18 @@ function repositoryAbove(directory: string): string | undefined {
  *
  * Only `.gitignore` files are applied: ripgrep reads those, the repository's exclude file and the
  * global excludes file, but finds the global one by other rules than Git, so Git applying fewer
- * lists more. Hidden paths are kept: a type such as `rg -t sh`, which matches `.env`, reads them.
+ * lists more. Hidden paths are kept where the search may read them: a type such as `rg -t sh` reads `.env`.
  * Undefined as well when a `.gitignore` Git reads holds a line the two may match differently, or when `glob`, the
  * components of a shell glob below `path`, can name an ignored entry, which ripgrep reads as a path it is given.
  * `hiddenHere` says the search is `rg --hidden <pattern> .` from `path`: ripgrep 14.1.1 then reads a hidden entry
  * directly in it that only an ignore file above it ignores, so such an entry that may hold a secret is undefined too.
- * `entersHidden` says whether the search enters the hidden directory at a path below `path`: one that skips them reads no
- * repository nested in it, as an agent's own worktree is, unless an ignore file's `!` pattern names that directory.
+ * `readsHidden` says whether the search enters the hidden directory, or reads the hidden file, at a path below `path`: one
+ * that skips them reads no `.secrets` directory or `.env` file, and no repository nested in one, as an agent's own worktree
+ * is, unless an ignore file's `!` pattern names that entry: a `.gitignore`, the repository's exclude file or the person's
+ * global one, which `env` locates. A shell glob hands ripgrep the entries it expands to, hidden or not.
  */
 export async function guardUnignoredSensitivePaths(path: string, watched: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
-    glob: readonly string[] = [], hiddenHere = false, entersHidden: (path: string) => boolean = () => true): Promise<readonly string[] | null | undefined> {
+    glob: readonly string[] = [], hiddenHere = false, readsHidden: (path: string, directory: boolean) => boolean = () => true, env: GuardGitEnvironment = {}): Promise<readonly string[] | null | undefined> {
     // ripgrep reads a path it is named whatever ignores it, and one such name already decides.
     if (sensitiveName(basename(path))) return [path]
     const status = lstatSync(path)
@@ -315,19 +317,28 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
         if (tab < 0 || line.startsWith('160000 ')) return undefined
         listed.push(line.slice(tab + 1))
     }
-    // The hidden directories a nested repository was left out for.
+    // Whether an ignore or shell pattern may name an entry; a class, brace or escape, which engines read differently, may name any.
+    const mayName = (pattern: string, name: string) => /[[\]{}\\]/.test(pattern) || new RegExp(`^${globSource(pattern)}$`).test(name)
+    // The hidden entries the search skips that hold a protected path or a nested repository.
     const skipped = new Set<string>()
+    const skips = (names: readonly string[], directory: boolean) => {
+        const at = names.findIndex((name, index) => name.startsWith('.') && !(index < glob.length && mayName(glob[index]!, name)) && !readsHidden(names.slice(0, index + 1).join('/'), directory || index < names.length - 1))
+        if (at >= 0) skipped.add(names[at]!)
+        return at >= 0
+    }
     for (const entry of others) {
         // Git names an untracked nested repository as a directory and lists nothing inside it.
         if (entry.endsWith('/')) {
-            const names = relative(path, join(repository, entry)).split('/')
-            const at = names.findIndex((name, index) => name.startsWith('.') && !entersHidden(names.slice(0, index + 1).join('/')))
-            if (at < 0) return undefined
-            skipped.add(names[at]!)
+            if (!skips(relative(path, join(repository, entry)).split('/'), true)) return undefined
             continue
         }
         listed.push(entry)
     }
+    const read = listed.filter(entry => {
+        const absolute = join(repository, entry)
+        const names = relative(path, absolute).split('/')
+        return absolute === path || !names.some(sensitiveName) && !isWatched(absolute) || !skips(names, false)
+    })
     // Git reads the `.gitignore` in each directory it enters: those from the repository down to the
     // search, and those it lists below it under any status. One that is not a plain file, such as a
     // link Git declines to follow and ripgrep follows, is not proven to say the same to both.
@@ -337,26 +348,46 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
         if (cursor === repository) break
     }
     for (const entry of [...listed, ...ignored]) if (foldGuardSpelling(basename(entry)) === '.gitignore') ignoreFiles.add(join(repository, entry))
+    // A `!` pattern lifts the entry its last component names; one for files below a hidden directory, as `!.secrets/*.example`
+    // is, leaves the directory skipped, and what it names unread.
+    const lifts = (text: string) => skipped.size > 0 && text.split('\n').some(line => {
+        const last = line.startsWith('!') ? line.slice(1).trimEnd().split('/').filter(Boolean).at(-1) : undefined
+        return last !== undefined && [...skipped].some(name => mayName(last, name))
+    })
+    if (skipped.size) {
+        const [exclude, global] = await Promise.all([
+            gitPaths(git, repository, ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'], execute),
+            gitPaths(git, repository, ['config', '--null', '--type=path', '--get-all', 'core.excludesFile'], execute, env),
+        ])
+        if (exclude?.length !== 1 || global === null) return undefined
+        const configuration = env.XDG_CONFIG_HOME || env.HOME && join(env.HOME, '.config')
+        for (const file of [exclude[0]!.replace(/\n$/, ''), ...global.map(item => resolve(repository, item)), ...configuration ? [join(configuration, 'git/ignore')] : []]) {
+            let content
+            // Dotfile managers link the person's file, so it is read where the link leads.
+            try { content = readBoundedFile(realpathSync(file), IGNORE_FILE_BYTES) } catch (error) { if (missing(error)) continue; return undefined }
+            if (content.kind === 'too-large' || lifts(content.bytes.toString('utf8'))) return undefined
+        }
+    }
     for (const file of ignoreFiles) {
         // A symbolic link or non-regular file is not proven to say the same to Git and ripgrep, and an oversized one is not read.
-        let read
-        try { read = readBoundedFile(file, IGNORE_FILE_BYTES) } catch (error) {
+        let content
+        try { content = readBoundedFile(file, IGNORE_FILE_BYTES) } catch (error) {
             if (missing(error)) continue
             if (['ELOOP', 'EISDIR', 'ENXIO'].includes((error as NodeJS.ErrnoException).code ?? '')) return undefined
             throw error
         }
-        if (read.kind === 'too-large') return undefined
+        if (content.kind === 'too-large') return undefined
         // ripgrep stops reading an ignore file at its first line that is not UTF-8; Git reads on.
         let text: string
-        try { text = new TextDecoder('utf-8', { fatal: true }).decode(read.bytes) } catch (error) {
+        try { text = new TextDecoder('utf-8', { fatal: true }).decode(content.bytes) } catch (error) {
             if (error instanceof TypeError && (error as NodeJS.ErrnoException).code === 'ERR_ENCODING_INVALID_ENCODED_DATA') return undefined
             throw error
         }
         if (text.split('\n').some(divergentIgnoreLine)) return undefined
-        if (skipped.size && text.split('\n').some(line => line.startsWith('!') && line.slice(1).trimEnd().split('/').some(part => part && [...skipped].some(name => new RegExp(`^${globSource(part)}$`).test(name))))) return undefined
+        if (lifts(text)) return undefined
     }
     const found = new Set<string>()
-    for (const entry of listed) {
+    for (const entry of read) {
         if (entry.split('/').some(name => ['.ignore', '.rgignore'].includes(foldGuardSpelling(name)))) return undefined
         const absolute = join(repository, entry)
         // Every query is scoped to `path`, so an entry outside it is a spelling Git and the volume disagree on.

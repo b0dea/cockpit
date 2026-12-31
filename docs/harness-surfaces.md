@@ -227,7 +227,7 @@ it: the file that registers the hook or plugin, the tool names the hook fires on
 the grading agent read-only. Codex has no such line, because its agent roles ignored edit restrictions when
 tried. Only a dated run recorded in
 [the harness registry](../packages/cockpit/src/surfaces/harness-registry.ts) changes a matrix state. The
-guard never prompts: each call is [allowed or denied](safety-and-autonomy.md#native-adapter-behavior).
+guard prompts only where [`ask`](safety-and-autonomy.md#declared-rules) says so: each other call is [allowed or denied](safety-and-autonomy.md#native-adapter-behavior).
 
 ## MCP servers and restrictions
 

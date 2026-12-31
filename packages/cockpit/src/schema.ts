@@ -328,12 +328,15 @@ const GuardWritePath = z.object({
 // them: `path` in the cockpit's own checkout or `<sibling slug>:path` in each checkout of a sibling.
 const GuardSecretPath = z.string().max(1_024).regex(REPOSITORY_FILE,
     'one relative path without wildcards, optionally <sibling slug>:path, without . or .. segments or a leading or trailing /')
-const GuardDeny = z.union([
-    z.object({ prefix: GuardCommandArgv.describe('Command prefix, as an argument list, that is refused.'),
-        contains_any: GuardCommandArgv.optional().describe('Refuse the prefix only when one of these words follows it, wherever options put the word.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
-    z.object({ contains: GuardCommandArgv.describe('Argument sequence that is refused wherever it appears in a command.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
-    z.object({ variable: z.string().regex(GUARD_VARIABLE).describe('Environment variable no command may set, to any value.'), reason: GuardRuleText.describe('Why the command is refused.'), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
+// One shape for a command a person names by its words, refused or put to the person as the table it stands in says.
+const guardCommand = (does: string, refuse: string, setting: string) => z.union([
+    z.object({ prefix: GuardCommandArgv.describe(`Command prefix, as an argument list, that ${does}.`),
+        contains_any: GuardCommandArgv.optional().describe(`${refuse} the prefix only when one of these words follows it, wherever options put the word.`), reason: GuardRuleText.describe(`Why the command ${does}.`), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
+    z.object({ contains: GuardCommandArgv.describe(`Argument sequence that ${does} wherever it appears in a command.`), reason: GuardRuleText.describe(`Why the command ${does}.`), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
+    z.object({ variable: z.string().regex(GUARD_VARIABLE).describe(`Environment variable ${setting}, to any value.`), reason: GuardRuleText.describe(`Why the command ${does}.`), fix: GuardRuleText.optional().describe('Safer command or step to suggest instead.') }).strict(),
 ])
+const GuardDeny = guardCommand('is refused', 'Refuse', 'no command may set')
+const GuardAsk = guardCommand('a person is asked about', 'Ask about', 'a person is asked about a command setting')
 
 // Unknown names are refused with the list of known ones, and a rule set to an action it does not take is refused.
 // A rule that protects the guard itself or keeps secrets from agents takes only deny: allow would let an agent
@@ -346,7 +349,7 @@ const GuardRules = z.record(z.string().regex(new RegExp(`^(?:${GUARD_RULE_NAMES.
             if (!isGuardRuleName(name) || guardRuleActions(name).includes(action)) continue
             const actions = guardRuleActions(name)
             ctx.addIssue({ code: 'custom', path: [name], message: `${name} may only be ${actions.map(item => `"${item}"`).join(' or ')}`
-                + ': it protects the guard or keeps secrets from agents, and "approve" leaves a call to an agent tool that may run it without asking' })
+                + ': it protects the guard or keeps secrets from agents, and any other action could let a call run' })
         }
     })
     .transform(rules => rules as GuardRuleOverrides)
@@ -357,7 +360,8 @@ export const Guards = z
         vendor_endpoint_hosts: GuardHosts.default([]).describe('Real vendor endpoint host names the guards keep agents away from.'),
         protected_branches: ProtectedBranches.default(['main', 'master']).describe('Branches the guards keep agents from pushing to or rewriting, in the cockpit\'s own repository and in every sibling without a protected_branches list of its own.'),
         deny: z.array(GuardDeny).max(64).default([]).describe('Commands refused in addition to the built-in rules, whatever [guards.rules] says.'),
-        rules: GuardRules.default({}).describe(`The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are ${GUARD_RULE_NAMES.join(', ')}; ${GUARD_RULE_NAMES.filter(name => guardRuleActions(name).length === 1).join(' and ')} are fixed at "deny". Moving a rule toward allow waits for a person at approve.`),
+        ask: z.array(GuardAsk).max(64).default([]).describe('Commands a person is asked about before they run: Claude Code prompts, and an agent tool that cannot prompt from a hook refuses them. Anything the guard refuses stays refused.'),
+        rules: GuardRules.default({}).describe(`The action of each built-in guard rule: "allow", "approve" (left to the agent tool\'s own permissions), "ask" (put to the person in Claude Code, refused by an agent tool that cannot prompt from a hook) or "deny". Unset rules keep their default. The rules are ${GUARD_RULE_NAMES.join(', ')}; ${GUARD_RULE_NAMES.filter(name => guardRuleActions(name).length === 1).join(' and ')} are fixed at "deny". Moving a rule toward allow waits for a person at approve.`),
         secret_paths: z.array(GuardSecretPath).max(64).default([]).describe('Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code\'s own file tools are denied them too.'),
         write_paths: z.array(GuardWritePath).max(64).default([]).describe('Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool\'s or the shell\'s configuration, or a secret name.'),
     })

@@ -127,7 +127,7 @@ function withEffectiveBranches(config: CockpitConfig, other: CockpitConfig): Coc
     return { ...config, sibling: config.sibling.map(row => lists(row) ? { ...row, protected_branches: row.protected_branches ?? config.guards.protected_branches } : row) }
 }
 
-// A built-in rule moved toward allow (deny to approve, approve to allow) lets agents do more; removing a setting
+// A built-in rule moved toward allow (deny to ask, ask to approve, approve to allow) lets agents do more; removing a setting
 // returns the rule to its default, which widens where the setting was stricter.
 const guardRules: Rule = (before: GuardRuleOverrides = {}, after: GuardRuleOverrides = {}, at: string) => GUARD_RULE_NAMES
     .filter(name => GUARD_RULE_RANK[guardRuleAction(name, after)] > GUARD_RULE_RANK[guardRuleAction(name, before)]).map(name => `${at}.${name}`)
@@ -141,6 +141,8 @@ const GATE_RULES: Rules = { changes: safe }
 const CHANGE_RULES: Rules = {
     'cockpit.guide_cap': safe,
     'guards.deny': onlyAdds,
+    // A command a person is asked about: removing the entry lets the agent tool decide alone.
+    'guards.ask': onlyAdds,
     'guards.rules': guardRules,
     // A secret path keeps agents out of it; removing one hands its contents back to them.
     'guards.secret_paths': onlyAdds,

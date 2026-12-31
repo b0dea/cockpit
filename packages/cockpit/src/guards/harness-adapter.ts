@@ -26,20 +26,23 @@ function absolute(value: unknown): value is string {
 function decision(value: unknown): GuardDecision | undefined {
     const captured = snapshotJson(value)
     if (!record(captured) || !exactKeys(captured, captured.rule === undefined ? ['decision', 'reason'] : ['decision', 'reason', 'rule'])
-        || captured.rule !== undefined && !isGuardRuleName(captured.rule) || !['allow', 'defer', 'deny', 'unavailable'].includes(String(captured.decision))
+        || captured.rule !== undefined && !isGuardRuleName(captured.rule) || !['allow', 'defer', 'ask', 'deny', 'unavailable'].includes(String(captured.decision))
         || !text(captured.reason, 4096) || !captured.reason.trim() || /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/.test(captured.reason)) return undefined
     return captured as unknown as GuardDecision
 }
 
-const answer = (permissionDecision: 'allow' | 'deny', permissionDecisionReason: string) =>
+const answer = (permissionDecision: 'allow' | 'ask' | 'deny', permissionDecisionReason: string) =>
     JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason } }) + '\n'
 
 /** Native spelling cannot add grants or change the evaluator's hard boundaries. */
-export function adaptGuardDecision(harness: unknown, input: unknown, call: Readonly<{ leavesSandbox?: boolean }> = {}): NativeGuardOutput {
+export function adaptGuardDecision(harness: unknown, input: unknown, call: Readonly<{ leavesSandbox?: boolean; bypassesPermissions?: boolean }> = {}): NativeGuardOutput {
     const resolved = decision(input)
     const native = target(harness) ? harness : null
     const selected = resolved && native ? resolved : { decision: 'unavailable' as const, reason: 'Guard adapter received an invalid harness or closed decision.' }
     const verdict = selected.decision
+    // Only Claude Code prompts from a hook. Its bypass mode is a person's choice not to be asked, and a hook's ask would prompt there too.
+    const asks = verdict === 'ask' && native === 'claudecode'
+    const reason = verdict === 'ask' && !asks ? `${selected.reason} This agent tool cannot ask a person from a hook, so a person runs it.` : selected.reason
     let stdout = ''
     let stderr = ''
     let exitCode: 0 | 2 = 0
@@ -50,14 +53,16 @@ export function adaptGuardDecision(harness: unknown, input: unknown, call: Reado
         // does a call asking to leave Claude Code's sandbox get one: an allow rule approves that retry without
         // a prompt, and an allow answer may too.
         if (native === 'claudecode' && !call.leavesSandbox) stdout = answer('allow', selected.reason)
+    } else if (asks) {
+        if (!call.bypassesPermissions) stdout = answer('ask', reason)
     } else if (verdict !== 'defer' && (native === null || native === 'opencode')) {
         // Claude Code prints the whole hook command before the reason of a refusal that exits 2, so a
         // refusal goes out as decision JSON wherever the harness reads it. OpenCode's plugin only throws on
         // a nonzero status, and an unknown harness has no spelling to trust.
         exitCode = 2
-        stderr = `cockpit guard: ${selected.reason}\n`
+        stderr = `cockpit guard: ${reason}\n`
     } else if (verdict !== 'defer') {
-        stdout = answer('deny', selected.reason)
+        stdout = answer('deny', reason)
     }
     return { target: native, capability: 'instructed', decision: verdict, exitCode, stdout, stderr }
 }

@@ -270,7 +270,7 @@ const REMOVED_KEYS: Readonly<Record<string, string>> = {
     'sibling.*.host_reason': 'nothing read it; a comment beside the row says why the sibling stays out of the stack',
     'sibling.*.derives.mcp_sources.*.provenance': 'nothing read it; a comment beside the row says where it came from',
     'guards.allow': 'a command runs unless a rule of the guard refuses it, and a person moves a whole rule under [guards.rules], such as git-clean = "allow"',
-    'guards.approve': 'have the agent tool ask with its own permission rules, or refuse the command with [[guards.deny]]',
+    'guards.approve': 'have a person asked with [[guards.ask]], or refuse the command with [[guards.deny]]',
     'guards.external_reads': 'the agent tool\'s own permissions decide every read outside the cockpit',
     'guards.read_paths': 'the agent tool\'s own permissions decide every read outside the cockpit, listed or not',
     'guards.related_checkouts': 'the agent tool\'s own permissions decide reads and Git in another checkout, and a write there stays refused unless write_paths lists it or outside-write is "allow" under [guards.rules]',

@@ -1,14 +1,15 @@
 /**
  * The built-in rules every guard refusal and deferral is decided by. Each carries today's action as its
  * default; `[guards.rules]` in cockpit.toml moves a rule to `allow`, `approve` (no hook answer, so the agent
- * tool asks the person) or `deny`, among the actions the rule takes.
+ * tool's own permissions decide), `ask` (the hook has the tool ask the person, and refuses where the tool cannot)
+ * or `deny`, among the actions the rule takes.
  */
-export const GUARD_RULE_ACTIONS = ['allow', 'approve', 'deny'] as const
+export const GUARD_RULE_ACTIONS = ['allow', 'approve', 'ask', 'deny'] as const
 export type GuardRuleAction = typeof GUARD_RULE_ACTIONS[number]
 
 interface GuardRuleDefinition {
-    readonly default: Exclude<GuardRuleAction, 'allow'>
-    /** The actions the rule takes, where not all three. */
+    readonly default: Exclude<GuardRuleAction, 'allow' | 'ask'>
+    /** The actions the rule takes, where not all of them. */
     readonly actions?: readonly GuardRuleAction[]
     readonly covers: string
 }
@@ -70,4 +71,4 @@ export function guardRuleAction(rule: GuardRuleName, overrides: GuardRuleOverrid
 }
 
 /** Moving a rule to a higher rank lets agents do more. */
-export const GUARD_RULE_RANK: Readonly<Record<GuardRuleAction, number>> = Object.freeze({ deny: 0, approve: 1, allow: 2 })
+export const GUARD_RULE_RANK: Readonly<Record<GuardRuleAction, number>> = Object.freeze({ deny: 0, ask: 1, approve: 2, allow: 3 })

@@ -20,7 +20,7 @@ a name the code opens, so a script that writes text naming an environment file i
 file with the edit tool. An awk program's leading `/pattern/` is a pattern unless the rest of the program
 can open a file or run a command. A field such as `row.key` is not a key file there.
 
-The guard never prompts. A call is allowed, left to the agent tool's own permissions, or denied; a
+Unless a person sets it to ask, the guard never prompts. A call is allowed, left to the agent tool's own permissions, or denied; a
 call it cannot evaluate is `unavailable`, which permits nothing. Each refusal and each call left to the
 agent tool names a built-in rule, which a person can move in [`[guards.rules]`](#rule-overrides). Every refusal names the rule and
 the spelling that works, so an agent continues another way instead of waiting for someone:
@@ -661,6 +661,18 @@ reason = "It switches sign-in off."
 fix = "Sign in as a test user."
 ```
 
+`[[guards.ask]]` takes the same entries and has a person asked instead: Claude Code shows the reason and
+prompts, whatever its permission mode, except in a session started to bypass permissions, where the call
+runs. Codex and OpenCode cannot prompt from a hook, so there the call is refused and a person runs it.
+Anything the guard refuses stays refused, and a command both tables name is refused.
+
+```toml
+[[guards.ask]]
+prefix = ["kubectl"]
+contains_any = ["delete", "apply"]
+reason = "It changes the shared cluster."
+```
+
 Malformed or oversized input, incomplete policy, escaped or symlinked path evidence, inspection
 failure and exceeded limits produce `unavailable`. The
 [invocation parser](../packages/cockpit/src/guards/invocation-parser.ts) captures bounded input
@@ -669,15 +681,16 @@ once; the evaluator accepts only input that parser produced.
 ### Rule overrides
 
 Every refusal and every deferral names a built-in rule. `[guards.rules]` in `cockpit.toml` sets a rule
-to `allow`, `approve` or `deny`, among the actions the table below gives it; an unset rule keeps its
+to `allow`, `approve`, `ask` or `deny`, among the actions the table below gives it; an unset rule keeps its
 default, which is how the guard behaves without the table. The names, defaults and what each covers are
 in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 
 - `approve` leaves the call to the agent tool's own approval: the guard answers with nothing, so Claude
   Code prompts and Codex asks through its approval policy. A tool set never to ask runs the call.
+- `ask` has a person decide each call, as [`[[guards.ask]]`](#declared-rules) does: Claude Code prompts and the
+  other agent tools refuse. Use it where a refusal is too much and the tool's own judgement too little.
 - `allow` lets the call run as far as that rule goes. Every other rule the call breaks still applies.
-- A `[[guards.deny]]` entry refuses whatever a rule says. To have a person asked about one command, use the
-  agent tool's own permission rules, such as `ask` in Claude Code's settings.
+- A `[[guards.deny]]` entry refuses whatever a rule says.
 - Moving a rule toward `allow` widens what agents may do, so
   it waits for a person at `approve` ([Edits the guard has not applied](#edits-the-guard-has-not-applied)).
   Moving a rule toward `deny` applies at once.
@@ -691,32 +704,32 @@ in the [rule catalogue](../packages/cockpit/src/guards/rules.ts).
 | Rule | Default | Covers | Takes |
 | --- | --- | --- | --- |
 | `secrets` | deny | `.env` files, `.secrets` directories, declared instances and `secret_paths`, read, written, staged, searched or named, and live keys written into a command | fixed: deny |
-| `credential-stores` | deny | credential stores and key files, credentials in remote URLs or Git configuration, a recursive search of the home directory | allow, approve, deny |
-| `ssh-keys` | approve | a key below `~/.ssh` or a `.pem` file named only as the identity `ssh`, `scp` or `sftp` signs in with (`-i`, `IdentityFile`, or a variable used for nothing else); reading, copying or printing it stays with `credential-stores` | allow, approve, deny |
-| `env-dump` | deny | printing the environment or a variable named as a secret | allow, approve, deny |
-| `prod-hosts` | deny | any spelled use of a `hosted_db_hosts` name | allow, approve, deny |
-| `vendor-hosts` | deny | any spelled use of a `vendor_endpoint_hosts` name | allow, approve, deny |
-| `protected-push` | deny | a push to a protected branch or to a branch the guard cannot tell, and a `gh api` write to a protected branch or its protection | allow, approve, deny |
-| `force-push` | deny | every push that can replace commits, but `git push --force-with-lease --force-if-includes <remote> <branch>:<branch>` | allow, approve, deny |
-| `remote-branch-delete` | deny | every deletion of a remote branch, through `gh api` too, but `git push --force-with-lease=<branch>:<commit> origin :<branch>` of a merged one | allow, approve, deny |
-| `protected-rewrite` | deny | rewriting, moving, resetting or deleting a protected branch locally, a fetch into it, and redirecting an existing remote | allow, approve, deny |
-| `git-clean` | deny | `git clean` that deletes untracked or ignored files | allow, approve, deny |
-| `work-loss` | deny | deleting an unmerged branch, overwriting uncommitted changes, `git stash clear`, `git worktree remove --force` of a worktree with uncommitted changes | allow, approve, deny |
-| `history-expiry` | deny | expiring reflog entries or pruning unreachable objects early | allow, approve, deny |
-| `hook-bypass` | deny | `--no-verify`, a hook manager's skip variable, uninstalling hooks | allow, approve, deny |
-| `privilege-escalation` | deny | `sudo`, `doas`, `pkexec` | allow, approve, deny |
-| `fetched-code` | deny | downloaded text run as code | allow, approve, deny |
-| `gh-publish` | deny | `gh` release, secret and variable changes, deletes on the host, renaming, archiving, deleting or reconfiguring a repository | allow, approve, deny |
-| `gh-merge-admin` | approve | `gh pr merge --admin` and a `gh api` merge | allow, approve, deny |
-| `outside-write` | deny | a write or removal outside the roots that no `write_paths` entry covers, and a global install of a registry package by name | allow, approve, deny |
-| `outside-reach` | approve | a call that reads or runs something outside the roots | allow, approve, deny |
-| `git-environment` | deny | Git metadata and configuration writes, and keys and options that choose a program, except one pager or editor program with literal arguments set with `git -c` | allow, approve, deny |
-| `unread-shell` | approve | shell the guard does not read whose words name nothing it refuses | allow, approve, deny |
-| `unproven` | deny | a command whose effect on guard files, agent settings or secrets the guard could not tell: merging or checking out a revision an earlier command in the call fetched, a push whose branch an expansion decides, a writer form it does not model | allow, approve, deny |
-| `agent-settings` | deny | agent tool settings, hooks and MCP configuration in a sibling repository, a Git update that changes them there, and skill, command and agent files that register hooks or run a command as they load | allow, approve, deny |
+| `credential-stores` | deny | credential stores and key files, credentials in remote URLs or Git configuration, a recursive search of the home directory | allow, approve, ask, deny |
+| `ssh-keys` | approve | a key below `~/.ssh` or a `.pem` file named only as the identity `ssh`, `scp` or `sftp` signs in with (`-i`, `IdentityFile`, or a variable used for nothing else); reading, copying or printing it stays with `credential-stores` | allow, approve, ask, deny |
+| `env-dump` | deny | printing the environment or a variable named as a secret | allow, approve, ask, deny |
+| `prod-hosts` | deny | any spelled use of a `hosted_db_hosts` name | allow, approve, ask, deny |
+| `vendor-hosts` | deny | any spelled use of a `vendor_endpoint_hosts` name | allow, approve, ask, deny |
+| `protected-push` | deny | a push to a protected branch or to a branch the guard cannot tell, and a `gh api` write to a protected branch or its protection | allow, approve, ask, deny |
+| `force-push` | deny | every push that can replace commits, but `git push --force-with-lease --force-if-includes <remote> <branch>:<branch>` | allow, approve, ask, deny |
+| `remote-branch-delete` | deny | every deletion of a remote branch, through `gh api` too, but `git push --force-with-lease=<branch>:<commit> origin :<branch>` of a merged one | allow, approve, ask, deny |
+| `protected-rewrite` | deny | rewriting, moving, resetting or deleting a protected branch locally, a fetch into it, and redirecting an existing remote | allow, approve, ask, deny |
+| `git-clean` | deny | `git clean` that deletes untracked or ignored files | allow, approve, ask, deny |
+| `work-loss` | deny | deleting an unmerged branch, overwriting uncommitted changes, `git stash clear`, `git worktree remove --force` of a worktree with uncommitted changes | allow, approve, ask, deny |
+| `history-expiry` | deny | expiring reflog entries or pruning unreachable objects early | allow, approve, ask, deny |
+| `hook-bypass` | deny | `--no-verify`, a hook manager's skip variable, uninstalling hooks | allow, approve, ask, deny |
+| `privilege-escalation` | deny | `sudo`, `doas`, `pkexec` | allow, approve, ask, deny |
+| `fetched-code` | deny | downloaded text run as code | allow, approve, ask, deny |
+| `gh-publish` | deny | `gh` release, secret and variable changes, deletes on the host, renaming, archiving, deleting or reconfiguring a repository | allow, approve, ask, deny |
+| `gh-merge-admin` | approve | `gh pr merge --admin` and a `gh api` merge | allow, approve, ask, deny |
+| `outside-write` | deny | a write or removal outside the roots that no `write_paths` entry covers, and a global install of a registry package by name | allow, approve, ask, deny |
+| `outside-reach` | approve | a call that reads or runs something outside the roots | allow, approve, ask, deny |
+| `git-environment` | deny | Git metadata and configuration writes, and keys and options that choose a program, except one pager or editor program with literal arguments set with `git -c` | allow, approve, ask, deny |
+| `unread-shell` | approve | shell the guard does not read whose words name nothing it refuses | allow, approve, ask, deny |
+| `unproven` | deny | a command whose effect on guard files, agent settings or secrets the guard could not tell: merging or checking out a revision an earlier command in the call fetched, a push whose branch an expansion decides, a writer form it does not model | allow, approve, ask, deny |
+| `agent-settings` | deny | agent tool settings, hooks and MCP configuration in a sibling repository, a Git update that changes them there, and skill, command and agent files that register hooks or run a command as they load | allow, approve, ask, deny |
 | `agent-instructions` | deny | `sync` publishing new or changed `[[surfaces.overlays]]` rules, skills and agents without a person; hooks, and text that registers hooks or runs a command as it loads, wait for a person either way | allow, deny |
-| `mcp-tools` | approve | an MCP tool call `[mcp] allowed_tools` permits | allow, approve, deny |
-| `cockpit-person-commands` | deny | `approve`, an unseeded reset, an operator-gated profile | allow, approve, deny |
+| `mcp-tools` | approve | an MCP tool call `[mcp] allowed_tools` permits | allow, approve, ask, deny |
+| `cockpit-person-commands` | deny | `approve`, an unseeded reset, an operator-gated profile | allow, approve, ask, deny |
 | `guard-integrity` | deny | the guard, the cockpit repository's own hook registrations and agent settings, `.cockpit`, the installed cockpit and the command search path, a package manager's or tool's own configuration, any other global install, Git pointed at another repository, and `curl` reading its options from a file | fixed: deny |
 
 `outside-write` set to `allow` or `approve` treats every location outside the roots as if a
@@ -1168,7 +1181,8 @@ These reads are refused instead of being allowed, with the reason naming what to
   search follows, and a tree too large for its bounded walk is not searched either. The reason names the path, so the agent can search a narrower one;
 - an `rg` search that would read one. ripgrep skips what Git ignores, so the guard asks Git which
   files the enclosing repository does not ignore, and a gitignored `.env` or `node_modules` does not
-  block it. Hidden files count, because a type such as `rg -t sh` reads a `.env`. A glob such as
+  block it. Hidden files and folders, which ripgrep skips too, do not block it either, unless the search or an ignore
+  file's `!` pattern asks for them; a type such as `rg -t sh` reads a hidden `.env`. A glob such as
   `-g '.env*'` or `-g '*'` makes ripgrep read an ignored or hidden file or directory it matches, so
   such a file refuses the search; `-u` and the `--no-ignore` options read everything, so the whole
   tree is walked. Where Git's list
@@ -1408,8 +1422,8 @@ decision without adding grants or weakening hard boundaries:
 
 | Harness | Translation and adapter exit |
 | --- | --- |
-| Claude Code | Every decision exits 0; allow and every refusal, unavailable included, are carried in native decision JSON. Allow is answered only for a call the guard judged: a listed MCP tool, a call reaching outside the configured roots, and a call asking to leave Claude Code's sandbox get no answer, so Claude Code's own permissions decide them. |
-| Codex CLI | Every decision exits 0; every refusal, unavailable included, is carried in native decision JSON. Allow gets no answer, since Codex rejects an allow answer as unsupported. |
+| Claude Code | Every decision exits 0; allow and every refusal, unavailable included, are carried in native decision JSON. Allow is answered only for a call the guard judged: a listed MCP tool, a call reaching outside the configured roots, and a call asking to leave Claude Code's sandbox get no answer, so Claude Code's own permissions decide them. A call a person is asked about is answered ask, and gets no answer in a session started to bypass permissions. |
+| Codex CLI | Every decision exits 0; every refusal, unavailable included, is carried in native decision JSON. Allow gets no answer, since Codex rejects an allow answer as unsupported. A call a person is asked about is refused. |
 | OpenCode | Its plugin hook can only throw or continue. Allow exits 0; every non-allow decision exits 2. |
 
 Unavailable or malformed decisions are refusals on every target, spelled as deny decision JSON for
