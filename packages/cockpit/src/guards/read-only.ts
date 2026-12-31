@@ -23,8 +23,11 @@ export interface ReadOnlyAccess {
     readonly skipsIgnored?: boolean
     /** ripgrep is given `.` itself with hidden files, and then reads some that only an ignore file above it ignores. */
     readonly hiddenHere?: true
-    /** ripgrep keeps its rule of not entering a hidden directory, which only a glob or an ignore file's `!` pattern then lifts. */
-    readonly skipsHidden?: true
+    /**
+     * ripgrep keeps its rule of skipping hidden entries, which only a glob or an ignore file's `!` pattern then lifts; with a
+     * file type, as in `rg -t sh`, only hidden directories are sure to be skipped.
+     */
+    readonly skipsHidden?: 'entries' | 'directories'
     /** The file globs that choose which files below the `trees` are read. */
     readonly globs?: SearchGlobs
     /** A `reads` operand may name a revision instead, so one that names no existing path reads nothing. */
@@ -266,7 +269,7 @@ function search(argv: readonly string[], table: OptionTable, recursiveByDefault:
     const skipsIgnored = recursiveByDefault && ![...parsed.present].some(name => name === '-u' || name === '--unrestricted' || name.startsWith('--no-ignore'))
     const hiddenHere = operands.includes('.') && ['--hidden', '-.'].some(name => parsed.present.has(name))
     return recursive ? { reads: parsed.files, trees: paths, listings: [], ...followsLinks ? { followsLinks: true as const } : {},
-        ...skipsIgnored ? { skipsIgnored, ...['--hidden', '-.'].some(name => parsed.present.has(name)) ? {} : { skipsHidden: true as const }, ...hiddenHere ? { hiddenHere: true as const } : {} } : {}, ...globs ? { globs } : {} } : { reads: [...parsed.files, ...paths], trees: [], listings: [] }
+        ...skipsIgnored ? { skipsIgnored, ...['--hidden', '-.'].some(name => parsed.present.has(name)) ? {} : { skipsHidden: ['-t', '--type'].some(name => parsed.present.has(name)) ? 'directories' as const : 'entries' as const }, ...hiddenHere ? { hiddenHere: true as const } : {} } : {}, ...globs ? { globs } : {} } : { reads: [...parsed.files, ...paths], trees: [], listings: [] }
 }
 
 // Only `p` and `d` commands on line-number, last-line or pattern addresses, and `s` substitutions whose

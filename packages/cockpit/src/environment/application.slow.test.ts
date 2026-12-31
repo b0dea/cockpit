@@ -1086,7 +1086,11 @@ describe('guard policy construction', () => {
             for (const command of ['cd ./fixtures/below && rg needle .', 'cd ./fixtures && rg --hidden needle below']) expect(await decide(command), command).toMatchObject({ decision: 'allow' })
             rmSync(join(root, 'fixtures/below'), { recursive: true })
             writeFileSync(join(root, 'fixtures/.env.local'), 'SYNTHETIC_KEY=synthetic\n')
-            expect(await decide('rg needle fixtures')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('would read fixtures/.env.local,') })
+            // ripgrep skips a hidden file Git does not ignore, unless the search asks for hidden files or a type that names it.
+            expect(await decide('rg needle fixtures')).toMatchObject({ decision: 'allow' })
+            for (const command of ['rg --hidden needle fixtures', 'rg -t sh needle fixtures', "rg -g '.env*' needle fixtures"]) {
+                expect(await decide(command), command).toMatchObject({ decision: 'deny', reason: expect.stringContaining('would read fixtures/.env.local,') })
+            }
             expect(await decide('git diff')).toMatchObject({ decision: 'allow' })
             execFileSync('git', ['-C', root, 'add', '--force', 'fixtures/.env'])
             expect(await decide('git diff --cached')).toMatchObject({ decision: 'deny', reason: expect.stringContaining('prints fixtures/.env,') })
@@ -1473,13 +1477,17 @@ describe('guard policy construction', () => {
             expect(await preview('/opt/homebrew/bin/node', launched), launched).not.toBe('allow')
         }
         expect((await runGuardEvaluationApplication(forced, adapters)).decision.reason ?? '').not.toContain('Forced writes require review.')
-        const restricted = parse(readFileSync(configPath, 'utf8')) as { guards: { deny: unknown[] } }
+        const restricted = parse(readFileSync(configPath, 'utf8')) as { guards: { deny: unknown[]; ask?: unknown[] } }
+        // A command a person is asked about: an added question only narrows, so it holds before any sync.
+        restricted.guards.ask = [{ prefix: ['clusterctl'], contains_any: ['restart'], reason: 'It restarts a live service.' }]
         restricted.guards.deny.push({ contains: ['--force'], reason: 'Forced writes require review.' },
             { prefix: ['clusterctl'], contains_any: ['delete'], reason: 'Cluster changes are a person\'s.' })
         restricted.guards.deny.push({ variable: 'APP_OPEN', reason: 'It switches sign-in off.' })
         writeFileSync(configPath, stringify(restricted))
         expect(await runGuardEvaluationApplication({ ...request, payload: shellPayload('clusterctl -n shared delete pod x', root) }, adapters))
             .toMatchObject({ decision: { decision: 'deny', reason: expect.stringContaining('Cluster changes are a person\'s.') } })
+        expect(await runGuardEvaluationApplication({ ...request, payload: shellPayload('clusterctl restart web', root) }, adapters))
+            .toMatchObject({ decision: { decision: 'ask', reason: 'It restarts a live service.' }, diagnostics: [] })
         expect(await runGuardEvaluationApplication({ ...request, payload: shellPayload('APP_OPEN=1 ls', root) }, adapters))
             .toMatchObject({ decision: { decision: 'deny', reason: expect.stringContaining('It switches sign-in off.') } })
         expect(await runGuardEvaluationApplication(sync, adapters)).toMatchObject({ decision: { decision: 'allow' } })

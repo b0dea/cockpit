@@ -62,7 +62,7 @@ process, and the same-user read confinement that is unavailable.
 
 ## Guard refusals
 
-Most reasons name the command or spelling that works: quote it. The guard never prompts, and a program
+Most reasons name the command or spelling that works: quote it. The guard prompts only for what `[[guards.ask]]` or a rule set to `ask` names, and a program
 it does not know runs. These reasons say what is protected and not what to do instead:
 
 - `Refusing <program>: it holds <word>, which names or can match an environment file, secrets

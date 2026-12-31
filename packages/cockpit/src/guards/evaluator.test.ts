@@ -40,7 +40,7 @@ function policy() {
     return {
         canonicalRoot: root, configPath: `${root}/cockpit.toml`, allowedRoots: [root, other], instances: [{ name: 'active', path: instance }], templates: [] as string[], protectedIdentities: protectedIdentities([{ path: instance }]),
         protectedBranches: ['main', 'release/stable'], hostedDatabaseHosts: ['db.example.test', '*.database.example.test'], vendorHosts: ['api.vendor.example.test'],
-        declaredDenies: [] as Array<{ match: 'prefix' | 'contains' | 'variable'; argv: string[]; containsAny?: string[]; reason: string; fix?: string }>,
+        declaredDenies: [] as Array<{ match: 'prefix' | 'contains' | 'variable'; argv: string[]; containsAny?: string[]; reason: string; fix?: string; ask?: true }>,
         ripgrepConfigActive: false,
         // The installed package, as the application lists it from the running cockpit.
         executionDirectories: [`${root}/node_modules/@b00dea/cockpit`],
@@ -5117,5 +5117,28 @@ describe('guard rule overrides', () => {
     it('lets a [[guards.deny]] beat a rule set to allow', () => {
         const declined = ruled({ 'force-push': 'allow' }, { declaredDenies: [{ match: 'contains', argv: ['--force'], reason: 'A person forces pushes.' }] })
         expect(judge(forced('feature'), declined)).toEqual({ decision: 'deny', reason: 'A person forces pushes.' })
+    })
+
+    it('asks a person where a rule or a [[guards.ask]] entry says so, unless something still refuses the call', () => {
+        const asks = ruled({ 'force-push': 'ask', 'unread-shell': 'approve' }, { declaredDenies: [
+            { match: 'prefix', argv: ['clusterctl'], containsAny: ['delete'], reason: 'It changes a live cluster.', fix: 'Open a pull request.', ask: true },
+            { match: 'variable', argv: ['APP_OPEN'], reason: 'It switches sign-in off.', ask: true }] })
+        expect(judge(forced('feature'), asks)).toMatchObject({ decision: 'ask', rule: 'force-push', reason: expect.stringMatching(/a person decides: Refusing a force push/) })
+        for (const command of ['clusterctl delete pod x', 'cd app && clusterctl -n shared delete pod x', 'APP_OPEN=1 npm test',
+            // Shell the guard does not read is judged by its words, and one that only reads outside the roots is left to the tool otherwise.
+            'eval "clusterctl delete pod x"', 'for p in a b; do clusterctl delete pod "$p"; done', 'cat /outside/notes; clusterctl delete pod x']) {
+            expect(judge(command, asks).decision, command).toBe('ask')
+        }
+        expect(judge('clusterctl delete pod x', asks).reason).toBe('It changes a live cluster. Fix: Open a pull request.')
+        expect(judge('clusterctl get pods', asks).decision).toBe('allow')
+        // Asking never hides a refusal, nor does a call left to the tool hide an ask.
+        for (const command of ['clusterctl delete pod x && git push origin main', 'eval "clusterctl delete pod x; cat .env"', `${forced('feature')} && cat .env`]) {
+            expect(judge(command, asks).decision, command).toBe('deny')
+        }
+        const both = { ...asks, declaredDenies: [...asks.declaredDenies, { match: 'contains' as const, argv: ['--now'], reason: 'Never at once.' }] }
+        for (const command of ['clusterctl delete pod x --now', 'eval "clusterctl delete pod x --now"']) expect(judge(command, both), command).toEqual({ decision: 'deny', reason: 'Never at once.' })
+        expect(judge('eval "$X"', ruled({ 'unread-shell': 'ask' }))).toMatchObject({ decision: 'ask', rule: 'unread-shell' })
+        expect(judge('gh pr merge 12 --admin', ruled({ 'gh-merge-admin': 'ask' }))).toMatchObject({ decision: 'ask', rule: 'gh-merge-admin' })
+        for (const rule of ['secrets', 'guard-integrity']) expect(judge('cat .env', ruled({ [rule]: 'ask' })).decision, rule).toBe('unavailable')
     })
 })

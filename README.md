@@ -27,7 +27,7 @@ name, with one reviewed file for [Claude Code](https://code.claude.com/docs),
 |---|---|
 | `git push origin main` | *Refusing push to a declared protected branch.* |
 | `cat .env` | *Refusing to read or write an environment file*, with the command that lists the variable names instead |
-| `git push origin my-branch` | It runs. The guard never prompts. |
+| `git push origin my-branch` | It runs, without a prompt. |
 
 [Set it up](#try-it) in one repository, without Docker.
 
@@ -144,7 +144,7 @@ switches on when you declare Compose files (Docker), and agent-run grading when 
 | **[Every repository in reach](docs/harness-surfaces.md#sibling-projection-and-standing-cost)** | Declare each once; `setup` clones or finds it, its guides are copied into the root `AGENTS.md` (the one route that loaded in all three tools in dated runs), and every tool is granted its directory. A changed guide is drift until `sync` copies it, so a change to what later agents load shows in the diff. |
 | **[The product running, per checkout](docs/environment.md)** | `session` runs your own Compose files on the live checkouts and leases each checkout, worktrees included, a port family. `up`, `logs`, `down` and the rest drive the stack; it stops only when no checkout still holds it, and `reset` wipes only the volumes you declared resettable. |
 | **[Parallel work in worktrees](docs/environment.md#work-on-a-feature-in-its-own-worktree)** | A worktree your agent tool opens, as `claude --worktree` does, gets its own guard and stack and works with the repositories you already have. `use` serves a repository from a worktree of its own, so each agent runs the whole product on its own branch. `check` refuses a fixed `container_name` that would make two stacks collide, and `stacks prune` removes what a deleted worktree's stack left behind. |
-| **[One guard in every tool](docs/safety-and-autonomy.md)** | The same script lets agents run what it does not refuse, never prompts, and refuses a blocked list, each refusal naming the spelling that works: secrets and credentials, writes outside the cockpit unless you allow them, protected branches and unleased force pushes, production hosts you declare, and changes to the guard itself. |
+| **[One guard in every tool](docs/safety-and-autonomy.md)** | The same script lets agents run what it does not refuse, prompts only where you set it to ask, and refuses a blocked list, each refusal naming the spelling that works: secrets and credentials, writes outside the cockpit unless you allow them, protected branches and unleased force pushes, production hosts you declare, and changes to the guard itself. |
 | **[Secrets kept out of the agent's context](docs/environment.md#secret-sources-and-environment-schemas)** | The guard refuses `.env` reads; `cockpit env keys` gives an agent the variable names instead, and [Varlock](https://varlock.dev) `.env.schema` files are validated without reading a value. |
 | **[Test gates that cannot fake a pass](docs/work-and-grading.md#choose-the-proving-test-tier)** | `test-run` runs your own gate (Vitest, Jest, pytest, Bazel and others) and reports PASS only for a complete, stable run whose checks all passed. A change that deletes, skips or loosens tests is flagged. |
 | **[Judged, not just gated](docs/work-and-grading.md#how-an-order-earns-done)** | Optional work orders hold a change to an objective, a scope and criteria. The grader is optional: another agent tool (the default), the same tool in a separate run, the checks alone, or none ([how grading can run](docs/work-and-grading.md#how-grading-can-run)). The record always says which. |
@@ -242,7 +242,7 @@ modes.
   `.env.example`, to Read and to a recognized shell read such as `cat` (measured 2026-11-05), so an
   agent reaches them with `cockpit env keys` and `cockpit env schema`. In OpenCode the plugin
   restates its native read, grep and glob as the shell command that reads the same paths.
-- **Never prompts.** A call is allowed, left to the agent tool's own permissions, or refused with the
+- **Prompts only where you say so.** A call is allowed, left to the agent tool's own permissions, or refused with the
   spelling that works where there is one. A leased push of a rebased work branch, `gh pr merge` and
   deleting a merged remote branch run. Malformed input is refused.
 - **Judges what it can see.** It reads command text only. A program an allowed tool runs, such as

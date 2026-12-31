@@ -34,6 +34,7 @@ The values cockpit uses for a key the configuration leaves out.
       "master"
     ],
     "deny": [],
+    "ask": [],
     "rules": {},
     "secret_paths": [],
     "write_paths": []
@@ -148,7 +149,8 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | `vendor_endpoint_hosts` | Real vendor endpoint host names the guards keep agents away from. | array of string | `[]` | at most 128 items; each item: pattern [P2](#patterns) |
 | `protected_branches` | Branches the guards keep agents from pushing to or rewriting, in the cockpit's own repository and in every sibling without a protected_branches list of its own. | array of string | `["main","master"]` |  |
 | `deny` | Commands refused in addition to the built-in rules, whatever [guards.rules] says. | array of table, one of: [`[[guards.deny]]` form 1](#guardsdeny-form-1), [`[[guards.deny]]` form 2](#guardsdeny-form-2), [`[[guards.deny]]` form 3](#guardsdeny-form-3) | `[]` | at most 64 items |
-| `rules` | The action of each built-in guard rule: "allow", "approve" (left to the agent tool, which asks the person) or "deny". Unset rules keep their default. The rules are secrets, credential-stores, ssh-keys, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, unproven, agent-settings, agent-instructions, mcp-tools, cockpit-person-commands, guard-integrity; secrets and guard-integrity are fixed at "deny". Moving a rule toward allow waits for a person at approve. | table of string |  | each key: pattern `^(?:secrets\|credential-stores\|ssh-keys\|env-dump\|prod-hosts\|vendor-hosts\|protected-push\|force-push\|remote-branch-delete\|protected-rewrite\|git-clean\|work-loss\|history-expiry\|hook-bypass\|privilege-escalation\|fetched-code\|gh-publish\|gh-merge-admin\|outside-write\|outside-reach\|git-environment\|unread-shell\|unproven\|agent-settings\|agent-instructions\|mcp-tools\|cockpit-person-commands\|guard-integrity)$`; each value: one of `"allow"`, `"approve"`, `"deny"` |
+| `ask` | Commands a person is asked about before they run: Claude Code prompts, and an agent tool that cannot prompt from a hook refuses them. Anything the guard refuses stays refused. | array of table, one of: [`[[guards.ask]]` form 1](#guardsask-form-1), [`[[guards.ask]]` form 2](#guardsask-form-2), [`[[guards.ask]]` form 3](#guardsask-form-3) | `[]` | at most 64 items |
+| `rules` | The action of each built-in guard rule: "allow", "approve" (left to the agent tool's own permissions), "ask" (put to the person in Claude Code, refused by an agent tool that cannot prompt from a hook) or "deny". Unset rules keep their default. The rules are secrets, credential-stores, ssh-keys, env-dump, prod-hosts, vendor-hosts, protected-push, force-push, remote-branch-delete, protected-rewrite, git-clean, work-loss, history-expiry, hook-bypass, privilege-escalation, fetched-code, gh-publish, gh-merge-admin, outside-write, outside-reach, git-environment, unread-shell, unproven, agent-settings, agent-instructions, mcp-tools, cockpit-person-commands, guard-integrity; secrets and guard-integrity are fixed at "deny". Moving a rule toward allow waits for a person at approve. | table of string |  | each key: pattern `^(?:secrets\|credential-stores\|ssh-keys\|env-dump\|prod-hosts\|vendor-hosts\|protected-push\|force-push\|remote-branch-delete\|protected-rewrite\|git-clean\|work-loss\|history-expiry\|hook-bypass\|privilege-escalation\|fetched-code\|gh-publish\|gh-merge-admin\|outside-write\|outside-reach\|git-environment\|unread-shell\|unproven\|agent-settings\|agent-instructions\|mcp-tools\|cockpit-person-commands\|guard-integrity)$`; each value: one of `"allow"`, `"approve"`, `"ask"`, `"deny"` |
 | `secret_paths` | Files and directories, relative to the cockpit or as <sibling slug>:path in a sibling, that agents never read, write, search or stage, as an .env file is kept from them; the guard refuses them on every agent tool and Claude Code's own file tools are denied them too. | array of string | `[]` | at most 64 items; each item: pattern [P4](#patterns), at most 1024 characters |
 | `write_paths` | Files and directories outside the cockpit where agents may write, create and remove files, such as a drop folder; never a working directory, Git hooks, a guard, an agent tool's or the shell's configuration, or a secret name. | array of table: [`[[guards.write_paths]]`](#guardswrite_paths) | `[]` | at most 64 items |
 
@@ -175,6 +177,31 @@ Each section is one TOML table: `[name]` holds one, `[[name]]` repeats. A table 
 | --- | --- | --- | --- | --- |
 | `variable` | Environment variable no command may set, to any value. | string |  | required; pattern `^[A-Za-z_][A-Za-z0-9_]{0,127}$` |
 | `reason` | Why the command is refused. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
+| `fix` | Safer command or step to suggest instead. | string |  | 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
+
+### `[[guards.ask]]` form 1
+
+| Key | Meaning | Type | Default | Constraints |
+| --- | --- | --- | --- | --- |
+| `prefix` | Command prefix, as an argument list, that a person is asked about. | array of string |  | required; 1–32 items; each item: pattern [P3](#patterns) |
+| `contains_any` | Ask about the prefix only when one of these words follows it, wherever options put the word. | array of string |  | 1–32 items; each item: pattern [P3](#patterns) |
+| `reason` | Why the command a person is asked about. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
+| `fix` | Safer command or step to suggest instead. | string |  | 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
+
+### `[[guards.ask]]` form 2
+
+| Key | Meaning | Type | Default | Constraints |
+| --- | --- | --- | --- | --- |
+| `contains` | Argument sequence that a person is asked about wherever it appears in a command. | array of string |  | required; 1–32 items; each item: pattern [P3](#patterns) |
+| `reason` | Why the command a person is asked about. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
+| `fix` | Safer command or step to suggest instead. | string |  | 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
+
+### `[[guards.ask]]` form 3
+
+| Key | Meaning | Type | Default | Constraints |
+| --- | --- | --- | --- | --- |
+| `variable` | Environment variable a person is asked about a command setting, to any value. | string |  | required; pattern `^[A-Za-z_][A-Za-z0-9_]{0,127}$` |
+| `reason` | Why the command a person is asked about. | string |  | required; 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
 | `fix` | Safer command or step to suggest instead. | string |  | 1–512 characters; pattern `\S`; pattern `^[^\x00-\x1f\x7f-\x9f]+$` |
 
 ### `[[guards.write_paths]]`
@@ -396,6 +423,6 @@ Agent tools load every skill's frontmatter into each session, so cockpit caps it
 | codexcli | frontmatter_bytes | 8192 | each skill's procedure |
 | opencode | frontmatter_bytes | 8192 | each skill's procedure |
 
-Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `5a8cb8486b2248daae2336763442f9c520a90f16ca8eccc21ec13ac8699f4582`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `b779c31b6a3a435bf44c0acc26e35eecd6d6e3916555a676ebf0b2e8b7baa5e7`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `e31e417a55b0a48b3b7710b0f18295cd6b391f9ee962fb9ab04a01bfcce9fb5c`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `b8a7ff90c28cf9e8c6ddc53a85bfb581950e0be9dbae7a0880746e3e9db5021e`).
+Each procedure is read on demand and has no size limit: `packages/cockpit/surfaces/skills/procedures/setup.md` (SHA-256 `5a8cb8486b2248daae2336763442f9c520a90f16ca8eccc21ec13ac8699f4582`), `packages/cockpit/surfaces/skills/procedures/explain.md` (SHA-256 `507a5ca456a7e4def62aa6af216a0d620943acdabac78618b5ffa5103dc54e47`), `packages/cockpit/surfaces/skills/procedures/fix.md` (SHA-256 `e31e417a55b0a48b3b7710b0f18295cd6b391f9ee962fb9ab04a01bfcce9fb5c`) and `packages/cockpit/surfaces/skills/procedures/work.md` (SHA-256 `b8a7ff90c28cf9e8c6ddc53a85bfb581950e0be9dbae7a0880746e3e9db5021e`).
 
 <!-- cockpit:ref schema=cockpit.guide_cap --> `cockpit.guide_cap` limits always-loaded guidance to 200 lines by default. The measured cost depends on each configuration's sibling guides, so it is not listed here.

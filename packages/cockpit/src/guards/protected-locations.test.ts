@@ -226,16 +226,26 @@ describe('guard protected locations', () => {
         rmSync(join(root, 'vendor'), { recursive: true })
         execFileSync('git', ['init', '-q', join(root, '.agent/worktrees/topic')])
         write('.agent/worktrees/topic/.secrets/token')
-        const visible = (enters: (path: string) => boolean) => guardUnignoredSensitivePaths(root, [instance], git, executeProbe, [], false, enters)
+        const visible = (enters: (path: string, directory: boolean) => boolean) => guardUnignoredSensitivePaths(root, [instance], git, executeProbe, [], false, enters)
         expect(await unignored('.')).toBeUndefined()
         expect(await visible(() => true)).toBeUndefined()
-        expect(await visible(() => false)).toEqual([join(root, '.env.local'), instance, join(root, 'pkg/.secrets')])
+        // Nor does it read a hidden file or a file in a hidden directory, whatever Git says of it; a type may read the hidden file.
+        expect(await visible(() => false)).toEqual([instance])
+        expect(await visible((_, directory) => !directory)).toEqual([join(root, '.env.local'), instance])
+        expect(await visible(path => path === 'pkg/.secrets')).toEqual([instance, join(root, 'pkg/.secrets')])
         expect(await visible(path => path === '.agent')).toBeUndefined()
         // An ignore file's `!` pattern makes ripgrep enter the hidden entry it names.
         write('.gitignore', '.env\nnode_modules\n!.agent\n')
         expect(await visible(() => false)).toBeUndefined()
-        write('.gitignore', '.env\nnode_modules\n!.env.example\n')
-        expect(await visible(() => false)).toEqual([join(root, '.env.local'), instance, join(root, 'pkg/.secrets')])
+        for (const lifted of ['.env.local', '.env.*', 'pkg/.secrets', '.secrets/', '**']) {
+            write('.gitignore', `.env\nnode_modules\n!${lifted}\n`)
+            expect(await visible(() => false), lifted).toBeUndefined()
+        }
+        // One for a file below a hidden directory leaves the directory, and so the file, unread.
+        for (const pattern of ['.env.example', '.secrets/*.example', 'pkg/.secrets/token']) {
+            write('.gitignore', `.env\nnode_modules\n!${pattern}\n`)
+            expect(await visible(() => false), pattern).toEqual([instance])
+        }
         write('.gitignore', '.env\nnode_modules\n')
         rmSync(join(root, '.agent'), { recursive: true })
         // A boundary inside a directory Git ignores whole is never reached.
