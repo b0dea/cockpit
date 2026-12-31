@@ -3051,7 +3051,7 @@ export function evaluateGuard(input: unknown, policy: unknown, inspect: PathInsp
     const approvals: GuardDecision[] = []
     const opens = (action: GuardRuleAction) => action === 'approve' || action === 'ask'
     // Asking the person outranks leaving the call to the tool, which may run it unprompted.
-    const settledApproval = () => { const rows = approvals.map(item => settled(item)!); return rows.find(item => item.decision === 'ask') ?? rows[0] }
+    const settledApproval = () => { const rows = approvals.flatMap(item => settled(item) ?? []); return rows.find(item => item.decision === 'ask') ?? rows[0] }
     // The action a denial takes under the person's rules; one a person declared, or without a rule, denies.
     const actionOf = (decision: GuardDecision) => decision.rule === undefined ? 'deny' : guardRuleAction(decision.rule, resolved.rules)
     // The first denial that still refuses, else the first a person is asked about, else the first moved to approve: a rule moved to allow

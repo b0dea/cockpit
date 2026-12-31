@@ -5138,6 +5138,8 @@ describe('guard rule overrides', () => {
         const both = { ...asks, declaredDenies: [...asks.declaredDenies, { match: 'contains' as const, argv: ['--now'], reason: 'Never at once.' }] }
         for (const command of ['clusterctl delete pod x --now', 'eval "clusterctl delete pod x --now"']) expect(judge(command, both), command).toEqual({ decision: 'deny', reason: 'Never at once.' })
         expect(judge('eval "$X"', ruled({ 'unread-shell': 'ask' }))).toMatchObject({ decision: 'ask', rule: 'unread-shell' })
+        // A rule set to allow leaves no approval behind.
+        expect(judge('eval "cd /outside; pwd"', ruled({ unproven: 'allow' }))).toMatchObject({ decision: 'defer', rule: 'unread-shell' })
         expect(judge('gh pr merge 12 --admin', ruled({ 'gh-merge-admin': 'ask' }))).toMatchObject({ decision: 'ask', rule: 'gh-merge-admin' })
         for (const rule of ['secrets', 'guard-integrity']) expect(judge('cat .env', ruled({ [rule]: 'ask' })).decision, rule).toBe('unavailable')
     })

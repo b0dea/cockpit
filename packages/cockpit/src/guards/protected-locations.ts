@@ -245,10 +245,11 @@ function repositoryAbove(directory: string): string | undefined {
  * directly in it that only an ignore file above it ignores, so such an entry that may hold a secret is undefined too.
  * `readsHidden` says whether the search enters the hidden directory, or reads the hidden file, at a path below `path`: one
  * that skips them reads no `.secrets` directory or `.env` file, and no repository nested in one, as an agent's own worktree
- * is, unless an ignore file's `!` pattern names that entry.
+ * is, unless an ignore file's `!` pattern names that entry: a `.gitignore`, the repository's exclude file or the person's
+ * global one, which `env` locates. A shell glob hands ripgrep the entries it expands to, hidden or not.
  */
 export async function guardUnignoredSensitivePaths(path: string, watched: readonly string[], git: ResolvedExecutable, execute: GuardExecute,
-    glob: readonly string[] = [], hiddenHere = false, readsHidden: (path: string, directory: boolean) => boolean = () => true): Promise<readonly string[] | null | undefined> {
+    glob: readonly string[] = [], hiddenHere = false, readsHidden: (path: string, directory: boolean) => boolean = () => true, env: GuardGitEnvironment = {}): Promise<readonly string[] | null | undefined> {
     // ripgrep reads a path it is named whatever ignores it, and one such name already decides.
     if (sensitiveName(basename(path))) return [path]
     const status = lstatSync(path)
@@ -316,10 +317,12 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
         if (tab < 0 || line.startsWith('160000 ')) return undefined
         listed.push(line.slice(tab + 1))
     }
+    // Whether an ignore or shell pattern may name an entry; a class, brace or escape, which engines read differently, may name any.
+    const mayName = (pattern: string, name: string) => /[[\]{}\\]/.test(pattern) || new RegExp(`^${globSource(pattern)}$`).test(name)
     // The hidden entries the search skips that hold a protected path or a nested repository.
     const skipped = new Set<string>()
     const skips = (names: readonly string[], directory: boolean) => {
-        const at = names.findIndex((name, index) => name.startsWith('.') && !readsHidden(names.slice(0, index + 1).join('/'), directory || index < names.length - 1))
+        const at = names.findIndex((name, index) => name.startsWith('.') && !(index < glob.length && mayName(glob[index]!, name)) && !readsHidden(names.slice(0, index + 1).join('/'), directory || index < names.length - 1))
         if (at >= 0) skipped.add(names[at]!)
         return at >= 0
     }
@@ -345,6 +348,26 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
         if (cursor === repository) break
     }
     for (const entry of [...listed, ...ignored]) if (foldGuardSpelling(basename(entry)) === '.gitignore') ignoreFiles.add(join(repository, entry))
+    // A `!` pattern lifts the entry its last component names; one for files below a hidden directory, as `!.secrets/*.example`
+    // is, leaves the directory skipped, and what it names unread.
+    const lifts = (text: string) => skipped.size > 0 && text.split('\n').some(line => {
+        const last = line.startsWith('!') ? line.slice(1).trimEnd().split('/').filter(Boolean).at(-1) : undefined
+        return last !== undefined && [...skipped].some(name => mayName(last, name))
+    })
+    if (skipped.size) {
+        const [exclude, global] = await Promise.all([
+            gitPaths(git, repository, ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'], execute),
+            gitPaths(git, repository, ['config', '--null', '--type=path', '--get-all', 'core.excludesFile'], execute, env),
+        ])
+        if (exclude?.length !== 1 || global === null) return undefined
+        const configuration = env.XDG_CONFIG_HOME || env.HOME && join(env.HOME, '.config')
+        for (const file of [exclude[0]!.replace(/\n$/, ''), ...global.map(item => resolve(repository, item)), ...configuration ? [join(configuration, 'git/ignore')] : []]) {
+            let content
+            // Dotfile managers link the person's file, so it is read where the link leads.
+            try { content = readBoundedFile(realpathSync(file), IGNORE_FILE_BYTES) } catch (error) { if (missing(error)) continue; return undefined }
+            if (content.kind === 'too-large' || lifts(content.bytes.toString('utf8'))) return undefined
+        }
+    }
     for (const file of ignoreFiles) {
         // A symbolic link or non-regular file is not proven to say the same to Git and ripgrep, and an oversized one is not read.
         let content
@@ -361,12 +384,7 @@ export async function guardUnignoredSensitivePaths(path: string, watched: readon
             throw error
         }
         if (text.split('\n').some(divergentIgnoreLine)) return undefined
-        // A `!` pattern lifts the entry its last component names; one for files below a hidden directory, as `!.secrets/*.example`
-        // is, leaves the directory skipped, and what it names unread.
-        if (skipped.size && text.split('\n').some(line => {
-            const last = line.startsWith('!') ? line.slice(1).trimEnd().split('/').filter(Boolean).at(-1) : undefined
-            return last !== undefined && [...skipped].some(name => new RegExp(`^${globSource(last)}$`).test(name))
-        })) return undefined
+        if (lifts(text)) return undefined
     }
     const found = new Set<string>()
     for (const entry of read) {

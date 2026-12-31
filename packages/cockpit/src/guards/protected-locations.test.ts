@@ -226,7 +226,8 @@ describe('guard protected locations', () => {
         rmSync(join(root, 'vendor'), { recursive: true })
         execFileSync('git', ['init', '-q', join(root, '.agent/worktrees/topic')])
         write('.agent/worktrees/topic/.secrets/token')
-        const visible = (enters: (path: string, directory: boolean) => boolean) => guardUnignoredSensitivePaths(root, [instance], git, executeProbe, [], false, enters)
+        const home = scratch()
+        const visible = (enters: (path: string, directory: boolean) => boolean, glob: readonly string[] = []) => guardUnignoredSensitivePaths(root, [instance], git, executeProbe, glob, false, enters, { HOME: home })
         expect(await unignored('.')).toBeUndefined()
         expect(await visible(() => true)).toBeUndefined()
         // Nor does it read a hidden file or a file in a hidden directory, whatever Git says of it; a type may read the hidden file.
@@ -237,9 +238,23 @@ describe('guard protected locations', () => {
         // An ignore file's `!` pattern makes ripgrep enter the hidden entry it names.
         write('.gitignore', '.env\nnode_modules\n!.agent\n')
         expect(await visible(() => false)).toBeUndefined()
-        for (const lifted of ['.env.local', '.env.*', 'pkg/.secrets', '.secrets/', '**']) {
+        write('.gitignore', '.env\nnode_modules\n')
+        // The shell hands ripgrep what a glob expands to, a hidden entry too, and below it only what is not hidden.
+        expect(await visible(() => false, ['.env.l*'])).toEqual([join(root, '.env.local'), instance])
+        expect(await visible(() => false, ['pkg', '.sec*'])).toEqual([instance, join(root, 'pkg/.secrets')])
+        for (const lifted of ['.env.local', '.env.*', 'pkg/.secrets', '.secrets/', '**', '.[!a]nv.local']) {
             write('.gitignore', `.env\nnode_modules\n!${lifted}\n`)
             expect(await visible(() => false), lifted).toBeUndefined()
+        }
+        write('.gitignore', '.env\nnode_modules\n')
+        // So does one in the repository's exclude file, or the person's global one, wherever their configuration puts it.
+        mkdirSync(join(home, '.config/git'), { recursive: true })
+        for (const [file, configuration] of [[join(root, '.git/info/exclude')], [join(home, '.config/git/ignore')], [join(home, 'ignored'), '[core]\nexcludesFile = ~/ignored\n']] as const) {
+            if (configuration) writeFileSync(join(home, '.gitconfig'), configuration)
+            writeFileSync(file, '!.env.local\n')
+            expect(await visible(() => false), file).toBeUndefined()
+            writeFileSync(file, '.other\n!.env.example\n')
+            expect(await visible(() => false), file).toEqual([instance])
         }
         // One for a file below a hidden directory leaves the directory, and so the file, unread.
         for (const pattern of ['.env.example', '.secrets/*.example', 'pkg/.secrets/token']) {

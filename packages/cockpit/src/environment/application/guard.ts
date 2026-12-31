@@ -924,7 +924,7 @@ export async function runGuardEvaluationApplication(
                 if (!allowed(path) || unignored.has(key) || !present(path) || realpathSync(path) !== path) continue
                 unignored.set(key, undefined)
                 queries.push(async () => { unignored.set(key, await guardUnignoredSensitivePaths(path, watchedPaths, git.value, adapters.execute ?? executeProbe, glob, hiddenHere,
-                    (below, directory) => entering === undefined || typed && !directory || entering.some(item => fileGlobMayMatch(item, below)))) })
+                    (below, directory) => entering === undefined || typed && !directory || entering.some(item => fileGlobMayMatch(item, below)), gitEnvironment)) })
             }
         }
         // A query starts up to four Git processes, so a command naming many trees is asked about a few
