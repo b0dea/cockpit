@@ -13,6 +13,16 @@ file layout, and the overlay contract. Deprecation and migration rules are in th
 
 <!-- Changesets inserts each release above the first version heading, so this heading keeps the introduction above every release. -->
 
+## 0.1.69
+
+### Patch Changes
+
+- 28e4d61: A call is no longer refused because a file appeared below `env/.secrets` while the guard was starting, as when a test run beside it saves a sign-in. The guard reads its files again, up to twice, and refuses only while they keep changing.
+- 353f3de: A project can have the guard ask a person instead of refusing. `[[guards.ask]]` takes the same entries as `[[guards.deny]]`, and
+  `[guards.rules]` takes `ask` for every rule but the fixed ones. Claude Code prompts with the reason; Codex and OpenCode, which cannot
+  prompt from a hook, refuse the call. Nothing changes for a project that sets neither.
+- 353f3de: A plain `rg` search of a repository with a `.secrets` folder or an `.env` file Git does not ignore is no longer refused: ripgrep skips hidden entries. It is still refused where the search asks for them, by `--hidden`, a glob or a file type, or an ignore file's `!` pattern does.
+
 ## 0.1.68
 
 ### Patch Changes
